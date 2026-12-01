@@ -1,0 +1,11 @@
+# Starts rembrowse-nightly.service every night at 03:30 local time; a run missed while the machine
+# was off happens at the next boot (Persistent=true).
+[Unit]
+Description=RemBrowse nightly build and publish, every night at 03:30
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
