@@ -183,6 +183,7 @@ internal fun AddressBarSuggestionsPopup(
                     PaletteRow(
                         command = row,
                         isHighlighted = index == highlighted,
+                        focusable = false,
                         onClick = { onRun(row) }
                     )
                 }

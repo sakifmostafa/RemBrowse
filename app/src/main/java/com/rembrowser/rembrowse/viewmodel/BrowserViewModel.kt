@@ -1215,8 +1215,9 @@ class BrowserViewModel(
      * chosen in Settings ([BrowserSettings.homePageUrl]), as a page of its own in the tab's
      * history, so Back returns to where it was. With [inNewTab] (a Ctrl+click or middle click on
      * the button) the home page opens instead in a new background tab beside that one, as a link
-     * opened in a new tab does. A terminal is never replaced: its SSH session would end, so home
-     * opens beside it. An address being typed is dropped, as when a link is followed.
+     * opened in a new tab does. A terminal or one of RemBrowse's own pages (Settings) is never
+     * replaced: an SSH session would end, and Settings has no history to go Back to. Home opens
+     * beside it instead and is shown. An address being typed is dropped, as when a link is followed.
      */
     fun goHome(paneIndex: Int = _uiState.value.activePaneIndex, inNewTab: Boolean = false) {
         if (_uiState.value.isAddressBarFocused) {
@@ -1226,7 +1227,8 @@ class BrowserViewModel(
         val tab = state.tabForPane(paneIndex) ?: return
         val home = state.settings.homePageUrl
         when {
-            inNewTab || tab.isTerminal -> openHomeBeside(tab, home)
+            inNewTab -> openHomeBeside(tab, home)
+            tab.isTerminal || tab.isInternalPage -> selectTab(openHomeBeside(tab, home))
             home != BrowserTab.NEW_TAB_URL -> navigatePane(paneIndex, home)
             else -> showStartPage(tab)
         }
@@ -1287,7 +1289,7 @@ class BrowserViewModel(
      * Opens [home] in a new background tab beside [besideTab] (or at the end of the list, as
      * Settings say for new tabs), asking for desktop or mobile sites as that tab does.
      */
-    private fun openHomeBeside(besideTab: BrowserTab, home: String) {
+    private fun openHomeBeside(besideTab: BrowserTab, home: String): String {
         val current = _uiState.value
         val newTab = createTabModel(home, besideTab.desktopMode)
         ensureSessionCreated(newTab)
@@ -1299,6 +1301,7 @@ class BrowserViewModel(
         }
         // The layout is unchanged; this pauses the new page, which nobody can see yet
         applyLayout(current, current.layout, current.activeTabId, tabs)
+        return newTab.id
     }
 
     fun reloadOrStop(paneIndex: Int = _uiState.value.activePaneIndex) {

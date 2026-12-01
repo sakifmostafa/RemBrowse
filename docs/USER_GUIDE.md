@@ -85,7 +85,7 @@ A **Home** button sits after **Reload**. It is on by default.
 
 * **Click** it (or press **Alt+Home**) to take the tab in the focused pane to your home page. The page you left stays in the tab's history, so Back returns to it. An address you were typing is dropped.
 * **Ctrl+click** or **middle-click** it (a mouse's middle button, a touchpad's three-finger tap) to open the home page in a new background tab instead.
-* On a terminal tab, Home opens the home page in a new tab beside it, so the connection isn't ended.
+* On a terminal tab or in Settings, Home opens the home page in a new tab beside it and shows it, so a terminal's connection isn't ended and Settings stays open.
 * In a narrow, phone-width window the toolbar has no room, so **Home** is in the **More** menu beside **Reload**.
 * **Alt+Home** works even with the button turned off.
 

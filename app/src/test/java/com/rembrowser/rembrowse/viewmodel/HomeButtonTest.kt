@@ -108,20 +108,18 @@ class HomeButtonTest {
     }
 
     @Test
-    fun goHome_fromSettings_turnsTheTabBackIntoAStartPage() {
+    fun goHome_fromSettings_opensHomeBesideIt_andShowsIt() {
         onAPage()
         viewModel.openSettings()
         val settingsTab = viewModel.uiState.value.activeTab!!
         assertTrue(settingsTab.isSettingsPage)
-        assertFalse(engine.sessions.containsKey(settingsTab.id))
 
         viewModel.goHome()
 
-        val tab = viewModel.uiState.value.activeTab!!
-        assertEquals(settingsTab.id, tab.id)
-        assertTrue(tab.isNewTabPage)
-        assertFalse(tab.canGoBack)
-        assertTrue("It gets a session again, for what is typed next", engine.sessions.containsKey(tab.id))
+        val state = viewModel.uiState.value
+        assertTrue("Settings stays, to come back to", state.tabs.any { it.id == settingsTab.id && it.isSettingsPage })
+        assertTrue(state.activeTab!!.isNewTabPage)
+        assertTrue(state.activeTab!!.id != settingsTab.id)
     }
 
     @Test
@@ -241,10 +239,9 @@ class HomeButtonTest {
         viewModel.goHome()
 
         val state = viewModel.uiState.value
-        assertEquals("The terminal stays", terminalId, state.activeTabId)
-        assertTrue(state.activeTab!!.isTerminal)
+        assertTrue("The terminal stays", state.tabs.any { it.id == terminalId && it.isTerminal })
         assertEquals(3, state.tabs.size)
-        assertTrue(state.tabs.last().isNewTabPage)
+        assertTrue("Home is shown", state.activeTab!!.isNewTabPage)
     }
 
     @Test
