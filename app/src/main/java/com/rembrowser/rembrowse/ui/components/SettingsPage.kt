@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.R
+import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.DownloadsUiState
@@ -1032,12 +1033,53 @@ private fun UpdatesBlock(state: UpdatesUiState, actions: UpdateActions) {
     Spacer(modifier = Modifier.height(16.dp))
     SwitchRow(
         title = "Check for updates automatically",
-        description = "Once a day RemBrowse looks on GitHub for a newer version and lets you know. " +
+        description = "Once a day RemBrowse looks for a newer version on its update channel and lets you know. " +
             "Nothing is downloaded until you choose to.",
         checked = state.checkAutomatically,
         onCheckedChange = actions.onSetCheckAutomatically,
         testTag = "setting_check_updates"
     )
+    Spacer(modifier = Modifier.height(24.dp))
+    UpdateChannelChoice(state = state, onSelect = actions.onSetChannel)
+}
+
+/**
+ * Stable or Nightly. Leaving Nightly for Stable can't go back to an older version, which Android
+ * doesn't allow, so a line says when the move happens.
+ */
+@Composable
+private fun UpdateChannelChoice(state: UpdatesUiState, onSelect: (UpdateChannel) -> Unit) {
+    GroupTitle("Update channel")
+    Spacer(modifier = Modifier.height(8.dp))
+    SettingsRows(choices = true) {
+        RadioRow(
+            title = UpdateChannel.STABLE.label,
+            description = "Finished releases, tested before they go out.",
+            selected = state.channel == UpdateChannel.STABLE,
+            onClick = { onSelect(UpdateChannel.STABLE) },
+            testTag = "setting_update_channel_stable",
+            place = RowPlace(0, 2)
+        )
+        RadioRow(
+            title = UpdateChannel.NIGHTLY.label,
+            description = "Newest changes, built most nights; may have bugs.",
+            selected = state.channel == UpdateChannel.NIGHTLY,
+            onClick = { onSelect(UpdateChannel.NIGHTLY) },
+            testTag = "setting_update_channel_nightly",
+            place = RowPlace(1, 2)
+        )
+    }
+    if (state.waitingForStable) {
+        Text(
+            text = "You'll move to Stable when a stable version newer than this one comes out.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("update_channel_note")
+        )
+    }
 }
 
 /** [text] ending in one full stop, also when it ends with a time such as "9:23 a.m." */

@@ -64,6 +64,8 @@ import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
 import com.rembrowser.rembrowse.data.SharedPrefsTerminalStore
 import com.rembrowser.rembrowse.data.SharedPrefsUpdatePreferences
+import com.rembrowser.rembrowse.data.UpdateChannel
+import com.rembrowser.rembrowse.data.versionLabel
 import com.rembrowser.rembrowse.engine.DeviceScreen
 import com.rembrowser.rembrowse.engine.EngineConfig
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
@@ -238,13 +240,21 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             onRequestSettled = browser::closeTabLeftBehindByDownload
         )
         browser.downloadHandler = downloads::onDownloadRequested
+        val installedChannel = UpdateChannel.fromId(BuildConfig.CHANNEL)
         updates = UpdatesViewModel(
             source = OkHttpUpdateSource(
                 hostedAt = BuildConfig.UPDATE_URL,
                 userAgent = "RemBrowse/${BuildConfig.VERSION_NAME} (Android; GeckoView)"
             ),
+            nightlySource = OkHttpUpdateSource(
+                hostedAt = BuildConfig.NIGHTLY_UPDATE_URL,
+                userAgent = "RemBrowse/${BuildConfig.VERSION_NAME} (Android; GeckoView)"
+            ),
+            nightlyBaseUrl = BuildConfig.NIGHTLY_UPDATE_URL,
+            installedChannel = installedChannel,
             installer = AndroidUpdateInstaller(application),
-            preferences = SharedPrefsUpdatePreferences(application),
+            // Until a channel is chosen, the one this build came from
+            preferences = SharedPrefsUpdatePreferences(application, defaultChannel = installedChannel),
             updatesDir = File(application.cacheDir, UPDATES_DIR),
             currentVersionCode = BuildConfig.VERSION_CODE,
             supportedAbis = Build.SUPPORTED_ABIS.toList(),
@@ -461,7 +471,7 @@ class MainActivity : ComponentActivity() {
                             browserViewModel = holder.browser,
                             extensionsViewModel = holder.extensions,
                             chrome = chrome,
-                            versionName = BuildConfig.VERSION_NAME,
+                            versionName = versionLabel(BuildConfig.VERSION_NAME, UpdateChannel.fromId(BuildConfig.CHANNEL)),
                             downloadsViewModel = holder.downloads,
                             onPickLocalXpi = {
                                 pickLocalXpiLauncher.launch(arrayOf("*/*"))

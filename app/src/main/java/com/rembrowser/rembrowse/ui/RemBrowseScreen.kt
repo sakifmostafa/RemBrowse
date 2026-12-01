@@ -536,7 +536,8 @@ fun RemBrowseScreen(
                 onDownload = updates::downloadAndInstall,
                 onCancel = updates::cancelDownload,
                 onInstall = updates::install,
-                onSetCheckAutomatically = updates::setCheckAutomatically
+                onSetCheckAutomatically = updates::setCheckAutomatically,
+                onSetChannel = updates::setChannel
             )
         }
     }

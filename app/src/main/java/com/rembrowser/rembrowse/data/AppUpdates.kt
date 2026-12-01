@@ -17,7 +17,8 @@ import kotlin.coroutines.coroutineContext
 /**
  * What `./gradlew publishApk` writes next to the published APKs as `build/update.json`:
  * the version, the oldest Android it installs on, and for each processor type the APK's file
- * name, size and SHA-256.
+ * name, size and SHA-256. Since 0.16.3 it also names the build's channel and commit; nothing
+ * here needs them, and [UpdateManifests.parse] skips keys it doesn't know.
  */
 data class UpdateManifest(
     val versionName: String,
@@ -242,6 +243,28 @@ class OkHttpUpdateSource(
     }
 }
 
+/**
+ * Which builds RemBrowse updates to. Stable gets releases; Nightly gets a build of the newest
+ * changes most nights, and the next stable release too, since that is numbered above its nightlies.
+ */
+enum class UpdateChannel(
+    /** As `update.json`, BuildConfig.CHANNEL and the stored setting name it. */
+    val id: String,
+    val label: String
+) {
+    STABLE("stable", "Stable"),
+    NIGHTLY("nightly", "Nightly");
+
+    companion object {
+        /** The channel named [id]; [default] for anything else, such as a value from a later version. */
+        fun fromId(id: String?, default: UpdateChannel = STABLE): UpdateChannel =
+            entries.firstOrNull { it.id == id } ?: default
+    }
+}
+
+/** "0.16.3-nightly.4 · Nightly": a version and the channel it was built for. */
+fun versionLabel(versionName: String, channel: UpdateChannel): String = "$versionName · ${channel.label}"
+
 /** What the updater remembers between launches. */
 interface UpdatePreferences {
     var checkAutomatically: Boolean
@@ -249,16 +272,27 @@ interface UpdatePreferences {
 
     /** The version whose notice was closed, so the same version is not offered again unasked. */
     var dismissedVersionCode: Int
+
+    /** Where updates are looked for. Until chosen, the channel the installed build came from. */
+    var channel: UpdateChannel
 }
 
 /** Remembers nothing beyond the process. */
 class InMemoryUpdatePreferences(
     override var checkAutomatically: Boolean = true,
     override var lastCheckedMillis: Long? = null,
-    override var dismissedVersionCode: Int = 0
+    override var dismissedVersionCode: Int = 0,
+    override var channel: UpdateChannel = UpdateChannel.STABLE
 ) : UpdatePreferences
 
-class SharedPrefsUpdatePreferences(context: Context) : UpdatePreferences {
+/**
+ * @param defaultChannel the channel until one is chosen: the installed build's own
+ *   (BuildConfig.CHANNEL), so a nightly build starts on Nightly.
+ */
+class SharedPrefsUpdatePreferences(
+    context: Context,
+    private val defaultChannel: UpdateChannel = UpdateChannel.STABLE
+) : UpdatePreferences {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -274,11 +308,16 @@ class SharedPrefsUpdatePreferences(context: Context) : UpdatePreferences {
         get() = prefs.getInt(KEY_DISMISSED, 0)
         set(value) = prefs.edit().putInt(KEY_DISMISSED, value).apply()
 
-    private companion object {
+    override var channel: UpdateChannel
+        get() = UpdateChannel.fromId(prefs.getString(KEY_CHANNEL, null), defaultChannel)
+        set(value) = prefs.edit().putString(KEY_CHANNEL, value.id).apply()
+
+    internal companion object {
         const val PREFS_NAME = "rembrowse_updates"
         const val KEY_AUTO = "check_automatically"
         const val KEY_LAST_CHECKED = "last_checked_millis"
         const val KEY_DISMISSED = "dismissed_version_code"
+        const val KEY_CHANNEL = "channel"
     }
 }
 

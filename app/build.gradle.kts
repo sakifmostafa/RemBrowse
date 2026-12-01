@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.rembrowser.rembrowse.build.ReleaseVersions
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.CRC32
@@ -42,6 +43,23 @@ val releaseSigning = run {
     )
 }
 
+/**
+ * The last stable version, the one source of every build's version. A stable build is this version;
+ * a nightly build (-Prembrowse.channel=nightly -Prembrowse.nightlyNumber=N, N from 1 to 98) leads
+ * up to its next patch and is named "X.Y.(Z+1)-nightly.N". versionCode is 100 times
+ * (X*10000 + Y*100 + Z), plus 99 for a stable build or N for a nightly, Y and Z at most 99: so
+ * 0.16.3-nightly.1 is 160301, above 0.16.2 (versionCode 39), and the stable 0.16.3 is 160399,
+ * above all its nightlies (see buildSrc's ReleaseVersions). Bump this for each stable release;
+ * the nightlies after it then lead up to the patch after the new version.
+ */
+val releaseVersion = "0.16.2"
+
+val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
+    releaseVersion,
+    project.findProperty("rembrowse.channel")?.toString(),
+    project.findProperty("rembrowse.nightlyNumber")?.toString()
+)
+
 android {
     namespace = "com.rembrowser.rembrowse"
     // API level 37's second minor release (platforms;android-37.2), which GeckoView 161 requires
@@ -56,11 +74,9 @@ android {
         applicationId = "com.rembrowser.rembrowse"
         minSdk = 33
         targetSdk = 36
-        versionCode = 39
-        // `-Prembrowse.versionSuffix=nightly.20261130` labels a test build ("0.16.2-nightly.20261130")
-        // without changing versionCode, so it installs over the release it was built from
-        versionName = "0.16.2" + (project.findProperty("rembrowse.versionSuffix")?.toString()
-            ?.takeIf { it.isNotBlank() }?.let { "-$it" } ?: "")
+        // See releaseVersion above
+        versionCode = buildVersion.code
+        versionName = buildVersion.name
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -71,6 +87,14 @@ android {
         val updateUrl = (project.findProperty("rembrowse.updateUrl") as String?)
             ?: "https://github.com/sakifmostafa/RemBrowse/releases/latest/download/"
         buildConfigField("String", "UPDATE_URL", "\"${updateUrl.trimEnd('/')}/\"")
+        // Nightly builds are on the download site, not GitHub (a release's files can't sit in a
+        // folder, and only stable versions are GitHub's "latest"): scripts/publish-nightly.sh puts
+        // them in its nightly/ folder. -Prembrowse.nightlyUpdateUrl=... builds one that looks elsewhere.
+        val nightlyUpdateUrl = (project.findProperty("rembrowse.nightlyUpdateUrl") as String?)
+            ?: "https://rembrowse.com/nightly/"
+        buildConfigField("String", "NIGHTLY_UPDATE_URL", "\"${nightlyUpdateUrl.trimEnd('/')}/\"")
+        // The channel this build came from, "stable" or "nightly": the update channel it starts on
+        buildConfigField("String", "CHANNEL", "\"${buildVersion.channel}\"")
     }
 
     // One APK per CPU type instead of a single 380 MB package carrying both engines.
@@ -133,6 +157,9 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // The tests check the version numbering with the same code the build uses
+    sourceSets.getByName("test").java.srcDir(rootProject.file("buildSrc/src/main/java"))
 
     testOptions {
         unitTests {
@@ -221,7 +248,7 @@ androidComponents {
 
 // Builds the installable APKs and copies them to <repo>/build under stable names, ready to be
 // committed, with update.json for the app's update check. The README's "Download latest" links
-// point at these files.
+// point at these files. -Prembrowse.publishDir=/absolute/path writes them there instead.
 tasks.register<Copy>("publishApk") {
     group = "distribution"
     description = "Builds release APKs and copies them to the repository's build/ folder."
@@ -229,9 +256,22 @@ tasks.register<Copy>("publishApk") {
     val versionName = android.defaultConfig.versionName
     val versionCode = android.defaultConfig.versionCode
     val minSdk = android.defaultConfig.minSdk
-    val target = rootProject.layout.projectDirectory.dir("build")
+    val channel = buildVersion.channel
+    val target = (project.findProperty("rembrowse.publishDir") as String?)?.takeIf { it.isNotBlank() }
+        ?.let { path ->
+            val dir = File(path)
+            require(dir.isAbsolute) { "-Prembrowse.publishDir must be an absolute path, not \"$path\"" }
+            rootProject.layout.projectDirectory.dir(dir.path)
+        }
+        ?: rootProject.layout.projectDirectory.dir("build")
+    // The commit the APKs were built from, recorded in update.json
+    val commit = providers.exec {
+        commandLine("git", "rev-parse", "HEAD")
+        workingDir = rootDir
+    }.standardOutput.asText.map { it.trim() }
     from(layout.buildDirectory.dir("outputs/apk/release")) {
-        include("*.apk")
+        // Only this build's: the folder keeps APKs of earlier versions, as nightlies change the name
+        include("RemBrowse-v$versionName-*.apk")
         rename { it.replace("-v$versionName", "").replace("-release", "") }
     }
     into(target)
@@ -260,6 +300,7 @@ tasks.register<Copy>("publishApk") {
             }
         dir.resolve("update.json").writeText(
             "{\n  \"versionName\": \"$versionName\",\n  \"versionCode\": $versionCode,\n  \"minSdk\": $minSdk,\n" +
+                "  \"channel\": \"$channel\",\n  \"commit\": \"${commit.get()}\",\n" +
                 "  \"apks\": {\n$apks\n  }\n}\n"
         )
     }
