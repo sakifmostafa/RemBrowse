@@ -1,9 +1,11 @@
 {
-  "versionName": "0.16.2",
-  "versionCode": 39,
+  "versionName": "0.16.3",
+  "versionCode": 160399,
   "minSdk": 33,
+  "channel": "stable",
+  "commit": "dd9d63f285734bf1d21a396a75454f941e10cb83",
   "apks": {
-    "arm64-v8a": {"file": "RemBrowse-arm64-v8a.apk", "size": 104216872, "sha256": "0ebf16c534dad9b38d68149bf6e7d847938dcd21b21521f899c7c33c8396c6d2"},
-    "x86_64": {"file": "RemBrowse-x86_64.apk", "size": 109040083, "sha256": "d36f871c731680da99c693d2c58225ad3de52653ebf3f79e84d7effb32acafa4"}
+    "arm64-v8a": {"file": "RemBrowse-arm64-v8a.apk", "size": 104289080, "sha256": "d26dd65107c9963bdb0bb3a3bbe48f414c5101249298c0d0f93518a92d8813a4"},
+    "x86_64": {"file": "RemBrowse-x86_64.apk", "size": 109112291, "sha256": "a7103c6d570e4de92f7249567897a6e1215cc93dc9d16127ba624ac413526dab"}
   }
 }

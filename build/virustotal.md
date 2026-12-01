@@ -1,4 +1,4 @@
 **VirusTotal scan**
 
-- RemBrowse-arm64-v8a.apk: 0 of 58 engines flagged it ([report](https://www.virustotal.com/gui/file/0ebf16c534dad9b38d68149bf6e7d847938dcd21b21521f899c7c33c8396c6d2))
-- RemBrowse-x86_64.apk: 0 of 63 engines flagged it ([report](https://www.virustotal.com/gui/file/d36f871c731680da99c693d2c58225ad3de52653ebf3f79e84d7effb32acafa4))
+- RemBrowse-arm64-v8a.apk: 0 of 60 engines flagged it ([report](https://www.virustotal.com/gui/file/d26dd65107c9963bdb0bb3a3bbe48f414c5101249298c0d0f93518a92d8813a4))
+- RemBrowse-x86_64.apk: 0 of 63 engines flagged it ([report](https://www.virustotal.com/gui/file/a7103c6d570e4de92f7249567897a6e1215cc93dc9d16127ba624ac413526dab))
