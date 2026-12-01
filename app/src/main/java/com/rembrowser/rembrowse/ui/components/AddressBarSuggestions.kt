@@ -119,8 +119,12 @@ internal fun addressSuggestionsX(anchorLeft: Int, popupWidth: Int, windowWidth: 
     return anchorLeft.coerceIn(leftmost, maxOf(rightmost, leftmost))
 }
 
-/** Puts the list just under the address bar, kept inside the window (see [addressSuggestionsX]). */
-private class BelowAnchor(private val density: Density) : PopupPositionProvider {
+/**
+ * Puts the list just under the address bar, kept inside the window (see [addressSuggestionsX]).
+ * The list is placed inside the bar's padding, so its left edge is moved back by [anchorInset] to
+ * line up with the bar's own.
+ */
+private class BelowAnchor(private val density: Density, private val anchorInset: Dp) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -128,7 +132,7 @@ private class BelowAnchor(private val density: Density) : PopupPositionProvider 
         popupContentSize: IntSize
     ): IntOffset = with(density) {
         IntOffset(
-            x = addressSuggestionsX(anchorBounds.left, popupContentSize.width, windowSize.width, SUGGESTION_GUTTER.roundToPx()),
+            x = addressSuggestionsX(anchorBounds.left - anchorInset.roundToPx(), popupContentSize.width, windowSize.width, SUGGESTION_GUTTER.roundToPx()),
             y = anchorBounds.bottom + SUGGESTION_GAP.roundToPx()
         )
     }
@@ -147,12 +151,14 @@ internal fun AddressBarSuggestionsPopup(
     rows: List<PaletteCommand>,
     highlighted: Int?,
     width: Dp,
+    /** How far in from the address bar's left edge the layout it is placed in starts. */
+    anchorInset: Dp,
     onRun: (PaletteCommand) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val position = remember(density) { BelowAnchor(density) }
+    val position = remember(density, anchorInset) { BelowAnchor(density, anchorInset) }
     Popup(
         popupPositionProvider = position,
         onDismissRequest = onDismiss,

@@ -769,6 +769,8 @@ private fun AppearanceSection(
 private fun HomeButtonGroup(settings: BrowserSettings, actions: SettingsActions) {
     val on = settings.showHomeButton
     val rows = if (on) 3 else 1
+    GroupTitle("Home button")
+    Spacer(modifier = Modifier.height(8.dp))
     SettingsRows {
         SwitchRow(
             title = "Show home button",
@@ -1074,8 +1076,9 @@ private fun UpdateChannelChoice(state: UpdatesUiState, onSelect: (UpdateChannel)
             text = "You'll move to Stable when a stable version newer than this one comes out.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // In line with the rows' text, as a field's supporting text is
             modifier = Modifier
-                .padding(top = 8.dp)
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("update_channel_note")
         )

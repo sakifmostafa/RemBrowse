@@ -533,7 +533,7 @@ private fun AddressPill(
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
-            .padding(start = 14.dp, end = 14.dp),
+            .padding(start = AddressPillPadding, end = AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
@@ -698,6 +698,7 @@ private fun AddressPill(
                 rows = suggestions,
                 highlighted = highlighted,
                 width = addressSuggestionsWidth(barWidth, windowSize.width),
+                anchorInset = AddressPillPadding,
                 onRun = ::runSuggestion,
                 onDismiss = {
                     suggestionsClosed = true
@@ -707,6 +708,9 @@ private fun AddressPill(
         }
     }
 }
+
+/** Space inside the address bar's ends, before its icon and after its text. */
+private val AddressPillPadding = 14.dp
 
 /** How far apart two clicks may be and still be a double click; Compose's own figure for text. */
 private val DoubleClickSlop = 50.dp
