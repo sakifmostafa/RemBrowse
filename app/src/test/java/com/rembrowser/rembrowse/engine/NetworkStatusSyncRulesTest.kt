@@ -86,14 +86,15 @@ class NetworkStatusSyncRulesTest {
     }
 
     @Test
-    fun `only a lifted block asks for a look`() {
-        // The first report for a network, a block starting, and a repeat of "not blocked"
-        assertFalse(rules.onBlockedChanged(nowBlocked = false))
+    fun `every report of not blocked asks for a look, a block starting doesn't`() {
+        // Including the first report and one whose block was never reported (a frozen app can
+        // miss it): the look itself changes nothing unless the engine is wrongly offline
+        assertTrue(rules.onBlockedChanged(nowBlocked = false))
         assertFalse(rules.onBlockedChanged(nowBlocked = true))
         assertTrue(rules.onBlockedChanged(nowBlocked = false))
-        assertFalse(rules.onBlockedChanged(nowBlocked = false))
+        assertTrue(rules.onBlockedChanged(nowBlocked = false))
         rules.onNetworkLost()
-        assertEquals(4L, rules.ignoredEvents)
+        assertEquals(2L, rules.ignoredEvents)
     }
 
     @Test

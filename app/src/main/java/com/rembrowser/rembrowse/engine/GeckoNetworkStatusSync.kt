@@ -224,11 +224,15 @@ internal class NetworkStatusSyncRules(
 
     fun onNetworkLost() = ignored()
 
-    /** True only when Android stops blocking the network it had reported blocked. */
+    /**
+     * True whenever Android reports the network not blocked, not only after a block it reported:
+     * a frozen or cached app can miss the report that the block started, and the look this asks
+     * for changes nothing unless the engine is wrongly offline. Android reports this rarely (on a
+     * change, and once when the callback is registered), unlike the capability changes below.
+     */
     fun onBlockedChanged(nowBlocked: Boolean): Boolean = synchronized(eventLock) {
-        val lifted = blocked == true && !nowBlocked
         blocked = nowBlocked
-        lifted
+        !nowBlocked
     }.also { if (!it) ignored() }
 
     /**
