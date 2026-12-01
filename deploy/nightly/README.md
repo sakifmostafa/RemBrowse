@@ -21,9 +21,10 @@ See the script's header for every step and option.
    bash scripts/publish-nightly.sh --dry-run
    ```
 
-   It builds, checks and scans (with fixture numbers) without publishing anything.
-3. The VirusTotal key, found as `scripts/virustotal-scan.sh` describes: the `.env` link above, or
-   `~/.config/virustotal/api_key` (mode 600).
+   It builds and checks the release without publishing anything (add `--virustotal` to scan too).
+3. Only for scanned runs (`--virustotal`, off by default): the VirusTotal key, found as
+   `scripts/virustotal-scan.sh` describes: the `.env` link above, or `~/.config/virustotal/api_key`
+   (mode 600).
 4. `gh auth status` works. The script pushes branch `next` and tag `nightly` over HTTPS with gh's
    credential helper.
 5. Lingering is on (`loginctl enable-linger`), so user timers run while nobody is logged in.
@@ -48,7 +49,7 @@ journalctl --user -u rembrowse-nightly.service -e    # the last run's output
 systemctl --user disable --now rembrowse-nightly.timer
 ```
 
-A failed run (no new commits since the stable tag, a build error, a VirusTotal detection) shows as
+A failed run (no new commits since the stable tag, a build error, or with `--virustotal` a detection) shows as
 a failed unit; nothing is published then. After a stable release, the nightly number starts again
 at 1 with the first commit after the release tag.
 
