@@ -7,6 +7,7 @@ import com.rembrowser.rembrowse.data.UpdateManifest
 import com.rembrowser.rembrowse.fakes.FakeUpdateInstaller
 import com.rembrowser.rembrowse.fakes.FakeUpdateSource
 import com.rembrowser.rembrowse.model.UpdateStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -88,7 +89,7 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun switchingStableToNightly_takesEffectAtTheNextCheck() = channelTest(
+    fun switchingStableToNightly_checksRightAway() = channelTest(
         InMemoryUpdatePreferences(), UpdateChannel.STABLE, currentVersionCode = 39
     ) { vm ->
         stable.manifest = Result.success(manifest("0.16.2", 39))
@@ -99,13 +100,55 @@ class UpdateChannelTest {
 
         vm.setChannel(UpdateChannel.NIGHTLY)
         assertEquals(UpdateChannel.NIGHTLY, vm.uiState.value.channel)
-        assertEquals("Nothing read until the next check", 0, nightly.fetches)
-        assertEquals("The stable answer is put aside", UpdateStatus.Idle, vm.uiState.value.status)
+        advanceUntilIdle()
+        assertEquals("Read straight away, not at the next daily check", 1, nightly.fetches)
+        assertEquals(1, stable.fetches)
+        assertEquals(160301, (vm.uiState.value.status as UpdateStatus.Available).update.versionCode)
+        assertNull("A check the user started shows no notice", vm.uiState.value.notice)
+    }
 
+    @Test
+    fun switchingDuringACheck_checksTheNewChannelOnceItEnds() = channelTest(
+        InMemoryUpdatePreferences(), UpdateChannel.STABLE, currentVersionCode = 39
+    ) { vm ->
+        val gate = CompletableDeferred<Unit>()
+        stable.beforeAnswering = gate
+        stable.manifest = Result.success(manifest("0.16.2", 39))
+        nightly.manifest = Result.success(manifest("0.16.3-nightly.1", 160301))
         vm.checkNow()
+        advanceUntilIdle()
+        assertEquals(UpdateStatus.Checking, vm.uiState.value.status)
+
+        vm.setChannel(UpdateChannel.NIGHTLY)
+        advanceUntilIdle()
+        assertEquals("Waits for the stable check", 0, nightly.fetches)
+        gate.complete(Unit)
         advanceUntilIdle()
         assertEquals(1, nightly.fetches)
         assertEquals(160301, (vm.uiState.value.status as UpdateStatus.Available).update.versionCode)
+    }
+
+    @Test
+    fun switchingDuringADownload_keepsTheDownloadAndDoesNotCheck() = channelTest(
+        InMemoryUpdatePreferences(), UpdateChannel.STABLE, currentVersionCode = 39
+    ) { vm ->
+        stable.manifest = Result.success(manifest("0.16.3", 160399))
+        vm.checkNow()
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        stable.beforeFinishing = gate
+        vm.downloadAndInstall()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.status is UpdateStatus.Downloading)
+
+        vm.setChannel(UpdateChannel.NIGHTLY)
+        advanceUntilIdle()
+        assertEquals(0, nightly.fetches)
+        assertTrue(vm.uiState.value.status is UpdateStatus.Downloading)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, installer.installed.size)
+        assertEquals(0, nightly.fetches)
     }
 
     @Test
@@ -121,7 +164,6 @@ class UpdateChannelTest {
             stable.manifest = Result.success(manifest("0.16.2", 39))
             vm.checkNow()
             advanceUntilIdle()
-            assertEquals(1, stable.fetches)
             assertEquals(UpdateStatus.UpToDate, vm.uiState.value.status)
             assertNull(vm.uiState.value.notice)
 

@@ -4,7 +4,7 @@
 # and the GitHub pre-release tagged `nightly`. Run nightly by deploy/nightly/rembrowse-nightly.timer.
 #
 #   bash scripts/publish-nightly.sh                    # build the tip of the local branch next
-#   bash scripts/publish-nightly.sh --branch main      # first fast-forward nightly to main, then build
+#   bash scripts/publish-nightly.sh --branch main      # first fast-forward next to main, then build
 #   bash scripts/publish-nightly.sh --force            # build even if this commit is already published
 #   bash scripts/publish-nightly.sh --dry-run          # everything up to publishing: no web root, no GitHub
 #   bash scripts/publish-nightly.sh --skip-build <dir> # use a folder publishApk already wrote (for tests)
@@ -15,12 +15,19 @@
 #  1. The build worktree (default ~/RemBrowse/RemBrowser-nightly, REMBROWSE_NIGHTLY_DIR overrides
 #     it) is created with `git worktree add` on branch next if missing, with signing/ (and .env,
 #     for the VirusTotal key) linked to ../RemBrowser/ as in the other worktrees. Each run resets it
-#     to the tip of nightly, so it must never be edited by hand.
+#     to the tip of next, so it must never be edited by hand.
 #  2. The nightly number N is the count of commits since the tag v<releaseVersion> (the last stable
 #     version, from app/build.gradle.kts); the version is X.Y.(Z+1)-nightly.N. N must be 1..98.
-#  3. If nightly/update.json already names this commit, it stops here ("nothing new", exit 0).
+#     The v* tags are fetched first: a tag vX.Y.Z above releaseVersion (a stable release tagged
+#     without bumping it) stops the run. So do commits since the stable tag whose messages, author
+#     or committer carry names or trailers that must not reach the public repo.
+#  3. If nightly/update.json already names this commit, and origin's tag nightly points at it, and
+#     the GitHub pre-release has this version's APKs, it stops here ("nothing new", exit 0). If
+#     only nightly/ is current (an earlier run failed on GitHub), it skips steps 4 to 6 and redoes
+#     step 7 with the files already in nightly/ ("GitHub only").
 #  4. ./gradlew publishApk builds the signed APKs and update.json into a staging folder (one Gradle
-#     build at a time on this machine, through /tmp/rembrowse-gradle.lock, with 4 workers).
+#     build at a time on this machine, through the lock file REMBROWSE_GRADLE_LOCK, by default
+#     /tmp/rembrowse-gradle.lock, with 4 workers).
 #  5. The manifest and APKs are checked as scripts/publish-to-site.sh checks a release, then scanned
 #     with scripts/virustotal-scan.sh --dir. Detections stop the publish.
 #  6. nightly/ is switched over by renames: the APKs, then virustotal.json, then update.json, so a
@@ -33,13 +40,15 @@ set -euo pipefail
 # Everything runs from main, which bash reads in full before running it: step 1 may rewrite this
 # very file when the script runs from the build worktree.
 main() {
-  local ROOT WT WWW NIGHTLY CHECK_URL GRADLE_LOCK PACKAGE CERT_SHA256
+  local ROOT WT WWW NIGHTLY CHECK_URL GRADLE_LOCK REMOTE PACKAGE CERT_SHA256
   ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   WT="${REMBROWSE_NIGHTLY_DIR:-$HOME/RemBrowse/RemBrowser-nightly}"
   WWW="${REMBROWSE_WWW:-$HOME/RemBrowse/www}"
   NIGHTLY="$WWW/nightly"
   CHECK_URL="${REMBROWSE_SITE_CHECK_URL:-http://127.0.0.1:8474/}"
-  GRADLE_LOCK=/tmp/rembrowse-gradle.lock
+  GRADLE_LOCK="${REMBROWSE_GRADLE_LOCK:-/tmp/rembrowse-gradle.lock}"
+  # The remote the tags come from and go to (another one only for tests)
+  REMOTE="${REMBROWSE_NIGHTLY_REMOTE:-origin}"
   PACKAGE="com.rembrowser.rembrowse"
   CERT_SHA256="f1a5306a47e4be78ad7fb0c1418871e3a6c9a8351349e24239db20b475b2be06"
   ABIS=(arm64-v8a x86_64)
@@ -66,7 +75,7 @@ main() {
   exec 9> "${XDG_RUNTIME_DIR:-/tmp}/rembrowse-nightly.lock"
   flock -n 9 || fail "another nightly publish is running"
 
-  # ---- 1. The build worktree, at the tip of nightly ----
+  # ---- 1. The build worktree, at the tip of next ----
   local common
   common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
   if [ ! -e "$WT" ]; then
@@ -103,8 +112,8 @@ main() {
   if [ -n "$BRANCH" ]; then
     local src
     src="$(resolve_branch "$WT" "$BRANCH")"
-    echo "==> Fast-forwarding nightly to $BRANCH"
-    git -C "$WT" merge -q --ff-only "$src" || fail "nightly can't be fast-forwarded to $BRANCH"
+    echo "==> Fast-forwarding next to $BRANCH"
+    git -C "$WT" merge -q --ff-only "$src" || fail "next can't be fast-forwarded to $BRANCH"
   fi
   local SHA SUBJECT
   SHA="$(git -C "$WT" rev-parse --verify HEAD)"
@@ -118,9 +127,16 @@ main() {
   TAG="v$RV"
   if ! git -C "$WT" rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
     echo "==> Fetching tag $TAG"
-    git -C "$WT" fetch -q --no-tags origin "refs/tags/$TAG:refs/tags/$TAG" || fail "tag $TAG not found here or on origin"
+    git -C "$WT" fetch -q --no-tags "$REMOTE" "refs/tags/$TAG:refs/tags/$TAG" || fail "tag $TAG not found here or on $REMOTE"
   fi
-  git -C "$WT" merge-base --is-ancestor "refs/tags/$TAG" "$SHA" || fail "nightly doesn't contain $TAG: merge the release into it first"
+  # A stable release tagged without bumping releaseVersion: nightlies numbered from releaseVersion
+  # would be below it. The v* tags are fetched first (an existing tag is never overwritten).
+  git -C "$WT" fetch -q --no-tags "$REMOTE" 'refs/tags/v*:refs/tags/v*' 2>/dev/null \
+    || echo "    couldn't fetch the v* tags from $REMOTE: checking the local ones only" >&2
+  local newer
+  newer="$(newer_release_tag "$WT" "$RV")"
+  [ -z "$newer" ] || fail "the tag $newer is newer than releaseVersion $RV: a stable release was tagged without bumping it. Set releaseVersion in app/build.gradle.kts to that release (on next too) first"
+  git -C "$WT" merge-base --is-ancestor "refs/tags/$TAG" "$SHA" || fail "next doesn't contain $TAG: merge the release into it first"
   N="$(git -C "$WT" rev-list --count "refs/tags/$TAG..$SHA")"
   if [ "$N" -lt 1 ]; then
     # Normal right after a stable release, so not a failure: the timer shouldn't show one
@@ -131,21 +147,31 @@ main() {
   IFS=. read -r VMAJ VMIN VPATCH <<< "$RV"
   EXPECTED_VN="$VMAJ.$VMIN.$((10#$VPATCH + 1))-nightly.$N"
   echo "    releaseVersion $RV, $N commit(s) since $TAG: nightly $N, versionName $EXPECTED_VN"
+  public_repo_guard "$WT" "$TAG" "$SHA"
 
   # ---- 3. Already published? ----
+  local GITHUB_ONLY=0 live_commit=""
   if [ -f "$NIGHTLY/update.json" ] && [ "$FORCE" = 0 ]; then
-    local live_commit
     live_commit="$(json_get "$NIGHTLY/update.json" commit 2>/dev/null || true)"
-    if [ "$live_commit" = "$SHA" ]; then
-      echo "nothing new: $NIGHTLY/update.json already has commit ${SHA:0:12} (use --force to rebuild)"
+  fi
+  if [ "$live_commit" = "$SHA" ]; then
+    local why
+    if why="$(github_current "$WT" "$SHA" "$NIGHTLY/update.json")"; then
+      echo "nothing new: nightly/update.json, $REMOTE's tag nightly and the pre-release already have commit ${SHA:0:12} (use --force to rebuild)"
       return 0
     fi
+    GITHUB_ONLY=1
+    echo "    decision: GitHub only (nightly/ already has ${SHA:0:12}, but $why): no build, nightly/ is left as it is"
+  else
+    echo "    decision: publish (live nightly: $( [ -f "$NIGHTLY/update.json" ] && json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none))"
   fi
-  echo "    decision: publish (live nightly: $( [ -f "$NIGHTLY/update.json" ] && json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none))"
 
   # ---- 4. Build ----
   local STAGE
-  if [ -n "$SKIP_BUILD" ]; then
+  if [ "$GITHUB_ONLY" = 1 ]; then
+    # What is already live, checked again below before it goes to GitHub
+    STAGE="$NIGHTLY"
+  elif [ -n "$SKIP_BUILD" ]; then
     STAGE="$SKIP_BUILD"
     echo "==> Skipping the build: using $STAGE"
   else
@@ -166,7 +192,7 @@ main() {
 
   # ---- 5. Checks and VirusTotal ----
   [ -f "$STAGE/update.json" ] || fail "$STAGE/update.json not found"
-  [ -f "$STAGE/VERSION.txt" ] || fail "$STAGE/VERSION.txt not found"
+  [ "$GITHUB_ONLY" = 1 ] || [ -f "$STAGE/VERSION.txt" ] || fail "$STAGE/VERSION.txt not found"
   python3 -I - "$STAGE/update.json" "$EXPECTED_VN" "$SHA" "${ABIS[@]}" <<'PY' || fail "$STAGE/update.json isn't a valid nightly manifest for this commit"
 import json, re, sys
 path, version, commit, abis = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -194,7 +220,7 @@ PY
   echo "==> Checking RemBrowse $VERSION_NAME (versionCode $VERSION_CODE, minSdk $MIN_SDK)"
   check_apks "$STAGE"
 
-  if [ -f "$NIGHTLY/update.json" ]; then
+  if [ "$GITHUB_ONLY" = 0 ] && [ -f "$NIGHTLY/update.json" ]; then
     local live_code
     live_code="$(json_get "$NIGHTLY/update.json" versionCode 2>/dev/null || echo 0)"
     if [[ "$live_code" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -lt "$live_code" ] && [ "$ALLOW_OLDER" = 0 ]; then
@@ -202,13 +228,17 @@ PY
     fi
   fi
 
-  local vt_args=(--dir "$STAGE")
-  [ "$DRY" = 1 ] && vt_args+=(--dry-run)
-  [ "$ALLOW_DETECTIONS" = 1 ] && vt_args+=(--allow-detections)
-  echo "==> VirusTotal scan$( [ "$DRY" = 1 ] && echo " (dry run: fixture numbers, no upload)")"
-  bash "$ROOT/scripts/virustotal-scan.sh" "${vt_args[@]}" 9>&- \
-    || fail "the VirusTotal scan failed or engines flagged a file (see above; --allow-detections publishes anyway)"
-  python3 -I - "$STAGE/update.json" "$STAGE/virustotal.json" "$DRY" <<'PY' || fail "$STAGE/virustotal.json doesn't match this build"
+  local VT_MD="$STAGE/virustotal.md"
+  if [ "$GITHUB_ONLY" = 0 ]; then
+    local vt_args=(--dir "$STAGE")
+    [ "$DRY" = 1 ] && vt_args+=(--dry-run)
+    [ "$ALLOW_DETECTIONS" = 1 ] && vt_args+=(--allow-detections)
+    echo "==> VirusTotal scan$( [ "$DRY" = 1 ] && echo " (dry run: fixture numbers, no upload)")"
+    bash "$ROOT/scripts/virustotal-scan.sh" "${vt_args[@]}" 9>&- \
+      || fail "the VirusTotal scan failed or engines flagged a file (see above; --allow-detections publishes anyway)"
+  fi
+  # The live scan must be a real one even in a dry run ("0" below)
+  python3 -I - "$STAGE/update.json" "$STAGE/virustotal.json" "$( [ "$GITHUB_ONLY" = 1 ] && echo 0 || echo "$DRY")" <<'PY' || fail "$STAGE/virustotal.json doesn't match this build"
 import json, sys
 rel, vt = (json.load(open(p)) for p in sys.argv[1:3])
 def need(ok, why):
@@ -222,18 +252,35 @@ for a in rel["apks"].values():
     need(files[a["file"]].get("sha256") == a["sha256"], a["file"] + ": sha256 differs from update.json")
 PY
 
+  if [ "$GITHUB_ONLY" = 1 ]; then
+    # nightly/ has no virustotal.md (it isn't served): the same block, from its virustotal.json
+    mkdir -p "$WT/build"
+    VT_MD="$WT/build/.nightly-virustotal.md"
+    vt_markdown "$STAGE/virustotal.json" > "$VT_MD"
+  fi
+
   # Release notes for GitHub: the commits since the stable version, then the scan
   local TITLE NOTES
   TITLE="Nightly $(date +%Y-%m-%d) ($VERSION_NAME)"
-  NOTES="$(release_notes "$WT" "$TAG" "$SHA" "$RV" "$VERSION_NAME" "$STAGE/virustotal.md")"
+  NOTES="$(release_notes "$WT" "$TAG" "$SHA" "$RV" "$VERSION_NAME" "$VT_MD")"
 
+  if [ "$DRY" = 1 ] && [ "$GITHUB_ONLY" = 1 ]; then
+    echo "==> Dry run, GitHub only: nightly/ already serves $VERSION_NAME and is left as it is"
+    echo "==> Dry run: would move tag nightly to $SHA, push refs/heads/next and refs/tags/nightly to $REMOTE,"
+    echo "    and update the pre-release \"$TITLE\" with RemBrowse-nightly-arm64-v8a.apk, RemBrowse-nightly-x86_64.apk from nightly/"
+    echo "---- release notes ----"
+    printf '%s\n' "$NOTES"
+    echo "-----------------------"
+    echo "Dry run done: RemBrowse $VERSION_NAME would be published to GitHub only."
+    return 0
+  fi
   if [ "$DRY" = 1 ]; then
     echo "==> Dry run: would publish into $NIGHTLY:"
     local abi
     for abi in "${ABIS[@]}"; do echo "    $NIGHTLY/RemBrowse-$abi.apk"; done
     echo "    $NIGHTLY/virustotal.json"
     echo "    $NIGHTLY/update.json  (last)"
-    echo "==> Dry run: would move tag nightly to $SHA, push refs/heads/next and refs/tags/nightly to origin,"
+    echo "==> Dry run: would move tag nightly to $SHA, push refs/heads/next and refs/tags/nightly to $REMOTE,"
     echo "    and update the pre-release \"$TITLE\" with RemBrowse-nightly-arm64-v8a.apk, RemBrowse-nightly-x86_64.apk"
     echo "---- release notes ----"
     printf '%s\n' "$NOTES"
@@ -243,55 +290,57 @@ PY
   fi
 
   # ---- 6. Publish into nightly/ ----
-  [ -d "$WWW" ] || fail "$WWW not found (the web root of deploy/site-host)"
-  mkdir -p "$NIGHTLY"
-  chmod 755 "$NIGHTLY"
-  find "${NIGHTLY:?}" -maxdepth 1 -name '.publish-*' -exec rm -rf -- {} +
-  # Staged in a hidden folder inside nightly/ (same file system, so going live is a rename; nginx
-  # never serves dot paths) and checked again there: what is checked is exactly what goes live
-  PSTAGE="$(mktemp -d "$NIGHTLY/.publish-stage.XXXXXX")"
-  trap 'if [ -n "${PSTAGE:-}" ] && [ -d "$PSTAGE" ]; then rm -rf -- "$PSTAGE"; fi' EXIT
-  local f
-  for f in update.json virustotal.json "RemBrowse-${ABIS[0]}.apk" "RemBrowse-${ABIS[1]}.apk"; do
-    cp "$STAGE/$f" "$PSTAGE/$f"
-  done
-  for abi in "${ABIS[@]}"; do
-    f="RemBrowse-$abi.apk"
-    [ "$(stat -c %s "$PSTAGE/$f")" = "$(json_get "$PSTAGE/update.json" apks "$abi" size)" ] \
-      && [ "$(sha256sum "$PSTAGE/$f" | cut -d' ' -f1)" = "$(json_get "$PSTAGE/update.json" apks "$abi" sha256)" ] \
-      || fail "$f changed while it was copied"
-  done
-  chmod 755 "$PSTAGE"
-  chmod 644 "$PSTAGE"/*
-  if [ -f "$NIGHTLY/update.json" ] && [ "$ALLOW_OLDER" = 0 ]; then
-    live_code="$(json_get "$NIGHTLY/update.json" versionCode 2>/dev/null || echo 0)"
-    if [[ "$live_code" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -lt "$live_code" ]; then
-      fail "nightly/ now has versionCode $live_code, newer than $VERSION_CODE"
+  if [ "$GITHUB_ONLY" = 0 ]; then
+    [ -d "$WWW" ] || fail "$WWW not found (the web root of deploy/site-host)"
+    mkdir -p "$NIGHTLY"
+    chmod 755 "$NIGHTLY"
+    find "${NIGHTLY:?}" -maxdepth 1 -name '.publish-*' -exec rm -rf -- {} +
+    # Staged in a hidden folder inside nightly/ (same file system, so going live is a rename; nginx
+    # never serves dot paths) and checked again there: what is checked is exactly what goes live
+    PSTAGE="$(mktemp -d "$NIGHTLY/.publish-stage.XXXXXX")"
+    trap 'if [ -n "${PSTAGE:-}" ] && [ -d "$PSTAGE" ]; then rm -rf -- "$PSTAGE"; fi' EXIT
+    local f
+    for f in update.json virustotal.json "RemBrowse-${ABIS[0]}.apk" "RemBrowse-${ABIS[1]}.apk"; do
+      cp "$STAGE/$f" "$PSTAGE/$f"
+    done
+    for abi in "${ABIS[@]}"; do
+      f="RemBrowse-$abi.apk"
+      [ "$(stat -c %s "$PSTAGE/$f")" = "$(json_get "$PSTAGE/update.json" apks "$abi" size)" ] \
+        && [ "$(sha256sum "$PSTAGE/$f" | cut -d' ' -f1)" = "$(json_get "$PSTAGE/update.json" apks "$abi" sha256)" ] \
+        || fail "$f changed while it was copied"
+    done
+    chmod 755 "$PSTAGE"
+    chmod 644 "$PSTAGE"/*
+    if [ -f "$NIGHTLY/update.json" ] && [ "$ALLOW_OLDER" = 0 ]; then
+      live_code="$(json_get "$NIGHTLY/update.json" versionCode 2>/dev/null || echo 0)"
+      if [[ "$live_code" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -lt "$live_code" ]; then
+        fail "nightly/ now has versionCode $live_code, newer than $VERSION_CODE"
+      fi
     fi
-  fi
-  echo "==> Switching nightly/ to $VERSION_NAME: the APKs, then virustotal.json, then update.json"
-  for abi in "${ABIS[@]}"; do
-    mv -f "$PSTAGE/RemBrowse-$abi.apk" "$NIGHTLY/RemBrowse-$abi.apk"
-  done
-  mv -f "$PSTAGE/virustotal.json" "$NIGHTLY/virustotal.json"
-  mv -f "$PSTAGE/update.json" "$NIGHTLY/update.json"
-  rmdir "$PSTAGE"
-  PSTAGE=""
+    echo "==> Switching nightly/ to $VERSION_NAME: the APKs, then virustotal.json, then update.json"
+    for abi in "${ABIS[@]}"; do
+      mv -f "$PSTAGE/RemBrowse-$abi.apk" "$NIGHTLY/RemBrowse-$abi.apk"
+    done
+    mv -f "$PSTAGE/virustotal.json" "$NIGHTLY/virustotal.json"
+    mv -f "$PSTAGE/update.json" "$NIGHTLY/update.json"
+    rmdir "$PSTAGE"
+    PSTAGE=""
 
-  if command -v curl > /dev/null && curl -fsS -o /dev/null --max-time 5 "${CHECK_URL}healthz" 2>/dev/null; then
-    local served
-    served="$(curl -fsS --max-time 10 "${CHECK_URL}nightly/update.json?t=$(date +%s)")" || fail "nightly/update.json isn't served"
-    [ "$served" = "$(cat "$NIGHTLY/update.json")" ] || fail "the served nightly/update.json differs from the published one"
-    echo "==> Served correctly at ${CHECK_URL}nightly/"
-  else
-    echo "==> Not checked: nothing answers at ${CHECK_URL} (is deploy/site-host running?)"
+    if command -v curl > /dev/null && curl -fsS -o /dev/null --max-time 5 "${CHECK_URL}healthz" 2>/dev/null; then
+      local served
+      served="$(curl -fsS --max-time 10 "${CHECK_URL}nightly/update.json?t=$(date +%s)")" || fail "nightly/update.json isn't served"
+      [ "$served" = "$(cat "$NIGHTLY/update.json")" ] || fail "the served nightly/update.json differs from the published one"
+      echo "==> Served correctly at ${CHECK_URL}nightly/"
+    else
+      echo "==> Not checked: nothing answers at ${CHECK_URL} (is deploy/site-host running?)"
+    fi
   fi
 
   # ---- 7. GitHub pre-release ----
   echo "==> GitHub: tag nightly -> ${SHA:0:12}, pushing branch and tag"
   git -C "$WT" tag -f nightly "$SHA" > /dev/null
-  git -C "$WT" push -q origin "refs/heads/next:refs/heads/next" || fail "pushing branch next failed (has origin's next moved?)"
-  git -C "$WT" push -q --force origin "refs/tags/nightly:refs/tags/nightly" || fail "pushing tag nightly failed"
+  git -C "$WT" push -q "$REMOTE" "refs/heads/next:refs/heads/next" || fail "pushing branch next failed (has $REMOTE's next moved?)"
+  git -C "$WT" push -q --force "$REMOTE" "refs/tags/nightly:refs/tags/nightly" || fail "pushing tag nightly failed"
 
   local REL
   REL="$(mktemp -d "$WT/build/.nightly-release.XXXXXX")"
@@ -332,7 +381,7 @@ for k in sys.argv[2:]: d=d[k]
 print(d)' "$@"
 }
 
-# A full ref for a branch name (never a tag: "nightly" is both a branch and a tag)
+# A full ref for a branch name (never a tag of the same name)
 resolve_branch() {
   local repo="$1" name="$2"
   if git -C "$repo" show-ref --verify --quiet "refs/heads/$name"; then echo "refs/heads/$name"
@@ -372,10 +421,86 @@ check_apks() {
   done
 }
 
+# The newest local tag vX.Y.Z above the version $2, compared number by number (v0.16.10 is above
+# v0.16.9), or nothing
+newer_release_tag() {
+  local repo="$1" rv="$2" t newest="" best
+  local -a cur parts
+  IFS=. read -r -a best <<< "$rv"
+  while IFS= read -r t; do
+    [[ "$t" =~ ^v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$ ]] || continue
+    parts=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+    cur=("${best[@]}")
+    if (( 10#${parts[0]} > 10#${cur[0]} )) \
+      || (( 10#${parts[0]} == 10#${cur[0]} && 10#${parts[1]} > 10#${cur[1]} )) \
+      || (( 10#${parts[0]} == 10#${cur[0]} && 10#${parts[1]} == 10#${cur[1]} && 10#${parts[2]} > 10#${cur[2]} )); then
+      newest="$t"
+      best=("${parts[@]}")
+    fi
+  done < <(git -C "$repo" tag --list 'v*')
+  printf '%s' "$newest"
+}
+
+# Branch next is public once pushed: stop if a commit since the stable tag carries, in its message,
+# author or committer, trailers and names that must not reach the public repo
+public_repo_guard() {
+  local repo="$1" tag="$2" sha="$3" hits
+  hits="$(git -C "$repo" log --format='@@%h%n%an <%ae>%n%cn <%ce>%n%B' "refs/tags/$tag..$sha" \
+    | awk '/^@@/ { c = substr($0, 3); next }
+           tolower($0) ~ /co-authored-by|claude|anthropic|mrremking/ { print c ": " $0 }')"
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | sed 's/^/    /' >&2
+    fail "commits since $tag have text that must not reach the public repo (above): rewrite them before publishing"
+  fi
+}
+
+# Exit 0 if origin's tag nightly is at commit $2 and the nightly pre-release has, as a pre-release,
+# this version's title and both APKs at the sizes in update.json $3. Otherwise prints what differs.
+github_current() {
+  local repo="$1" sha="$2" manifest="$3" refs remote_sha release
+  refs="$(git -C "$repo" ls-remote "$REMOTE" refs/tags/nightly 'refs/tags/nightly^{}' 2>/dev/null)" \
+    || { echo "$REMOTE couldn't be read"; return 1; }
+  # An annotated tag's commit is on its ^{} line, listed after the tag itself
+  remote_sha="$(printf '%s\n' "$refs" | tail -n1 | cut -f1)"
+  [ "$remote_sha" = "$sha" ] || { echo "$REMOTE's tag nightly is at ${remote_sha:-nothing}"; return 1; }
+  release="$(cd "$repo" && gh release view nightly --json isPrerelease,name,assets 2>/dev/null)" \
+    || { echo "the nightly pre-release couldn't be read"; return 1; }
+  python3 -I - "$manifest" "$release" "${ABIS[@]}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+r = json.loads(sys.argv[2])
+def need(ok, why):
+    if not ok:
+        print(why)
+        sys.exit(1)
+need(r.get("isPrerelease") is True, "the nightly release isn't a pre-release")
+need("(%s)" % d["versionName"] in (r.get("name") or ""), "the nightly pre-release isn't titled for " + d["versionName"])
+assets = {a.get("name"): a for a in r.get("assets") or []}
+for abi in sys.argv[3:]:
+    name = "RemBrowse-nightly-%s.apk" % abi
+    a = assets.get(name)
+    need(a is not None, "the nightly pre-release has no " + name)
+    need(a.get("size") == d["apks"][abi]["size"], "the nightly pre-release's " + name + " isn't this build's")
+    digest = a.get("digest")
+    need(not digest or digest == "sha256:" + d["apks"][abi]["sha256"], "the nightly pre-release's " + name + " isn't this build's")
+PY
+}
+
+# The release notes' scan block, from a virustotal.json, as scripts/virustotal-scan.sh writes it
+vt_markdown() {
+  python3 -I - "$1" <<'PY'
+import json, sys
+vt = json.load(open(sys.argv[1]))
+lines = ["- %s: %d of %d engines flagged it ([report](%s))"
+         % (n, v["malicious"] + v["suspicious"], v["engines"], v["url"]) for n, v in vt["files"].items()]
+print("**VirusTotal scan**\n\n" + "\n".join(lines))
+PY
+}
+
 release_notes() {
   local wt="$1" tag="$2" sha="$3" rv="$4" vn="$5" vt_md="$6"
   cat <<EOF
-**Nightly build, for testing.** Built automatically from branch \`nightly\` at commit $sha. It hasn't been tried on a device. It installs over RemBrowse $rv and keeps your tabs and settings. Version shows as \`$vn\`.
+**Nightly build, for testing.** Built automatically from branch \`next\` at commit $sha. It hasn't been tried on a device. It installs over RemBrowse $rv and keeps your tabs and settings. Version shows as \`$vn\`.
 
 ### Commits since $rv
 $(git -C "$wt" log --no-merges --format='* %s' "refs/tags/$tag..$sha")

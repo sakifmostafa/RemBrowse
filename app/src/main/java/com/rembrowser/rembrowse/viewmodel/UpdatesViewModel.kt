@@ -72,15 +72,27 @@ class UpdatesViewModel(
 
     private var job: Job? = null
 
+    /** [job] is a check (or the start-up job, which may check), not a download or an install. */
+    private var jobIsCheck = false
+
+    /** The check being read right now, if any: its channel and whether it was asked for. */
+    private var checkingChannel: UpdateChannel? = null
+    private var checkingAskedFor = false
+
+    /** A check was asked for while another was running; it runs as soon as that one ends. */
+    private var checkQueued = false
+
     /** The installer sent the user to allow installing apps; finish when they come back. */
     private var installWhenAllowed = false
 
     /** Clears old downloads, then checks for a new version if a day has passed since the last check. */
     fun onAppStarted() {
         if (job?.isActive == true) return
+        jobIsCheck = true
         job = scope.launch {
             withContext(ioDispatcher) { clearDownloads() }
             if (isCheckDue()) runCheck(automatic = true)
+            runQueuedChecks()
         }
     }
 
@@ -93,23 +105,41 @@ class UpdatesViewModel(
         }
     }
 
+    /**
+     * Checks for a new version and shows the result. Asked for during another check, it runs once
+     * that one ends, unless that one is already a check asked for on the current channel.
+     */
     fun checkNow() {
-        if (job?.isActive == true) return
-        job = scope.launch { runCheck(automatic = false) }
+        if (job?.isActive == true) {
+            // A download or an install under way is left alone, as before
+            if (!jobIsCheck) return
+            if (checkingAskedFor && checkingChannel == preferences.channel) return
+            checkQueued = true
+            return
+        }
+        jobIsCheck = true
+        job = scope.launch {
+            runCheck(automatic = false)
+            runQueuedChecks()
+        }
     }
 
     fun setCheckAutomatically(enabled: Boolean) {
         preferences.checkAutomatically = enabled
         _uiState.update { it.copy(checkAutomatically = enabled) }
         if (enabled && isCheckDue() && job?.isActive != true) {
-            job = scope.launch { runCheck(automatic = true) }
+            jobIsCheck = true
+            job = scope.launch {
+                runCheck(automatic = true)
+                runQueuedChecks()
+            }
         }
     }
 
     /**
-     * Looks for updates on [channel] from the next check on. A result found on the other channel
-     * is put aside; a download under way or waiting to install is kept, as it is still newer than
-     * the running version.
+     * Looks for updates on [channel], starting with a check right away. A result found on the other
+     * channel is put aside; a download under way or waiting to install is kept, as it is still newer
+     * than the running version (and then no check starts, as its result would replace it).
      */
     fun setChannel(channel: UpdateChannel) {
         if (channel == preferences.channel) return
@@ -124,6 +154,8 @@ class UpdatesViewModel(
                 message = if (keep) state.message else null
             )
         }
+        val status = _uiState.value.status
+        if (status !is UpdateStatus.Downloading && status !is UpdateStatus.ReadyToInstall) checkNow()
     }
 
     /** Downloads the version on offer and, once it checks out, opens the installer. */
@@ -137,6 +169,7 @@ class UpdatesViewModel(
         // A cancelled download may still be cleaning up its partial file
         val previous = job
         _uiState.update { it.copy(status = UpdateStatus.Downloading(update, 0L), notice = null, message = null) }
+        jobIsCheck = false
         job = scope.launch {
             previous?.join()
             val target = File(updatesDir, "RemBrowse-${update.versionCode}-${update.abi}.apk")
@@ -164,6 +197,7 @@ class UpdatesViewModel(
     /** Opens the installer again for an update already downloaded. */
     fun install() {
         if (_uiState.value.status !is UpdateStatus.ReadyToInstall || job?.isActive == true) return
+        jobIsCheck = false
         job = scope.launch { runInstall() }
     }
 
@@ -180,11 +214,26 @@ class UpdatesViewModel(
         _uiState.update { it.copy(notice = null) }
     }
 
+    /** The checks asked for while the last one ran (more may be asked for meanwhile). */
+    private suspend fun runQueuedChecks() {
+        while (checkQueued) {
+            checkQueued = false
+            runCheck(automatic = false)
+        }
+    }
+
     private suspend fun runCheck(automatic: Boolean) {
         val before = _uiState.value.status
         _uiState.update { it.copy(status = UpdateStatus.Checking, message = null) }
         val channel = preferences.channel
-        val result = sourceFor(channel).fetchManifest()
+        checkingChannel = channel
+        checkingAskedFor = !automatic
+        val result = try {
+            sourceFor(channel).fetchManifest()
+        } finally {
+            checkingChannel = null
+            checkingAskedFor = false
+        }
         // Switched to the other channel while this one was being read
         if (channel != preferences.channel) {
             _uiState.update { if (it.status == UpdateStatus.Checking) it.copy(status = UpdateStatus.Idle) else it }

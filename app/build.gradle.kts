@@ -60,6 +60,24 @@ val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
     project.findProperty("rembrowse.nightlyNumber")?.toString()
 )
 
+// A nightly is numbered from releaseVersion, so a stable release tagged without bumping it would
+// leave the nightlies numbered below that release: stop the build instead
+if (buildVersion.channel == ReleaseVersions.NIGHTLY) {
+    val tags = providers.exec {
+        commandLine("git", "tag", "--list", "v*")
+        workingDir = rootDir
+    }.standardOutput.asText.get().lines().filter { it.isNotBlank() }
+    ReleaseVersions.newerReleaseTag(releaseVersion, tags)?.let { tag ->
+        throw GradleException(
+            "The tag $tag is newer than releaseVersion $releaseVersion: a stable release was tagged " +
+                "without bumping it. Set releaseVersion in app/build.gradle.kts to that release first."
+        )
+    }
+}
+
+// The processor types an APK is built for, one APK each
+val apkAbis = listOf("arm64-v8a", "x86_64")
+
 android {
     namespace = "com.rembrowser.rembrowse"
     // API level 37's second minor release (platforms;android-37.2), which GeckoView 161 requires
@@ -102,7 +120,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
+            include(*apkAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -270,8 +288,9 @@ tasks.register<Copy>("publishApk") {
         workingDir = rootDir
     }.standardOutput.asText.map { it.trim() }
     from(layout.buildDirectory.dir("outputs/apk/release")) {
-        // Only this build's: the folder keeps APKs of earlier versions, as nightlies change the name
-        include("RemBrowse-v$versionName-*.apk")
+        // Only this build's: the folder keeps APKs of earlier versions, as nightlies change the name.
+        // Exact names, so a stable X.Y.Z never takes an X.Y.Z-nightly.N APK, nor the other way round
+        include(apkAbis.map { abi -> "RemBrowse-v$versionName-$abi-release.apk" })
         rename { it.replace("-v$versionName", "").replace("-release", "") }
     }
     into(target)

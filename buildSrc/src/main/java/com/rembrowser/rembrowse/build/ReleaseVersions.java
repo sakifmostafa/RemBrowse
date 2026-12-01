@@ -29,6 +29,9 @@ public final class ReleaseVersions {
 
     private static final Pattern VERSION = Pattern.compile("(\\d{1,4})\\.(\\d{1,2})\\.(\\d{1,2})");
 
+    /** A stable release's tag, vX.Y.Z (any number of digits, so a malformed one still counts). */
+    private static final Pattern RELEASE_TAG = Pattern.compile("v(\\d{1,9})\\.(\\d{1,9})\\.(\\d{1,9})");
+
     private ReleaseVersions() {
     }
 
@@ -99,6 +102,40 @@ public final class ReleaseVersions {
                 "-Prembrowse.nightlyNumber must be a whole number from 1 to " + MAX_NIGHTLY + ", not \"" + nightlyNumber + "\"");
         }
         return nightly(releaseVersion, number);
+    }
+
+    /**
+     * The newest of {@code tags} that names a stable version (vX.Y.Z) above {@code releaseVersion},
+     * or null if there is none. One is there when a stable release was tagged without bumping
+     * releaseVersion: nightlies built then would be numbered below that release. Versions are
+     * compared number by number, so v0.16.10 is above v0.16.9.
+     */
+    public static String newerReleaseTag(String releaseVersion, Iterable<String> tags) {
+        int[] release = parse(releaseVersion);
+        long[] current = {release[0], release[1], release[2]};
+        String newest = null;
+        long[] newestParts = current;
+        for (String tag : tags) {
+            Matcher matcher = RELEASE_TAG.matcher(tag == null ? "" : tag.trim());
+            if (!matcher.matches()) continue;
+            long[] parts = {
+                Long.parseLong(matcher.group(1)),
+                Long.parseLong(matcher.group(2)),
+                Long.parseLong(matcher.group(3))
+            };
+            if (compare(parts, newestParts) > 0) {
+                newest = tag.trim();
+                newestParts = parts;
+            }
+        }
+        return newest;
+    }
+
+    private static int compare(long[] a, long[] b) {
+        for (int i = 0; i < 3; i++) {
+            if (a[i] != b[i]) return Long.compare(a[i], b[i]);
+        }
+        return 0;
     }
 
     private static int versionCode(int versionNumber, int slot) {

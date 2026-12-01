@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.build
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,5 +77,18 @@ class ReleaseVersionsTest {
         refused("0.16.2-rc1", null, null)
         // No next patch to lead up to
         refused("0.16.99", "nightly", "1")
+    }
+
+    @Test
+    fun newerReleaseTag_findsAStableReleaseTaggedWithoutABump() {
+        val tags = listOf("v0.15.0", "v0.16.1", "v0.16.2", "nightly", "v0.16.3-rc1", "0.17.0")
+        assertNull(ReleaseVersions.newerReleaseTag("0.16.2", tags))
+        assertNull(ReleaseVersions.newerReleaseTag("0.16.2", emptyList()))
+        assertEquals("v0.16.3", ReleaseVersions.newerReleaseTag("0.16.2", tags + "v0.16.3"))
+        assertEquals("The newest of several", "v1.0.0", ReleaseVersions.newerReleaseTag("0.16.2", listOf("v0.16.3", "v1.0.0", "v0.17.0")))
+        // Number by number, not as text
+        assertEquals("v0.16.10", ReleaseVersions.newerReleaseTag("0.16.9", listOf("v0.16.10", "v0.16.8")))
+        assertNull(ReleaseVersions.newerReleaseTag("0.16.10", listOf("v0.16.9", "v0.9.99")))
+        assertEquals("v0.100.0", ReleaseVersions.newerReleaseTag("0.16.2", listOf("v0.100.0")))
     }
 }

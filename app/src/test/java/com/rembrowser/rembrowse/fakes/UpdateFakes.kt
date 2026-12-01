@@ -8,15 +8,20 @@ import com.rembrowser.rembrowse.data.UpdateSource
 import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 
-/** Serves [manifest]; a download reports half, waits for [beforeFinishing] if set, then writes the file. */
+/**
+ * Serves [manifest], after [beforeAnswering] if set; a download reports half, waits for
+ * [beforeFinishing] if set, then writes the file.
+ */
 class FakeUpdateSource : UpdateSource {
     var manifest: Result<UpdateManifest> = Result.failure(IllegalStateException("no manifest"))
+    var beforeAnswering: CompletableDeferred<Unit>? = null
     var downloadError: Throwable? = null
     var beforeFinishing: CompletableDeferred<Unit>? = null
     var fetches = 0
 
     override suspend fun fetchManifest(): Result<UpdateManifest> {
         fetches++
+        beforeAnswering?.await()
         return manifest
     }
 

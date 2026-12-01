@@ -244,8 +244,10 @@ class OkHttpUpdateSource(
 }
 
 /**
- * Which builds RemBrowse updates to. Stable gets releases; Nightly gets a build of the newest
- * changes most nights, and the next stable release too, since that is numbered above its nightlies.
+ * Which builds RemBrowse updates to. Stable gets releases. Nightly gets a build of the newest
+ * changes most nights and reads only the nightly folder, so it never offers a stable release: after
+ * the stable X.Y.Z ships, a phone on Nightly goes from X.Y.Z-nightly.N straight to the next nightly,
+ * X.Y.(Z+1)-nightly.1.
  */
 enum class UpdateChannel(
     /** As `update.json`, BuildConfig.CHANNEL and the stored setting name it. */
