@@ -8,7 +8,8 @@
 #   bash scripts/publish-nightly.sh --force            # build even if this commit is already published
 #   bash scripts/publish-nightly.sh --dry-run          # everything up to publishing: no web root, no GitHub
 #   bash scripts/publish-nightly.sh --skip-build <dir> # use a folder publishApk already wrote (for tests)
-#   bash scripts/publish-nightly.sh --allow-detections # publish even if a VirusTotal engine flags a file
+#   bash scripts/publish-nightly.sh --virustotal       # also scan the APKs on VirusTotal (off by default)
+#   bash scripts/publish-nightly.sh --allow-detections # with --virustotal: publish even if an engine flags a file
 #   bash scripts/publish-nightly.sh --allow-older      # publish even if nightly/ has a newer versionCode
 #
 # Steps:
@@ -28,9 +29,11 @@
 #  4. ./gradlew publishApk builds the signed APKs and update.json into a staging folder (one Gradle
 #     build at a time on this machine, through the lock file REMBROWSE_GRADLE_LOCK, by default
 #     /tmp/rembrowse-gradle.lock, with 4 workers).
-#  5. The manifest and APKs are checked as scripts/publish-to-site.sh checks a release, then scanned
-#     with scripts/virustotal-scan.sh --dir. Detections stop the publish.
-#  6. nightly/ is switched over by renames: the APKs, then virustotal.json, then update.json, so a
+#  5. The manifest and APKs are checked as scripts/publish-to-site.sh checks a release. With
+#     --virustotal they are also scanned with scripts/virustotal-scan.sh --dir, and detections stop
+#     the publish; nightlies are not scanned by default (stable releases always are).
+#  6. nightly/ is switched over by renames: the APKs, then virustotal.json (scanned builds only;
+#     otherwise an older one is removed), then update.json, so a
 #     phone never sees a version before its APK is fully there. The stable files are never touched.
 #  7. The tag nightly is moved to the built commit, branch next and the tag are pushed, and the
 #     GitHub pre-release gets the APKs as RemBrowse-nightly-<abi>.apk and notes listing the commits
@@ -53,7 +56,7 @@ main() {
   CERT_SHA256="f1a5306a47e4be78ad7fb0c1418871e3a6c9a8351349e24239db20b475b2be06"
   ABIS=(arm64-v8a x86_64)
 
-  local BRANCH="" FORCE=0 DRY=0 SKIP_BUILD="" ALLOW_DETECTIONS=0 ALLOW_OLDER=0
+  local BRANCH="" FORCE=0 DRY=0 SKIP_BUILD="" SCAN=0 ALLOW_DETECTIONS=0 ALLOW_OLDER=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --branch) [ $# -ge 2 ] && [ -n "$2" ] || fail "--branch needs a branch name"; BRANCH="$2"; shift ;;
@@ -62,10 +65,11 @@ main() {
       --skip-build)
         [ $# -ge 2 ] && [ -d "$2" ] || fail "--skip-build needs a folder that publishApk wrote"
         SKIP_BUILD="$(cd "$2" && pwd)"; shift ;;
+      --virustotal) SCAN=1 ;;
       --allow-detections) ALLOW_DETECTIONS=1 ;;
       --allow-older) ALLOW_OLDER=1 ;;
       -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; return 0 ;;
-      *) fail "unknown option: $1 (options: --branch <name>, --force, --dry-run, --skip-build <dir>, --allow-detections, --allow-older)" ;;
+      *) fail "unknown option: $1 (options: --branch <name>, --force, --dry-run, --skip-build <dir>, --virustotal, --allow-detections, --allow-older)" ;;
     esac
     shift
   done
@@ -229,7 +233,11 @@ PY
   fi
 
   local VT_MD="$STAGE/virustotal.md"
-  if [ "$GITHUB_ONLY" = 0 ]; then
+  if [ "$GITHUB_ONLY" = 0 ] && [ "$SCAN" = 0 ]; then
+    # Not scanned: a scan an earlier build left in the staging folder must not be published with it
+    rm -f -- "$STAGE/virustotal.json" "$STAGE/virustotal.md"
+  fi
+  if [ "$GITHUB_ONLY" = 0 ] && [ "$SCAN" = 1 ]; then
     local vt_args=(--dir "$STAGE")
     [ "$DRY" = 1 ] && vt_args+=(--dry-run)
     [ "$ALLOW_DETECTIONS" = 1 ] && vt_args+=(--allow-detections)
@@ -237,8 +245,11 @@ PY
     bash "$ROOT/scripts/virustotal-scan.sh" "${vt_args[@]}" 9>&- \
       || fail "the VirusTotal scan failed or engines flagged a file (see above; --allow-detections publishes anyway)"
   fi
+  # Whether this build has a scan: one just made, or (GitHub only) the one nightly/ serves
+  local HAS_VT=0
+  [ -f "$STAGE/virustotal.json" ] && HAS_VT=1
   # The live scan must be a real one even in a dry run ("0" below)
-  python3 -I - "$STAGE/update.json" "$STAGE/virustotal.json" "$( [ "$GITHUB_ONLY" = 1 ] && echo 0 || echo "$DRY")" <<'PY' || fail "$STAGE/virustotal.json doesn't match this build"
+  [ "$HAS_VT" = 0 ] || python3 -I - "$STAGE/update.json" "$STAGE/virustotal.json" "$( [ "$GITHUB_ONLY" = 1 ] && echo 0 || echo "$DRY")" <<'PY' || fail "$STAGE/virustotal.json doesn't match this build"
 import json, sys
 rel, vt = (json.load(open(p)) for p in sys.argv[1:3])
 def need(ok, why):
@@ -252,7 +263,9 @@ for a in rel["apks"].values():
     need(files[a["file"]].get("sha256") == a["sha256"], a["file"] + ": sha256 differs from update.json")
 PY
 
-  if [ "$GITHUB_ONLY" = 1 ]; then
+  if [ "$HAS_VT" = 0 ]; then
+    VT_MD=""
+  elif [ "$GITHUB_ONLY" = 1 ]; then
     # nightly/ has no virustotal.md (it isn't served): the same block, from its virustotal.json
     mkdir -p "$WT/build"
     VT_MD="$WT/build/.nightly-virustotal.md"
@@ -278,7 +291,7 @@ PY
     echo "==> Dry run: would publish into $NIGHTLY:"
     local abi
     for abi in "${ABIS[@]}"; do echo "    $NIGHTLY/RemBrowse-$abi.apk"; done
-    echo "    $NIGHTLY/virustotal.json"
+    if [ "$HAS_VT" = 1 ]; then echo "    $NIGHTLY/virustotal.json"; else echo "    (no virustotal.json: not scanned; an older one is removed)"; fi
     echo "    $NIGHTLY/update.json  (last)"
     echo "==> Dry run: would move tag nightly to $SHA, push refs/heads/next and refs/tags/nightly to $REMOTE,"
     echo "    and update the pre-release \"$TITLE\" with RemBrowse-nightly-arm64-v8a.apk, RemBrowse-nightly-x86_64.apk"
@@ -300,7 +313,9 @@ PY
     PSTAGE="$(mktemp -d "$NIGHTLY/.publish-stage.XXXXXX")"
     trap 'if [ -n "${PSTAGE:-}" ] && [ -d "$PSTAGE" ]; then rm -rf -- "$PSTAGE"; fi' EXIT
     local f
-    for f in update.json virustotal.json "RemBrowse-${ABIS[0]}.apk" "RemBrowse-${ABIS[1]}.apk"; do
+    local files=(update.json "RemBrowse-${ABIS[0]}.apk" "RemBrowse-${ABIS[1]}.apk")
+    [ "$HAS_VT" = 1 ] && files+=(virustotal.json)
+    for f in "${files[@]}"; do
       cp "$STAGE/$f" "$PSTAGE/$f"
     done
     for abi in "${ABIS[@]}"; do
@@ -321,7 +336,12 @@ PY
     for abi in "${ABIS[@]}"; do
       mv -f "$PSTAGE/RemBrowse-$abi.apk" "$NIGHTLY/RemBrowse-$abi.apk"
     done
-    mv -f "$PSTAGE/virustotal.json" "$NIGHTLY/virustotal.json"
+    if [ "$HAS_VT" = 1 ]; then
+      mv -f "$PSTAGE/virustotal.json" "$NIGHTLY/virustotal.json"
+    else
+      # An older build's scan would describe other files
+      rm -f -- "$NIGHTLY/virustotal.json"
+    fi
     mv -f "$PSTAGE/update.json" "$NIGHTLY/update.json"
     rmdir "$PSTAGE"
     PSTAGE=""
@@ -510,7 +530,7 @@ $(git -C "$wt" log --no-merges --format='* %s' "refs/tags/$tag..$sha")
 * \`RemBrowse-nightly-arm64-v8a.apk\`: phones, tablets and most Android laptops
 * \`RemBrowse-nightly-x86_64.apk\`: emulators and x86 devices
 
-$(cat "$vt_md")
+$(if [ -n "$vt_md" ]; then cat "$vt_md"; else echo "Nightly builds aren't scanned on VirusTotal; stable releases are."; fi)
 EOF
 }
 
