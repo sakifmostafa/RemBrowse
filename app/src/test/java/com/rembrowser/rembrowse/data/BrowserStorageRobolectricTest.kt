@@ -9,6 +9,7 @@ import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.DownloadStatus
+import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PageRendering
@@ -185,6 +186,53 @@ class BrowserStorageRobolectricTest {
         assertTrue(repository.loadState().settings.desktopSiteByDefault)
         repository.saveState(PersistedBrowserState(desktopSiteSetForDevice = false))
         assertFalse(repository.loadState().desktopSiteSetForDevice)
+    }
+
+    @Test
+    fun homeButton_isSavedWithItsPage_andOnForDataSavedByAnOlderVersion() {
+        assertTrue(BrowserSettings().showHomeButton)
+        saveRawSettings("""{"accent":"GREEN","tabRailExpanded":true}""")
+        val old = repository.loadState().settings
+        assertTrue("No saved value means the default", old.showHomeButton)
+        // The first nightly saved the old name as off; that is not read any more
+        saveRawSettings("""{"showHomeButton":false}""")
+        assertTrue(repository.loadState().settings.showHomeButton)
+        assertEquals(HomePage.START_PAGE, old.homePage)
+        assertEquals("", old.customHomePageUrl)
+        assertEquals(BrowserTab.NEW_TAB_URL, old.homePageUrl)
+
+        repository.saveState(
+            PersistedBrowserState(
+                settings = BrowserSettings(
+                    showHomeButton = false,
+                    homePage = HomePage.CUSTOM,
+                    customHomePageUrl = "https://example.com/start"
+                )
+            )
+        )
+        val restored = repository.loadState().settings
+        assertFalse(restored.showHomeButton)
+        assertEquals(HomePage.CUSTOM, restored.homePage)
+        assertEquals("https://example.com/start", restored.customHomePageUrl)
+        assertEquals("https://example.com/start", restored.homePageUrl)
+
+        // The custom address waits while the start page is chosen
+        repository.saveState(
+            PersistedBrowserState(settings = restored.copy(homePage = HomePage.START_PAGE))
+        )
+        assertEquals("https://example.com/start", repository.loadState().settings.customHomePageUrl)
+        assertEquals(BrowserTab.NEW_TAB_URL, repository.loadState().settings.homePageUrl)
+    }
+
+    @Test
+    fun homeButton_dropsASavedPageThatIsNotAWebAddress() {
+        saveRawSettings("""{"homeButtonShown":true,"homePage":"CUSTOM","customHomePageUrl":"rem://settings"}""")
+        val settings = repository.loadState().settings
+        assertEquals("", settings.customHomePageUrl)
+        assertEquals("Goes to the start page instead", BrowserTab.NEW_TAB_URL, settings.homePageUrl)
+
+        saveRawSettings("""{"homePage":"SOMETHING_NEW"}""")
+        assertEquals(HomePage.START_PAGE, repository.loadState().settings.homePage)
     }
 
     @Test

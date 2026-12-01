@@ -9,6 +9,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -24,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rembrowser.rembrowse.data.InMemoryUpdatePreferences
 import com.rembrowser.rembrowse.data.UpdateApk
+import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.data.UpdateManifest
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
@@ -81,6 +86,7 @@ class UpdatesUiTest {
     private val source = FakeUpdateSource()
     private val installer = FakeUpdateInstaller()
     private val preferences = InMemoryUpdatePreferences()
+    private var installedChannel = UpdateChannel.STABLE
 
     private val updatesVm by lazy {
         UpdatesViewModel(
@@ -93,6 +99,7 @@ class UpdatesUiTest {
             deviceSdk = 34,
             baseUrl = "https://example.test/build/",
             scope = uiScope,
+            installedChannel = installedChannel,
             ioDispatcher = Dispatchers.Unconfined
         )
     }
@@ -190,6 +197,42 @@ class UpdatesUiTest {
         composeRule.onNodeWithTag("setting_check_updates").assertIsOn()
         composeRule.onNodeWithTag("setting_check_updates").performClick()
         assertFalse(preferences.checkAutomatically)
+    }
+
+    @Test
+    fun about_choosesTheUpdateChannel() {
+        launch()
+        browserVm.openSettings(SettingsSection.ABOUT)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Update channel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("setting_update_channel_stable").performScrollTo().assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Newest changes, built most nights; may have bugs.").assertExists()
+        composeRule.onNodeWithTag("setting_update_channel_nightly").assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("setting_update_channel_nightly").assertIsSelected()
+        assertEquals(UpdateChannel.NIGHTLY, preferences.channel)
+        // Running a stable build, nothing to wait for
+        composeRule.onNodeWithTag("update_channel_note").assertDoesNotExist()
+    }
+
+    @Test
+    fun about_onANightlyBuild_explainsWhenStableTakesOver() {
+        installedChannel = UpdateChannel.NIGHTLY
+        preferences.channel = UpdateChannel.NIGHTLY
+        launch()
+        browserVm.openSettings(SettingsSection.ABOUT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("setting_update_channel_nightly").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("update_channel_note").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("setting_update_channel_stable").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("update_channel_note").performScrollTo()
+            .assertTextContains("You'll move to Stable when a stable version newer than this one comes out.")
+        assertEquals(UpdateChannel.STABLE, preferences.channel)
     }
 
     /** A pixel of the window as drawn, at [x], [y] in dp (mdpi: one dp is one pixel). */

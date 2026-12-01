@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.data.AvailableUpdate
+import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.data.InstallOutcome
 import com.rembrowser.rembrowse.data.UpdateHttpException
 import com.rembrowser.rembrowse.data.UpdateInstaller
@@ -31,8 +32,13 @@ import java.io.File
  * day (if allowed) and whenever asked, it reads that file; a newer version is downloaded only
  * when the user chooses to, checked against the size and SHA-256 published with it, and handed
  * to the system installer, which asks the user to confirm.
+ *
+ * Updates come from the channel chosen in [UpdatePreferences.channel]: [source] for Stable,
+ * [nightlySource] for Nightly. Either way only a version numbered above the running one is
+ * offered, so leaving Nightly for Stable waits for a stable version newer than the nightly.
  */
 class UpdatesViewModel(
+    /** Stable releases. */
     private val source: UpdateSource,
     private val installer: UpdateInstaller,
     private val preferences: UpdatePreferences,
@@ -45,18 +51,36 @@ class UpdatesViewModel(
     private val deviceSdk: Int,
     private val baseUrl: String,
     private val scope: CoroutineScope,
+    /** Nightly builds. */
+    private val nightlySource: UpdateSource = source,
+    /** Where nightly APKs are, if [nightlySource] cannot say. */
+    private val nightlyBaseUrl: String = baseUrl,
+    /** The channel the running build came from. */
+    private val installedChannel: UpdateChannel = UpdateChannel.STABLE,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     private val _uiState = MutableStateFlow(
         UpdatesUiState(
             checkAutomatically = preferences.checkAutomatically,
-            lastCheckedMillis = preferences.lastCheckedMillis
+            lastCheckedMillis = preferences.lastCheckedMillis,
+            channel = preferences.channel,
+            installedChannel = installedChannel
         )
     )
     val uiState: StateFlow<UpdatesUiState> = _uiState.asStateFlow()
 
     private var job: Job? = null
+
+    /** [job] is a check (or the start-up job, which may check), not a download or an install. */
+    private var jobIsCheck = false
+
+    /** The check being read right now, if any: its channel and whether it was asked for. */
+    private var checkingChannel: UpdateChannel? = null
+    private var checkingAskedFor = false
+
+    /** A check was asked for while another was running; it runs as soon as that one ends. */
+    private var checkQueued = false
 
     /** The installer sent the user to allow installing apps; finish when they come back. */
     private var installWhenAllowed = false
@@ -64,9 +88,11 @@ class UpdatesViewModel(
     /** Clears old downloads, then checks for a new version if a day has passed since the last check. */
     fun onAppStarted() {
         if (job?.isActive == true) return
+        jobIsCheck = true
         job = scope.launch {
             withContext(ioDispatcher) { clearDownloads() }
             if (isCheckDue()) runCheck(automatic = true)
+            runQueuedChecks()
         }
     }
 
@@ -79,17 +105,57 @@ class UpdatesViewModel(
         }
     }
 
+    /**
+     * Checks for a new version and shows the result. Asked for during another check, it runs once
+     * that one ends, unless that one is already a check asked for on the current channel.
+     */
     fun checkNow() {
-        if (job?.isActive == true) return
-        job = scope.launch { runCheck(automatic = false) }
+        if (job?.isActive == true) {
+            // A download or an install under way is left alone, as before
+            if (!jobIsCheck) return
+            if (checkingAskedFor && checkingChannel == preferences.channel) return
+            checkQueued = true
+            return
+        }
+        jobIsCheck = true
+        job = scope.launch {
+            runCheck(automatic = false)
+            runQueuedChecks()
+        }
     }
 
     fun setCheckAutomatically(enabled: Boolean) {
         preferences.checkAutomatically = enabled
         _uiState.update { it.copy(checkAutomatically = enabled) }
         if (enabled && isCheckDue() && job?.isActive != true) {
-            job = scope.launch { runCheck(automatic = true) }
+            jobIsCheck = true
+            job = scope.launch {
+                runCheck(automatic = true)
+                runQueuedChecks()
+            }
         }
+    }
+
+    /**
+     * Looks for updates on [channel], starting with a check right away. A result found on the other
+     * channel is put aside; a download under way or waiting to install is kept, as it is still newer
+     * than the running version (and then no check starts, as its result would replace it).
+     */
+    fun setChannel(channel: UpdateChannel) {
+        if (channel == preferences.channel) return
+        preferences.channel = channel
+        _uiState.update { state ->
+            val keep = state.status is UpdateStatus.Downloading || state.status is UpdateStatus.ReadyToInstall ||
+                state.status is UpdateStatus.Checking
+            state.copy(
+                channel = channel,
+                status = if (keep) state.status else UpdateStatus.Idle,
+                notice = null,
+                message = if (keep) state.message else null
+            )
+        }
+        val status = _uiState.value.status
+        if (status !is UpdateStatus.Downloading && status !is UpdateStatus.ReadyToInstall) checkNow()
     }
 
     /** Downloads the version on offer and, once it checks out, opens the installer. */
@@ -103,11 +169,12 @@ class UpdatesViewModel(
         // A cancelled download may still be cleaning up its partial file
         val previous = job
         _uiState.update { it.copy(status = UpdateStatus.Downloading(update, 0L), notice = null, message = null) }
+        jobIsCheck = false
         job = scope.launch {
             previous?.join()
             val target = File(updatesDir, "RemBrowse-${update.versionCode}-${update.abi}.apk")
             withContext(ioDispatcher) { clearDownloads() }
-            val result = source.download(update, target) { received -> onProgress(update, received) }
+            val result = sourceFor(preferences.channel).download(update, target) { received -> onProgress(update, received) }
             result.fold(
                 onSuccess = { file ->
                     _uiState.update { it.copy(status = UpdateStatus.ReadyToInstall(update, file)) }
@@ -130,6 +197,7 @@ class UpdatesViewModel(
     /** Opens the installer again for an update already downloaded. */
     fun install() {
         if (_uiState.value.status !is UpdateStatus.ReadyToInstall || job?.isActive == true) return
+        jobIsCheck = false
         job = scope.launch { runInstall() }
     }
 
@@ -146,15 +214,37 @@ class UpdatesViewModel(
         _uiState.update { it.copy(notice = null) }
     }
 
+    /** The checks asked for while the last one ran (more may be asked for meanwhile). */
+    private suspend fun runQueuedChecks() {
+        while (checkQueued) {
+            checkQueued = false
+            runCheck(automatic = false)
+        }
+    }
+
     private suspend fun runCheck(automatic: Boolean) {
         val before = _uiState.value.status
         _uiState.update { it.copy(status = UpdateStatus.Checking, message = null) }
-        val result = source.fetchManifest()
+        val channel = preferences.channel
+        checkingChannel = channel
+        checkingAskedFor = !automatic
+        val result = try {
+            sourceFor(channel).fetchManifest()
+        } finally {
+            checkingChannel = null
+            checkingAskedFor = false
+        }
+        // Switched to the other channel while this one was being read
+        if (channel != preferences.channel) {
+            _uiState.update { if (it.status == UpdateStatus.Checking) it.copy(status = UpdateStatus.Idle) else it }
+            return
+        }
         result.fold(
             onSuccess = { manifest ->
                 val now = clock()
                 preferences.lastCheckedMillis = now
-                val update = UpdateManifests.updateFor(manifest, currentVersionCode, supportedAbis, baseUrl, deviceSdk)
+                val channelBaseUrl = if (channel == UpdateChannel.NIGHTLY) nightlyBaseUrl else baseUrl
+                val update = UpdateManifests.updateFor(manifest, currentVersionCode, supportedAbis, channelBaseUrl, deviceSdk)
                 _uiState.update { state ->
                     state.copy(
                         status = if (update == null) UpdateStatus.UpToDate else UpdateStatus.Available(update),
@@ -176,6 +266,9 @@ class UpdatesViewModel(
             }
         )
     }
+
+    private fun sourceFor(channel: UpdateChannel): UpdateSource =
+        if (channel == UpdateChannel.NIGHTLY) nightlySource else source
 
     private suspend fun runInstall() {
         val ready = _uiState.value.status as? UpdateStatus.ReadyToInstall ?: return

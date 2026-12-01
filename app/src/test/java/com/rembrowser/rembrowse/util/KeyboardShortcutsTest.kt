@@ -31,9 +31,21 @@ class KeyboardShortcutsTest {
         assertEquals(BrowserShortcut.BACK, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true))
         assertEquals(BrowserShortcut.FORWARD, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = false, alt = true))
         assertEquals(BrowserShortcut.FOCUS_ADDRESS_BAR, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_D, ctrl = false, alt = true))
+        assertEquals(BrowserShortcut.HOME, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, alt = true))
         assertEquals(BrowserShortcut.RELOAD, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F5, ctrl = false))
         assertEquals(BrowserShortcut.NEXT_TAB, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_TAB, ctrl = true))
         assertEquals(BrowserShortcut.PREVIOUS_TAB, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_TAB, ctrl = true, shift = true))
+    }
+
+    @Test
+    fun home_isAltHomeOnly_andListedUnderNavigation() {
+        // Home alone moves the caret or scrolls the page; Ctrl+Home goes to the top of it
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_MOVE_HOME, ctrl = false))
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_MOVE_HOME, ctrl = true))
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, alt = true, shift = true))
+        assertNull("A terminal keeps Alt+Home", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, alt = true, inTerminal = true))
+        val navigation = KeyboardShortcuts.HELP_GROUPS.first { it.first == "Navigation" }.second
+        assertTrue(navigation.any { it.shortcut == BrowserShortcut.HOME && it.keyCode == KeyEvent.KEYCODE_MOVE_HOME && it.alt && !it.ctrl })
     }
 
     @Test
@@ -372,7 +384,7 @@ class KeyboardShortcutsTest {
         val leftOut = KeyboardShortcuts.HELP_GROUPS.flatMap { it.second }.filter { it.shortcut !in listed }
         assertEquals(
             listOf(
-                "Back", "Forward", "Reload", "Find in page", "Print", "Bookmark this page", "Single pane", "Side by side",
+                "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Bookmark this page", "Single pane", "Side by side",
                 "Stacked", "Grid", "One left, two right", "History", "Downloads"
             ),
             leftOut.map { it.label }

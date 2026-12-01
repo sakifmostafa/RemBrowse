@@ -193,8 +193,45 @@ data class BrowserSettings(
      * icons. Narrower windows open the expanded rail over the page for a moment instead, which is
      * not kept.
      */
-    val tabRailExpanded: Boolean = false
-)
+    val tabRailExpanded: Boolean = false,
+    /**
+     * A Home button in the toolbar, after Reload. On by default, as in Firefox; Settings > Tabs
+     * turns it off.
+     */
+    val showHomeButton: Boolean = true,
+    /** Where Home (the button, Alt+Home) goes: the start page, or [customHomePageUrl]. */
+    val homePage: HomePage = HomePage.START_PAGE,
+    /**
+     * The address typed for [HomePage.CUSTOM], already made whole (`example.com` is kept as
+     * `https://example.com`). Kept while the start page is chosen, for when Custom is picked again.
+     * Empty until one is saved.
+     */
+    val customHomePageUrl: String = ""
+) {
+    /**
+     * The address Home goes to: [customHomePageUrl] when that is chosen and one is saved,
+     * otherwise the start page ([BrowserTab.NEW_TAB_URL]).
+     */
+    val homePageUrl: String
+        get() = if (homePage == HomePage.CUSTOM && customHomePageUrl.isNotBlank()) {
+            customHomePageUrl
+        } else {
+            BrowserTab.NEW_TAB_URL
+        }
+}
+
+/** Where the Home button goes. */
+enum class HomePage {
+    /** RemBrowse's own start page, as a new tab shows it. */
+    START_PAGE,
+
+    /** An address of the user's choosing ([BrowserSettings.customHomePageUrl]). */
+    CUSTOM;
+
+    companion object {
+        fun fromNameOrDefault(name: String?): HomePage = entries.firstOrNull { it.name == name } ?: START_PAGE
+    }
+}
 
 data class SplitRatios(
     val horizontal: Float = 0.5f,

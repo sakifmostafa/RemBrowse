@@ -262,6 +262,13 @@ internal class BrowserKeys(
             BrowserShortcut.RELOAD -> browser.reloadOrStop()
             BrowserShortcut.BACK -> browser.goBack()
             BrowserShortcut.FORWARD -> browser.goForward()
+            BrowserShortcut.HOME -> {
+                chrome.showTabSwitcher = false
+                val wasTyping = browser.uiState.value.isAddressBarFocused
+                browser.goHome()
+                // The typed text is dropped; the keyboard goes to the page
+                if (wasTyping) chrome.focusContent()
+            }
             BrowserShortcut.NEXT_TAB -> browser.selectAdjacentTab(1)
             BrowserShortcut.PREVIOUS_TAB -> browser.selectAdjacentTab(-1)
             BrowserShortcut.TOGGLE_BOOKMARK -> browser.toggleBookmarkForActiveTab()

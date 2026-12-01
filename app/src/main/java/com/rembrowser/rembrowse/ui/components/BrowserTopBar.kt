@@ -10,8 +10,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
@@ -60,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -78,8 +82,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -103,9 +111,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -154,7 +164,19 @@ fun BrowserTopBar(
     /** Opens the system's Keyboard Shortcuts sheet; offered in More only with a keyboard attached. */
     onShowKeyboardShortcuts: () -> Unit = {},
     /** What the unfocused address bar shows instead of the address (a terminal's `ssh user@host`). */
-    addressDisplay: String? = null
+    addressDisplay: String? = null,
+    /** Visited pages, newest first, offered under the address bar as text is typed into it. */
+    history: List<HistoryEntry> = emptyList(),
+    /** Opens a suggested page, or the typed text, in the focused pane. */
+    onNavigateTo: (String) -> Unit = {},
+    /** Shows a suggested open tab. */
+    onSelectTab: (String) -> Unit = {},
+    /**
+     * Goes to the home page, or opens it in a new tab ([inNewTab]: a Ctrl+click or a middle
+     * click). Offered when Settings turn the Home button on: after Reload, or on a phone-width
+     * window in the menu, beside Reload.
+     */
+    onHome: (inNewTab: Boolean) -> Unit = {}
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -198,6 +220,8 @@ fun BrowserTopBar(
                 onClick = onReloadOrStop,
                 enabled = !noWebPage
             )
+            // Where Chrome has it: after Reload, before the address
+            if (uiState.settings.showHomeButton) HomeButton(onHome = onHome)
         }
 
         AddressPill(
@@ -211,6 +235,11 @@ fun BrowserTopBar(
             onLeave = onLeaveAddressBar,
             displayOverride = addressDisplay,
             height = if (compact) RemDimens.CompactControlSize else RemDimens.ControlSize,
+            tabs = uiState.tabs,
+            history = history,
+            compact = compact,
+            onNavigateTo = onNavigateTo,
+            onSelectTab = onSelectTab,
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
@@ -242,6 +271,8 @@ fun BrowserTopBar(
                 onDismiss = { showMoreMenu = false },
                 anchor = moreAnchor,
                 compact = compact,
+                showHome = uiState.settings.showHomeButton,
+                onHome = { onHome(false) },
                 pageActionsEnabled = !noWebPage,
                 isLoading = isLoading,
                 isBookmarked = bookmarked,
@@ -303,6 +334,41 @@ fun BrowserTopBar(
     }
 }
 
+/**
+ * The toolbar's Home button. A click goes home in the focused pane; a Ctrl+click or a middle
+ * click (a mouse's middle button, a touchpad's three-finger tap) opens the home page in a new
+ * tab instead, as in a desktop browser.
+ */
+@Composable
+private fun HomeButton(onHome: (inNewTab: Boolean) -> Unit) {
+    // Whether Ctrl was held as the pointer pressed; read, and forgotten, when the click lands, so
+    // a later click from the keyboard (Enter, Space) is a plain one
+    var ctrlAtPress by remember { mutableStateOf(false) }
+    RemIconButton(
+        icon = Icons.Outlined.Home,
+        label = "Home",
+        shortcut = "Alt+Home",
+        onClick = {
+            val inNewTab = ctrlAtPress
+            ctrlAtPress = false
+            onHome(inNewTab)
+        },
+        modifier = Modifier
+            .testTag("home_button")
+            .middleClickTrigger { onHome(true) }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) {
+                            ctrlAtPress = event.keyboardModifiers.isCtrlPressed
+                        }
+                    }
+                }
+            }
+    )
+}
+
 /** The labelled "Split" button. Filled while a split is on screen. */
 @Composable
 private fun SplitButton(isSplit: Boolean, onClick: () -> Unit) {
@@ -342,7 +408,12 @@ private fun AddressPill(
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     displayOverride: String? = null,
-    height: Dp = RemDimens.ControlSize
+    height: Dp = RemDimens.ControlSize,
+    tabs: List<BrowserTab> = emptyList(),
+    history: List<HistoryEntry> = emptyList(),
+    compact: Boolean = false,
+    onNavigateTo: (String) -> Unit = {},
+    onSelectTab: (String) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -360,11 +431,22 @@ private fun AddressPill(
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
+    // Suggestions are offered once the text has been changed since focus arrived, until Esc or
+    // the field losing focus closes them (typing again brings them back). Null: no row highlighted.
+    var edited by remember { mutableStateOf(false) }
+    var suggestionsClosed by remember { mutableStateOf(false) }
+    var highlighted by remember { mutableStateOf<Int?>(null) }
+    // The bar's width and where its bottom edge is in the window, for the list's size
+    var barWidth by remember { mutableStateOf(0.dp) }
+    var barBottom by remember { mutableStateOf(0.dp) }
 
     LaunchedEffect(isFocused) {
         if (!isFocused) {
             value = TextFieldValue(shown)
             menuAt = null
+            edited = false
+            suggestionsClosed = false
+            highlighted = null
         }
     }
     LaunchedEffect(shown) {
@@ -390,8 +472,47 @@ private fun AddressPill(
     }
 
     fun edit(next: TextFieldValue) {
+        if (next.text != value.text) {
+            edited = true
+            suggestionsClosed = false
+            highlighted = null
+        }
         value = next
         if (next.text != input) onChange(next.text)
+    }
+
+    val windowSize = screenSizeDp()
+    val keyboardHeight = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val rowLimit = addressSuggestionRowLimit(compact, windowSize.height - keyboardHeight - barBottom)
+    // The rows keep the latest callbacks without being rebuilt each time the callers' lambdas are
+    val navigateTo by rememberUpdatedState(onNavigateTo)
+    val selectTab by rememberUpdatedState(onSelectTab)
+    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, activeTab?.id, history, rowLimit) {
+        if (!isFocused || !edited || suggestionsClosed) {
+            emptyList()
+        } else {
+            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit)
+        }
+    }
+    val showSuggestions = suggestions.isNotEmpty() && menuAt == null
+    // The highlight stays on the same row when the rows change under it (a page finishing
+    // loading adds to the history); it is dropped when that row is gone
+    var highlightedRowId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlighted) {
+        highlightedRowId = highlighted?.let { suggestions.getOrNull(it)?.id }
+    }
+    LaunchedEffect(suggestions) {
+        highlighted = highlightedRowId?.let { id -> suggestions.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+    }
+
+    // A suggested tab or page; the open-or-search row goes the way Enter always has
+    fun runSuggestion(row: PaletteCommand) {
+        if (row.id == GO_ROW_ID) {
+            onSubmit()
+        } else {
+            row.action()
+        }
+        onLeave()
     }
 
     val borderColor by animateColorAsState(
@@ -402,11 +523,17 @@ private fun AddressPill(
     Row(
         modifier = modifier
             .height(height)
+            .onGloballyPositioned { bar ->
+                with(density) {
+                    barWidth = bar.size.width.toDp()
+                    barBottom = (bar.positionInWindow().y + bar.size.height).toDp()
+                }
+            }
             .testTag("address_pill")
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
-            .padding(start = 14.dp, end = 14.dp),
+            .padding(start = AddressPillPadding, end = AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
@@ -437,11 +564,17 @@ private fun AddressPill(
                 ),
                 keyboardActions = KeyboardActions(
                     onGo = {
-                        onSubmit()
-                        // Focus is handed to the page, never just cleared: clearing it lets Android
-                        // refocus the first button in the window, and the Enter key's release
-                        // would then press that button.
-                        onLeave()
+                        // A row the arrow keys highlighted; otherwise the typed text
+                        val row = highlighted?.takeIf { showSuggestions }?.let(suggestions::getOrNull)
+                        if (row != null) {
+                            runSuggestion(row)
+                        } else {
+                            onSubmit()
+                            // Focus is handed to the page, never just cleared: clearing it lets Android
+                            // refocus the first button in the window, and the Enter key's release
+                            // would then press that button.
+                            onLeave()
+                        }
                     }
                 ),
                 modifier = Modifier
@@ -495,12 +628,24 @@ private fun AddressPill(
                             menuAt = null
                             if (event.key == Key.Escape) return@onPreviewKeyEvent true
                         }
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                            // Abandon the edit and show the current page's address again
-                            onLeave()
-                            true
-                        } else {
-                            false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            showSuggestions && (event.key == Key.DirectionDown || event.key == Key.DirectionUp) -> {
+                                highlighted = moveSuggestionHighlight(highlighted, suggestions.size, down = event.key == Key.DirectionDown)
+                                true
+                            }
+                            // The first Esc closes the suggestions, keeping what was typed
+                            showSuggestions && event.key == Key.Escape -> {
+                                suggestionsClosed = true
+                                highlighted = null
+                                true
+                            }
+                            event.key == Key.Escape -> {
+                                // Abandon the edit and show the current page's address again
+                                onLeave()
+                                true
+                            }
+                            else -> false
                         }
                     },
                 decorationBox = { innerTextField ->
@@ -547,8 +692,25 @@ private fun AddressPill(
                 )
             }
         }
+
+        if (showSuggestions) {
+            AddressBarSuggestionsPopup(
+                rows = suggestions,
+                highlighted = highlighted,
+                width = addressSuggestionsWidth(barWidth, windowSize.width),
+                anchorInset = AddressPillPadding,
+                onRun = ::runSuggestion,
+                onDismiss = {
+                    suggestionsClosed = true
+                    highlighted = null
+                }
+            )
+        }
     }
 }
+
+/** Space inside the address bar's ends, before its icon and after its text. */
+private val AddressPillPadding = 14.dp
 
 /** How far apart two clicks may be and still be a double click; Compose's own figure for text. */
 private val DoubleClickSlop = 50.dp
@@ -704,6 +866,9 @@ private fun MoreMenu(
     onDismiss: () -> Unit,
     anchor: MenuAnchor,
     compact: Boolean,
+    /** Home is on in Settings; a phone-width window offers it here, its toolbar has no room. */
+    showHome: Boolean,
+    onHome: () -> Unit,
     pageActionsEnabled: Boolean,
     isLoading: Boolean,
     isBookmarked: Boolean,
@@ -749,6 +914,16 @@ private fun MoreMenu(
                 onClick = run(onReloadOrStop),
                 modifier = Modifier.testTag("menu_reload")
             )
+            // Beside Reload, as on the wider toolbar
+            if (showHome) {
+                RemMenuItem(
+                    text = { Text("Home") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Home) },
+                    trailingIcon = hint("Alt+Home"),
+                    onClick = run(onHome),
+                    modifier = Modifier.testTag("menu_home")
+                )
+            }
             RemMenuItem(
                 text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark this page") },
                 leadingIcon = { MenuIcon(if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder) },

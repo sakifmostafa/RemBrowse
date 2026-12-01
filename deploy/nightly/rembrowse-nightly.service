@@ -1,0 +1,25 @@
+# Builds and publishes the RemBrowse nightly (scripts/publish-nightly.sh), started by
+# rembrowse-nightly.timer. A systemd user unit: see README.md in this folder.
+[Unit]
+Description=RemBrowse nightly build and publish
+Documentation=file:%h/RemBrowse/RemBrowser-nightly/deploy/nightly/README.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/RemBrowse/RemBrowser-nightly
+ExecStart=/usr/bin/bash %h/RemBrowse/RemBrowser-nightly/scripts/publish-nightly.sh
+Environment=ANDROID_HOME=%h/android-sdk
+Environment=JAVA_HOME=%h/android-sdk/jdk-21
+
+# A background job: lowest priority for CPU and disk, and limits that keep a release build (Gradle
+# with 4 workers, R8, the Kotlin compiler) well inside the machine. The script runs Gradle with
+# --no-daemon, so the whole build stays in this unit's limits and ends with it.
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=400%
+MemoryHigh=7G
+MemoryMax=8G
+# If memory runs out anyway, this build is killed before interactive work
+OOMScoreAdjust=500
+# A build waits for other Gradle builds (the shared lock) and a VirusTotal scan can take 20 minutes
+TimeoutStartSec=3h

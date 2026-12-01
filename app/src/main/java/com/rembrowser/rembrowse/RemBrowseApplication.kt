@@ -9,6 +9,7 @@ import coil3.SingletonImageLoader
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
+import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.iconImageLoader
 import java.io.IOException
@@ -44,6 +45,11 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
         keepComposeInputAsTested()
         // Before any window starts, so the recovery knows when one is on screen
         ExtensionProcessRecovery.watchWindows(this, extensionProcessRecovery)
+        // Brings the engine back online when it is left offline after the network returned (see
+        // the class). In the app's own process only: Gecko's content processes start this class too.
+        if (getProcessName() == packageName) {
+            GeckoNetworkStatusSync(this) { runtimeOnce.isInitialized() }.start()
+        }
     }
 
     /**

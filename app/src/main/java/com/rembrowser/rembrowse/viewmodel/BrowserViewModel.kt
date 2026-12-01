@@ -21,6 +21,7 @@ import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMenuAction
@@ -180,6 +181,13 @@ class BrowserViewModel(
         }
 
         private fun applySessionUpdate(tabId: String, update: SessionNavigationUpdate) {
+            // A tab Home sent to the start page: arriving there, or anywhere else, settles it
+            val arrivedAtStartPage = if (tabId in tabsGoingToStartPage && update.url != null && !update.isPageStart) {
+                tabsGoingToStartPage -= tabId
+                if (update.url == BrowserTab.NEW_TAB_URL) setOf(tabId) else emptySet()
+            } else {
+                emptySet()
+            }
             // A new page has its own matches; the bar stays open, ready to search it again
             if (update.isPageStart && _findInPage.value?.tabId == tabId) {
                 _findInPage.update { it?.copy(result = null) }
@@ -203,7 +211,13 @@ class BrowserViewModel(
                         val startsNewPage = update.isPageStart && update.url != null && update.url != tab.url
                         val title = update.title?.takeIf { it.isNotBlank() }
                             ?: if (startsNewPage) "" else tab.title
+                        // Home took a tab a page opened to the start page: from here it is an
+                        // ordinary tab, which shows the start page (one a page opened shows web
+                        // content even at about:blank) and is not closed by Back or a download
+                        val homeReached = tab.id in arrivedAtStartPage
                         tab.copy(
+                            openedByPage = tab.openedByPage && !homeReached,
+                            openerTabId = tab.openerTabId.takeUnless { homeReached },
                             url = update.url ?: tab.url,
                             title = title,
                             isLoading = update.isLoading ?: tab.isLoading,
@@ -396,6 +410,13 @@ class BrowserViewModel(
 
     /** Tabs in which the engine has shown a document since this browser started. */
     private val tabsWithContent = mutableSetOf<String>()
+
+    /**
+     * Tabs asked to show the start page ([goHome]) whose engine has not yet reported arriving
+     * there. Arriving makes such a tab an ordinary one (see the session listener); a page that
+     * refuses to be left, or a load that goes elsewhere, leaves the tab as it is.
+     */
+    private val tabsGoingToStartPage = mutableSetOf<String>()
 
     /**
      * When each tab was last the focused one, as a count that only rises, so that of several tabs
@@ -714,6 +735,7 @@ class BrowserViewModel(
 
         engine.closeSession(tabId)
         tabsWithContent -= tabId
+        tabsGoingToStartPage -= tabId
         endPermissionsOf(tabId)
         val remainingTabs = current.tabs.filterNot { it.id == tabId }.toMutableList()
         var layout = current.layout
@@ -1188,6 +1210,100 @@ class BrowserViewModel(
         engine.getSession(tab.id)?.goForward()
     }
 
+    /**
+     * Home, as the toolbar's button and `Alt+Home` give it: the pane's tab goes to the home page
+     * chosen in Settings ([BrowserSettings.homePageUrl]), as a page of its own in the tab's
+     * history, so Back returns to where it was. With [inNewTab] (a Ctrl+click or middle click on
+     * the button) the home page opens instead in a new background tab beside that one, as a link
+     * opened in a new tab does. A terminal or one of RemBrowse's own pages (Settings) is never
+     * replaced: an SSH session would end, and Settings has no history to go Back to. Home opens
+     * beside it instead and is shown. An address being typed is dropped, as when a link is followed.
+     */
+    fun goHome(paneIndex: Int = _uiState.value.activePaneIndex, inNewTab: Boolean = false) {
+        if (_uiState.value.isAddressBarFocused) {
+            _uiState.update { it.copy(isAddressBarFocused = false, addressBarInput = addressTextFor(it.activeTab)) }
+        }
+        val state = _uiState.value
+        val tab = state.tabForPane(paneIndex) ?: return
+        val home = state.settings.homePageUrl
+        when {
+            inNewTab -> openHomeBeside(tab, home)
+            tab.isTerminal || tab.isInternalPage -> selectTab(openHomeBeside(tab, home))
+            home != BrowserTab.NEW_TAB_URL -> navigatePane(paneIndex, home)
+            else -> showStartPage(tab)
+        }
+    }
+
+    /**
+     * Shows the start page in [tab]. A web page's session loads `about:blank`, which is what a
+     * start page is under the hood, and the tab becomes the start page when the engine reports
+     * getting there, not before: a page can refuse to be left (`beforeunload`) and stays shown.
+     *
+     * GeckoView keeps that `about:blank` in the tab's history, so Back returns to the page left.
+     * Gecko used to leave every top-level `about:blank` out of session history
+     * (nsDocShell::ShouldAddToSessionHistory); since Firefox 151 (bug 1706538) only the initial
+     * `about:blank` of a new browsing context is left out, so no other marker is needed.
+     *
+     * A tab showing one of the app's own pages (Settings) has no session or history: it simply
+     * becomes a start page again.
+     */
+    private fun showStartPage(tab: BrowserTab) {
+        if (tab.isNewTabPage) return
+        if (!tab.isInternalPage) {
+            tabsGoingToStartPage += tab.id
+            ensureSessionCreated(tab).loadUrl(BrowserTab.NEW_TAB_URL)
+            return
+        }
+        _uiState.update { state ->
+            val updated = state.copy(
+                tabs = state.tabs.map {
+                    if (it.id == tab.id) {
+                        it.copy(
+                            url = BrowserTab.NEW_TAB_URL,
+                            title = "",
+                            isLoading = false,
+                            progress = 0,
+                            isSecure = false,
+                            crashed = false,
+                            canGoBack = false,
+                            canGoForward = false
+                        )
+                    } else {
+                        it
+                    }
+                }
+            )
+            val address = if (updated.activeTabId == tab.id && !state.isAddressBarFocused) {
+                addressTextFor(updated.activeTab)
+            } else {
+                state.addressBarInput
+            }
+            updated.copy(addressBarInput = address)
+        }
+        // The tab gets its session (on about:blank) here, for what is typed into it next
+        syncSessions()
+        persistCurrentState()
+    }
+
+    /**
+     * Opens [home] in a new background tab beside [besideTab] (or at the end of the list, as
+     * Settings say for new tabs), asking for desktop or mobile sites as that tab does.
+     */
+    private fun openHomeBeside(besideTab: BrowserTab, home: String): String {
+        val current = _uiState.value
+        val newTab = createTabModel(home, besideTab.desktopMode)
+        ensureSessionCreated(newTab)
+        val besideIndex = current.tabs.indexOfFirst { it.id == besideTab.id }
+        val tabs = if (current.settings.openNewTabsNextToCurrent && besideIndex >= 0) {
+            current.tabs.toMutableList().apply { add(besideIndex + 1, newTab) }
+        } else {
+            current.tabs + newTab
+        }
+        // The layout is unchanged; this pauses the new page, which nobody can see yet
+        applyLayout(current, current.layout, current.activeTabId, tabs)
+        return newTab.id
+    }
+
     fun reloadOrStop(paneIndex: Int = _uiState.value.activePaneIndex) {
         val tab = _uiState.value.tabForPane(paneIndex) ?: return
         if (!tab.isWebPage) return
@@ -1360,6 +1476,32 @@ class BrowserViewModel(
     fun setTabRailExpanded(expanded: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(tabRailExpanded = expanded)) }
         persistCurrentState()
+    }
+
+    /** Whether the toolbar shows a Home button (Alt+Home works either way). */
+    fun setShowHomeButton(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(showHomeButton = enabled)) }
+        persistCurrentState()
+    }
+
+    /** Where Home goes. Custom with no address saved yet still goes to the start page. */
+    fun setHomePage(homePage: HomePage) {
+        _uiState.update { it.copy(settings = it.settings.copy(homePage = homePage)) }
+        persistCurrentState()
+    }
+
+    /**
+     * Saves [input] as the custom home page and chooses it, made whole as the address bar would
+     * ([UrlResolver.homePageAddress]). Returns false, saving nothing, when it is not a web
+     * address: blank, words to search for, or a `rem://`, `file:` or similar address.
+     */
+    fun setCustomHomePage(input: String): Boolean {
+        val address = UrlResolver.homePageAddress(input) ?: return false
+        _uiState.update {
+            it.copy(settings = it.settings.copy(homePage = HomePage.CUSTOM, customHomePageUrl = address))
+        }
+        persistCurrentState()
+        return true
     }
 
     /** Whether visited pages are recorded. Turning it off keeps the history already there. */

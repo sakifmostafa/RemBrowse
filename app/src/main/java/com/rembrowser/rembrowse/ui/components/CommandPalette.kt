@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -253,7 +254,17 @@ fun CommandPalette(
 }
 
 @Composable
-internal fun PaletteRow(command: PaletteCommand, isHighlighted: Boolean, onClick: () -> Unit) {
+internal fun PaletteRow(
+    command: PaletteCommand,
+    isHighlighted: Boolean,
+    /**
+     * Whether the row takes keyboard focus itself. False where the arrow keys stay in a text field
+     * and move [isHighlighted] instead (the address bar's suggestions): a focused row would show
+     * its focus ring beside the highlighted one, two rows looking chosen.
+     */
+    focusable: Boolean = true,
+    onClick: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val content = if (isHighlighted) colors.onPrimaryContainer else colors.onSurface
     Row(
@@ -261,7 +272,7 @@ internal fun PaletteRow(command: PaletteCommand, isHighlighted: Boolean, onClick
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             // Outside its border, which is the accent on the highlighted row (see keyboardFocusRing)
-            .keyboardFocusRing(MaterialTheme.shapes.small)
+            .then(if (focusable) Modifier.keyboardFocusRing(MaterialTheme.shapes.small) else Modifier.focusProperties { canFocus = false })
             .clip(MaterialTheme.shapes.small)
             .background(if (isHighlighted) colors.primaryContainer else Color.Transparent)
             .border(1.dp, if (isHighlighted) colors.primary else Color.Transparent, MaterialTheme.shapes.small)

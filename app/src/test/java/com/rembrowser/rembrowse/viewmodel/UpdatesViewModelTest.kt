@@ -180,6 +180,39 @@ class UpdatesViewModelTest {
     }
 
     @Test
+    fun checkNow_duringTheAutomaticCheck_runsOnceItEnds() = updatesTest { vm ->
+        val gate = CompletableDeferred<Unit>()
+        source.beforeAnswering = gate
+        source.manifest = Result.failure(UpdateHttpException(500))
+        vm.onAppStarted()
+        advanceUntilIdle()
+        assertEquals(UpdateStatus.Checking, vm.uiState.value.status)
+
+        vm.checkNow()
+        vm.checkNow()
+        source.beforeAnswering = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("The automatic check, then the one asked for, once", 2, source.fetches)
+        // The automatic check failed quietly; the one asked for says so
+        assertTrue(vm.uiState.value.status is UpdateStatus.Failed)
+    }
+
+    @Test
+    fun checkNow_duringACheckAlreadyAskedFor_isThatCheck() = updatesTest { vm ->
+        val gate = CompletableDeferred<Unit>()
+        source.beforeAnswering = gate
+        source.manifest = Result.success(manifest(versionCode = 15))
+        vm.checkNow()
+        advanceUntilIdle()
+        vm.checkNow()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, source.fetches)
+        assertTrue(vm.uiState.value.status is UpdateStatus.Available)
+    }
+
+    @Test
     fun download_checksTheFileAndOpensTheInstaller() = updatesTest { vm ->
         source.manifest = Result.success(manifest(versionCode = 15))
         vm.checkNow()

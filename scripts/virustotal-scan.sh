@@ -6,6 +6,8 @@
 #   bash scripts/virustotal-scan.sh                     # scan (needs a key, see below)
 #   bash scripts/virustotal-scan.sh --allow-detections  # exit 0 even if an engine flags a file
 #   bash scripts/virustotal-scan.sh --dry-run           # no network, fixture numbers, no key needed
+#   bash scripts/virustotal-scan.sh --dir <folder>      # scan the release in another folder (its
+#                                                       # update.json and APKs; the result is written there)
 #
 # The API key is read from $VT_API_KEY, else from the VT_API_KEY= line in the repo-root .env (read
 # as text, never sourced), else from ~/.config/virustotal/api_key (mode 600). It is
@@ -19,6 +21,23 @@
 # APKs sometimes get false positives and a person should look before publishing.
 set -euo pipefail
 
+DIR=build
+DRY=0
+ALLOW=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --allow-detections) ALLOW=1 ;;
+    --dir)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "--dir needs a folder" >&2; exit 2; }
+      [ -d "$2" ] || { echo "--dir: $2 is not a folder" >&2; exit 2; }
+      DIR="$(cd "$2" && pwd)"
+      shift ;;
+    *) echo "Unknown option: $1 (options: --dry-run, --allow-detections, --dir <folder>)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
 cd "$(dirname "$0")/.."
 API="https://www.virustotal.com/api/v3"
 KEY_FILE="${VT_API_KEY_FILE:-$HOME/.config/virustotal/api_key}"
@@ -26,18 +45,8 @@ POLL_SECONDS="${VT_POLL_SECONDS:-30}"
 TIMEOUT_SECONDS="${VT_TIMEOUT_SECONDS:-1200}"
 FILES=(RemBrowse-arm64-v8a.apk RemBrowse-x86_64.apk)
 
-DRY=0
-ALLOW=0
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY=1 ;;
-    --allow-detections) ALLOW=1 ;;
-    *) echo "Unknown option: $arg (options: --dry-run, --allow-detections)" >&2; exit 2 ;;
-  esac
-done
-
 fail() { echo "virustotal-scan: $*" >&2; exit 1; }
-[ -f build/update.json ] || fail "build/update.json not found: run ./gradlew publishApk first"
+[ -f "$DIR/update.json" ] || fail "$DIR/update.json not found: run ./gradlew publishApk first"
 
 TMP="$(mktemp -d)"
 chmod 700 "$TMP"
@@ -50,15 +59,15 @@ for k in sys.argv[2:]: d=d[int(k)] if isinstance(d,list) else d[k]
 print(d)' "$@"
 }
 
-VERSION_NAME="$(json_get build/update.json versionName)"
+VERSION_NAME="$(json_get "$DIR/update.json" versionName)"
 declare -A SHA
 for f in "${FILES[@]}"; do
   abi="${f#RemBrowse-}"; abi="${abi%.apk}"
-  want="$(json_get build/update.json apks "$abi" sha256)"
+  want="$(json_get "$DIR/update.json" apks "$abi" sha256)"
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || fail "update.json has no valid sha256 for $abi"
-  if [ "$DRY" = 0 ] || [ -f "build/$f" ]; then
-    [ -f "build/$f" ] || fail "build/$f not found"
-    have="$(sha256sum "build/$f" | cut -d' ' -f1)"
+  if [ "$DRY" = 0 ] || [ -f "$DIR/$f" ]; then
+    [ -f "$DIR/$f" ] || fail "$DIR/$f not found"
+    have="$(sha256sum "$DIR/$f" | cut -d' ' -f1)"
     [ "$have" = "$want" ] || fail "$f: SHA-256 differs from update.json"
   fi
   SHA[$f]="$want"
@@ -131,7 +140,7 @@ upload_and_wait() {
   [ "$(status)" = 200 ] || fail "couldn't get an upload URL (HTTP $(status))"
   url="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["data"])' <<< "$out")"
   [[ "$url" == https://* ]] || fail "unexpected upload URL"
-  out="$(curl -sS --max-time 3600 -o "$TMP/body" -w '%{http_code}' -H "@$TMP/header" -F "file=@build/$f" "$url" > "$TMP/status"; cat "$TMP/body")" \
+  out="$(curl -sS --max-time 3600 -o "$TMP/body" -w '%{http_code}' -H "@$TMP/header" -F "file=@$DIR/$f" "$url" > "$TMP/status"; cat "$TMP/body")" \
     || fail "upload of $f failed"
   # 409: the same file is already being analysed (an earlier upload); wait for its result instead
   if [ "$(status)" = 409 ]; then echo "    $f: already being analysed; waiting for that result" >&2; return 0; fi
@@ -178,9 +187,9 @@ for f in "${FILES[@]}"; do
 done
 
 # ---- Output ----
-RESULT="$(python3 -I - "$TMP/stats.tsv" "$VERSION_NAME" "$DRY" <<'PY'
-import datetime, json, sys
-tsv, version, dry = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+RESULT="$(python3 -I - "$TMP/stats.tsv" "$VERSION_NAME" "$DRY" "$DIR" <<'PY'
+import datetime, json, os, sys
+tsv, version, dry, outdir = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 files, lines = {}, []
 for row in open(tsv):
     name, sha, counts = row.rstrip("\n").split("\t")
@@ -196,10 +205,10 @@ out = {"versionName": version,
        "files": files}
 if dry:
     out["dryRun"] = True  # fixture numbers: publish-to-site.sh and the page refuse this file
-with open("build/virustotal.json", "w") as f:
+with open(os.path.join(outdir, "virustotal.json"), "w") as f:
     json.dump(out, f, indent=2)
     f.write("\n")
-with open("build/virustotal.md", "w") as f:
+with open(os.path.join(outdir, "virustotal.md"), "w") as f:
     f.write("**VirusTotal scan**\n\n" + "\n".join(lines) + "\n")
 if dry:
     print("(dry run: these numbers are a fixture, not a real scan)", file=sys.stderr)
@@ -207,8 +216,8 @@ bad = [n for n, v in files.items() if v["malicious"] or v["suspicious"]]
 print("DETECTIONS " + ",".join(bad) if bad else "CLEAN")
 PY
 )"
-echo "==> Wrote build/virustotal.json and build/virustotal.md"
-cat build/virustotal.md
+echo "==> Wrote $DIR/virustotal.json and $DIR/virustotal.md"
+cat "$DIR/virustotal.md"
 if [[ "$RESULT" == DETECTIONS* ]]; then
   echo "virustotal-scan: engines flagged ${RESULT#DETECTIONS }: open the report links and look before publishing" >&2
   [ "$ALLOW" = 1 ] || exit 1

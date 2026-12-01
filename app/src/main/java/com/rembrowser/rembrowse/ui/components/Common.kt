@@ -193,7 +193,9 @@ fun RemIconButton(
     iconSize: Dp = RemDimens.IconSize,
     bordered: Boolean = false,
     /** Whether the pointer over it, or a finger held on it, shows its tooltip. */
-    tooltipEnabled: Boolean = true
+    tooltipEnabled: Boolean = true,
+    /** Keys that do the same ("Alt+Home"), shown after the label in the tooltip. */
+    shortcut: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val contentColor = when {
@@ -207,7 +209,19 @@ fun RemIconButton(
     Box(modifier = modifier) {
         TooltipBox(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(label) } },
+            tooltip = {
+                PlainTooltip {
+                    if (shortcut == null) {
+                        Text(label)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(shortcut, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            },
             state = rememberTooltipState(),
             focusable = false,
             enableUserInput = tooltipEnabled

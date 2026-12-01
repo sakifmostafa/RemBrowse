@@ -80,8 +80,8 @@ if [ "$SITE_ONLY" = 0 ]; then
   STAGE="$(mktemp -d "$WWW/.publish-stage.XXXXXX")"
   cp build/update.json "$STAGE/update.json"
 
-  # The manifest must list exactly the known processor types, each as RemBrowse-<abi>.apk, with a
-  # version name that is safe to show and to compare as plain text
+  # The manifest must be a stable build's and list exactly the known processor types, each as
+  # RemBrowse-<abi>.apk, with a version name that is safe to show and to compare as plain text
   python3 -I - "$STAGE/update.json" "${ABIS[@]}" <<'PY' || fail "build/update.json isn't a valid RemBrowse manifest"
 import json, re, sys
 path, abis = sys.argv[1], sys.argv[2:]
@@ -89,6 +89,10 @@ def need(ok, why):
     if not ok:
         sys.exit("  " + why)
 d = json.load(open(path))
+# Only stable builds go here (one without the key predates channels, so it is stable)
+channel = d.get("channel", "stable")
+need(channel == "stable", 'channel is %s, not "stable": a nightly goes out with scripts/publish-nightly.sh;'
+     " build a release with ./gradlew publishApk and no -Prembrowse.channel" % json.dumps(channel))
 need(isinstance(d.get("versionName"), str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,32}", d["versionName"]), "bad versionName")
 need(type(d.get("versionCode")) is int and d["versionCode"] > 0, "bad versionCode")
 need(type(d.get("minSdk")) is int and d["minSdk"] > 0, "bad or missing minSdk")

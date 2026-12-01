@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.data.AvailableUpdate
+import com.rembrowser.rembrowse.data.UpdateChannel
 
 /** Everything the update controls on the About page can ask for. */
 data class UpdateActions(
@@ -20,7 +21,8 @@ data class UpdateActions(
     val onDownload: () -> Unit,
     val onCancel: () -> Unit,
     val onInstall: () -> Unit,
-    val onSetCheckAutomatically: (Boolean) -> Unit
+    val onSetCheckAutomatically: (Boolean) -> Unit,
+    val onSetChannel: (UpdateChannel) -> Unit = {}
 )
 
 /**

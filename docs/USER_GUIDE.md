@@ -1,4 +1,4 @@
-# RemBrowse User Guide (`v0.16.2`)
+# RemBrowse User Guide (`v0.16.3`)
 
 RemBrowse is a minimal, tiled web browser with Firefox extension support, built for Android laptops (Googlebook OS) and Android devices.
 
@@ -19,7 +19,8 @@ RemBrowse is a minimal, tiled web browser with Firefox extension support, built 
 
 * **Back**, and **Forward** when there is somewhere to go forward to. In a tab a link opened (one that opens in a new tab), Back closes it and shows the page it came from. On a laptop, Back with nothing to go back to does nothing, so a three-finger swipe on the touchpad no longer minimizes RemBrowse. Android's Back (the gesture, button or key) first puts the on-screen keyboard away (or the keyboard app's toolbar, such as Gboard's with a physical keyboard), and does nothing else; the next Back closes what is in front, even if the keyboard didn't go. With nothing else for Back to close, it goes to the keyboard app itself, as before, which may close its own emoji or clipboard panel first. Back then closes things in this order: the screenshot overlay, a fullscreen video, the tab rail open over the page, the tab switcher, the find bar; then a dialog or pop-up the page itself has open, such as a sign-in box or a menu, and the next Back goes back as the Back button does. A page with nothing open goes back at once. Pressing Back twice quickly closes the page's dialog and then goes back one page. The page's dialog closes this way while the page has the focus, as after you tap or type in it; with the address bar in use, Back goes back past it, and on a tab's first page it stays open. The toolbar's Back button, `Alt+←` and the touchpad's two-finger swipe always go straight back, as on a desktop. A slow Back swipe previews where it goes: Android's home screen when there is nothing left to go back to on a phone, or the tab switcher shrinking away; move your finger back to cancel.
 * **Reload** (becomes **Stop** while a page loads).
-* **Address bar** — type an address (`github.com`, `localhost:3000`, `about:config`) or a search and press Enter. Searches use Google unless you choose another engine in Settings. Clicking into the bar selects the whole address, ready to replace; click again to place the cursor, double-click a word to select it (it stops at dots, slashes and hyphens, so double-clicking `example` in `www.example.com` selects just `example`), drag to select part of the address, or triple-click to select all of it. Right-click the bar for **Cut**, **Copy**, **Paste**, **Paste and go** and **Select all**. All of this works the same with a mouse and with the touchpad. Esc cancels the edit. After Enter or Esc, keyboard focus moves to the page. A lock means the connection is verified secure; an open red lock means it is not.
+* **Home** (optional, on by default) — goes to your home page, the start page unless you chose an address. See [The Home button](#the-home-button).
+* **Address bar** — type an address (`github.com`, `localhost:3000`, `about:config`) or a search and press Enter. Searches use Google unless you choose another engine in Settings. Clicking into the bar selects the whole address, ready to replace; click again to place the cursor, double-click a word to select it (it stops at dots, slashes and hyphens, so double-clicking `example` in `www.example.com` selects just `example`), drag to select part of the address, or triple-click to select all of it. Right-click the bar for **Cut**, **Copy**, **Paste**, **Paste and go** and **Select all**. All of this works the same with a mouse and with the touchpad. Suggestions open as you type (see [Address suggestions](#address-suggestions)). Esc cancels the edit. After Enter or Esc, keyboard focus moves to the page. A lock means the connection is verified secure; an open red lock means it is not.
 * **Star** — bookmarks the current page.
 * **More (⋯)** — new tab, new terminal, close tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, keyboard shortcuts (with a keyboard attached), settings. Each row has the icon the command palette shows for the same command.
 * **Split** — opens the current tab beside another one. While a split is open the button is filled, and its menu holds the split's controls.
@@ -68,7 +69,33 @@ A long page takes a moment: a notice says the whole page is being captured, and 
 
 A PDF form prints with what you typed into it. The buttons inside a PDF form (such as "Print Form" or "Clear Form") do nothing, because the built-in PDF viewer doesn't run the form's own scripts; use `Ctrl+P` instead. A page can't keep reopening the print screen: while it is open, and for a few seconds after it closes, a page's own print requests are ignored. Only web pages can be printed, not the start page, Settings or a terminal.
 
+### Address suggestions
+
+Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
+
+* **Down** and **Up** move the highlight. Past either end it goes back to your typed text. **Enter** opens the highlighted row, or, with none highlighted, goes where the typed text goes. Selecting a row with the mouse, the touchpad or a finger does the same.
+* The first **Esc** closes the list and keeps your text; a second one abandons the edit. The list also closes when the address bar loses focus, and returns when you type again.
+* It opens only after you change the text: clicking into the bar shows nothing. Nothing is offered for empty text.
+* There are up to 8 rows, 5 in a narrow window, and fewer when the on-screen keyboard leaves little room (never fewer than 2). The list is as wide as the address bar, or 480 dp where the window has room, and stays inside the window.
+* The list never takes focus, so the caret, the selection and the keyboard stay as they were.
+
+### The Home button
+
+A **Home** button sits after **Reload**. It is on by default.
+
+* **Click** it (or press **Alt+Home**) to take the tab in the focused pane to your home page. The page you left stays in the tab's history, so Back returns to it. An address you were typing is dropped.
+* **Ctrl+click** or **middle-click** it (a mouse's middle button, a touchpad's three-finger tap) to open the home page in a new background tab instead.
+* On a terminal tab or in Settings, Home opens the home page in a new tab beside it and shows it, so a terminal's connection isn't ended and Settings stays open.
+* In a narrow, phone-width window the toolbar has no room, so **Home** is in the **More** menu beside **Reload**.
+* **Alt+Home** works even with the button turned off.
+
+Choose the page, or turn the button off, in **Settings → Tabs → Home button**: **Show home button**, then **Start page** (RemBrowse's clock and new tab page, the default) or **Custom address**. Type a custom address and select **Save** (or press Enter). It must be a web address: `example.com` is saved as `https://example.com` (`http://` for `localhost` and IP addresses). Words to search for, or addresses such as `rem://…`, `file:…` or `javascript:…`, are refused with a message under the field, and the last good address is kept. Until one is saved, Home opens the start page.
+
 ---
+
+### Showing a password
+
+A password field on a web page has an eye button at its end: select it to show what you typed, and again to hide it. It is the browser engine's own button, and there is no setting for it.
 
 ## 2. Find in page
 
@@ -209,6 +236,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
   * **Swipe the other way** — off by default, shown while swipes are on. Left goes back and right goes forward instead.
   * **Ask for desktop sites** — on by default on tablets and laptops, off on phones (a screen whose shorter side is under 600 dp). New tabs ask websites for their desktop version; turn it off to get mobile sites. On a phone updated from 0.15.0 or older it is turned off once, the first time 0.16.0 starts, since it was on there only as the old default; turn it back on and it stays on. It applies to new tabs and to tabs with no site in them yet. To change a single tab, use **More → Desktop site**, which is highlighted and ticked while that tab asks for desktop sites.
   * **Show tab titles** — off by default. On a wide window the tab rail is expanded, with each tab's title beside its icon, and the page moves over to make room; the rail's menu button does the same. On a narrower window the rail stays narrow, and its menu button opens it over the page for a moment. See [The expanded tab rail](#the-expanded-tab-rail).
+  * **Home button** — **Show home button** (on by default) and, while it is on, **Home page**: **Start page** (the default) or **Custom address**, typed and saved with **Save**. See [The Home button](#the-home-button).
 * **Privacy**
   * **Block ads and trackers** — turns the built-in ad blocker (uBlock Origin) on or off. See [Ad blocking](#8-ad-blocking).
   * **Enhanced privacy** — standard tracking protection is always on. This adds blocking of known fingerprinters, cryptominers and email trackers, and clears the cookies and site data that redirect trackers leave: sites a link sent you through on the way to the page you wanted, which you never used yourself. It is off by default; turn it off again if a site stops working.
@@ -243,7 +271,9 @@ RemBrowse can update itself. **Settings → About** shows the version you have a
 * The first time, Android asks you to **allow RemBrowse to install apps**. Allow it and come back: the update continues by itself.
 * **Check for updates automatically** (on by default) checks once a day when RemBrowse starts. When there is a new version, a notice at the bottom of the window offers it: **Update** downloads it, **×** hides the notice until the next version. Nothing is downloaded until you choose to.
 
-Updates come from the same place as the [download links in the README](../README.md#download-latest), the RemBrowse repository on GitHub. Before installing, RemBrowse checks that the file is exactly the one published (its size and SHA-256 fingerprint), that it is RemBrowse, newer than your copy, and signed with the same key. A file that fails any check is deleted and not installed. A version that needs a newer Android than your device has is not offered.
+Under **Update channel**, **Stable** (the default) looks for finished releases and **Nightly** for the newest changes, built most nights and possibly buggy. Choosing one checks it right away, and a nightly build starts on Nightly. Android can't install an older version over a newer one, so choosing Stable while a nightly is installed changes nothing at first: a note says you'll move to Stable when a stable version newer than the installed one comes out. A channel never offers a version numbered lower than yours.
+
+Stable updates come from the same place as the [download links in the README](../README.md#download-latest), the RemBrowse repository on GitHub; nightlies come from `rembrowse.com/nightly/`. Before installing, RemBrowse checks that the file is exactly the one published (its size and SHA-256 fingerprint), that it is RemBrowse, newer than your copy, and signed with the same key. A file that fails any check is deleted and not installed. A version that needs a newer Android than your device has is not offered.
 
 ---
 
@@ -311,8 +341,8 @@ Good to know:
 * A download that receives nothing for 30 seconds is treated as failed.
 * A link that opens an empty tab only to hand over a file has that tab closed once the download is over.
 
-
 **Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts. Uploading a whole folder is not supported yet.
+
 
 ---
 

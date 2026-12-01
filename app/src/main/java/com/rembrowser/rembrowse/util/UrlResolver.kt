@@ -93,6 +93,30 @@ object UrlResolver {
         }
     }
 
+    /**
+     * [input] as a home page address: an `http` or `https` address with a host, a bare host
+     * given `https://` (or `http://` for localhost and IP addresses) as the address bar does,
+     * or null when it is blank, words to search for, or another kind of address (`rem://`,
+     * `file:`, `javascript:` and the rest), none of which a Home button should open.
+     */
+    fun homePageAddress(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val address = when {
+            SCHEME_REGEX.matches(trimmed) -> trimmed
+            LOCAL_HOST_REGEX.matches(trimmed) -> "http://$trimmed"
+            DOMAIN_LIKE_REGEX.matches(trimmed) -> "https://$trimmed"
+            else -> return null
+        }
+        if (!isWebUrl(address)) return null
+        // Read by hand rather than with URI, which has no host for a non-ASCII one (bücher.de)
+        val host = address.substringAfter("://")
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringAfterLast('@')
+            .substringBefore(':')
+        return address.takeUnless { host.isBlank() }
+    }
+
     /** True for ordinary web pages. The only URLs accepted from other apps' intents. */
     fun isWebUrl(url: String): Boolean {
         val trimmed = url.trim()

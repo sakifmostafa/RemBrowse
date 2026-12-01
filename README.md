@@ -2,13 +2,13 @@
   <img src="docs/assets/rembrowse-logo.jpg" alt="RemBrowse" width="520">
 </p>
 
-# RemBrowse (`v0.16.2`)
+# RemBrowse (`v0.16.3`)
 
 **RemBrowse** (`com.rembrowser.rembrowse`) is a private, native browser made for Googlebook, where SSH is just another tab. It runs on Android laptops (Googlebook OS) and any Android device. It is written in Kotlin and Jetpack Compose on top of **Mozilla GeckoView**, and runs real Firefox **WebExtensions (`.xpi`)**.
 
 ## Download latest
 
-**Version 0.16.2** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release.
+**Version 0.16.3** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release. Nightly builds of the newest changes are on the [nightly pre-release](https://github.com/sakifmostafa/RemBrowse/releases/tag/nightly); the app switches to them under Settings → About → Update channel, and Stable is the default.
 
 > **Updating from 0.08 or earlier:** from 0.09 on, RemBrowse is signed with a different key, so Android will not install it over 0.08 or older. Uninstall RemBrowse first; this removes its tabs, bookmarks and extensions. Updating from 0.09 works normally.
 
@@ -23,7 +23,7 @@ Requires Android 13 or newer (on Android 8 to 12, keep 0.15.0). If Android refus
 
 ## What it does
 
-* **Quiet, single-row chrome**: a tab rail on the left (pinned sites, open tabs, new tab) and one toolbar (back, reload, address, bookmark, menu, split view). Light or dark as the device is set (or always one of them), with six accent colours.
+* **Quiet, single-row chrome**: a tab rail on the left (pinned sites, open tabs, new tab) and one toolbar (back, reload, an optional home button, address, bookmark, menu, split view). Light or dark as the device is set (or always one of them), with six accent colours.
 * **Split view, your way**: up to four pages in any arrangement. Drag a tab from the rail onto the edge of a page to split it (left, right, above or below), or onto its middle to show it there. Every split has its own draggable divider, and side by side, stacked, grid, one left and two right, swap, sizes and closing a pane are in the **Split** menu. Pages are laid out at their pane's own width, so text keeps its normal size in a narrow pane. The one address bar at the top always acts on the focused pane.
 * **Fullscreen video**: a page's fullscreen button fills the whole screen, even from a split, and Back or Esc returns to the same layout.
 * **Tab switcher**: a searchable grid of every open tab.
@@ -33,11 +33,13 @@ Requires Android 13 or newer (on Android 8 to 12, keep 0.15.0). If Android refus
 * **Screenshots** (`Ctrl+Alt+S`, or Take screenshot in the menu): drag around part of the window, click a page, or take the whole page from top to bottom, and the picture is on the clipboard, ready to paste into a chat (Telegram included: `Ctrl+V` in its message box attaches the picture).
 * **Print** (`Ctrl+P`, or Print… in the menu): RemBrowse's print screen shows the pages as they will print, then saves them as a PDF straight to Downloads or sends them to a printer. A page's own Print button opens it too, and a filled-in PDF form prints as filled in.
 * **Go to address** (`Ctrl+G`): the address pops up over a blur of the page, ready to type over, with suggestions from your tabs and history, and browser commands too: type `ter` and Enter opens a terminal, or part of a saved server's name to connect to it.
+* **Address suggestions**: type in the address bar and a list of matching open tabs and history pages opens under it, with the open-or-search row first; Up and Down choose, Enter goes, Esc closes it.
 * **Command palette** (`Ctrl+K`): search the web, open an address, jump to a tab or run a browser command from the keyboard.
+* **Home button**: on by default beside Reload, going to the start page or an address you choose (Settings → Tabs); Ctrl+click or middle-click opens it in a new tab, and Alt+Home works with or without the button.
 * **Native start page**: an instant, offline new tab with a clock, instead of loading a website.
 * **Its own settings page**: Settings open in a tab at `rem://settings`, with sections for appearance, search engine, tabs, privacy, history, downloads, extensions and about.
 * **History** (`Ctrl+H`): the pages you have visited, grouped by day, searchable, and suggested in the command palette. It stays on the device and can be cleared or switched off.
-* **Updates itself**: Settings → About checks for a new version, downloads the one for your processor, verifies it and hands it to Android's installer, keeping your tabs and settings. A daily check (which you can turn off) lets you know when one is out.
+* **Updates itself**: Settings → About checks for a new version, downloads the one for your processor, verifies it and hands it to Android's installer, keeping your tabs and settings. A daily check (which you can turn off) lets you know when one is out. An update channel, **Stable** or **Nightly**, chooses which builds it looks for.
 * **Site permissions and notifications**: when a site asks for your camera, microphone, location or notifications, or to connect to your local network or this device, a card in its tab asks Block, Allow this time or Allow, and Settings → Site permissions lists every answer. Sites you allow (Telegram, WhatsApp, Gmail…) post real Android notifications, with up to two buttons of their own, that open their tab when tapped.
 * **Uploads**: a page's upload button (Google Drive, Proton Drive, X…) opens the system file picker, for one file or several.
 * **Downloads**: files a page offers are saved to the device's Downloads folder. You are asked first, with the file's name, size and site; recent downloads are listed in Settings → Downloads (`Ctrl+J`).

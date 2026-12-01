@@ -239,6 +239,50 @@ class AppUpdatesTest {
     )
 
     /** An update source whose network answers with [handler], given the requested address. */
+    @Test
+    fun parse_readsAManifestThatNamesItsChannelAndCommit() {
+        // What publishApk writes since 0.16.3; versions before it skip the keys they don't know
+        val json = manifestJson(versionCode = 160301).replace(
+            "\"minSdk\": 33,",
+            "\"minSdk\": 33,\n  \"channel\": \"nightly\",\n  \"commit\": \"$SHA\","
+        )
+        assertTrue("channel" in json && "commit" in json)
+        val manifest = UpdateManifests.parse(json)!!
+        assertEquals(160301, manifest.versionCode)
+        assertEquals(33, manifest.minSdk)
+        assertEquals(setOf("arm64-v8a", "x86_64"), manifest.apks.keys)
+        assertEquals(UpdateManifests.parse(manifestJson(versionCode = 160301)), manifest)
+    }
+
+    @Test
+    fun fetchManifest_onTheNightlyChannel_readsTheNightlyFolder() = runTest {
+        val requested = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val url = chain.request().url.toString()
+                requested += url
+                if (url.startsWith("https://downloads.test/rem/nightly/update.json?t=")) {
+                    chain.respond(200, manifestJson(versionCode = 160302))
+                } else {
+                    chain.respond(404, "Not Found")
+                }
+            })
+            .build()
+        // As MainActivity builds it from BuildConfig.NIGHTLY_UPDATE_URL
+        val source = OkHttpUpdateSource(
+            hostedAt = "https://downloads.test/rem/nightly/",
+            client = client,
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        val manifest = source.fetchManifest().getOrThrow()
+
+        assertEquals(1, requested.size)
+        assertEquals("https://downloads.test/rem/nightly/", manifest.filesBaseUrl)
+        val update = UpdateManifests.updateFor(manifest, 160301, listOf("x86_64"), "unused", deviceSdk = 36)
+        assertEquals("https://downloads.test/rem/nightly/RemBrowse-x86_64.apk", update!!.url)
+        assertNull("Not newer than the running nightly", UpdateManifests.updateFor(manifest, 160302, listOf("x86_64"), "unused", deviceSdk = 36))
+    }
+
     private fun source(handler: Interceptor.Chain.(url: String) -> Response): OkHttpUpdateSource {
         val client = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain -> chain.handler(chain.request().url.toString()) })

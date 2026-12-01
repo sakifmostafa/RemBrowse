@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.model
 
 import com.rembrowser.rembrowse.data.AvailableUpdate
+import com.rembrowser.rembrowse.data.UpdateChannel
 import java.io.File
 
 /** Where the app's own update stands, for Settings → About and the update notice. */
@@ -35,5 +36,16 @@ data class UpdatesUiState(
     /** A version found by the automatic check, offered over the page until acted on. */
     val notice: AvailableUpdate? = null,
     /** A line for the About page: the installer needs a permission, or refused the file. */
-    val message: String? = null
-)
+    val message: String? = null,
+    /** The channel updates are looked for on. */
+    val channel: UpdateChannel = UpdateChannel.STABLE,
+    /** The channel the running build came from. */
+    val installedChannel: UpdateChannel = UpdateChannel.STABLE
+) {
+    /**
+     * Nightly is running but Stable is chosen: Android can't go back to an older version, so this
+     * build stays until a stable version numbered above it comes out.
+     */
+    val waitingForStable: Boolean
+        get() = channel == UpdateChannel.STABLE && installedChannel == UpdateChannel.NIGHTLY
+}
