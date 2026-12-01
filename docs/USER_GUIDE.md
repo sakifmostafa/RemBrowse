@@ -93,6 +93,10 @@ Choose the page, or turn the button off, in **Settings → Tabs → Home button*
 
 ---
 
+### Showing a password
+
+A password field on a web page has an eye button at its end: select it to show what you typed, and again to hide it. It is the browser engine's own button, and there is no setting for it.
+
 ## 2. Find in page
 
 Press `Ctrl+F` (or **More → Find in page**) to search the page you are on. A bar drops into the top corner of that page, in a split on the page you are searching, and every match is highlighted as you type.
@@ -337,10 +341,8 @@ Good to know:
 * A download that receives nothing for 30 seconds is treated as failed.
 * A link that opens an empty tab only to hand over a file has that tab closed once the download is over.
 
-
 **Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts. Uploading a whole folder is not supported yet.
 
-**Showing a password.** A password field on a web page has an eye button at its end: select it to show what you typed, and again to hide it. It is the browser engine's own button, and there is no setting for it.
 
 ---
 

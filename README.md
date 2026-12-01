@@ -8,7 +8,7 @@
 
 ## Download latest
 
-**Version 0.16.3** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release. Nightly builds of the newest changes are published to rembrowse.com/nightly/ and a GitHub pre-release; the app switches to them under Settings → About → Update channel, and Stable is the default.
+**Version 0.16.3** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release. Nightly builds of the newest changes are on the [nightly pre-release](https://github.com/sakifmostafa/RemBrowse/releases/tag/nightly); the app switches to them under Settings → About → Update channel, and Stable is the default.
 
 > **Updating from 0.08 or earlier:** from 0.09 on, RemBrowse is signed with a different key, so Android will not install it over 0.08 or older. Uninstall RemBrowse first; this removes its tabs, bookmarks and extensions. Updating from 0.09 works normally.
 
