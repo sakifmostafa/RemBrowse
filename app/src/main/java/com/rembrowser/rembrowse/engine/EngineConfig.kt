@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Five preferences:
+ * Six preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]), on every device. RemBrowse offers no page
  * translation, but GeckoView turns the machinery on, and it runs a language-detection worker
@@ -19,6 +19,10 @@ import java.io.File
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
  * some the user did use (Back from a post on X left the site instead of showing the feed).
+ *
+ * **A show-password button** ([REVEAL_PASSWORD_PREF] on), on every device. Gecko can draw an eye
+ * button at the end of a page's password field that shows what was typed, as Chrome on Android
+ * and Firefox's own Android browser offer; GeckoView leaves it off.
  *
  * **Background tabs keep running** ([SUSPEND_INACTIVE_PREF] off), on every device. Gecko on
  * Android (only there; desktop Firefox has it off) suspends a background tab's page outright:
@@ -84,6 +88,9 @@ internal object EngineConfig {
     /** Gecko on Android suspends every background tab outright (on by default; see above). */
     const val SUSPEND_INACTIVE_PREF = "dom.suspend_inactive.enabled"
 
+    /** The eye button in a page's password fields that shows the password (off in GeckoView). */
+    const val REVEAL_PASSWORD_PREF = "layout.forms.reveal-password-button.enabled"
+
     /** Gecko's own default: a desktop layout, shrunk to fit whatever is narrower. */
     const val GECKO_DESKTOP_WIDTH = 980
 
@@ -117,6 +124,7 @@ internal object EngineConfig {
         put(TRANSLATIONS_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
+        put(REVEAL_PASSWORD_PREF, true)
         val width = desktopViewportWidth(smallestScreenWidthDp)
         if (width != GECKO_DESKTOP_WIDTH) put(DESKTOP_WIDTH_PREF, width)
         if (hasMouseOrTouchpad) put(POINTER_PREF, FINE_POINTER_WITH_HOVER)
