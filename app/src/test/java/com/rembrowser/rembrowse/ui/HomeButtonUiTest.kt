@@ -114,12 +114,8 @@ class HomeButtonUiTest {
     }
 
     @Test
-    fun toolbar_hasNoHomeButtonUntilSettingsTurnItOn() {
+    fun toolbar_showsTheHomeButtonUntilSettingsTurnItOff() {
         launch()
-        composeRule.onNodeWithTag("home_button").assertDoesNotExist()
-
-        composeRule.runOnUiThread { browserVm.setShowHomeButton(true) }
-
         composeRule.onNodeWithTag("home_button").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Home").assertIsDisplayed()
         // Right after Reload, before the address
@@ -181,7 +177,10 @@ class HomeButtonUiTest {
     @Test
     fun settings_chooseACustomAddress_andRefuseOneThatIsNot() {
         launch()
-        composeRule.runOnUiThread { browserVm.openSettings(SettingsSection.TABS) }
+        composeRule.runOnUiThread {
+            browserVm.setShowHomeButton(false)
+            browserVm.openSettings(SettingsSection.TABS)
+        }
         composeRule.onNodeWithTag("setting_home_start_page").assertDoesNotExist()
 
         composeRule.onNodeWithTag("setting_show_home_button").performScrollTo().performClick()
@@ -243,6 +242,7 @@ class HomeButtonUiTest {
     @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
     fun compactWindow_menuHasNoHomeWhileItIsOff() {
         launch()
+        composeRule.runOnUiThread { browserVm.setShowHomeButton(false) }
         composeRule.onNodeWithTag("more_button").performClick()
         composeRule.onNodeWithTag("menu_reload").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_home").assertDoesNotExist()

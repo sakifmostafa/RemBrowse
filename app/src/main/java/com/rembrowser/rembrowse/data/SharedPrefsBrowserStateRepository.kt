@@ -121,7 +121,9 @@ class SharedPrefsBrowserStateRepository(
                     put("swipeNavigation", state.settings.swipeNavigation)
                     put("reverseSwipeDirection", state.settings.reverseSwipeDirection)
                     put("tabRailExpanded", state.settings.tabRailExpanded)
-                    put("showHomeButton", state.settings.showHomeButton)
+                    // Saved under a new name: the first nightly saved "showHomeButton" as off, its default then,
+                    // and the button is on by default now
+                    put("homeButtonShown", state.settings.showHomeButton)
                     put("homePage", state.settings.homePage.name)
                     put("customHomePageUrl", state.settings.customHomePageUrl)
                 }
@@ -206,7 +208,7 @@ class SharedPrefsBrowserStateRepository(
                     swipeNavigation = settingsObj.optBoolean("swipeNavigation", defaults.swipeNavigation),
                     reverseSwipeDirection = settingsObj.optBoolean("reverseSwipeDirection", defaults.reverseSwipeDirection),
                     tabRailExpanded = settingsObj.optBoolean("tabRailExpanded", defaults.tabRailExpanded),
-                    showHomeButton = settingsObj.optBoolean("showHomeButton", defaults.showHomeButton),
+                    showHomeButton = settingsObj.optBoolean("homeButtonShown", defaults.showHomeButton),
                     homePage = HomePage.fromNameOrDefault(settingsObj.optString("homePage", "")),
                     // Saved only after it passed the check, but read back through it all the same
                     customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty()

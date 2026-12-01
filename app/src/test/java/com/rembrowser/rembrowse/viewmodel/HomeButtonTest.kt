@@ -41,9 +41,9 @@ class HomeButtonTest {
     }
 
     @Test
-    fun settings_areOffAndOnTheStartPageByDefault() {
+    fun settings_showTheButtonAndGoToTheStartPageByDefault() {
         val settings = viewModel.uiState.value.settings
-        assertFalse(settings.showHomeButton)
+        assertTrue(settings.showHomeButton)
         assertEquals(HomePage.START_PAGE, settings.homePage)
         assertEquals(BrowserTab.NEW_TAB_URL, settings.homePageUrl)
     }

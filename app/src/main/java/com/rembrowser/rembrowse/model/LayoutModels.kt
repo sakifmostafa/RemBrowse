@@ -195,10 +195,10 @@ data class BrowserSettings(
      */
     val tabRailExpanded: Boolean = false,
     /**
-     * A Home button in the toolbar, after Reload. Off by default, as in Chrome, so the toolbar
-     * stays as it was for everyone who has not asked for it.
+     * A Home button in the toolbar, after Reload. On by default, as in Firefox; Settings > Tabs
+     * turns it off.
      */
-    val showHomeButton: Boolean = false,
+    val showHomeButton: Boolean = true,
     /** Where Home (the button, Alt+Home) goes: the start page, or [customHomePageUrl]. */
     val homePage: HomePage = HomePage.START_PAGE,
     /**

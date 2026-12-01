@@ -189,11 +189,14 @@ class BrowserStorageRobolectricTest {
     }
 
     @Test
-    fun homeButton_isSavedWithItsPage_andOffForDataSavedByAnOlderVersion() {
-        assertFalse(BrowserSettings().showHomeButton)
+    fun homeButton_isSavedWithItsPage_andOnForDataSavedByAnOlderVersion() {
+        assertTrue(BrowserSettings().showHomeButton)
         saveRawSettings("""{"accent":"GREEN","tabRailExpanded":true}""")
         val old = repository.loadState().settings
-        assertFalse("No saved value means the default", old.showHomeButton)
+        assertTrue("No saved value means the default", old.showHomeButton)
+        // The first nightly saved the old name as off; that is not read any more
+        saveRawSettings("""{"showHomeButton":false}""")
+        assertTrue(repository.loadState().settings.showHomeButton)
         assertEquals(HomePage.START_PAGE, old.homePage)
         assertEquals("", old.customHomePageUrl)
         assertEquals(BrowserTab.NEW_TAB_URL, old.homePageUrl)
@@ -201,14 +204,14 @@ class BrowserStorageRobolectricTest {
         repository.saveState(
             PersistedBrowserState(
                 settings = BrowserSettings(
-                    showHomeButton = true,
+                    showHomeButton = false,
                     homePage = HomePage.CUSTOM,
                     customHomePageUrl = "https://example.com/start"
                 )
             )
         )
         val restored = repository.loadState().settings
-        assertTrue(restored.showHomeButton)
+        assertFalse(restored.showHomeButton)
         assertEquals(HomePage.CUSTOM, restored.homePage)
         assertEquals("https://example.com/start", restored.customHomePageUrl)
         assertEquals("https://example.com/start", restored.homePageUrl)
@@ -223,7 +226,7 @@ class BrowserStorageRobolectricTest {
 
     @Test
     fun homeButton_dropsASavedPageThatIsNotAWebAddress() {
-        saveRawSettings("""{"showHomeButton":true,"homePage":"CUSTOM","customHomePageUrl":"rem://settings"}""")
+        saveRawSettings("""{"homeButtonShown":true,"homePage":"CUSTOM","customHomePageUrl":"rem://settings"}""")
         val settings = repository.loadState().settings
         assertEquals("", settings.customHomePageUrl)
         assertEquals("Goes to the start page instead", BrowserTab.NEW_TAB_URL, settings.homePageUrl)
