@@ -782,7 +782,16 @@ fun RemBrowseScreen(
                         onTriggerExtensionAction = extensionsViewModel::triggerBrowserAction,
                         onNewTerminal = { openTerminal(TerminalTarget.Picker) },
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
-                        addressDisplay = terminalAddress
+                        addressDisplay = terminalAddress,
+                        history = history,
+                        onNavigateTo = { input ->
+                            browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                            closeTabSwitcher()
+                        },
+                        onSelectTab = { tabId ->
+                            browserViewModel.selectTab(tabId)
+                            closeTabSwitcher()
+                        }
                     )
 
                     Box(modifier = Modifier.weight(1f)) {
