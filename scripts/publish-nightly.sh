@@ -344,7 +344,8 @@ PY
 
   local REL
   REL="$(mktemp -d "$WT/build/.nightly-release.XXXXXX")"
-  trap 'rm -rf -- "$REL"' EXIT
+  # The path is put in the trap now: REL is local, and gone by the time the script exits
+  trap "rm -rf -- $(printf '%q' "$REL")" EXIT
   printf '%s\n' "$NOTES" > "$REL/notes.md"
   for abi in "${ABIS[@]}"; do
     cp "$NIGHTLY/RemBrowse-$abi.apk" "$REL/RemBrowse-nightly-$abi.apk"
