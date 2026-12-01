@@ -27,11 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
@@ -44,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
@@ -53,7 +58,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,12 +74,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.R
 import com.rembrowser.rembrowse.model.AccentColor
@@ -79,6 +90,7 @@ import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.DownloadsUiState
 import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -90,6 +102,7 @@ import com.rembrowser.rembrowse.model.UpdatesUiState
 import com.rembrowser.rembrowse.SYSTEM_THEME_DESCRIPTION
 import com.rembrowser.rembrowse.ui.theme.tones
 import com.rembrowser.rembrowse.util.ByteSizes
+import com.rembrowser.rembrowse.util.UrlResolver
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -137,7 +150,11 @@ class SettingsActions(
     val onSetSwipeNavigation: (Boolean) -> Unit = {},
     val onSetReverseSwipeDirection: (Boolean) -> Unit = {},
     val onSetSystemColors: (Boolean) -> Unit = {},
-    val onSetTabRailExpanded: (Boolean) -> Unit = {}
+    val onSetTabRailExpanded: (Boolean) -> Unit = {},
+    val onSetShowHomeButton: (Boolean) -> Unit = {},
+    val onSetHomePage: (HomePage) -> Unit = {},
+    /** Saves a typed custom home page; false when it is not a web address, and nothing is saved. */
+    val onSaveCustomHomePage: (String) -> Boolean = { false }
 )
 
 /**
@@ -494,6 +511,8 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
         onCheckedChange = actions.onSetTabRailExpanded,
         testTag = "setting_tab_rail_expanded"
     )
+    Spacer(modifier = Modifier.height(24.dp))
+    HomeButtonGroup(settings = settings, actions = actions)
 }
 
 @Composable
@@ -741,6 +760,137 @@ private fun AppearanceSection(
     }
 }
 
+/**
+ * The toolbar's optional Home button and, while it is on, where it goes: one tile, the switch
+ * on top and the choice of page beneath it. A custom address is typed under the tile.
+ */
+@Composable
+private fun HomeButtonGroup(settings: BrowserSettings, actions: SettingsActions) {
+    val on = settings.showHomeButton
+    val rows = if (on) 3 else 1
+    SettingsRows {
+        SwitchRow(
+            title = "Show home button",
+            description = "A Home button beside Reload. Alt+Home works either way",
+            checked = on,
+            onCheckedChange = actions.onSetShowHomeButton,
+            testTag = "setting_show_home_button",
+            leadingIcon = Icons.Outlined.Home,
+            place = RowPlace(0, rows)
+        )
+        if (on) {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+            ) {
+                Text(
+                    text = "Home page",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+                        .semantics { heading() }
+                )
+                RadioRow(
+                    title = "Start page",
+                    description = "RemBrowse's clock and new tab page",
+                    selected = settings.homePage == HomePage.START_PAGE,
+                    onClick = { actions.onSetHomePage(HomePage.START_PAGE) },
+                    testTag = "setting_home_start_page",
+                    place = RowPlace(1, rows)
+                )
+                RadioRow(
+                    title = "Custom address",
+                    description = null,
+                    selected = settings.homePage == HomePage.CUSTOM,
+                    onClick = { actions.onSetHomePage(HomePage.CUSTOM) },
+                    testTag = "setting_home_custom",
+                    place = RowPlace(2, rows)
+                )
+            }
+        }
+    }
+    if (on && settings.homePage == HomePage.CUSTOM) {
+        Spacer(modifier = Modifier.height(12.dp))
+        CustomHomePageField(saved = settings.customHomePageUrl, onSave = actions.onSaveCustomHomePage)
+    }
+}
+
+/**
+ * The custom home page's address, saved with Save or Enter. What was typed is checked as the
+ * address bar reads it ([UrlResolver.homePageAddress]); anything
+ * that is not a web address is kept out, with the reason under the field.
+ */
+private const val InvalidHomePageMessage = "Enter a web address, like example.com. The last good one is kept."
+
+@Composable
+private fun CustomHomePageField(saved: String, onSave: (String) -> Boolean) {
+    // Starts from the saved address, and again whenever another one is saved
+    var text by remember(saved) { mutableStateOf(saved) }
+    var error by remember(saved) { mutableStateOf<String?>(null) }
+    val save = {
+        error = if (text.isNotBlank() && onSave(text)) {
+            // Shown as it was saved: example.com becomes https://example.com
+            text = UrlResolver.homePageAddress(text) ?: text
+            null
+        } else {
+            // Blank or not a web address: nothing is saved, the last good one stays
+            InvalidHomePageMessage
+        }
+    }
+    val unsaved = text.trim() != saved
+    Row(verticalAlignment = Alignment.Top) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                error = null
+            },
+            label = { Text("Home page address") },
+            placeholder = { Text("example.com") },
+            singleLine = true,
+            isError = error != null,
+            supportingText = {
+                Text(
+                    text = error ?: when {
+                        saved.isBlank() -> "Until an address is saved, Home opens the start page."
+                        unsaved -> "Press Save to use this address. Saved now: $saved"
+                        else -> "Saved as $saved"
+                    },
+                    modifier = Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("home_page_message")
+                )
+            },
+            trailingIcon = error?.let {
+                { Icon(Icons.Outlined.ErrorOutline, contentDescription = null) }
+            },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+                autoCorrectEnabled = false
+            ),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+            modifier = Modifier
+                .weight(1f)
+                // Read out with the field, not only as "invalid input"
+                .semantics { error?.let { error(it) } }
+                .testTag("home_page_field")
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        // Level with the field's box (Material's label sits 8dp above it)
+        PrimaryDialogButton(
+            label = "Save",
+            enabled = unsaved || saved.isBlank(),
+            onClick = save,
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .heightIn(min = 48.dp)
+                .testTag("home_page_save")
+        )
+    }
+}
+
 @Composable
 private fun PrivacySection(
     settings: BrowserSettings,
@@ -919,7 +1069,9 @@ internal fun SwitchRow(
     testTag: String,
     enabled: Boolean = true,
     isError: Boolean = false,
-    place: RowPlace = RowPlace.Alone
+    place: RowPlace = RowPlace.Alone,
+    /** A decorative icon before the title; the title names the setting. */
+    leadingIcon: ImageVector? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = rememberTouchHaptics()
@@ -939,6 +1091,7 @@ internal fun SwitchRow(
             }
             .testTag(testTag),
         enabled = enabled,
+        leadingContent = leadingIcon?.let { { Icon(it, contentDescription = null) } },
         supportingContent = description?.let {
             { Text(text = it, color = if (isError) colors.error else Color.Unspecified) }
         },

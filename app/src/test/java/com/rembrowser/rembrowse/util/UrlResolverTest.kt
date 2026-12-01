@@ -22,6 +22,27 @@ class UrlResolverTest {
     }
 
     @Test
+    fun homePageAddress_completesAddressesAsTheAddressBarDoes() {
+        assertEquals("https://example.com", UrlResolver.homePageAddress("example.com"))
+        assertEquals("https://example.com/start?x=1", UrlResolver.homePageAddress("  example.com/start?x=1 "))
+        assertEquals("https://mozilla.org/en-US/", UrlResolver.homePageAddress("https://mozilla.org/en-US/"))
+        assertEquals("http://intranet.example", UrlResolver.homePageAddress("http://intranet.example"))
+        assertEquals("http://localhost:3000", UrlResolver.homePageAddress("localhost:3000"))
+        assertEquals("http://192.168.1.10", UrlResolver.homePageAddress("192.168.1.10"))
+        assertEquals("https://bücher.de", UrlResolver.homePageAddress("bücher.de"))
+    }
+
+    @Test
+    fun homePageAddress_refusesWhatIsNotAWebAddress() {
+        listOf(
+            "", "   ", "rem browse", "3.14", "news", "rem://settings", "about:blank", "file:///sdcard/a.html",
+            "javascript:alert(1)", "data:text/html,hi", "https://", "https:///path", "ftp://example.com"
+        ).forEach { input ->
+            assertEquals("\"$input\"", null, UrlResolver.homePageAddress(input))
+        }
+    }
+
+    @Test
     fun resolveInput_preservesAboutSchemes() {
         assertEquals("about:blank", UrlResolver.resolveInput("about:blank"))
         assertEquals("about:config", UrlResolver.resolveInput("about:config"))

@@ -57,7 +57,10 @@ android {
         minSdk = 33
         targetSdk = 36
         versionCode = 39
-        versionName = "0.16.2"
+        // `-Prembrowse.versionSuffix=nightly.20261130` labels a test build ("0.16.2-nightly.20261130")
+        // without changing versionCode, so it installs over the release it was built from
+        versionName = "0.16.2" + (project.findProperty("rembrowse.versionSuffix")?.toString()
+            ?.takeIf { it.isNotBlank() }?.let { "-$it" } ?: "")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

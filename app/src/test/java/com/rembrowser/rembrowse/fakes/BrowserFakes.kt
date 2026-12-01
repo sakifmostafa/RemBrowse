@@ -46,8 +46,16 @@ class FakeSessionHandle(
     var exitFullScreenCount: Int = 0
     var printCount: Int = 0
 
+    /**
+     * Loads are recorded but not reported, as when the page asks to stay (`beforeunload`) or
+     * the new page has not arrived yet. Nothing about history is reported either way: a test
+     * says what the engine's Back would do with [simulateHistoryMove] or [simulatePageLoad].
+     */
+    var holdLoads: Boolean = false
+
     override fun loadUrl(url: String) {
         loadedUrls.add(url)
+        if (holdLoads) return
         committedUrl = url
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(url = url))
     }

@@ -563,7 +563,10 @@ fun RemBrowseScreen(
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
-            onSetTabRailExpanded = browserViewModel::setTabRailExpanded
+            onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
+            onSetShowHomeButton = browserViewModel::setShowHomeButton,
+            onSetHomePage = browserViewModel::setHomePage,
+            onSaveCustomHomePage = browserViewModel::setCustomHomePage
         )
     }
     val openDownload = { id: String -> downloadsViewModel.open(id, onOpenDownload) }
@@ -760,6 +763,13 @@ fun RemBrowseScreen(
                         onBack = { browserViewModel.goBack() },
                         onForward = { browserViewModel.goForward() },
                         onReloadOrStop = { browserViewModel.reloadOrStop() },
+                        onHome = { inNewTab ->
+                            closeTabSwitcher()
+                            val wasTyping = browserState.isAddressBarFocused
+                            browserViewModel.goHome(inNewTab = inNewTab)
+                            // The typed text is dropped; the keyboard goes to the page
+                            if (wasTyping) chrome.focusContent()
+                        },
                         onToggleBookmark = browserViewModel::toggleBookmarkForActiveTab,
                         onToggleDesktopMode = { browserViewModel.toggleDesktopMode() },
                         onSelectLayout = browserViewModel::setLayoutMode,

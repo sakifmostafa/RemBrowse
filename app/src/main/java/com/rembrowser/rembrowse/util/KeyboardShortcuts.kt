@@ -12,6 +12,9 @@ enum class BrowserShortcut {
     RELOAD,
     BACK,
     FORWARD,
+
+    /** The home page chosen in Settings (Alt+Home, as in Chrome and Firefox). */
+    HOME,
     NEXT_TAB,
     PREVIOUS_TAB,
     TOGGLE_BOOKMARK,
@@ -116,6 +119,7 @@ object KeyboardShortcuts {
         "Navigation" to listOf(
             ShortcutHelp("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true, shortcut = BrowserShortcut.BACK),
             ShortcutHelp("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = false, alt = true, shortcut = BrowserShortcut.FORWARD),
+            ShortcutHelp("Home page", KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, alt = true, shortcut = BrowserShortcut.HOME),
             ShortcutHelp("Reload", KeyEvent.KEYCODE_R, shortcut = BrowserShortcut.RELOAD),
             ShortcutHelp("Address bar", KeyEvent.KEYCODE_L, shortcut = BrowserShortcut.FOCUS_ADDRESS_BAR),
             ShortcutHelp("Go to address", KeyEvent.KEYCODE_G, shortcut = BrowserShortcut.GO_TO_ADDRESS)
@@ -275,6 +279,7 @@ object KeyboardShortcuts {
             return when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> BrowserShortcut.BACK
                 KeyEvent.KEYCODE_DPAD_RIGHT -> BrowserShortcut.FORWARD
+                KeyEvent.KEYCODE_MOVE_HOME -> BrowserShortcut.HOME
                 KeyEvent.KEYCODE_D -> BrowserShortcut.FOCUS_ADDRESS_BAR
                 else -> null
             }

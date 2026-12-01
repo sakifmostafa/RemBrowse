@@ -6,6 +6,7 @@ import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PaneNode
@@ -14,6 +15,7 @@ import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -119,6 +121,9 @@ class SharedPrefsBrowserStateRepository(
                     put("swipeNavigation", state.settings.swipeNavigation)
                     put("reverseSwipeDirection", state.settings.reverseSwipeDirection)
                     put("tabRailExpanded", state.settings.tabRailExpanded)
+                    put("showHomeButton", state.settings.showHomeButton)
+                    put("homePage", state.settings.homePage.name)
+                    put("customHomePageUrl", state.settings.customHomePageUrl)
                 }
             )
 
@@ -200,7 +205,11 @@ class SharedPrefsBrowserStateRepository(
                     pageRendering = PageRendering.fromNameOrDefault(settingsObj.optString("pageRendering", "")),
                     swipeNavigation = settingsObj.optBoolean("swipeNavigation", defaults.swipeNavigation),
                     reverseSwipeDirection = settingsObj.optBoolean("reverseSwipeDirection", defaults.reverseSwipeDirection),
-                    tabRailExpanded = settingsObj.optBoolean("tabRailExpanded", defaults.tabRailExpanded)
+                    tabRailExpanded = settingsObj.optBoolean("tabRailExpanded", defaults.tabRailExpanded),
+                    showHomeButton = settingsObj.optBoolean("showHomeButton", defaults.showHomeButton),
+                    homePage = HomePage.fromNameOrDefault(settingsObj.optString("homePage", "")),
+                    // Saved only after it passed the check, but read back through it all the same
+                    customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty()
                 )
             }
 

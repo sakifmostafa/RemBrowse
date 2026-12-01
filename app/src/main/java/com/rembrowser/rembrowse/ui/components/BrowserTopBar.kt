@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
@@ -81,6 +82,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -167,7 +170,13 @@ fun BrowserTopBar(
     /** Opens a suggested page, or the typed text, in the focused pane. */
     onNavigateTo: (String) -> Unit = {},
     /** Shows a suggested open tab. */
-    onSelectTab: (String) -> Unit = {}
+    onSelectTab: (String) -> Unit = {},
+    /**
+     * Goes to the home page, or opens it in a new tab ([inNewTab]: a Ctrl+click or a middle
+     * click). Offered when Settings turn the Home button on: after Reload, or on a phone-width
+     * window in the menu, beside Reload.
+     */
+    onHome: (inNewTab: Boolean) -> Unit = {}
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -211,6 +220,8 @@ fun BrowserTopBar(
                 onClick = onReloadOrStop,
                 enabled = !noWebPage
             )
+            // Where Chrome has it: after Reload, before the address
+            if (uiState.settings.showHomeButton) HomeButton(onHome = onHome)
         }
 
         AddressPill(
@@ -260,6 +271,8 @@ fun BrowserTopBar(
                 onDismiss = { showMoreMenu = false },
                 anchor = moreAnchor,
                 compact = compact,
+                showHome = uiState.settings.showHomeButton,
+                onHome = { onHome(false) },
                 pageActionsEnabled = !noWebPage,
                 isLoading = isLoading,
                 isBookmarked = bookmarked,
@@ -319,6 +332,41 @@ fun BrowserTopBar(
             }
         }
     }
+}
+
+/**
+ * The toolbar's Home button. A click goes home in the focused pane; a Ctrl+click or a middle
+ * click (a mouse's middle button, a touchpad's three-finger tap) opens the home page in a new
+ * tab instead, as in a desktop browser.
+ */
+@Composable
+private fun HomeButton(onHome: (inNewTab: Boolean) -> Unit) {
+    // Whether Ctrl was held as the pointer pressed; read, and forgotten, when the click lands, so
+    // a later click from the keyboard (Enter, Space) is a plain one
+    var ctrlAtPress by remember { mutableStateOf(false) }
+    RemIconButton(
+        icon = Icons.Outlined.Home,
+        label = "Home",
+        shortcut = "Alt+Home",
+        onClick = {
+            val inNewTab = ctrlAtPress
+            ctrlAtPress = false
+            onHome(inNewTab)
+        },
+        modifier = Modifier
+            .testTag("home_button")
+            .middleClickTrigger { onHome(true) }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) {
+                            ctrlAtPress = event.keyboardModifiers.isCtrlPressed
+                        }
+                    }
+                }
+            }
+    )
 }
 
 /** The labelled "Split" button. Filled while a split is on screen. */
@@ -814,6 +862,9 @@ private fun MoreMenu(
     onDismiss: () -> Unit,
     anchor: MenuAnchor,
     compact: Boolean,
+    /** Home is on in Settings; a phone-width window offers it here, its toolbar has no room. */
+    showHome: Boolean,
+    onHome: () -> Unit,
     pageActionsEnabled: Boolean,
     isLoading: Boolean,
     isBookmarked: Boolean,
@@ -859,6 +910,16 @@ private fun MoreMenu(
                 onClick = run(onReloadOrStop),
                 modifier = Modifier.testTag("menu_reload")
             )
+            // Beside Reload, as on the wider toolbar
+            if (showHome) {
+                RemMenuItem(
+                    text = { Text("Home") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Home) },
+                    trailingIcon = hint("Alt+Home"),
+                    onClick = run(onHome),
+                    modifier = Modifier.testTag("menu_home")
+                )
+            }
             RemMenuItem(
                 text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark this page") },
                 leadingIcon = { MenuIcon(if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder) },
