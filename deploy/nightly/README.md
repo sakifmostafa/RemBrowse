@@ -1,0 +1,57 @@
+# Nightly builds
+
+`rembrowse-nightly.timer` runs `scripts/publish-nightly.sh` every night at 03:30 (local time) as a
+systemd **user** service. The script builds the tip of the local `nightly` branch in its own
+worktree, `~/RemBrowse/RemBrowser-nightly`, and publishes it to the app's Nightly update channel
+(`https://rembrowse.com/nightly/`, the web root's `nightly/` folder) and to the GitHub pre-release
+tagged `nightly`. If that commit is already published it does nothing. See the script's header for
+every step and option.
+
+## Before the first run
+
+1. A local branch `next` (not `nightly`, which is the release tag), holding the work queued for the next stable release. Nightlies are built from it: merge
+   finished work into it (or `--branch <name>` once) to ship new commits.
+2. The build worktree. The first run creates it, with `signing` and `.env` linked to
+   `../RemBrowser/` like the other worktrees. Run it once by hand:
+
+   ```sh
+   bash scripts/publish-nightly.sh --dry-run
+   ```
+
+   It builds, checks and scans (with fixture numbers) without publishing anything.
+3. The VirusTotal key, found as `scripts/virustotal-scan.sh` describes: the `.env` link above, or
+   `~/.config/virustotal/api_key` (mode 600).
+4. `gh auth status` works. The script pushes the `nightly` branch and tag over HTTPS with gh's
+   credential helper.
+5. Lingering is on (`loginctl enable-linger`), so user timers run while nobody is logged in.
+
+## Install
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/nightly/rembrowse-nightly.service deploy/nightly/rembrowse-nightly.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now rembrowse-nightly.timer
+systemctl --user list-timers rembrowse-nightly.timer
+```
+
+Copy again and `daemon-reload` after changing the unit files here.
+
+## Run now, logs, stop
+
+```sh
+systemctl --user start rembrowse-nightly.service     # a run now (waits for it to finish)
+journalctl --user -u rembrowse-nightly.service -e    # the last run's output
+systemctl --user disable --now rembrowse-nightly.timer
+```
+
+A failed run (no new commits since the stable tag, a build error, a VirusTotal detection) shows as
+a failed unit; nothing is published then. After a stable release, the nightly number starts again
+at 1 with the first commit after the release tag.
+
+## Limits
+
+The service runs at `Nice=10` with idle disk priority, `CPUQuota=400%` (Gradle runs with 4 workers),
+`MemoryMax=8G` and `OOMScoreAdjust=500`. Gradle runs without its daemon and takes the shared lock
+`/tmp/rembrowse-gradle.lock`, so it never builds at the same time as another RemBrowse build on
+this machine.
