@@ -161,10 +161,11 @@ fi
 
 echo "==> Publishing the page to $WWW"
 # --delay-updates renames all changed files into place at the end and --delete-delay removes page
-# files that are gone from site/ only after that; the release files and the staging folder are
-# never touched here
+# files that are gone from site/ only after that; the release files, the staging folder and the
+# nightly channel (nightly/, filled by scripts/publish-nightly.sh) are never touched here
 rsync -a --delay-updates --delete-delay --chmod=D755,F644 \
   --exclude '/RemBrowse-*.apk' --exclude '/update.json' --exclude '/virustotal.json' --exclude '/.publish-*' \
+  --exclude '/nightly/' \
   site/ "$WWW/"
 
 if [ "$SITE_ONLY" = 0 ]; then
