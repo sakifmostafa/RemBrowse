@@ -331,7 +331,7 @@ base {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -350,7 +350,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Mozilla GeckoView — real browser engine with native WebExtensions (.xpi)
-    implementation("org.mozilla.geckoview:geckoview:161.0.20261118180411")
+    implementation("org.mozilla.geckoview:geckoview:161.0.20261130185826")
 
     // Networking: the update check and download, the add-on catalogue, notification icons
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
@@ -362,7 +362,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // SSH for terminal tabs: ConnectBot's client library (BSD 3-Clause), made for Android
-    implementation("org.connectbot:sshlib:2.2.52")
+    implementation("org.connectbot:sshlib:2.2.53")
 
     // Unit & Headless Robolectric + Compose UI Tests
     testImplementation("junit:junit:4.13.2")
