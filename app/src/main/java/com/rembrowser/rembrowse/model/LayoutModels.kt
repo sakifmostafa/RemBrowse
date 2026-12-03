@@ -176,6 +176,12 @@ data class BrowserSettings(
     val desktopSiteByDefault: Boolean = true,
     /** Show a file's name, size and site, and wait for a yes, before saving it. */
     val askBeforeDownloading: Boolean = true,
+    /**
+     * The pages on screen stay active while RemBrowse is in the background, instead of pausing as
+     * a background tab does, with a foreground service keeping the app from being frozen. Off by
+     * default: running pages unseen costs battery.
+     */
+    val keepPagesRunningInBackground: Boolean = false,
     /** Record the pages visited in the browsing history. Turning it off keeps what is there. */
     val keepHistory: Boolean = true,
     /** How pages reach the screen; see [PageRendering]. Pages that are open switch at once. */

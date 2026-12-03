@@ -67,6 +67,39 @@ class UnseenPanesTest {
     }
 
     @Test
+    fun withKeepPagesRunning_thePanesStayActiveWhileTheWindowIsAway_andBackgroundTabsDont() {
+        val (left, right, hidden) = twoPanesAndABackgroundTab()
+        viewModel.setKeepPagesRunningInBackground(true)
+        assertTrue(viewModel.uiState.value.settings.keepPagesRunningInBackground)
+
+        viewModel.setWindowShown(false)
+        assertTrue("The pages on screen keep running", active(left) && active(right))
+        assertFalse("A background tab is paused as always", active(hidden))
+
+        // Turned off while away: they pause at once, as before
+        viewModel.setKeepPagesRunningInBackground(false)
+        assertFalse(active(left))
+        assertFalse(active(right))
+
+        viewModel.setKeepPagesRunningInBackground(true)
+        assertTrue(active(left) && active(right))
+        viewModel.setWindowShown(true)
+        assertTrue(active(left) && active(right))
+        assertFalse(active(hidden))
+    }
+
+    @Test
+    fun withKeepPagesRunning_aPaneUnderAFullscreenPageIsStillPaused() {
+        viewModel.setKeepPagesRunningInBackground(true)
+        viewModel.splitCurrentTab(currentOnLeft = true)
+        val (left, right) = viewModel.uiState.value.paneTabIds
+        engine.sessions.getValue(left).simulateFullScreen(true)
+        viewModel.setWindowShown(false)
+        assertTrue(active(left))
+        assertFalse(active(right))
+    }
+
+    @Test
     fun aCallKeepsRunning_minimised_behindFullscreen_orInTheBackground() {
         val (left, right, hidden) = twoPanesAndABackgroundTab()
         engine.sessions.getValue(right).simulateRecording(true)

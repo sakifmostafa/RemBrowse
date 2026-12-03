@@ -1107,7 +1107,8 @@ class BrowserViewModel(
      * The window was minimised or covered ([shown] false), or came back. While it is away no
      * page is active, as for a background tab: it stops painting and its timers fire at most
      * once a second (RemBrowse keeps background pages running: see EngineConfig). Pages using
-     * the camera or microphone stay active.
+     * the camera or microphone stay active, and so do the pages in the panes when
+     * [BrowserSettings.keepPagesRunningInBackground] is on.
      */
     fun setWindowShown(shown: Boolean) {
         if (windowShown == shown) return
@@ -1458,6 +1459,13 @@ class BrowserViewModel(
     fun setAskBeforeDownloading(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(askBeforeDownloading = enabled)) }
         persistCurrentState()
+    }
+
+    /** Whether the pages on screen keep running while the window is away; see [setWindowShown]. */
+    fun setKeepPagesRunningInBackground(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(keepPagesRunningInBackground = enabled)) }
+        persistCurrentState()
+        syncSessions()
     }
 
     /** Whether a touchpad's two-finger sideways swipe goes back and forward. */
@@ -1988,8 +1996,10 @@ class BrowserViewModel(
                 engine.getSession(tab.id) ?: return@forEach
             }
             // A pane is only worth running while someone can see it: not under a fullscreen
-            // page, and not while the whole window is away. A call keeps running wherever it is.
-            val seen = inPane && windowShown && (fullscreenId == null || tab.id == fullscreenId)
+            // page, and not while the whole window is away, unless Settings keeps the pages on
+            // screen running then. A call keeps running wherever it is.
+            val windowCounts = windowShown || state.settings.keepPagesRunningInBackground
+            val seen = inPane && windowCounts && (fullscreenId == null || tab.id == fullscreenId)
             session.setVisible(seen || tab.id in recordingTabIds)
             session.setFocusedForExtensions(tab.id == activeId)
         }

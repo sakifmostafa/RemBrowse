@@ -560,6 +560,7 @@ fun RemBrowseScreen(
             onSetEnhancedPrivacy = browserViewModel::setEnhancedPrivacy,
             onSetAdBlocker = extensionsViewModel::setAdBlockerEnabled,
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
+            onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
             onSetKeepHistory = browserViewModel::setKeepHistory,
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,

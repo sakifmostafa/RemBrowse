@@ -2,6 +2,15 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Keep pages running in the background.** A new switch, **Settings → Tabs → In the background → Keep pages running in the background**, off by default. When it is on, the pages you had on screen keep running while you use other apps, instead of pausing until you come back: a timer keeps counting, a chat keeps receiving and a live page keeps updating. While RemBrowse is in the background with it on, a notification says "RemBrowse: pages kept running", and tapping it brings RemBrowse back. Tabs that weren't on screen pause as before, and a page under a fullscreen video still pauses. It is off by default because pages running unseen use more battery. With it off, nothing changes: the pages on screen pause when RemBrowse leaves the screen, as before.
+
+### Fixed
+* **SSH sessions stay connected while RemBrowse is in the background.** Leaving RemBrowse for a while dropped every terminal's connection: Android freezes an app in the background within seconds, the connection went silent, and the server or the network in between closed it. Now, while any terminal is connected (or connecting), RemBrowse keeps running, with a notification that says how many SSH sessions are open, such as "RemBrowse: 2 SSH sessions open". Tapping it brings RemBrowse back, and its **Disconnect all** button ends every session and keeps the tabs. The notification goes away when the last session ends or its tab closes. If notifications are turned off for RemBrowse, the sessions are still kept; only the notification is hidden.
+* **Quiet SSH sessions aren't dropped.** A session nobody types in now asks the server for an answer every 30 seconds, as OpenSSH's `ServerAliveInterval` does, so routers, firewalls and servers that close idle connections leave it open. When the server stops answering for 90 seconds, the session ends with "The server stopped answering." and **Reconnect** is offered, instead of a terminal that looks connected and does nothing.
+
 ## v0.16.3 (2026-12-01) — Suggestions under the address bar, a Home button, and an update channel
 
 ### Added

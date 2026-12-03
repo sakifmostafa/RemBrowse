@@ -83,7 +83,7 @@ class TrileadSshConnector(
             val session = connection.openSession()
             session.requestPTY("xterm-256color", request.columns, request.rows, request.widthPx, request.heightPx, null)
             session.startShell()
-            return TrileadShell(connection, session, onOutput, onClosed)
+            return TrileadShell(connection, session, socket, onOutput, onClosed)
         } catch (e: Exception) {
             connection.close()
             throw e as? SshConnectException ?: SshConnectException(e.message ?: "The connection failed.", e)
@@ -245,6 +245,7 @@ class TrileadSshConnector(
 private class TrileadShell(
     private val connection: Connection,
     private val session: Session,
+    private val socket: OwnSocket,
     private val onOutput: (ByteArray, Int) -> Unit,
     private val onClosed: (String?) -> Unit
 ) : SshShell {
@@ -254,8 +255,20 @@ private class TrileadShell(
     }
     private val closed = AtomicBoolean(false)
 
+    // The library's ping is a request the server must answer (OpenSSH answers it as it does its
+    // own keepalive@openssh.com). Connection is marked deprecated in sshlib 2.2.53 but is still
+    // the library's way in.
+    @Suppress("DEPRECATION")
+    private val keepalive = SshKeepalive(
+        intervalMillis = SshKeepalive.INTERVAL_MILLIS,
+        maxUnanswered = SshKeepalive.MAX_UNANSWERED,
+        ping = { connection.ping() },
+        onDead = { finish("The server stopped answering.") }
+    )
+
     init {
         Thread({ readUntilClosed() }, "ssh-reader").apply { isDaemon = true }.start()
+        keepalive.start()
     }
 
     private fun readUntilClosed() {
@@ -301,15 +314,29 @@ private class TrileadShell(
 
     private fun finish(reason: String?) {
         if (!closed.compareAndSet(false, true)) return
+        keepalive.stop()
         writer.shutdown()
         // Closing sends the server a goodbye on the calling thread, and Android refuses network
         // use on the main thread (where Disconnect and closing a tab come from): without a thread
         // of its own the socket and the server's session were left open
         Thread({
             runCatching { session.close() }
-            runCatching { connection.close() }
+            // The library's close() waits for a ping still out (both hold the connection's lock),
+            // which a dead server never answers: then the socket is closed under it, which ends
+            // the ping and lets close() through
+            val goodbye = Thread({ runCatching { connection.close() } }, "ssh-close-connection").apply {
+                isDaemon = true
+                start()
+            }
+            goodbye.join(CLOSE_WAIT_MILLIS)
+            if (goodbye.isAlive) socket.close()
         }, "ssh-close").apply { isDaemon = true }.start()
         onClosed(reason)
+    }
+
+    private companion object {
+        /** How long a clean goodbye may take before the socket is simply closed. */
+        const val CLOSE_WAIT_MILLIS = 3_000L
     }
 }
 

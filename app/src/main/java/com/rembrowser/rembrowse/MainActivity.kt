@@ -188,6 +188,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      */
     val androidPermissions = ActivityPermissionBridge(application)
 
+    /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
+    val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
+
     init {
         val runtime = (application as RemBrowseApplication).geckoRuntime
         val clipboard = GeckoImageClipboard(application, runtime)
@@ -283,6 +286,15 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                 .distinctUntilChanged()
                 .collect(terminal::retainSessions)
         }
+        // Open SSH sessions, and pages when Settings says so, keep RemBrowse running in the background
+        keepAlive.onDisconnectAll = terminal::disconnectAll
+        viewModelScope.launch { terminal.openSessions.collect(keepAlive::setOpenSshSessions) }
+        viewModelScope.launch {
+            browser.uiState
+                .map { it.settings.keepPagesRunningInBackground }
+                .distinctUntilChanged()
+                .collect(keepAlive::setKeepPagesSetting)
+        }
     }
 
     private fun openTabForExtension(url: String) {
@@ -313,6 +325,10 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         terminal.closeAll()
+        // The window is gone for good: nothing is kept running for it
+        keepAlive.onDisconnectAll = null
+        keepAlive.setOpenSshSessions(0)
+        keepAlive.setKeepPagesSetting(false)
         downloads.shutdown()
         browser.shutdown()
         extensionManager.dismissPopup()
@@ -652,15 +668,20 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         holder.browser.setWindowShown(true)
+        holder.keepAlive.setWindowShown(true)
         // Only a window on screen can show the system's permission dialog
         holder.androidPermissions.attach(launchAndroidPermissions)
     }
 
     // Gecko only pauses a page when its view's surface goes, and a TextureView's survives the
-    // window being minimised; without this the pages on screen would keep running unseen
+    // window being minimised; without this the pages on screen would keep running unseen.
+    // Unless Settings keeps them running: then the service is started while Android still
+    // allows it (shortly after the window leaves the screen).
     override fun onStop() {
         super.onStop()
         holder.browser.setWindowShown(false)
+        // Being re-created is not leaving the screen
+        if (!isChangingConfigurations) holder.keepAlive.setWindowShown(false)
         holder.androidPermissions.detach(launchAndroidPermissions)
     }
 

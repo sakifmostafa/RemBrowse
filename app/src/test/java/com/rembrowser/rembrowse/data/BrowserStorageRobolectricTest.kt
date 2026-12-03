@@ -87,6 +87,7 @@ class BrowserStorageRobolectricTest {
             openNewTabsNextToCurrent = true,
             desktopSiteByDefault = false,
             askBeforeDownloading = false,
+            keepPagesRunningInBackground = true,
             pageRendering = PageRendering.DIRECT,
             swipeNavigation = false,
             reverseSwipeDirection = true,
@@ -95,6 +96,19 @@ class BrowserStorageRobolectricTest {
         repository.saveState(PersistedBrowserState(settings = settings))
 
         assertEquals(settings, repository.loadState().settings)
+    }
+
+    @Test
+    fun keepPagesRunningInBackground_isOffOnANewInstall_andForSettingsSavedBeforeIt() {
+        assertFalse(BrowserSettings().keepPagesRunningInBackground)
+        assertFalse("Nothing saved yet", repository.loadState().settings.keepPagesRunningInBackground)
+        saveRawSettings("""{"accent":"GREEN","askBeforeDownloading":false}""")
+        assertFalse(repository.loadState().settings.keepPagesRunningInBackground)
+
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(keepPagesRunningInBackground = true)))
+        assertTrue(repository.loadState().settings.keepPagesRunningInBackground)
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(keepPagesRunningInBackground = false)))
+        assertFalse(repository.loadState().settings.keepPagesRunningInBackground)
     }
 
     @Test

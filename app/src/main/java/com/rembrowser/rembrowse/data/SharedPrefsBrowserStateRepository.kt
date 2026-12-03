@@ -116,6 +116,7 @@ class SharedPrefsBrowserStateRepository(
                     put("desktopSiteByDefault", state.settings.desktopSiteByDefault)
                     put(KEY_DESKTOP_SITE_SET_FOR_DEVICE, state.desktopSiteSetForDevice)
                     put("askBeforeDownloading", state.settings.askBeforeDownloading)
+                    put("keepPagesRunningInBackground", state.settings.keepPagesRunningInBackground)
                     put("keepHistory", state.settings.keepHistory)
                     put("pageRendering", state.settings.pageRendering.name)
                     put("swipeNavigation", state.settings.swipeNavigation)
@@ -203,6 +204,10 @@ class SharedPrefsBrowserStateRepository(
                     ),
                     desktopSiteByDefault = settingsObj.optBoolean("desktopSiteByDefault", defaults.desktopSiteByDefault),
                     askBeforeDownloading = settingsObj.optBoolean("askBeforeDownloading", defaults.askBeforeDownloading),
+                    keepPagesRunningInBackground = settingsObj.optBoolean(
+                        "keepPagesRunningInBackground",
+                        defaults.keepPagesRunningInBackground
+                    ),
                     keepHistory = settingsObj.optBoolean("keepHistory", defaults.keepHistory),
                     pageRendering = PageRendering.fromNameOrDefault(settingsObj.optString("pageRendering", "")),
                     swipeNavigation = settingsObj.optBoolean("swipeNavigation", defaults.swipeNavigation),

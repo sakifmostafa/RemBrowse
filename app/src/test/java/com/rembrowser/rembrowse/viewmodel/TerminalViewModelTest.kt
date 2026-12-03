@@ -91,6 +91,44 @@ class TerminalViewModelTest {
     }
 
     @Test
+    fun openSessions_countsTabsConnectedOrConnecting_andDisconnectAllEndsThemButKeepsTheTabs() {
+        val host = server(password = "secret")
+        assertEquals(0, vm.openSessions.value)
+        vm.session("idle")
+        assertEquals("A tab with nothing chosen holds nothing open", 0, vm.openSessions.value)
+
+        vm.connect("a", TerminalTarget.SavedHost(host.id))
+        assertEquals("Connecting counts: the password may be typed in another app", 1, vm.openSessions.value)
+        vm.connect("b", TerminalTarget.SavedHost(host.id))
+        main.drainUntil("both shells") { status("a") is TerminalStatus.Connected && status("b") is TerminalStatus.Connected }
+        idle()
+        assertEquals(2, vm.openSessions.value)
+
+        vm.session("b").disconnect()
+        idle()
+        assertEquals(1, vm.openSessions.value)
+        vm.connect("b", TerminalTarget.SavedHost(host.id))
+        main.drainUntil("b again") { status("b") is TerminalStatus.Connected }
+        idle()
+        assertEquals(2, vm.openSessions.value)
+
+        vm.disconnectAll()
+        idle()
+        assertEquals(0, vm.openSessions.value)
+        assertTrue(status("a") is TerminalStatus.Disconnected)
+        assertTrue(status("b") is TerminalStatus.Disconnected)
+
+        // Closing a connected tab counts too
+        vm.connect("a", TerminalTarget.SavedHost(host.id))
+        main.drainUntil("a again") { status("a") is TerminalStatus.Connected }
+        idle()
+        assertEquals(1, vm.openSessions.value)
+        vm.closeSession("a")
+        idle()
+        assertEquals(0, vm.openSessions.value)
+    }
+
+    @Test
     fun aPasswordIsAskedFor_andRememberedWhenTicked() {
         val host = server()
         vm.connect("tab", TerminalTarget.SavedHost(host.id))

@@ -146,6 +146,7 @@ class SettingsActions(
     val onSetEnhancedPrivacy: (Boolean) -> Unit,
     val onSetAdBlocker: (Boolean) -> Unit,
     val onSetAskBeforeDownloading: (Boolean) -> Unit,
+    val onSetKeepPagesRunningInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
     val onSetSwipeNavigation: (Boolean) -> Unit = {},
@@ -499,6 +500,17 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
             )
         }
     }
+    Spacer(modifier = Modifier.height(24.dp))
+
+    GroupTitle("In the background")
+    Spacer(modifier = Modifier.height(8.dp))
+    SwitchRow(
+        title = "Keep pages running in the background",
+        description = "Pages on screen keep running while you use other apps. Uses more battery.",
+        checked = settings.keepPagesRunningInBackground,
+        onCheckedChange = actions.onSetKeepPagesRunningInBackground,
+        testTag = "setting_keep_pages_running"
+    )
     Spacer(modifier = Modifier.height(24.dp))
 
     GroupTitle("Tab rail")

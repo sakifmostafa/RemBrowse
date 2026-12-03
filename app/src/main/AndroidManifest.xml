@@ -16,6 +16,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeping open SSH sessions, and pages when Settings allows it, running while RemBrowse is
+         in the background (KeepAliveService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- The permissions above would otherwise make the hardware required, hiding RemBrowse from
          devices without it. A site simply finds no camera or position there. -->
@@ -74,6 +78,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/download_paths" />
         </provider>
+
+        <!-- Keeps RemBrowse running in the background while SSH sessions are open, and while
+             pages are kept running when Settings → Tabs allows it. specialUse: no other type
+             fits an SSH client or a browser, and dataSync is limited to 6 hours a day from
+             Android 15. Not exported: only RemBrowse starts it. -->
+        <service
+            android:name=".service.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's open SSH terminal sessions connected, and, only when the user turns it on in Settings, the web pages they had on screen running, while the app is in the background. Stops when the last session closes or the app returns to the screen." />
+        </service>
 
         <!-- Tells a page its notification was swiped away. Not exported: only RemBrowse's own
              notifications reach it. -->

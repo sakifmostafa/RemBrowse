@@ -69,6 +69,16 @@ class TerminalViewModel(
 
     private val sessions = LinkedHashMap<String, TerminalConnection>()
     private val titleWatchers = HashMap<String, Job>()
+    private val statusWatchers = HashMap<String, Job>()
+
+    private val _openSessions = MutableStateFlow(0)
+
+    /**
+     * How many terminal tabs have a connection open, or being opened (a password or a server's
+     * key may be waiting for an answer). While there are any, RemBrowse keeps running in the
+     * background so they aren't dropped.
+     */
+    val openSessions: StateFlow<Int> = _openSessions.asStateFlow()
 
     /** Accepted server keys, as the connections check them (called on the connecting thread). */
     private val hostKeys = object : HostKeyStore {
@@ -92,7 +102,10 @@ class TerminalViewModel(
 
     /** The connection of terminal tab [tabId], made the first time it is asked for. */
     fun session(tabId: String): TerminalConnection = sessions.getOrPut(tabId) {
-        TerminalConnection(tabId, connector, hostKeys, postToMain, runInBackground).also { watchTitle(it) }
+        TerminalConnection(tabId, connector, hostKeys, postToMain, runInBackground).also {
+            watchTitle(it)
+            statusWatchers[tabId] = scope.launch { it.status.collect { countOpenSessions() } }
+        }
     }
 
     /**
@@ -156,7 +169,18 @@ class TerminalViewModel(
     /** Ends tab [tabId]'s connection and forgets its screen: the tab was closed. */
     fun closeSession(tabId: String) {
         titleWatchers.remove(tabId)?.cancel()
+        statusWatchers.remove(tabId)?.cancel()
         sessions.remove(tabId)?.disconnect(silently = true)
+        countOpenSessions()
+    }
+
+    /** Ends every terminal's connection, keeping the tabs and their screens (the notification's Disconnect all). */
+    fun disconnectAll() {
+        sessions.values.forEach { it.disconnect() }
+    }
+
+    private fun countOpenSessions() {
+        _openSessions.value = sessions.values.count { isOpen(it.status.value) }
     }
 
     /** Closes the connections of tabs that are no longer open. */
@@ -167,6 +191,9 @@ class TerminalViewModel(
     fun closeAll() {
         sessions.keys.toList().forEach(::closeSession)
     }
+
+    private fun isOpen(status: TerminalStatus): Boolean =
+        status !is TerminalStatus.Idle && status !is TerminalStatus.Disconnected
 
     private fun watchTitle(connection: TerminalConnection) {
         titleWatchers[connection.tabId] = scope.launch {

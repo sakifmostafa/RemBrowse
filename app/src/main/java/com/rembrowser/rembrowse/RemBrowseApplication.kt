@@ -12,6 +12,8 @@ import com.rembrowser.rembrowse.engine.GeckoEngineFetch
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.iconImageLoader
+import com.rembrowser.rembrowse.service.BackgroundKeepAlive
+import com.rembrowser.rembrowse.service.KeepAliveService
 import java.io.IOException
 import org.mozilla.geckoview.GeckoRuntime
 
@@ -38,6 +40,12 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     }
 
     val geckoRuntime: GeckoRuntime by runtimeOnce
+
+    /**
+     * Keeps RemBrowse running in the background while SSH sessions are open, or pages are kept
+     * running (see the class). One for the process, since the service it runs belongs to it.
+     */
+    val backgroundKeepAlive: BackgroundKeepAlive by lazy { BackgroundKeepAlive(KeepAliveService.control(this)) }
 
     override fun onCreate() {
         super.onCreate()
