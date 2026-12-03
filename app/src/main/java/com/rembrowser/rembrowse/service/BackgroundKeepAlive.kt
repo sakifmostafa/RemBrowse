@@ -31,8 +31,11 @@ data class KeepAliveReasons(val sshSessions: Int, val keepingPages: Boolean) {
 
 /** Starts, updates and stops the foreground service. Behind an interface for the tests. */
 interface KeepAliveServiceControl {
-    /** Starts the service showing [reasons], or updates the one running. */
-    fun show(reasons: KeepAliveReasons)
+    /**
+     * Starts the service showing [reasons], or updates the one running. False when Android
+     * refused to start it (RemBrowse was already in the background).
+     */
+    fun show(reasons: KeepAliveReasons): Boolean
 
     fun stop()
 }
@@ -54,7 +57,7 @@ class BackgroundKeepAlive(private val service: KeepAliveServiceControl) {
     // window is still being made
     private var windowShown = true
 
-    /** What the service shows now; null while it isn't running. */
+    /** What the service shows now; null while it isn't running (or couldn't be started). */
     var current: KeepAliveReasons? = null
         private set
 
@@ -81,10 +84,23 @@ class BackgroundKeepAlive(private val service: KeepAliveServiceControl) {
         onDisconnectAll?.invoke()
     }
 
+    /**
+     * The service stopped without being asked: Android refused to put it in the foreground. The
+     * next change (the window coming back, a session opening or closing) starts it again.
+     */
+    fun serviceLost() {
+        current = null
+    }
+
     private fun update() {
         val next = KeepAliveReasons.of(openSshSessions, keepPagesSetting, windowShown)
         if (next == current) return
-        current = next
-        if (next == null) service.stop() else service.show(next)
+        if (next == null) {
+            current = null
+            service.stop()
+        } else {
+            // Refused: nothing is running, and the next change tries again
+            current = if (service.show(next)) next else null
+        }
     }
 }

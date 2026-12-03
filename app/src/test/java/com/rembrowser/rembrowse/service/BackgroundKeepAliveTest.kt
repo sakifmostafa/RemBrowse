@@ -10,8 +10,13 @@ class BackgroundKeepAliveTest {
 
     private class RecordingControl : KeepAliveServiceControl {
         val calls = mutableListOf<String>()
-        override fun show(reasons: KeepAliveReasons) {
-            calls += "show ${reasons.sshSessions} ${reasons.keepingPages}"
+
+        /** Whether Android lets the service start: false as if RemBrowse were already in the background. */
+        var allowed = true
+
+        override fun show(reasons: KeepAliveReasons): Boolean {
+            calls += "show ${reasons.sshSessions} ${reasons.keepingPages}" + if (allowed) "" else " refused"
+            return allowed
         }
         override fun stop() {
             calls += "stop"
@@ -74,6 +79,34 @@ class BackgroundKeepAliveTest {
         assertEquals("Pages still need it", KeepAliveReasons(0, true), keepAlive.current)
         keepAlive.setWindowShown(true)
         assertEquals(listOf("show 1 false", "show 1 true", "show 0 true", "stop"), control.calls)
+    }
+
+    @Test
+    fun aRefusedStart_leavesNothingRecorded_andTheNextChangeTriesAgain() {
+        keepAlive.setKeepPagesSetting(true)
+        control.allowed = false
+        keepAlive.setWindowShown(false)
+        assertNull("Nothing runs", keepAlive.current)
+
+        // Still refused while away; a session opening tries again
+        keepAlive.setOpenSshSessions(1)
+        assertNull(keepAlive.current)
+
+        // Back on screen, where Android allows it: the session's service starts
+        control.allowed = true
+        keepAlive.setWindowShown(true)
+        assertEquals(KeepAliveReasons(1, false), keepAlive.current)
+        assertEquals(listOf("show 0 true refused", "show 1 true refused", "show 1 false"), control.calls)
+    }
+
+    @Test
+    fun theServiceLostAfterStarting_isStartedAgainOnTheNextChange() {
+        keepAlive.setOpenSshSessions(1)
+        keepAlive.serviceLost()
+        assertNull(keepAlive.current)
+        keepAlive.setWindowShown(true)
+        assertEquals(listOf("show 1 false", "show 1 false"), control.calls)
+        assertEquals(KeepAliveReasons(1, false), keepAlive.current)
     }
 
     @Test

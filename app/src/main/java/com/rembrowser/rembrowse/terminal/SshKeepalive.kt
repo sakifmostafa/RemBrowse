@@ -16,8 +16,9 @@ import java.util.concurrent.TimeUnit
  * Any end of a ping counts as an answer, a failure too: a server that answers the request the
  * wrong way is still there, and a connection that broke is reported by its reading thread.
  *
- * The intervals are counted while the device is awake: asleep, nothing runs, so time asleep is
- * never taken for a silent server.
+ * Pings run only while the device is awake (no wake lock or alarm, for the battery): a long deep
+ * sleep can still let a router or server drop a session. Time asleep is never taken for a silent
+ * server either, since the intervals stop counting too.
  */
 internal class SshKeepalive(
     private val intervalMillis: Long,

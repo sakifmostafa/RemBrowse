@@ -319,12 +319,15 @@ private class TrileadShell(
         // Closing sends the server a goodbye on the calling thread, and Android refuses network
         // use on the main thread (where Disconnect and closing a tab come from): without a thread
         // of its own the socket and the server's session were left open
+        // A clean goodbye can wait without limit on a dead server: closing the channel waits out
+        // a key exchange in progress or a full send buffer, and the library's close() waits for a
+        // ping still out (both hold the connection's lock). So it gets a few seconds, and then
+        // the socket is closed under it, which ends whatever it waits for.
         Thread({
-            runCatching { session.close() }
-            // The library's close() waits for a ping still out (both hold the connection's lock),
-            // which a dead server never answers: then the socket is closed under it, which ends
-            // the ping and lets close() through
-            val goodbye = Thread({ runCatching { connection.close() } }, "ssh-close-connection").apply {
+            val goodbye = Thread({
+                runCatching { session.close() }
+                runCatching { connection.close() }
+            }, "ssh-goodbye").apply {
                 isDaemon = true
                 start()
             }

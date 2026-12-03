@@ -33,27 +33,28 @@ class KeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        running = this
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
         if (intent?.action == ACTION_DISCONNECT_ALL) {
             // Started by the notification's button, as an ordinary start: the sessions end, and
             // the keep-alive updates or stops this service as they do
             keepAlive.disconnectAll()
-            // Nothing left to keep alive, and no other start is on its way
-            if (keepAlive.current == null && !startPending) stopSelf()
+            // Nothing left to keep alive, and no start is on its way (which must reach
+            // startForeground first): this start was an ordinary one, and may simply stop
+            if (running !== this && !startPending) stopSelf()
             return START_NOT_STICKY
         }
         startPending = false
         // Android requires startForeground after startForegroundService, even when the reasons
-        // went away meanwhile; the service then stops at once
+        // went away meanwhile (a stop asked for before now did nothing): the service then
+        // stops at once
         val reasons = keepAlive.current
-        show(reasons ?: shown ?: KeepAliveReasons(sshSessions = 0, keepingPages = true))
-        if (reasons == null) end()
+        val shownNow = show(reasons ?: shown ?: KeepAliveReasons(sshSessions = 0, keepingPages = true))
+        if (!shownNow) {
+            keepAlive.serviceLost()
+        } else if (reasons == null) {
+            end()
+        }
         return START_NOT_STICKY
     }
 
@@ -63,7 +64,11 @@ class KeepAliveService : Service() {
         super.onDestroy()
     }
 
-    internal fun show(reasons: KeepAliveReasons) {
+    /**
+     * Puts the service in the foreground with [reasons] in its notification, or updates it; false
+     * when Android refused, and the service is then stopping.
+     */
+    internal fun show(reasons: KeepAliveReasons): Boolean {
         shown = reasons
         ensureChannel(this)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -71,16 +76,24 @@ class KeepAliveService : Service() {
         } else {
             0
         }
-        try {
+        return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, reasons), type)
+            // Live only now: until it is, stopping would break startForegroundService's promise
+            running = this
+            true
         } catch (e: RuntimeException) {
-            // Android refused (it was asked from the background): nothing is kept alive
+            // Android refused (it was asked from the background): nothing is kept alive. Android
+            // drops what startForegroundService required as soon as startForeground is called,
+            // before it refuses, so stopping now doesn't count as never having called it.
             Log.w(TAG, "Couldn't keep RemBrowse running in the background", e)
             end()
+            false
         }
     }
 
     internal fun end() {
+        // Forgotten at once, so a start asked for while this one stops starts a new one
+        if (running === this) running = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -93,7 +106,10 @@ class KeepAliveService : Service() {
         private const val NOTIFICATION_ID = 0x5e55
         const val ACTION_DISCONNECT_ALL = "com.rembrowser.rembrowse.action.DISCONNECT_ALL"
 
-        /** The service while it runs. Main thread only, as every service callback is. */
+        /**
+         * The service while it runs in the foreground: set once startForeground worked, cleared
+         * as it stops. Main thread only, as every service callback is.
+         */
         private var running: KeepAliveService? = null
 
         /** A start was asked for and the service hasn't been told yet. */
@@ -103,24 +119,24 @@ class KeepAliveService : Service() {
         fun control(context: Context): KeepAliveServiceControl = object : KeepAliveServiceControl {
             private val appContext = context.applicationContext
 
-            override fun show(reasons: KeepAliveReasons) {
-                running?.let {
-                    it.show(reasons)
-                    return
-                }
-                if (startPending) return
-                try {
+            override fun show(reasons: KeepAliveReasons): Boolean {
+                running?.let { return it.show(reasons) }
+                // The start on its way shows the reasons as they are when it arrives
+                if (startPending) return true
+                return try {
                     ContextCompat.startForegroundService(appContext, Intent(appContext, KeepAliveService::class.java))
                     startPending = true
+                    true
                 } catch (e: RuntimeException) {
                     // ForegroundServiceStartNotAllowedException: RemBrowse is already in the background
                     Log.w(TAG, "Couldn't start keeping RemBrowse running in the background", e)
+                    false
                 }
             }
 
             override fun stop() {
                 // A start still on its way stops itself when it arrives (see onStartCommand):
-                // stopping a service before it called startForeground is an error on some versions
+                // stopping a service before it called startForeground crashes the app
                 running?.end()
             }
         }
