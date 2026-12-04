@@ -1,24 +1,24 @@
 {
-  "versionName": "0.16.3",
-  "scannedAt": "2026-12-01T04:09:08Z",
+  "versionName": "0.16.4",
+  "scannedAt": "2026-12-04T04:28:23Z",
   "files": {
     "RemBrowse-arm64-v8a.apk": {
-      "sha256": "d26dd65107c9963bdb0bb3a3bbe48f414c5101249298c0d0f93518a92d8813a4",
-      "url": "https://www.virustotal.com/gui/file/d26dd65107c9963bdb0bb3a3bbe48f414c5101249298c0d0f93518a92d8813a4",
+      "sha256": "7c391a6fddc9d1bed4ee29bf1f6e89048bad12f1b2e7a32f8587c8258cc080d0",
+      "url": "https://www.virustotal.com/gui/file/7c391a6fddc9d1bed4ee29bf1f6e89048bad12f1b2e7a32f8587c8258cc080d0",
       "malicious": 0,
       "suspicious": 0,
       "harmless": 0,
-      "undetected": 60,
-      "engines": 60
+      "undetected": 56,
+      "engines": 56
     },
     "RemBrowse-x86_64.apk": {
-      "sha256": "a7103c6d570e4de92f7249567897a6e1215cc93dc9d16127ba624ac413526dab",
-      "url": "https://www.virustotal.com/gui/file/a7103c6d570e4de92f7249567897a6e1215cc93dc9d16127ba624ac413526dab",
+      "sha256": "d07e0a9330ac19f89ddf74cae3c38330ce7146dba2316d45f82fad2218cd6e4d",
+      "url": "https://www.virustotal.com/gui/file/d07e0a9330ac19f89ddf74cae3c38330ce7146dba2316d45f82fad2218cd6e4d",
       "malicious": 0,
       "suspicious": 0,
       "harmless": 0,
-      "undetected": 63,
-      "engines": 63
+      "undetected": 59,
+      "engines": 59
     }
   }
 }
