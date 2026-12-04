@@ -1,4 +1,4 @@
-# RemBrowse User Guide (`v0.16.3`)
+# RemBrowse User Guide (`v0.16.4`)
 
 RemBrowse is a minimal, tiled web browser with Firefox extension support, built for Android laptops (Googlebook OS) and Android devices.
 
@@ -137,7 +137,7 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 * **Tab switcher**: select **Tab switcher** under the menu button at the top of the rail (or the tab counter). Type to filter by title or address, press Enter to open the first match, select a card to switch to it, or use **×** on a card to close it. Right-click or long-press a card for **Close tab** and **Close other tabs** (the tabs on screen stay), or middle-click it to close it.
 * `Ctrl+Tab` / `Ctrl+Shift+Tab` move to the next or previous tab.
 * Tabs in the background keep running at a slower pace, as in a desktop browser, so a chat or mail app open in another tab keeps working (and Telegram open in several tabs no longer hangs). They stop drawing until you show them again. When Android closes a background tab to free memory, it is reloaded when you return to it, and tabs are restored after a restart.
-* While RemBrowse is minimised its pages keep running as long as it is the last app you used; once you use other apps, Android pauses RemBrowse until you come back.
+* While RemBrowse is minimised its pages keep running as long as it is the last app you used; once you use other apps, Android pauses RemBrowse until you come back. To keep the pages on screen running while you use other apps, turn on **Settings → Tabs → In the background → Keep pages running in the background** (off by default, as it uses more battery). A notification, "RemBrowse: pages kept running", shows while it is at work; tapping it brings RemBrowse back. Tabs that weren't on screen pause as before.
 * If a tab's page crashes, it is reloaded for you. After repeated crashes it shows a **Reload** button instead.
 * Your extensions run in a process of their own. If Android keeps ending it, for example to free memory while RemBrowse is in the background, RemBrowse starts it again as soon as you come back, or after a few seconds if you are using RemBrowse at the time, so a VPN or ad blocker carries on. If it keeps stopping while you are using RemBrowse, it waits longer before each try (up to half an hour) until it stays up.
 * **Site icons**: tabs, pinned sites, bookmarks and History show each site's icon: the one the site names for itself in its pages, sharp at the rail's size where the site has one, or else its `/favicon.ico`, or its first letter when neither loads. A pinned site shows the icon its pages name once you have visited the site. Sites whose only icon is an SVG drawing show their `/favicon.ico` or letter, as RemBrowse can't draw SVG icons. Icons are fetched through the browser engine without your cookies for that site, and never from your device or home network for a site on the internet.
@@ -234,6 +234,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
   * **Open new tabs** — **At the end of the tab list** (the default) or **Next to the current tab**. A tab that a page opens goes next to that page.
   * **Swipe with two fingers to go back** — on by default. A touchpad's two-finger swipe right goes back and left goes forward, when the page has nothing to scroll that way.
   * **Swipe the other way** — off by default, shown while swipes are on. Left goes back and right goes forward instead.
+  * **Keep pages running in the background** — off by default. The pages on screen keep running while you use other apps, with a notification saying so; see [Tabs](#4-tabs).
   * **Ask for desktop sites** — on by default on tablets and laptops, off on phones (a screen whose shorter side is under 600 dp). New tabs ask websites for their desktop version; turn it off to get mobile sites. On a phone updated from 0.15.0 or older it is turned off once, the first time 0.16.0 starts, since it was on there only as the old default; turn it back on and it stays on. It applies to new tabs and to tabs with no site in them yet. To change a single tab, use **More → Desktop site**, which is highlighted and ticked while that tab asks for desktop sites.
   * **Show tab titles** — off by default. On a wide window the tab rail is expanded, with each tab's title beside its icon, and the page moves over to make room; the rail's menu button does the same. On a narrower window the rail stays narrow, and its menu button opens it over the page for a moment. See [The expanded tab rail](#the-expanded-tab-rail).
   * **Home button** — **Show home button** (on by default) and, while it is on, **Home page**: **Start page** (the default) or **Custom address**, typed and saved with **Save**. See [The Home button](#the-home-button).
@@ -366,6 +367,8 @@ The first time you connect to a server, RemBrowse shows its **key fingerprint** 
 * **Scroll back** through earlier output with the mouse wheel, two fingers on the touchpad, or `Shift+Page Up` / `Shift+Page Down`. Typing returns to the bottom. In full-screen programs (`less`, `man`, `htop`, `vim`), the wheel scrolls the program instead.
 * The **bar above the terminal** shows the host and whether it is connected (green), connecting (yellow) or disconnected (red), with buttons for the theme and text size (one menu), disconnecting or reconnecting, and the terminal's settings.
 * When the connection ends, the last screen stays. Press **Enter** or **Reconnect** to connect again.
+* **Sessions stay connected in the background.** While any terminal is connected, RemBrowse keeps running when you switch to other apps, with a notification such as "RemBrowse: 2 SSH sessions open". Tap it to come back, or use its **Disconnect all** button to end every session and keep the tabs. It goes away when the last session ends.
+* A quiet session asks the server for an answer every 30 seconds while the device is awake, so idle connections aren't closed by routers or servers. If the server stops answering for 90 seconds, the session ends with "The server stopped answering." and **Reconnect** is offered.
 * Closing the tab disconnects.
 
 ### Command suggestions
