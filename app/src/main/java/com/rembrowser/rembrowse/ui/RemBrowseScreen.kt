@@ -114,6 +114,7 @@ import com.rembrowser.rembrowse.ui.components.FocusBeforeCapture
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
 import com.rembrowser.rembrowse.ui.components.ScreenshotNoticeBar
+import com.rembrowser.rembrowse.ui.components.SiteDataNoticeBar
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.rememberReduceMotion
 import com.rembrowser.rembrowse.ui.components.reportCaptureRegion
@@ -420,6 +421,7 @@ fun RemBrowseScreen(
     val findInPage by browserViewModel.findInPage.collectAsStateWithLifecycle()
     val pageMenu by browserViewModel.pageMenu.collectAsStateWithLifecycle()
     val printPreview by browserViewModel.printPreview.collectAsStateWithLifecycle()
+    val siteDataNotice by browserViewModel.siteDataNotice.collectAsStateWithLifecycle()
     val permissionRequests by browserViewModel.permissionRequests.collectAsStateWithLifecycle()
     val sitePermissions by browserViewModel.sitePermissions.collectAsStateWithLifecycle()
     val sitePermissionActions = remember(browserViewModel) {
@@ -568,7 +570,8 @@ fun RemBrowseScreen(
             onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
             onSetShowHomeButton = browserViewModel::setShowHomeButton,
             onSetHomePage = browserViewModel::setHomePage,
-            onSaveCustomHomePage = browserViewModel::setCustomHomePage
+            onSaveCustomHomePage = browserViewModel::setCustomHomePage,
+            onClearAllSiteData = browserViewModel::clearAllSiteData
         )
     }
     val openDownload = { id: String -> downloadsViewModel.open(id, onOpenDownload) }
@@ -794,6 +797,7 @@ fun RemBrowseScreen(
                         onTriggerExtensionAction = extensionsViewModel::triggerBrowserAction,
                         onNewTerminal = { openTerminal(TerminalTarget.Picker) },
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
+                        onClearSiteData = browserViewModel::clearSiteData,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
@@ -969,6 +973,8 @@ fun RemBrowseScreen(
                         downloadsViewModel.clearMessage()
                     }
                 )
+                // Leaves by itself after a few seconds, as the download notice does
+                SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,

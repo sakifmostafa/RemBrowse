@@ -16,6 +16,7 @@ import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
@@ -35,6 +36,7 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.PrintPreview
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.SiteDataNotice
 import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionEntry
@@ -137,6 +139,14 @@ class BrowserViewModel(
     private val _printPreview = MutableStateFlow<PrintPreview?>(null)
     val printPreview: StateFlow<PrintPreview?> = _printPreview.asStateFlow()
     private var printPreviewSerial = 0L
+
+    /**
+     * The note that cookies and site data were cleared (or that the engine refused to), shown for a few
+     * seconds; null when there is none. Kept apart from uiState, like [findInPage].
+     */
+    private val _siteDataNotice = MutableStateFlow<SiteDataNotice?>(null)
+    val siteDataNotice: StateFlow<SiteDataNotice?> = _siteDataNotice.asStateFlow()
+    private var siteDataNoticeSerial = 0L
 
     /** When the print screen last closed (null: never), so a page cannot reopen it at once. */
     private var printPreviewClosedAt: Long? = null
@@ -1795,6 +1805,47 @@ class BrowserViewModel(
         forgetAllowedOnce(site, kind = null)
         stopCapturing(site, setOf(SitePermissionKind.CAMERA, SitePermissionKind.MICROPHONE))
         _sitePermissions.update { list -> list.filterNot { it.origin == site } }
+    }
+
+    /**
+     * Clears the cookies and site data of [site], the one the More menu named for the page in
+     * [tabId] (see [ClearableSite]), then reloads that page, so it starts again with nothing
+     * stored: the way out of a site that keeps failing on what it saved, such as a bot check that
+     * loops. Site permission decisions stay.
+     *
+     * The page is stopped first, so a load still under way can't store the cookie again between
+     * the clear and the reload; a script already running on the page can still write until the
+     * reload replaces it. The page is reloaded only if the tab is still on [site] when the
+     * engine is done: a tab that has moved on to another site keeps its page. The note shows
+     * either way, and when the engine refused to start the clear, the page is left as it was.
+     */
+    fun clearSiteData(tabId: String, site: ClearableSite) {
+        val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        if (!tab.isWebPage) return
+        engine.getSession(tabId)?.stop()
+        engine.clearSiteData(site.baseDomain) { cleared ->
+            val now = _uiState.value.tabs.firstOrNull { it.id == tabId }
+            val stillOnSite = now != null && now.isWebPage && ClearableSite.of(now.url)?.baseDomain == site.baseDomain
+            if (cleared && stillOnSite) engine.getSession(tabId)?.reload()
+            showSiteDataNotice(site.displayName, cleared)
+        }
+    }
+
+    /**
+     * Clears the cookies and site data of every site, which signs the user out of them. History,
+     * bookmarks, saved SSH hosts, extensions and site permission decisions stay. Open pages are
+     * not reloaded: each picks up the change when it next loads.
+     */
+    fun clearAllSiteData() {
+        engine.clearAllSiteData { cleared -> showSiteDataNotice(siteName = null, cleared = cleared) }
+    }
+
+    fun dismissSiteDataNotice() {
+        _siteDataNotice.value = null
+    }
+
+    private fun showSiteDataNotice(siteName: String?, cleared: Boolean) {
+        _siteDataNotice.value = SiteDataNotice(siteName, cleared, ++siteDataNoticeSerial)
     }
 
     /**

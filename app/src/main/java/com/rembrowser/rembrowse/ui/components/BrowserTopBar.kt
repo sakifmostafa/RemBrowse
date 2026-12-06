@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
@@ -99,6 +100,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -111,6 +116,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
@@ -176,11 +182,20 @@ fun BrowserTopBar(
      * click). Offered when Settings turn the Home button on: after Reload, or on a phone-width
      * window in the menu, beside Reload.
      */
-    onHome: (inNewTab: Boolean) -> Unit = {}
+    onHome: (inNewTab: Boolean) -> Unit = {},
+    /**
+     * Clears the cookies and site data of the site named in More (the active page's), for the
+     * active tab, then reloads the page. The site comes with the call, so the one cleared is
+     * the one the menu showed.
+     */
+    onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
     val noWebPage = activeTab?.isWebPage != true
+    val clearableSite = remember(activeTab?.url, noWebPage) {
+        if (noWebPage) null else ClearableSite.of(activeTab?.url)
+    }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
     // The More and Split buttons' menus open below them, however large the text (RemDropdownMenu)
@@ -295,7 +310,9 @@ fun BrowserTopBar(
                 onOpenSplitView = { showLayoutMenu = true },
                 onToggleDesktopMode = onToggleDesktopMode,
                 onTriggerExtensionAction = onTriggerExtensionAction,
-                onShowKeyboardShortcuts = onShowKeyboardShortcuts
+                onShowKeyboardShortcuts = onShowKeyboardShortcuts,
+                clearableSite = clearableSite,
+                onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } }
             )
             if (compact) {
                 SplitMenu(
@@ -891,7 +908,10 @@ private fun MoreMenu(
     onOpenSplitView: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onTriggerExtensionAction: (String) -> Unit,
-    onShowKeyboardShortcuts: () -> Unit
+    onShowKeyboardShortcuts: () -> Unit,
+    /** The active page's site, or null when there is none to clear on its own (see [ClearableSite.of]). */
+    clearableSite: ClearableSite? = null,
+    onClearSiteData: (ClearableSite) -> Unit = {}
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1039,6 +1059,11 @@ private fun MoreMenu(
             leadingIcon = { MenuIcon(Icons.Outlined.DesktopWindows) },
             modifier = Modifier.testTag("menu_desktop_site")
         )
+        // Beside Desktop site, the other thing here that is about the site open: one site only,
+        // so it needs no confirming, and the page reloads at once to show it worked
+        if (clearableSite != null) {
+            ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
+        }
         if (hasKeyboard) {
             RemMenuItem(
                 text = { Text("Keyboard shortcuts") },
@@ -1055,6 +1080,27 @@ private fun MoreMenu(
             modifier = Modifier.testTag("menu_settings")
         )
     }
+}
+
+/**
+ * More → "Clear cookies and site data for x.com", the site's name in a heavier weight, so the
+ * one site it touches stands out from the words around it.
+ */
+@Composable
+private fun ClearSiteDataMenuItem(siteName: String, onClick: () -> Unit) {
+    val label = remember(siteName) { clearSiteDataLabel(siteName) }
+    RemMenuItem(
+        text = { Text(label) },
+        leadingIcon = { MenuIcon(Icons.Outlined.Cookie) },
+        onClick = onClick,
+        modifier = Modifier.testTag("menu_clear_site_data")
+    )
+}
+
+/** "Clear cookies and site data for [siteName]", with the name emphasised. */
+internal fun clearSiteDataLabel(siteName: String): AnnotatedString = buildAnnotatedString {
+    append("Clear cookies and site data for ")
+    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(siteName) }
 }
 
 /**

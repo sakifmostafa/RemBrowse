@@ -15,6 +15,7 @@ import com.rembrowser.rembrowse.engine.iconImageLoader
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
 import java.io.IOException
+import okhttp3.OkHttp
 import org.mozilla.geckoview.GeckoRuntime
 
 class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
@@ -49,6 +50,11 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // OkHttp's list of public suffixes is an Android asset read through this context. AndroidX
+        // Startup hands it over too, but not before every test, and once a lookup has failed for
+        // want of it the list stays unread; More's "Clear cookies and site data" is left out
+        // without it (see ClearableSite)
+        OkHttp.initialize(this)
         // Before anything is composed: the flags are read as input and focus events arrive
         keepComposeInputAsTested()
         // Before any window starts, so the recovery knows when one is on screen

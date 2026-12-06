@@ -47,6 +47,7 @@ import com.rembrowser.rembrowse.model.AmoAddon
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.ArchivedAdBlocker
 import com.rembrowser.rembrowse.model.DefaultAdBlocker
 import com.rembrowser.rembrowse.model.DownloadItem
@@ -80,6 +81,8 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.ThemeMode
+import androidx.test.core.app.ApplicationProvider
+import okhttp3.OkHttp
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -114,6 +117,8 @@ class UiSnapshotTest {
     fun setUp() {
         assumeTrue("Pass -Prembrowse.screenshots=<dir> to render snapshots", outputDir != null)
         outputDir!!.mkdirs()
+        // The list of public suffixes, for the site More offers to clear (archdaily.com)
+        OkHttp.initialize(ApplicationProvider.getApplicationContext())
     }
 
     @After
@@ -354,6 +359,44 @@ class UiSnapshotTest {
         launch()
         composeRule.onNodeWithTag("more_button").performClick()
         save("08-more-menu")
+    }
+
+    @Test
+    fun moreMenuLight() {
+        launch(settings = BrowserSettings(themeMode = ThemeMode.LIGHT))
+        composeRule.onNodeWithTag("more_button").performClick()
+        save("08b-more-menu-light")
+    }
+
+    // Clear cookies and site data: the per-site notice, and the Settings dialog, in both themes
+    @Test
+    fun clearSiteDataNotice() {
+        launch()
+        composeRule.runOnUiThread { browserVm.clearSiteData("arch", ClearableSite.of("https://www.archdaily.com/")!!) }
+        save("08c-clear-site-data-notice")
+    }
+
+    @Test
+    fun clearSiteDataNoticeLight() {
+        launch(settings = BrowserSettings(themeMode = ThemeMode.LIGHT))
+        composeRule.runOnUiThread { browserVm.clearSiteData("arch", ClearableSite.of("https://www.archdaily.com/")!!) }
+        save("08d-clear-site-data-notice-light")
+    }
+
+    @Test
+    fun clearSiteDataDialog() {
+        launch()
+        composeRule.runOnUiThread { browserVm.openSettings(SettingsSection.PRIVACY) }
+        composeRule.onNodeWithTag("setting_clear_site_data").performScrollTo().performClick()
+        save("07f-clear-site-data-dialog")
+    }
+
+    @Test
+    fun clearSiteDataDialogLight() {
+        launch(settings = BrowserSettings(themeMode = ThemeMode.LIGHT, accent = AccentColor.TEAL))
+        composeRule.runOnUiThread { browserVm.openSettings(SettingsSection.PRIVACY) }
+        composeRule.onNodeWithTag("setting_clear_site_data").performScrollTo().performClick()
+        save("07g-clear-site-data-dialog-light")
     }
 
     @Test

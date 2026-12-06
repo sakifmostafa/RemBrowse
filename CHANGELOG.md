@@ -4,6 +4,9 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ## Unreleased
 
+### Added
+* **Clear cookies and site data.** For the site you are on: **More → Clear cookies and site data for x.com** (the row names the site) clears that site's cookies, stored data, sign-ins and cached files, then reloads the page, and a short note at the bottom says it is done. It is the way out of a site that keeps failing on something it saved, such as a "Verify you are human" check that keeps coming back. It covers the whole site, so on `www.x.com` it also clears `x.com` and `api.x.com`, and it includes what the site stored while embedded in other sites and what other sites stored inside its pages; a site under a shared address, such as `you.github.io`, is cleared on its own. For every site: **Settings → Privacy → Clear cookies and site data**, which asks first, since it signs you out of all of them. Either way, history, bookmarks, saved SSH hosts, extensions and site permissions stay. Until now the only clearing was the automatic clearing of redirect trackers under **Enhanced privacy**.
+
 ### Fixed
 * **Copy, paste and select all work on a page after a screenshot.** After a screenshot with `Ctrl+Alt+S`, `Ctrl+A`, `Ctrl+C` and `Ctrl+V` could stop working in the tab: the screenshot overlay kept the page from seeing `Alt` let go, so the page went on treating it as held, and `Ctrl+V` arrived as `Ctrl+Alt+V` and did nothing. The same could happen with `Shift`. Now, when `Alt`, `Shift`, `Ctrl` or another modifier key held from before the screenshot is let go while the overlay is up, the page that had it pressed is told so when it next has the keyboard, before the next key it gets. Every other key, typing included, is still kept from the page until the overlay closes. Pressing `Alt` once on its own, which used to bring the shortcuts back, is no longer needed.
 

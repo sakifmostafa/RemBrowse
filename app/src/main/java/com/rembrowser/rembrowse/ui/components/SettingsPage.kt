@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -43,6 +44,9 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -55,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -156,7 +161,9 @@ class SettingsActions(
     val onSetShowHomeButton: (Boolean) -> Unit = {},
     val onSetHomePage: (HomePage) -> Unit = {},
     /** Saves a typed custom home page; false when it is not a web address, and nothing is saved. */
-    val onSaveCustomHomePage: (String) -> Boolean = { false }
+    val onSaveCustomHomePage: (String) -> Boolean = { false },
+    /** Clears every site's cookies and site data; asked for only after the user confirmed it. */
+    val onClearAllSiteData: () -> Unit = {}
 )
 
 /**
@@ -296,7 +303,8 @@ fun SettingsPage(
                             adBlockerBusy = extensionsState.isInstallingAdBlocker,
                             adBlockerError = extensionsState.adBlockerError,
                             onSetAdBlocker = actions.onSetAdBlocker,
-                            onSetEnhancedPrivacy = actions.onSetEnhancedPrivacy
+                            onSetEnhancedPrivacy = actions.onSetEnhancedPrivacy,
+                            onClearAllSiteData = actions.onClearAllSiteData
                         )
                         SettingsSection.SITE_PERMISSIONS -> SitePermissionsSection(
                             entries = sitePermissions,
@@ -913,8 +921,10 @@ private fun PrivacySection(
     adBlockerBusy: Boolean,
     adBlockerError: String?,
     onSetAdBlocker: (Boolean) -> Unit,
-    onSetEnhancedPrivacy: (Boolean) -> Unit
+    onSetEnhancedPrivacy: (Boolean) -> Unit,
+    onClearAllSiteData: () -> Unit
 ) {
+    var confirmClear by remember { mutableStateOf(false) }
     SettingsRows {
         SwitchRow(
             title = "Block ads and trackers",
@@ -942,7 +952,70 @@ private fun PrivacySection(
             place = RowPlace(1, 2)
         )
     }
+    // An action, not a setting, so a group of its own under the switches. Every site at once
+    // signs the user out of all of them, so it is confirmed first; one site is cleared from More.
+    Spacer(modifier = Modifier.height(24.dp))
+    ActionRow(
+        title = "Clear cookies and site data",
+        description = "Signs you out of sites. Keeps history, bookmarks, SSH hosts and extensions.",
+        icon = Icons.Outlined.Cookie,
+        onClick = { confirmClear = true },
+        testTag = "setting_clear_site_data"
+    )
+    if (confirmClear) {
+        ClearAllSiteDataDialog(
+            onConfirm = {
+                confirmClear = false
+                onClearAllSiteData()
+            },
+            onDismiss = { confirmClear = false }
+        )
+    }
 }
+
+/**
+ * Asks before clearing every site's cookies and site data: what it does to the user (signed out
+ * everywhere), what it leaves alone, and Clear in the error colours, since it can't be undone.
+ */
+@Composable
+internal fun ClearAllSiteDataDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .widthIn(max = ConfirmDialogMaxWidth)
+            .testTag("clear_site_data_dialog"),
+        icon = { Icon(Icons.Outlined.Cookie, contentDescription = null) },
+        title = { Text("Clear cookies and site data?") },
+        text = {
+            Text(
+                text = "This signs you out of sites and removes what they saved on this device. " +
+                    "Your history, bookmarks, saved SSH hosts and extensions stay as they are.",
+                color = colors.onSurfaceVariant
+            )
+        },
+        confirmButton = {
+            // Filled, as a dialog's one main action is here (PrimaryDialogButton), but in the error
+            // colours: the accent can be red too, and Cancel takes the accent
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                modifier = Modifier.testTag("clear_site_data_confirm")
+            ) {
+                Text("Clear")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("clear_site_data_cancel")) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * Material's narrowest dialog width, so a short confirmation keeps its text to about 50
+ * characters a line instead of stretching to the 560dp a dialog may take.
+ */
+private val ConfirmDialogMaxWidth = 400.dp
 
 @Composable
 private fun AboutSection(versionName: String, updates: UpdatesUiState?, updateActions: UpdateActions?) {
@@ -1109,6 +1182,34 @@ internal fun lastCheckedText(millis: Long): String {
         "today at " + time.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
     } else {
         "on " + time.toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+    }
+}
+
+/**
+ * A setting that does something when pressed rather than staying on or off, such as Clear
+ * cookies and site data: a segmented list item like [SwitchRow]'s, with a decorative icon before
+ * the title (the title names the action), the whole row the button.
+ */
+@Composable
+internal fun ActionRow(
+    title: String,
+    description: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    place: RowPlace = RowPlace.Alone
+) {
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = place.index, count = place.count),
+        modifier = Modifier
+            .semantics { role = Role.Button }
+            .testTag(testTag),
+        leadingContent = { Icon(icon, contentDescription = null) },
+        supportingContent = description?.let { { Text(it) } },
+        colors = settingsRowColors()
+    ) {
+        Text(title)
     }
 }
 
