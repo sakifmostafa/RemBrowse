@@ -178,6 +178,15 @@ class PaneGeckoView(
     }
 
     /**
+     * The page's own word on whether anything under the touch that just started can scroll
+     * sideways, from RemBrowse's page helper: it decides, with GeckoView's answer, whether a
+     * two-finger sideways swipe may go back or forward ([TouchpadSwipeNavigator.onPageSides]).
+     */
+    fun onPageSides(sides: PageSides) {
+        swipe.onPageSides(sides)
+    }
+
+    /**
      * A possible swipe's press, handed to the page as `onTouchEvent` would, with word back of
      * how the page handles it: what decides whether the swipe may navigate.
      */

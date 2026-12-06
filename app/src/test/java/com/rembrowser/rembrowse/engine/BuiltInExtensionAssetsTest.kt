@@ -161,7 +161,44 @@ class BuiltInExtensionAssetsTest {
     @Test
     fun pageMenu_versionWasBumpedSoInstalledCopiesUpdate() {
         // Versions already shipped: an installed copy of the same version keeps its old script
-        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1"))
+        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0"))
+    }
+
+    @Test
+    fun pageMenu_scriptSaysAtEachTouchStartWhatCanScrollSideways() {
+        val source = pageMenuSource
+        assertTrue(source.contains("\"touchstart\""))
+        assertTrue("A page must not be able to fake the touch", source.contains("!event.isTrusted"))
+        // Passive, so the page's own scrolling never waits for it
+        assertTrue(source.contains("{ capture: true, passive: true }"))
+        assertTrue(source.contains("overscrollBehaviorX"))
+        // With where the touch started, in the view's pixels, so the app can tell whose word it is
+        assertTrue(source.contains("sendNativeMessage(NATIVE_APP, { type: \"sideScroll\", left, right, x, y })"))
+        assertTrue(source.contains("window.visualViewport"))
+        assertTrue(source.contains("window.devicePixelRatio"))
+        assertTrue("Only the top page: a frame's places are its own", source.contains("if (window === window.top)"))
+        // Rows that scroll from their right: right to left, reversed flex rows, a right to left body
+        assertTrue(source.contains("row-reverse"))
+        assertTrue(source.contains("document.body ? getComputedStyle(document.body)"))
+        assertFalse("Asking must not scroll anything", Regex("""scrollLeft\s*[-+]?=(?!=)""").containsMatchIn(source))
+    }
+
+    @Test
+    fun pageSides_readsTheSideScrollMessage_only() {
+        val message = JSONObject().put("type", "sideScroll").put("left", true).put("right", false)
+            .put("x", 812.5).put("y", 40)
+        assertEquals(
+            PageSides(keepsLeft = true, keepsRight = false, x = 812.5f, y = 40f),
+            GeckoBrowserEngine.pageSides(message)
+        )
+        assertNull("Not a place", GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("x", "812")))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject(message.toString()).apply { remove("y") }))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("type", "pageMenu")))
+        assertNull("Not a yes or no", GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("left", "true")))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject().put("type", "sideScroll").put("left", true)))
+        assertNull(GeckoBrowserEngine.pageSides("sideScroll"))
+        assertFalse(GeckoBrowserEngine.isPageMenuMessage(message))
+        assertNull(GeckoBrowserEngine.linkOpenRequest(message))
     }
 
     private val pageMenuSource by lazy {
