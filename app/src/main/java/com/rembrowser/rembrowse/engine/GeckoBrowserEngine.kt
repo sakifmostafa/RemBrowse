@@ -750,7 +750,10 @@ class GeckoBrowserEngine(
                             declaredSiteIcons(message, sender.url, sender.isTopLevel)?.takeIf { it.isNotEmpty() }?.let {
                                 handle.listener.onSiteIconsDeclared(handle.tabId, sender.url, it)
                             }
-                            pageSides(message)?.let { (sessionOwners[handle.session] as? PaneGeckoView)?.onPageSides(it) }
+                            // Only the top page's: a frame's places are its own, not the view's
+                            pageSides(message)?.takeIf { sender.isTopLevel }?.let {
+                                (sessionOwners[handle.session] as? PaneGeckoView)?.onPageSides(it)
+                            }
                             if (isPageImageCopy(message)) {
                                 // The page's promise settles with the answer: true once it is copied.
                                 // The picture is decoded and checked off this (the main) thread.
@@ -981,15 +984,17 @@ class GeckoBrowserEngine(
 
         /**
          * What [message] from the page menu helper says about a touch that just started: whether
-         * anything under it can still scroll sideways each way ([PageSides]), or null when it is
-         * not such a message.
+         * anything under it can still scroll sideways each way, and where it started in the page
+         * view's pixels ([PageSides]); null when it is not such a message.
          */
         internal fun pageSides(message: Any?): PageSides? {
             val json = message as? org.json.JSONObject ?: return null
             if (json.optString("type") != "sideScroll") return null
             val left = json.opt("left") as? Boolean ?: return null
             val right = json.opt("right") as? Boolean ?: return null
-            return PageSides(keepsLeft = left, keepsRight = right)
+            val x = (json.opt("x") as? Number)?.toFloat()?.takeIf { it.isFinite() } ?: return null
+            val y = (json.opt("y") as? Number)?.toFloat()?.takeIf { it.isFinite() } ?: return null
+            return PageSides(keepsLeft = left, keepsRight = right, x = x, y = y)
         }
 
         /** Whether [message] from the page menu helper hands over a picture a page copied. */

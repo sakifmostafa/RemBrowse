@@ -338,7 +338,9 @@ watchIcons();
 // the finger, or the page itself, can still scroll sideways towards either side. A box whose
 // overscroll-behavior-x stops a scroll at its edge keeps it both ways, as it keeps the swipe in
 // Chrome. Sent for a touchscreen's touches as well, which the app leaves alone: a page can't tell
-// the two apart.
+// the two apart. So the word comes with where the touch started, in the app's view's pixels, and
+// the app heeds it only for a swipe that started there. Only the top page says it: a frame's
+// places are its own, and a box inside a closed shadow root isn't in the touch's path.
 
 // Whether the page itself scrolls sideways: not with overflow-x hidden or clip on the root, or on
 // the body when the root leaves it visible (the body's then applies to the page)
@@ -346,6 +348,35 @@ function pageScrollsSideways() {
   const rootValue = getComputedStyle(document.documentElement).overflowX;
   const value = rootValue === "visible" && document.body ? getComputedStyle(document.body).overflowX : rootValue;
   return value !== "hidden" && value !== "clip";
+}
+
+// Whether a box scrolled to the start of its scrolling (scrollLeft 0) sits at its right edge, with
+// scrollLeft running from 0 down to minus the range. It does when its content runs right to left
+// (direction rtl, or a vertical-rl writing mode), and for a flex row reversed against it (a
+// row-reverse row in a left to right box). The page goes by the body's direction and writing mode,
+// as browsers do for the viewport (a <body dir=rtl> under a left to right <html>).
+function startsAtRight(box, style, isPage) {
+  const own = isPage && document.body ? getComputedStyle(document.body) : style;
+  const mode = own.writingMode;
+  if (mode.startsWith("vertical") || mode.startsWith("sideways")) {
+    return mode.endsWith("rl");
+  }
+  const rtl = own.direction === "rtl";
+  const reversedRow = !isPage && /flex$/.test(style.display) && style.flexDirection === "row-reverse";
+  return rtl !== reversedRow;
+}
+
+// Whether a box that can scroll sideways by range can still scroll left and right
+function scrollSides(box, style, isPage, range) {
+  const x = box.scrollLeft;
+  if (x > 0.5) {
+    return { left: true, right: x < range - 0.5 };
+  }
+  if (x < -0.5) {
+    return { left: x > -range + 0.5, right: true };
+  }
+  // At the start of its scrolling: the left edge, or the right one
+  return startsAtRight(box, style, isPage) ? { left: true, right: false } : { left: false, right: true };
 }
 
 function sidewaysScroll(event) {
@@ -363,15 +394,9 @@ function sidewaysScroll(event) {
     const range = node.scrollWidth - node.clientWidth;
     const scrolls = range >= 1 && (!isPage || pageScrollsSideways());
     if (scrolls) {
-      // Right to left, scrollLeft runs from 0 at the right edge down to minus the range
-      const x = node.scrollLeft;
-      const rtl = style.direction === "rtl";
-      if (rtl ? x > -range + 0.5 : x > 0.5) {
-        sides.left = true;
-      }
-      if (rtl ? x < -0.5 : x < range - 0.5) {
-        sides.right = true;
-      }
+      const can = scrollSides(node, style, isPage, range);
+      sides.left = sides.left || can.left;
+      sides.right = sides.right || can.right;
     }
     if ((scrolls || isPage) && style.overscrollBehaviorX !== "auto") {
       sides.left = true;
@@ -384,14 +409,28 @@ function sidewaysScroll(event) {
   return sides;
 }
 
-window.addEventListener(
-  "touchstart",
-  event => {
-    if (!event.isTrusted || event.touches.length !== 1) {
-      return;
-    }
-    const { left, right } = sidewaysScroll(event);
-    browser.runtime.sendNativeMessage(NATIVE_APP, { type: "sideScroll", left, right }).catch(() => {});
-  },
-  { capture: true, passive: true }
-);
+// Where a touch started, in the app's view's pixels: client coordinates are the layout viewport's,
+// in CSS pixels; the view shows the visual viewport, zoomed by its scale
+function viewPoint(touch) {
+  const visual = window.visualViewport;
+  const scale = window.devicePixelRatio * (visual ? visual.scale : 1);
+  return {
+    x: (touch.clientX - (visual ? visual.offsetLeft : 0)) * scale,
+    y: (touch.clientY - (visual ? visual.offsetTop : 0)) * scale
+  };
+}
+
+if (window === window.top) {
+  window.addEventListener(
+    "touchstart",
+    event => {
+      if (!event.isTrusted || event.touches.length !== 1) {
+        return;
+      }
+      const { left, right } = sidewaysScroll(event);
+      const { x, y } = viewPoint(event.touches[0]);
+      browser.runtime.sendNativeMessage(NATIVE_APP, { type: "sideScroll", left, right, x, y }).catch(() => {});
+    },
+    { capture: true, passive: true }
+  );
+}

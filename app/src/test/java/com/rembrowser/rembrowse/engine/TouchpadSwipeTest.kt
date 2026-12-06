@@ -117,12 +117,12 @@ class SwipeRulesTest {
 
     @Test
     fun thePagesWord_leavesASwipeOnlyWhenNothingScrollsThatWay() {
-        val nothing = PageSides(keepsLeft = false, keepsRight = false)
-        val leftOnly = PageSides(keepsLeft = true, keepsRight = false)
-        val rightOnly = PageSides(keepsLeft = false, keepsRight = true)
+        val nothing = PageSides(keepsLeft = false, keepsRight = false, x = 0f, y = 0f)
+        val leftOnly = PageSides(keepsLeft = true, keepsRight = false, x = 0f, y = 0f)
+        val rightOnly = PageSides(keepsLeft = false, keepsRight = true, x = 0f, y = 0f)
         for (direction in SwipeDirection.entries) {
             assertTrue(SwipeRules.pageSidesLeaveSwipe(nothing, direction))
-            assertFalse(SwipeRules.pageSidesLeaveSwipe(PageSides(keepsLeft = true, keepsRight = true), direction))
+            assertFalse(SwipeRules.pageSidesLeaveSwipe(PageSides(keepsLeft = true, keepsRight = true, x = 0f, y = 0f), direction))
         }
         // Back shows what is to the left: a box that can still scroll left keeps it
         assertFalse(SwipeRules.pageSidesLeaveSwipe(leftOnly, SwipeDirection.BACK))
@@ -201,7 +201,13 @@ class TouchpadSwipeNavigatorTest {
         navigator.handle(event) { forwarded += it.action }
     }
 
-    private fun down(x: Number = 100, time: Long = 0L) = feed(MotionEvent.ACTION_DOWN, x, time = time)
+    /** Where the latest press was, in the view's pixels. */
+    private var pressX = 100f
+
+    private fun down(x: Number = 100, time: Long = 0L) {
+        pressX = x.toFloat()
+        feed(MotionEvent.ACTION_DOWN, x, time = time)
+    }
     private fun move(x: Number, y: Number = 100, time: Long = 0L) = feed(MotionEvent.ACTION_MOVE, x, y, time)
     private fun up(x: Number, time: Long = 0L) = feed(MotionEvent.ACTION_UP, x, time = time)
 
@@ -214,8 +220,8 @@ class TouchpadSwipeNavigatorTest {
     private val namesThePage = PageScroll(HANDLED, 0, OVERSCROLL)
 
     /** The page's own word on the latest touch: what under the finger can still scroll sideways. */
-    private fun pageSays(left: Boolean = false, right: Boolean = false) =
-        navigator.onPageSides(PageSides(keepsLeft = left, keepsRight = right))
+    private fun pageSays(left: Boolean = false, right: Boolean = false, x: Float = pressX, y: Float = 100f) =
+        navigator.onPageSides(PageSides(keepsLeft = left, keepsRight = right, x = x, y = y))
 
     /** Delivers the page's answer for the latest press. */
     private fun answer(scroll: PageScroll = pageLeaves) = downs.last().invoke(scroll)
@@ -499,6 +505,83 @@ class TouchpadSwipeNavigatorTest {
         pageSays(left = true)
         move(220, time = 300)
         up(220, time = 400)
+        assertEquals(listOf(SwipeDirection.BACK), navigation.went)
+    }
+
+    @Test
+    fun aWordAboutAnotherTouch_arrivingDuringTheWait_isIgnored() {
+        // A touchscreen tap elsewhere, answered late on a busy page: nothing scrolls there
+        down(); answer(namesThePage)
+        move(130, time = 10)
+        pageSays(x = 600f, y = 400f)
+        move(140, time = 20)
+        assertEquals("Still waiting for this press's word", listOf(moveAction, moveAction), forwarded)
+        assertTrue(feedback.calls.isEmpty())
+
+        // This press's own word, the row under it can still scroll left
+        pageSays(left = true, x = 103f, y = 98f)
+        move(220, time = 10 + SwipeRules.PAGE_SIDES_WAIT_MS * 2)
+        up(220, time = 20 + SwipeRules.PAGE_SIDES_WAIT_MS * 2)
+        assertEquals(listOf(moveAction, moveAction, moveAction, MotionEvent.ACTION_UP), forwarded)
+        assertTrue(navigation.went.isEmpty())
+    }
+
+    @Test
+    fun aWordJustOutsideTheMatchingDistance_isAnotherTouchs() {
+        val near = SwipeRules.PAGE_SIDES_MATCH_DP // density 1
+        down(); answer(namesThePage)
+        move(130, time = 10)
+        pageSays(left = true, x = 100f + near + 1f)
+        pageSays(left = true, y = 100f - near - 1f)
+        move(140, time = 10 + SwipeRules.PAGE_SIDES_WAIT_MS)
+        assertEquals(cancel, forwarded.last())
+    }
+
+    @Test
+    fun aFlickThatLiftsWhileWaiting_navigates_byGeckoViewsAnswer() {
+        // No word ever comes (about:, the PDF viewer): the lift decides
+        down(time = 0); answer(namesThePage)
+        move(130, time = 10) // could have been taken here, at 30 px
+        move(160, time = 20)
+        up(160, time = 25)
+        assertEquals(listOf(moveAction, moveAction, cancel), forwarded)
+        assertEquals("end(true)", feedback.calls.last())
+        assertEquals(listOf(SwipeDirection.BACK), navigation.went)
+    }
+
+    @Test
+    fun aSlowLiftWhileWaiting_endsTheSwipeWithoutNavigating() {
+        down(time = 0); answer(namesThePage)
+        move(130, time = 10)
+        move(132, time = 100)
+        up(132, time = 140)
+        assertEquals("end(false)", feedback.calls.last())
+        assertTrue(navigation.went.isEmpty())
+    }
+
+    @Test
+    fun aLiftWhileWaiting_afterThePagesWordKeepsTheSwipe_staysWithThePage() {
+        down(time = 0); answer(namesThePage)
+        move(130, time = 10)
+        pageSays(left = true)
+        up(160, time = 20)
+        assertEquals(listOf(moveAction, MotionEvent.ACTION_UP), forwarded)
+        assertTrue(feedback.calls.isEmpty())
+        assertTrue(navigation.went.isEmpty())
+    }
+
+    @Test
+    fun aLateWord_countsProgressFromWhereTheSwipeCouldFirstHaveBeenTaken() {
+        down(time = 0); answer(namesThePage)
+        move(130, time = 10) // could have been taken here, at 30 px
+        move(170, time = 20)
+        pageSays()
+        move(180, time = 30)
+        assertEquals(cancel, forwarded.last())
+        move(181, time = 31)
+        assertEquals((81f - 30f) / 72f, feedback.lastProgress, 0.001f)
+        // Fast and past 30 %, as it was before the wait: a flick
+        up(181, time = 35)
         assertEquals(listOf(SwipeDirection.BACK), navigation.went)
     }
 

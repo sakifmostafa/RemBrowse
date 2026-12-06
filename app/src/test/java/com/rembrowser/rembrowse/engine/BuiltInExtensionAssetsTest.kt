@@ -172,13 +172,27 @@ class BuiltInExtensionAssetsTest {
         // Passive, so the page's own scrolling never waits for it
         assertTrue(source.contains("{ capture: true, passive: true }"))
         assertTrue(source.contains("overscrollBehaviorX"))
-        assertTrue(source.contains("sendNativeMessage(NATIVE_APP, { type: \"sideScroll\", left, right })"))
+        // With where the touch started, in the view's pixels, so the app can tell whose word it is
+        assertTrue(source.contains("sendNativeMessage(NATIVE_APP, { type: \"sideScroll\", left, right, x, y })"))
+        assertTrue(source.contains("window.visualViewport"))
+        assertTrue(source.contains("window.devicePixelRatio"))
+        assertTrue("Only the top page: a frame's places are its own", source.contains("if (window === window.top)"))
+        // Rows that scroll from their right: right to left, reversed flex rows, a right to left body
+        assertTrue(source.contains("row-reverse"))
+        assertTrue(source.contains("document.body ? getComputedStyle(document.body)"))
+        assertFalse("Asking must not scroll anything", Regex("""scrollLeft\s*[-+]?=(?!=)""").containsMatchIn(source))
     }
 
     @Test
     fun pageSides_readsTheSideScrollMessage_only() {
         val message = JSONObject().put("type", "sideScroll").put("left", true).put("right", false)
-        assertEquals(PageSides(keepsLeft = true, keepsRight = false), GeckoBrowserEngine.pageSides(message))
+            .put("x", 812.5).put("y", 40)
+        assertEquals(
+            PageSides(keepsLeft = true, keepsRight = false, x = 812.5f, y = 40f),
+            GeckoBrowserEngine.pageSides(message)
+        )
+        assertNull("Not a place", GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("x", "812")))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject(message.toString()).apply { remove("y") }))
         assertNull(GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("type", "pageMenu")))
         assertNull("Not a yes or no", GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("left", "true")))
         assertNull(GeckoBrowserEngine.pageSides(JSONObject().put("type", "sideScroll").put("left", true)))
