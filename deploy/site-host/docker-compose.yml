@@ -12,7 +12,7 @@ name: rembrowse-site
 
 services:
   web:
-    image: nginxinc/nginx-unprivileged:1.28.2-alpine
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine
     container_name: rembrowse-site-web
     restart: unless-stopped
     read_only: true
@@ -46,7 +46,7 @@ services:
       com.centurylinklabs.watchtower.enable: "false"
 
   tunnel:
-    image: cloudflare/cloudflared:2026.7.1
+    image: cloudflare/cloudflared:2026.12.0
     container_name: rembrowse-site-tunnel
     restart: unless-stopped
     command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run

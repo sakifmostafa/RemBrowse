@@ -62,7 +62,14 @@ enum class ScreenCaptureKey {
     SWALLOW,
 
     /** System keys (volume, power, media, the system's own Back) carry on as usual. */
-    PASS
+    PASS,
+
+    /**
+     * The release of a modifier key (Shift, Ctrl, Alt and the rest) pressed before the overlay
+     * came up, as Ctrl and Alt of Ctrl+Alt+S are: it goes to the page that saw the press, so the
+     * page doesn't keep the key held. A release types nothing.
+     */
+    RELEASE_TO_PAGE
 }
 
 /**
@@ -331,14 +338,38 @@ object KeyboardShortcuts {
      * key, a system key, passes on to the overlay's Back handler, which cancels it, as for the
      * find bar ([escapeClosesFindBar]). P takes the whole page only pressed alone
      * ([noModifiers]): Ctrl+P and the rest are kept from the page like any other key.
+     *
+     * The release ([isRelease]) of a modifier key (Shift, Ctrl, Alt, Meta, Fn, Sym, Num) is
+     * [ScreenCaptureKey.RELEASE_TO_PAGE]. Its press usually went to the page before the overlay
+     * came up, as Ctrl and Alt of Ctrl+Alt+S do, and a page that never sees the release keeps the
+     * key held: its Ctrl+V then arrives as Ctrl+Alt+V and does nothing. A release types nothing,
+     * so the page still gets no typing while the overlay is up.
      */
-    fun screenCaptureKey(keyCode: Int, isSystemKey: Boolean, noModifiers: Boolean = true): ScreenCaptureKey = when {
+    fun screenCaptureKey(
+        keyCode: Int,
+        isSystemKey: Boolean,
+        noModifiers: Boolean = true,
+        isRelease: Boolean = false
+    ): ScreenCaptureKey = when {
+        isRelease && keyCode in MODIFIER_KEYS -> ScreenCaptureKey.RELEASE_TO_PAGE
         keyCode == KeyEvent.KEYCODE_ESCAPE -> ScreenCaptureKey.CANCEL
         keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER -> ScreenCaptureKey.CAPTURE_FOCUSED
         keyCode == KeyEvent.KEYCODE_P && noModifiers -> ScreenCaptureKey.CAPTURE_WHOLE_PAGE
         isSystemKey -> ScreenCaptureKey.PASS
         else -> ScreenCaptureKey.SWALLOW
     }
+
+    /**
+     * The keys `KeyEvent.isModifierKey` names, listed here so plain unit tests, where Android's
+     * own methods return nothing, read them too.
+     */
+    private val MODIFIER_KEYS = setOf(
+        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+        KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT,
+        KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT,
+        KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
+        KeyEvent.KEYCODE_SYM, KeyEvent.KEYCODE_NUM, KeyEvent.KEYCODE_FUNCTION
+    )
 
     private fun resolveInTerminal(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): BrowserShortcut? {
         if (!ctrl || alt) return null

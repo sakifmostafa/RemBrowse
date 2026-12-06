@@ -208,11 +208,16 @@ class ScreenCaptureState {
 
     val isSelecting: Boolean get() = phase == Phase.SELECTING
 
+    /** How many times the overlay has been put up, so one time can be told from the next. */
+    var starts = 0
+        private set
+
     /** Puts the overlay up, unless a screenshot is already under way. The last notice goes, so it isn't taken. */
     fun start(): Boolean {
         if (phase != Phase.IDLE) return false
         notice = null
         phase = Phase.SELECTING
+        starts++
         return true
     }
 
@@ -584,8 +589,10 @@ fun ScreenCaptureOverlay(
                         if (event.type == KeyEventType.KeyDown) takeWholePageByKey()
                         true
                     }
-                    // Nothing reaches the page or terminal underneath while choosing
-                    ScreenCaptureKey.SWALLOW -> true
+                    // Nothing reaches the page or terminal underneath while choosing.
+                    // RELEASE_TO_PAGE can't come here: this asks about presses and releases alike
+                    // without isRelease, and the activity takes those releases first (see BrowserKeys).
+                    ScreenCaptureKey.SWALLOW, ScreenCaptureKey.RELEASE_TO_PAGE -> true
                     ScreenCaptureKey.PASS -> false
                 }
             }
