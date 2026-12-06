@@ -239,6 +239,25 @@ interface BrowserEngine {
 
     /** Forgets every decision remembered for [origin]. */
     fun clearSitePermissions(origin: String) {}
+
+    /**
+     * Clears the cookies and site data of [baseDomain], a registrable domain such as `x.com`
+     * (see `ClearableSite`): what its pages and subdomains stored, also while embedded in other
+     * sites, and what other sites stored while embedded in its pages. Site permission decisions
+     * stay. [onDone] is called on the main thread with whether it worked. Without an engine that
+     * keeps site data there is nothing to clear, which counts as not done.
+     */
+    fun clearSiteData(baseDomain: String, onDone: (cleared: Boolean) -> Unit) {
+        onDone(false)
+    }
+
+    /**
+     * Clears the cookies and site data of every site, as [clearSiteData] does for one. History,
+     * bookmarks, extensions and site permission decisions stay.
+     */
+    fun clearAllSiteData(onDone: (cleared: Boolean) -> Unit) {
+        onDone(false)
+    }
 }
 
 /** The user backed out of the permission prompt; not an error worth reporting. */

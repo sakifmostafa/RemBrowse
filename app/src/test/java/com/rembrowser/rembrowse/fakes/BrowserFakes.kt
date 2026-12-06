@@ -401,6 +401,39 @@ class FakeBrowserEngine : BrowserEngine {
         storedPermissions.removeAll { it.origin == origin }
     }
 
+    /** Every base domain clearSiteData was called for, in order. */
+    val clearedSiteDataDomains = mutableListOf<String>()
+
+    /** How many times clearAllSiteData was called. */
+    var allSiteDataClears = 0
+
+    /** What a clear reports when it finishes; false stands for the engine failing. */
+    var siteDataClearSucceeds = true
+
+    /**
+     * While true, clears wait in [pendingSiteDataClears] until [finishSiteDataClears], as the
+     * real engine answers later; otherwise they finish at once.
+     */
+    var holdSiteDataClears = false
+    private val pendingSiteDataClears = mutableListOf<(Boolean) -> Unit>()
+
+    /** Finishes the clears held so far, with [siteDataClearSucceeds]. */
+    fun finishSiteDataClears() {
+        val pending = pendingSiteDataClears.toList()
+        pendingSiteDataClears.clear()
+        pending.forEach { it(siteDataClearSucceeds) }
+    }
+
+    override fun clearSiteData(baseDomain: String, onDone: (cleared: Boolean) -> Unit) {
+        clearedSiteDataDomains += baseDomain
+        if (holdSiteDataClears) pendingSiteDataClears += onDone else onDone(siteDataClearSucceeds)
+    }
+
+    override fun clearAllSiteData(onDone: (cleared: Boolean) -> Unit) {
+        allSiteDataClears++
+        if (holdSiteDataClears) pendingSiteDataClears += onDone else onDone(siteDataClearSucceeds)
+    }
+
     private fun remember(origin: String, kind: SitePermissionKind, state: SitePermissionState, embeddedOrigin: String?) {
         storedPermissions.removeAll { it.origin == origin && it.kind == kind && it.embeddedOrigin == embeddedOrigin }
         storedPermissions += SitePermissionEntry(origin, SiteOrigins.displayHost(origin), kind, state, embeddedOrigin)

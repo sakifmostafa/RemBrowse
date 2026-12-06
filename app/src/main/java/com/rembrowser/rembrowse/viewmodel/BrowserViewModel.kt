@@ -16,6 +16,7 @@ import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
@@ -35,6 +36,7 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.PrintPreview
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.SiteDataNotice
 import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionEntry
@@ -137,6 +139,14 @@ class BrowserViewModel(
     private val _printPreview = MutableStateFlow<PrintPreview?>(null)
     val printPreview: StateFlow<PrintPreview?> = _printPreview.asStateFlow()
     private var printPreviewSerial = 0L
+
+    /**
+     * The note that cookies and site data were cleared (or could not be), shown for a few
+     * seconds; null when there is none. Kept apart from uiState, like [findInPage].
+     */
+    private val _siteDataNotice = MutableStateFlow<SiteDataNotice?>(null)
+    val siteDataNotice: StateFlow<SiteDataNotice?> = _siteDataNotice.asStateFlow()
+    private var siteDataNoticeSerial = 0L
 
     /** When the print screen last closed (null: never), so a page cannot reopen it at once. */
     private var printPreviewClosedAt: Long? = null
@@ -1795,6 +1805,41 @@ class BrowserViewModel(
         forgetAllowedOnce(site, kind = null)
         stopCapturing(site, setOf(SitePermissionKind.CAMERA, SitePermissionKind.MICROPHONE))
         _sitePermissions.update { list -> list.filterNot { it.origin == site } }
+    }
+
+    /**
+     * Clears the cookies and site data of the site open in [paneIndex] (its registrable domain,
+     * see [ClearableSite]), then reloads the page, so it starts again with nothing stored: the
+     * way out of a site that keeps failing on what it saved, such as a bot check that loops.
+     * Site permission decisions stay. A note says when it is done, or that it failed, in which
+     * case the page is left as it was.
+     */
+    fun clearSiteData(paneIndex: Int = _uiState.value.activePaneIndex) {
+        val tab = _uiState.value.tabForPane(paneIndex) ?: return
+        if (!tab.isWebPage) return
+        val site = ClearableSite.of(tab.url) ?: return
+        val tabId = tab.id
+        engine.clearSiteData(site.baseDomain) { cleared ->
+            if (cleared) engine.getSession(tabId)?.reload()
+            showSiteDataNotice(site.displayName, cleared)
+        }
+    }
+
+    /**
+     * Clears the cookies and site data of every site, which signs the user out of them. History,
+     * bookmarks, saved SSH hosts, extensions and site permission decisions stay. Open pages are
+     * not reloaded: each picks up the change when it next loads.
+     */
+    fun clearAllSiteData() {
+        engine.clearAllSiteData { cleared -> showSiteDataNotice(siteName = null, cleared = cleared) }
+    }
+
+    fun dismissSiteDataNotice() {
+        _siteDataNotice.value = null
+    }
+
+    private fun showSiteDataNotice(siteName: String?, cleared: Boolean) {
+        _siteDataNotice.value = SiteDataNotice(siteName, cleared, ++siteDataNoticeSerial)
     }
 
     /**

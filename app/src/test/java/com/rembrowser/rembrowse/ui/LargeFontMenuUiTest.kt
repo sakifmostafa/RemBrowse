@@ -97,7 +97,8 @@ class LargeFontMenuUiTest {
             "menu_new_tab", "menu_new_terminal", "menu_command_palette", "menu_find_in_page", "menu_print",
             "menu_screenshot"
         ) + (if (compact) listOf("split_button") else emptyList()) + listOf(
-            "menu_bookmarks", "menu_history", "menu_downloads", "menu_extensions", "menu_desktop_site", "menu_settings"
+            "menu_bookmarks", "menu_history", "menu_downloads", "menu_extensions", "menu_desktop_site", "menu_clear_site_data",
+            "menu_settings"
         )
 
     /**

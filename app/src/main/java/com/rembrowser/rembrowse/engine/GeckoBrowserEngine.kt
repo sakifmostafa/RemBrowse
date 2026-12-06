@@ -33,6 +33,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
@@ -876,6 +877,34 @@ class GeckoBrowserEngine(
         runOnMain { sitePermissions.clear(origin) }
     }
 
+    override fun clearSiteData(baseDomain: String, onDone: (cleared: Boolean) -> Unit) {
+        runOnMain {
+            whenCleared(onDone) { runtime.storageController.clearDataFromBaseDomain(baseDomain, SITE_DATA_CLEAR_FLAGS) }
+        }
+    }
+
+    override fun clearAllSiteData(onDone: (cleared: Boolean) -> Unit) {
+        runOnMain {
+            whenCleared(onDone) { runtime.storageController.clearData(SITE_DATA_CLEAR_FLAGS) }
+        }
+    }
+
+    /** Starts [clear] and reports its outcome to [onDone], on the main thread, where this runs. */
+    private fun whenCleared(onDone: (Boolean) -> Unit, clear: () -> GeckoResult<Void>) {
+        val result = runCatching(clear).getOrElse {
+            Log.w(TAG, "Could not clear site data", it)
+            onDone(false)
+            return
+        }
+        result.accept(
+            { onDone(true) },
+            { error ->
+                Log.w(TAG, "Could not clear site data", error)
+                onDone(false)
+            }
+        )
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
@@ -885,6 +914,32 @@ class GeckoBrowserEngine(
     }
 
     companion object {
+        /**
+         * What "Clear cookies and site data" clears, for one site or for all of them, as
+         * GeckoView's StorageController flags:
+         * - COOKIES, every cookie (Cloudflare's `cf_clearance` among them);
+         * - DOM_STORAGES, local and session storage, IndexedDB, the Cache API, service workers
+         *   and push subscriptions;
+         * - AUTH_SESSIONS, HTTP logins and auth tokens, so "signs you out" holds for those too;
+         * - NETWORK_CACHE and IMAGE_CACHE, so a reload fetches the page again instead of showing
+         *   a stored copy (a cached challenge page, say);
+         * - SITE_DATA's own part, media licences (EME).
+         *
+         * SITE_DATA as GeckoView defines it also takes in PERMISSIONS and SITE_SETTINGS, which
+         * would forget the site permission decisions the user made under Settings, so those two
+         * are taken out: clearing data is not resetting permissions, in Chrome and Firefox either.
+         *
+         * With clearDataFromBaseDomain these flags reach every subdomain of the site and its
+         * partitioned storage both ways: what it stored while embedded in other sites, and what
+         * embedded sites stored under it. GeckoView 161's GeckoViewStorageController hands the
+         * call to ClearDataService.deleteDataFromSite with an empty origin-attributes pattern,
+         * whose cleaners match a host under the site in any partition and also the site as the
+         * partition key (its `hasSite`), so nothing else needs clearing.
+         */
+        internal val SITE_DATA_CLEAR_FLAGS: Long =
+            (StorageController.ClearFlags.SITE_DATA and StorageController.ClearFlags.SITE_SETTINGS.inv()) or
+                StorageController.ClearFlags.AUTH_SESSIONS
+
         /**
          * Sets tracking protection on [settings] for the Enhanced privacy switch ([enhanced]).
          *

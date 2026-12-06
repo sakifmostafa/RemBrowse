@@ -22,7 +22,7 @@ RemBrowse is a minimal, tiled web browser with Firefox extension support, built 
 * **Home** (optional, on by default) — goes to your home page, the start page unless you chose an address. See [The Home button](#the-home-button).
 * **Address bar** — type an address (`github.com`, `localhost:3000`, `about:config`) or a search and press Enter. Searches use Google unless you choose another engine in Settings. Clicking into the bar selects the whole address, ready to replace; click again to place the cursor, double-click a word to select it (it stops at dots, slashes and hyphens, so double-clicking `example` in `www.example.com` selects just `example`), drag to select part of the address, or triple-click to select all of it. Right-click the bar for **Cut**, **Copy**, **Paste**, **Paste and go** and **Select all**. All of this works the same with a mouse and with the touchpad. Suggestions open as you type (see [Address suggestions](#address-suggestions)). Esc cancels the edit. After Enter or Esc, keyboard focus moves to the page. A lock means the connection is verified secure; an open red lock means it is not.
 * **Star** — bookmarks the current page.
-* **More (⋯)** — new tab, new terminal, close tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, keyboard shortcuts (with a keyboard attached), settings. Each row has the icon the command palette shows for the same command.
+* **More (⋯)** — new tab, new terminal, close tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, clear cookies and site data for the site you are on (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)), keyboard shortcuts (with a keyboard attached), settings. A row that is also a command in the command palette has the icon the palette shows for it.
 * **Split** — opens the current tab beside another one. While a split is open the button is filled, and its menu holds the split's controls.
 
 ### The expanded tab rail
@@ -96,6 +96,10 @@ Choose the page, or turn the button off, in **Settings → Tabs → Home button*
 ### Showing a password
 
 A password field on a web page has an eye button at its end: select it to show what you typed, and again to hide it. It is the browser engine's own button, and there is no setting for it.
+
+### Clearing a site's cookies and data
+
+When a site keeps failing on something it saved, such as a "Verify you are human" check that comes back every time, clear what it stored and start again: **More → Clear cookies and site data for x.com** (the row names the site you are on). It clears that site's cookies, the data its pages stored (local storage, databases, offline files), its sign-ins and what the browser cached for it, then reloads the page, and a short note at the bottom says "Cleared cookies and site data for x.com". It covers the whole site, not just the page's address: on `www.x.com` it clears `x.com` and every address under it, such as `api.x.com`. It also clears what the site stored while embedded in other sites' pages, and what other sites stored while embedded in its pages, such as a bot check's own cookies. A site under a shared address, such as `you.github.io`, is cleared alone, without the other sites under `github.io`. You are signed out of that site. Your history, bookmarks and the site's permissions (camera, notifications and so on) stay. To clear every site at once, use **Settings → Privacy → Clear cookies and site data**. The row isn't offered on the start page, Settings or a terminal.
 
 ## 2. Find in page
 
@@ -241,6 +245,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Privacy**
   * **Block ads and trackers** — turns the built-in ad blocker (uBlock Origin) on or off. See [Ad blocking](#8-ad-blocking).
   * **Enhanced privacy** — standard tracking protection is always on. This adds blocking of known fingerprinters, cryptominers and email trackers, and clears the cookies and site data that redirect trackers leave: sites a link sent you through on the way to the page you wanted, which you never used yourself. It is off by default; turn it off again if a site stops working.
+  * **Clear cookies and site data** — clears the cookies and stored data of every site, which signs you out of all of them. It asks first; **Clear** goes ahead and **Cancel** leaves everything as it was. Your history, bookmarks, saved SSH hosts, extensions and site permissions stay. Open pages aren't reloaded; each one starts afresh the next time it loads. To clear only the site you are on, use **More → Clear cookies and site data for …** (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)).
 * **Site permissions** — what you allowed or blocked for each site. See [Site permissions](#12-site-permissions-and-notifications).
 * **History** — the web pages you have visited, newest first, grouped by day. See [History](#history) below.
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
