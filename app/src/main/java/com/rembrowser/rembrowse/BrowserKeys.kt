@@ -13,11 +13,14 @@ import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
+import com.rembrowser.rembrowse.util.PageKeyTarget
 import com.rembrowser.rembrowse.util.PhysicalKeyRouter
 import com.rembrowser.rembrowse.util.PhysicalTyping
 import com.rembrowser.rembrowse.util.ScreenCaptureKey
 import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * The window's hardware keys, before the focused view has them: the browser's shortcuts, Esc for
@@ -49,6 +52,24 @@ internal class BrowserKeys(
     private val keyRouter = PhysicalKeyRouter()
 
     /**
+     * The web page ([PageKeyTarget.pageIdentity]) that had the keyboard when Ctrl+Alt+S put the
+     * screenshot overlay up: it saw Ctrl and Alt go down, so it is owed their release (see
+     * [interceptKeyForScreenCapture]). Empty for a terminal, the start page or anything else that
+     * isn't a web page, and for an overlay put up another way, from a menu or the command palette
+     * ([pageUnderScreenCaptureStart] is then not the overlay's
+     * [com.rembrowser.rembrowse.ui.components.ScreenCaptureState.starts]).
+     */
+    private var pageUnderScreenCapture = WeakReference<Any>(null)
+    private var pageUnderScreenCaptureStart = -1
+
+    /**
+     * Releases of modifier keys let go while the overlay was up, for each page owed them, until
+     * it next has the keyboard (see [sendReleasesOwedToPage]). Kept per page, so a second
+     * screenshot over another pane doesn't lose the first page's. A page that has gone is dropped.
+     */
+    private val releasesOwed = WeakHashMap<Any, MutableList<KeyEvent>>()
+
+    /**
      * The window's content: [content] in a layout that offers every key to [beforeIme], with the
      * view [focus] gives, before the keyboard app sees it (see [ShortcutKeysLayout]).
      */
@@ -72,6 +93,7 @@ internal class BrowserKeys(
      */
     fun dispatch(event: KeyEvent, focus: View?): Boolean {
         forgetMissedEnterRelease(event)
+        sendReleasesOwedToPage(focus)
         if (takenKeys.takesFollowUp(event.action, event.keyCode, event.repeatCount)) return true
         if (interceptKeyForScreenCapture(event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
@@ -89,7 +111,7 @@ internal class BrowserKeys(
             val shortcut = resolveShortcut(event, focus)
             if (shortcut != null) {
                 takenKeys.take(event.keyCode)
-                performShortcut(shortcut)
+                performShortcut(shortcut, focus)
                 return true
             }
         }
@@ -105,6 +127,7 @@ internal class BrowserKeys(
      */
     fun beforeIme(event: KeyEvent, focus: View?): Boolean {
         forgetMissedEnterRelease(event)
+        sendReleasesOwedToPage(focus)
         // The repeats and release of a shortcut's key, or of a key the screenshot overlay took
         if (takenKeys.takesFollowUp(event.action, event.keyCode, event.repeatCount)) return true
         if (interceptKeyForScreenCapture(event)) return true
@@ -114,7 +137,7 @@ internal class BrowserKeys(
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val shortcut = resolveShortcut(event, focus) ?: return false
         takenKeys.take(event.keyCode)
-        performShortcut(shortcut)
+        performShortcut(shortcut, focus)
         return true
     }
 
@@ -179,11 +202,32 @@ internal class BrowserKeys(
      * [KeyboardShortcuts.screenCaptureKey]).
      * Read before the keyboard app, which may keep Esc for itself or turn it into Back. A press
      * taken here is followed by its release (see [takenKeys]), even after the overlay has gone.
-     * Releases of keys held down from before (Ctrl and Alt of Ctrl+Alt+S) still go where they go.
+     * Releases of other keys held down from before go on to the overlay, which keeps them from the
+     * page. The release of a modifier held from before (Ctrl and Alt of Ctrl+Alt+S) is taken here
+     * and kept for the page that had the keyboard when Ctrl+Alt+S was pressed (see
+     * [sendReleasesOwedToPage]). The overlay has the focus, so the release would not reach the
+     * page, and the page would keep Alt held: Ctrl+V would then arrive as Ctrl+Alt+V and do
+     * nothing. Without such a page (a terminal, the start page, or the overlay opened from a
+     * menu) the release goes on to the overlay as before.
      */
     private fun interceptKeyForScreenCapture(event: KeyEvent): Boolean {
         val capture = chrome.screenCapture
-        if (!capture.isSelecting || event.action != KeyEvent.ACTION_DOWN) return false
+        if (!capture.isSelecting) return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            val action = KeyboardShortcuts.screenCaptureKey(
+                keyCode = event.keyCode,
+                isSystemKey = event.isSystem,
+                noModifiers = event.hasNoModifiers(),
+                isRelease = true
+            )
+            if (action != ScreenCaptureKey.RELEASE_TO_PAGE) return false
+            if (pageUnderScreenCaptureStart != capture.starts) return false
+            val page = pageUnderScreenCapture.get() ?: return false
+            // Input events are recycled once handled
+            releasesOwed.getOrPut(page) { mutableListOf() } += KeyEvent(event)
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
         val action = KeyboardShortcuts.screenCaptureKey(
             keyCode = event.keyCode,
             isSystemKey = event.isSystem,
@@ -203,6 +247,21 @@ internal class BrowserKeys(
             else -> Unit
         }
         return true
+    }
+
+    /**
+     * Sends the releases [releasesOwed] to the focused page, through its own key path
+     * ([PageKeyTarget.sendKeyPastKeyboardApp]), when it has the keyboard again: before the first
+     * key it gets, so that key arrives with Alt let go. The page is known by its session, so a
+     * tab shown in a new view (after switching tabs and back) still gets them. Sent while the
+     * overlay is up, they would be lost: a page without the focus has its text input switched
+     * off, and the engine then neither notes the release nor hands it to the page.
+     */
+    private fun sendReleasesOwedToPage(focus: View?) {
+        if (releasesOwed.isEmpty()) return
+        val page = focus as? PageKeyTarget ?: return
+        val owed = page.pageIdentity?.let(releasesOwed::remove) ?: return
+        owed.forEach(page::sendKeyPastKeyboardApp)
     }
 
     /**
@@ -241,7 +300,7 @@ internal class BrowserKeys(
         inTerminal = terminalHasKeyboard(focus)
     )
 
-    private fun performShortcut(shortcut: BrowserShortcut) {
+    private fun performShortcut(shortcut: BrowserShortcut, focus: View?) {
         // The rail over the page steps aside first, so the shortcut lands where it would without it;
         // the keyboard goes back where it was, unless the shortcut puts it somewhere itself
         if (KeyboardShortcuts.closesTabRail(shortcut)) {
@@ -305,7 +364,12 @@ internal class BrowserKeys(
                 browser.printPage()
             }
             // Over whatever is showing, the tab switcher included
-            BrowserShortcut.SCREENSHOT -> chrome.screenCapture.start()
+            BrowserShortcut.SCREENSHOT -> {
+                if (chrome.screenCapture.start()) {
+                    pageUnderScreenCapture = WeakReference((focus as? PageKeyTarget)?.pageIdentity)
+                    pageUnderScreenCaptureStart = chrome.screenCapture.starts
+                }
+            }
             // With the bar closed, F3 opens it, as in a desktop browser
             BrowserShortcut.FIND_NEXT ->
                 if (browser.findInPage.value == null) browser.openFindInPage() else browser.findNext()

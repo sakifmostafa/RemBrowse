@@ -104,6 +104,10 @@ class PaneGeckoView(
         return enter && pageInput?.composing != true
     }
 
+    /** The tab's session, which the engine gives each new view that shows the tab. */
+    override val pageIdentity: Any?
+        get() = session
+
     /**
      * Sends a physical keyboard's key (Shift, Alt and the rest included) to the page past the
      * keyboard app, through the session's own key path (`SessionTextInput.onKeyDown` and

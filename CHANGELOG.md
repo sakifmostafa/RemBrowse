@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Fixed
+* **Copy, paste and select all work on a page after a screenshot.** After a screenshot with `Ctrl+Alt+S`, `Ctrl+A`, `Ctrl+C` and `Ctrl+V` could stop working in the tab: the screenshot overlay kept the page from seeing `Alt` let go, so the page went on treating it as held, and `Ctrl+V` arrived as `Ctrl+Alt+V` and did nothing. The same could happen with `Shift`. Now, when `Alt`, `Shift`, `Ctrl` or another modifier key held from before the screenshot is let go while the overlay is up, the page that had it pressed is told so when it next has the keyboard, before the next key it gets. Every other key, typing included, is still kept from the page until the overlay closes. Pressing `Alt` once on its own, which used to bring the shortcuts back, is no longer needed.
+
 ## v0.16.4 (2026-12-04) — SSH sessions and pages that keep running in the background
 
 ### Added

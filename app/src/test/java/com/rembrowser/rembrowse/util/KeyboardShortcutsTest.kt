@@ -298,6 +298,43 @@ class KeyboardShortcutsTest {
     }
 
     @Test
+    fun whileTheScreenshotOverlayIsUp_aModifiersRelease_reachesThePage_butNothingElseDoes() {
+        fun press(code: Int, noModifiers: Boolean = true) =
+            KeyboardShortcuts.screenCaptureKey(code, isSystemKey = false, noModifiers = noModifiers)
+        fun release(code: Int, noModifiers: Boolean = true) =
+            KeyboardShortcuts.screenCaptureKey(code, isSystemKey = false, noModifiers = noModifiers, isRelease = true)
+
+        val modifiers = listOf(
+            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT,
+            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT,
+            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
+            KeyEvent.KEYCODE_FUNCTION, KeyEvent.KEYCODE_SYM, KeyEvent.KEYCODE_NUM
+        )
+        modifiers.forEach { code ->
+            // Alt let go after Ctrl+Alt+S put the overlay up: the page saw it go down, so it sees it go up
+            assertEquals("Release of $code", ScreenCaptureKey.RELEASE_TO_PAGE, release(code))
+            assertEquals("Release of $code with others held", ScreenCaptureKey.RELEASE_TO_PAGE, release(code, noModifiers = false))
+            // A modifier pressed while choosing is still kept from the page
+            assertEquals("Press of $code", ScreenCaptureKey.SWALLOW, press(code, noModifiers = false))
+        }
+        // Releases of other keys stay off the page, as their presses do
+        listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_V, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB)
+            .forEach { assertEquals("Release of $it", ScreenCaptureKey.SWALLOW, release(it)) }
+        // Esc, Enter and P keep their meaning, and the overlay keeps their releases too
+        assertEquals(ScreenCaptureKey.CANCEL, release(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals(ScreenCaptureKey.CAPTURE_FOCUSED, release(KeyEvent.KEYCODE_ENTER))
+        assertEquals(ScreenCaptureKey.CAPTURE_WHOLE_PAGE, release(KeyEvent.KEYCODE_P))
+        assertEquals(ScreenCaptureKey.SWALLOW, release(KeyEvent.KEYCODE_P, noModifiers = false))
+        assertEquals(ScreenCaptureKey.CANCEL, press(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals(ScreenCaptureKey.CAPTURE_FOCUSED, press(KeyEvent.KEYCODE_ENTER))
+        assertEquals(ScreenCaptureKey.CAPTURE_WHOLE_PAGE, press(KeyEvent.KEYCODE_P))
+        // A system key's release passes, as its press does
+        assertEquals(ScreenCaptureKey.PASS,
+            KeyboardShortcuts.screenCaptureKey(KeyEvent.KEYCODE_VOLUME_UP, isSystemKey = true, isRelease = true))
+    }
+
+    @Test
     fun theSheetsScreenshotGroup_listsTheOverlaysKeys_andEachDoesWhatItSays() {
         val (title, rows) = KeyboardShortcuts.SCREEN_CAPTURE_HELP
         assertEquals("While taking a screenshot", title)

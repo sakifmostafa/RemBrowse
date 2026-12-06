@@ -9,6 +9,13 @@ interface PageKeyTarget {
 
     /** Sends the key to the page; false if it couldn't. */
     fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean
+
+    /**
+     * What stays the same for this page when its view is made anew, as switching tabs and back
+     * does: the engine's session, for PaneGeckoView. Null without a page.
+     */
+    val pageIdentity: Any?
+        get() = this
 }
 
 /**
