@@ -18,8 +18,8 @@ import com.rembrowser.rembrowse.model.SiteDataNotice
 import kotlinx.coroutines.delay
 
 /**
- * "Cleared cookies and site data for x.com", or that it couldn't be done, over the bottom of the
- * window. Nothing to answer, so it leaves by itself after a few seconds, like the download notice;
+ * "Cleared cookies and site data for x.com", or that the engine refused to start it (see
+ * BrowserEngine.clearSiteData), over the bottom of the window. Nothing to answer, so it leaves by itself after a few seconds, like the download notice;
  * a second clear starts its time again. The icon says which it is as well as the words.
  */
 @Composable

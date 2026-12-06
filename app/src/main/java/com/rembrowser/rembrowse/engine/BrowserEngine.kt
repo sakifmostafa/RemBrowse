@@ -244,8 +244,12 @@ interface BrowserEngine {
      * Clears the cookies and site data of [baseDomain], a registrable domain such as `x.com`
      * (see `ClearableSite`): what its pages and subdomains stored, also while embedded in other
      * sites, and what other sites stored while embedded in its pages. Site permission decisions
-     * stay. [onDone] is called on the main thread with whether it worked. Without an engine that
-     * keeps site data there is nothing to clear, which counts as not done.
+     * stay. [onDone] is called on the main thread: false when the engine refused to start the
+     * clear (it threw, or its call failed on the app's side), true once it says it is done.
+     * GeckoView 161 says done whatever happened inside Gecko: its storage controller reports
+     * success even when one of Gecko's cleaners failed, and never answers at all if Gecko threw
+     * before clearing, so true is not proof that everything went. Without an engine that keeps
+     * site data there is nothing to clear, which counts as not done.
      */
     fun clearSiteData(baseDomain: String, onDone: (cleared: Boolean) -> Unit) {
         onDone(false)

@@ -424,8 +424,12 @@ class FakeBrowserEngine : BrowserEngine {
         pending.forEach { it(siteDataClearSucceeds) }
     }
 
+    /** Each session's stop count when the last clearSiteData call came, to tell a stop before it from one after. */
+    var stopsAtLastSiteDataClear: Map<String, Int> = emptyMap()
+
     override fun clearSiteData(baseDomain: String, onDone: (cleared: Boolean) -> Unit) {
         clearedSiteDataDomains += baseDomain
+        stopsAtLastSiteDataClear = sessions.mapValues { it.value.stopCount }
         if (holdSiteDataClears) pendingSiteDataClears += onDone else onDone(siteDataClearSucceeds)
     }
 

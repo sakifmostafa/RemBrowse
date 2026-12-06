@@ -141,7 +141,7 @@ class BrowserViewModel(
     private var printPreviewSerial = 0L
 
     /**
-     * The note that cookies and site data were cleared (or could not be), shown for a few
+     * The note that cookies and site data were cleared (or that the engine refused to), shown for a few
      * seconds; null when there is none. Kept apart from uiState, like [findInPage].
      */
     private val _siteDataNotice = MutableStateFlow<SiteDataNotice?>(null)
@@ -1808,19 +1808,25 @@ class BrowserViewModel(
     }
 
     /**
-     * Clears the cookies and site data of the site open in [paneIndex] (its registrable domain,
-     * see [ClearableSite]), then reloads the page, so it starts again with nothing stored: the
-     * way out of a site that keeps failing on what it saved, such as a bot check that loops.
-     * Site permission decisions stay. A note says when it is done, or that it failed, in which
-     * case the page is left as it was.
+     * Clears the cookies and site data of [site], the one the More menu named for the page in
+     * [tabId] (see [ClearableSite]), then reloads that page, so it starts again with nothing
+     * stored: the way out of a site that keeps failing on what it saved, such as a bot check that
+     * loops. Site permission decisions stay.
+     *
+     * The page is stopped first, so a load still under way can't store the cookie again between
+     * the clear and the reload; a script already running on the page can still write until the
+     * reload replaces it. The page is reloaded only if the tab is still on [site] when the
+     * engine is done: a tab that has moved on to another site keeps its page. The note shows
+     * either way, and when the engine refused to start the clear, the page is left as it was.
      */
-    fun clearSiteData(paneIndex: Int = _uiState.value.activePaneIndex) {
-        val tab = _uiState.value.tabForPane(paneIndex) ?: return
+    fun clearSiteData(tabId: String, site: ClearableSite) {
+        val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (!tab.isWebPage) return
-        val site = ClearableSite.of(tab.url) ?: return
-        val tabId = tab.id
+        engine.getSession(tabId)?.stop()
         engine.clearSiteData(site.baseDomain) { cleared ->
-            if (cleared) engine.getSession(tabId)?.reload()
+            val now = _uiState.value.tabs.firstOrNull { it.id == tabId }
+            val stillOnSite = now != null && now.isWebPage && ClearableSite.of(now.url)?.baseDomain == site.baseDomain
+            if (cleared && stillOnSite) engine.getSession(tabId)?.reload()
             showSiteDataNotice(site.displayName, cleared)
         }
     }

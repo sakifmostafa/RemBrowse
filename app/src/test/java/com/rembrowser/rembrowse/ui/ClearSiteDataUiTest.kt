@@ -33,6 +33,7 @@ import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
@@ -81,13 +82,18 @@ class ClearSiteDataUiTest {
         uiScope.cancel()
     }
 
-    private fun launch(url: String = "https://www.x.com/home") {
+    private fun launch(url: String = "https://www.x.com/home", besideUrl: String? = null) {
+        val tabs = listOfNotNull(
+            BrowserTab(id = "page", url = url, title = "Page"),
+            besideUrl?.let { BrowserTab(id = "beside", url = it, title = "Beside") }
+        )
         browserVm = BrowserViewModel(
             engine,
             FakeBrowserStateRepository(
                 PersistedBrowserState(
-                    tabs = listOf(BrowserTab(id = "page", url = url, title = "Page")),
-                    paneTabIds = listOf("page")
+                    layoutMode = if (besideUrl != null) LayoutMode.SPLIT_1X2 else LayoutMode.SINGLE_1X1,
+                    tabs = tabs,
+                    paneTabIds = tabs.map { it.id }
                 )
             )
         )
@@ -149,6 +155,35 @@ class ClearSiteDataUiTest {
             composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "menu_clear_site_data"))
                 .fetchSemanticsNodes().isEmpty()
         )
+    }
+
+    @Test
+    fun moreMenuOffersNoSiteToClearOnAPublicSuffixItself() {
+        // Clearing vercel.app would clear every site anyone has under it
+        launch(url = "https://vercel.app/")
+        composeRule.onNodeWithTag("more_button").performClick()
+
+        composeRule.onNodeWithTag("menu_settings").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "menu_clear_site_data"))
+                .fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    @Test
+    fun inASplitTheMenuNamesAndClearsTheFocusedPaneSite() {
+        launch(besideUrl = "https://foo.github.io/blog/")
+        composeRule.runOnUiThread { browserVm.focusPane(1) }
+        composeRule.onNodeWithTag("more_button").performClick()
+
+        composeRule.onNodeWithTag("menu_clear_site_data")
+            .performScrollTo()
+            .assertTextEquals("Clear cookies and site data for foo.github.io")
+            .performClick()
+
+        assertEquals(listOf("foo.github.io"), engine.clearedSiteDataDomains)
+        assertEquals(1, engine.sessions.getValue("beside").reloadCount)
+        assertEquals(0, engine.sessions.getValue("page").reloadCount)
     }
 
     @Test

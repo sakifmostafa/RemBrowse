@@ -45,7 +45,22 @@ class ClearableSiteTest {
     fun addressesWithoutARegistrableDomainAreTheirOwnSite() {
         assertEquals("192.168.1.20", baseDomainOf("http://192.168.1.20:8080/"))
         assertEquals("localhost", baseDomainOf("http://localhost:3000/"))
-        assertEquals("::1", baseDomainOf("http://[::1]:8080/"))
+        // Bracketed, as Gecko's ClearDataService compares IPv6 sites
+        assertEquals("[::1]", baseDomainOf("http://[::1]:8080/"))
+        assertEquals("[2001:db8::1]", baseDomainOf("https://[2001:db8::1]/"))
+    }
+
+    @Test
+    fun aHostThatIsItselfAPublicSuffixHasNoSiteToClear() {
+        // Clearing it would clear every site under it
+        assertNull(ClearableSite.of("https://vercel.app/"))
+        assertNull(ClearableSite.of("https://pages.dev/"))
+        assertNull(ClearableSite.of("https://github.io/"))
+        assertNull(ClearableSite.of("https://co.uk/"))
+        // A single label other than localhost could be a top-level domain such as "ai"
+        assertNull(ClearableSite.of("http://ai/"))
+        // A site under such a suffix is still its own
+        assertEquals("my-app.vercel.app", baseDomainOf("https://my-app.vercel.app/"))
     }
 
     @Test

@@ -797,7 +797,7 @@ fun RemBrowseScreen(
                         onTriggerExtensionAction = extensionsViewModel::triggerBrowserAction,
                         onNewTerminal = { openTerminal(TerminalTarget.Picker) },
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
-                        onClearSiteData = { browserViewModel.clearSiteData() },
+                        onClearSiteData = browserViewModel::clearSiteData,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->

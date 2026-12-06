@@ -183,8 +183,12 @@ fun BrowserTopBar(
      * window in the menu, beside Reload.
      */
     onHome: (inNewTab: Boolean) -> Unit = {},
-    /** Clears the cookies and site data of the active page's site, then reloads the page. */
-    onClearSiteData: () -> Unit = {}
+    /**
+     * Clears the cookies and site data of the site named in More (the active page's), for the
+     * active tab, then reloads the page. The site comes with the call, so the one cleared is
+     * the one the menu showed.
+     */
+    onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -307,8 +311,8 @@ fun BrowserTopBar(
                 onToggleDesktopMode = onToggleDesktopMode,
                 onTriggerExtensionAction = onTriggerExtensionAction,
                 onShowKeyboardShortcuts = onShowKeyboardShortcuts,
-                clearableSiteName = clearableSite?.displayName,
-                onClearSiteData = onClearSiteData
+                clearableSite = clearableSite,
+                onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } }
             )
             if (compact) {
                 SplitMenu(
@@ -905,9 +909,9 @@ private fun MoreMenu(
     onToggleDesktopMode: () -> Unit,
     onTriggerExtensionAction: (String) -> Unit,
     onShowKeyboardShortcuts: () -> Unit,
-    /** The active page's site as the address bar shows it, or null when no web page is open. */
-    clearableSiteName: String? = null,
-    onClearSiteData: () -> Unit = {}
+    /** The active page's site, or null when there is none to clear on its own (see [ClearableSite.of]). */
+    clearableSite: ClearableSite? = null,
+    onClearSiteData: (ClearableSite) -> Unit = {}
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1057,8 +1061,8 @@ private fun MoreMenu(
         )
         // Beside Desktop site, the other thing here that is about the site open: one site only,
         // so it needs no confirming, and the page reloads at once to show it worked
-        if (clearableSiteName != null) {
-            ClearSiteDataMenuItem(siteName = clearableSiteName, onClick = run(onClearSiteData))
+        if (clearableSite != null) {
+            ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
         }
         if (hasKeyboard) {
             RemMenuItem(

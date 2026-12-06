@@ -47,6 +47,7 @@ import com.rembrowser.rembrowse.model.AmoAddon
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.ArchivedAdBlocker
 import com.rembrowser.rembrowse.model.DefaultAdBlocker
 import com.rembrowser.rembrowse.model.DownloadItem
@@ -371,14 +372,14 @@ class UiSnapshotTest {
     @Test
     fun clearSiteDataNotice() {
         launch()
-        composeRule.runOnUiThread { browserVm.clearSiteData() }
+        composeRule.runOnUiThread { browserVm.clearSiteData("arch", ClearableSite.of("https://www.archdaily.com/")!!) }
         save("08c-clear-site-data-notice")
     }
 
     @Test
     fun clearSiteDataNoticeLight() {
         launch(settings = BrowserSettings(themeMode = ThemeMode.LIGHT))
-        composeRule.runOnUiThread { browserVm.clearSiteData() }
+        composeRule.runOnUiThread { browserVm.clearSiteData("arch", ClearableSite.of("https://www.archdaily.com/")!!) }
         save("08d-clear-site-data-notice-light")
     }
 

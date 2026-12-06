@@ -889,7 +889,13 @@ class GeckoBrowserEngine(
         }
     }
 
-    /** Starts [clear] and reports its outcome to [onDone], on the main thread, where this runs. */
+    /**
+     * Starts [clear] and reports to [onDone], on the main thread, where this runs: false when the
+     * call throws or its result completes with an error on the Java side (the runtime shutting
+     * down, say). GeckoView 161's storage controller completes its result only with success, also
+     * when a cleaner inside Gecko failed (see [BrowserEngine.clearSiteData]), so a failure inside
+     * Gecko does not reach here.
+     */
     private fun whenCleared(onDone: (Boolean) -> Unit, clear: () -> GeckoResult<Void>) {
         val result = runCatching(clear).getOrElse {
             Log.w(TAG, "Could not clear site data", it)
