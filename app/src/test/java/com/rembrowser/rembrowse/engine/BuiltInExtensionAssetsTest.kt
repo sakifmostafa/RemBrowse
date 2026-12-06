@@ -161,7 +161,30 @@ class BuiltInExtensionAssetsTest {
     @Test
     fun pageMenu_versionWasBumpedSoInstalledCopiesUpdate() {
         // Versions already shipped: an installed copy of the same version keeps its old script
-        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1"))
+        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0"))
+    }
+
+    @Test
+    fun pageMenu_scriptSaysAtEachTouchStartWhatCanScrollSideways() {
+        val source = pageMenuSource
+        assertTrue(source.contains("\"touchstart\""))
+        assertTrue("A page must not be able to fake the touch", source.contains("!event.isTrusted"))
+        // Passive, so the page's own scrolling never waits for it
+        assertTrue(source.contains("{ capture: true, passive: true }"))
+        assertTrue(source.contains("overscrollBehaviorX"))
+        assertTrue(source.contains("sendNativeMessage(NATIVE_APP, { type: \"sideScroll\", left, right })"))
+    }
+
+    @Test
+    fun pageSides_readsTheSideScrollMessage_only() {
+        val message = JSONObject().put("type", "sideScroll").put("left", true).put("right", false)
+        assertEquals(PageSides(keepsLeft = true, keepsRight = false), GeckoBrowserEngine.pageSides(message))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("type", "pageMenu")))
+        assertNull("Not a yes or no", GeckoBrowserEngine.pageSides(JSONObject(message.toString()).put("left", "true")))
+        assertNull(GeckoBrowserEngine.pageSides(JSONObject().put("type", "sideScroll").put("left", true)))
+        assertNull(GeckoBrowserEngine.pageSides("sideScroll"))
+        assertFalse(GeckoBrowserEngine.isPageMenuMessage(message))
+        assertNull(GeckoBrowserEngine.linkOpenRequest(message))
     }
 
     private val pageMenuSource by lazy {

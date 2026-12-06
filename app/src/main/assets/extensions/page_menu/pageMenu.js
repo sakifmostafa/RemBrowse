@@ -329,3 +329,69 @@ function watchIcons() {
 }
 
 watchIcons();
+
+// A touchpad's two-finger swipe sideways goes back or forward only when nothing under the fingers
+// can scroll that way (the app's TouchpadSwipeNavigator). GeckoView tells the app how the page
+// handles a touch, but for a scroll box that can't scroll down, such as a row of cards that
+// scrolls sideways, it names the page instead of the box: the app went back where the row should
+// have scrolled. So the page says it here, at the start of every touch: whether a scroll box under
+// the finger, or the page itself, can still scroll sideways towards either side. A box whose
+// overscroll-behavior-x stops a scroll at its edge keeps it both ways, as it keeps the swipe in
+// Chrome. Sent for a touchscreen's touches as well, which the app leaves alone: a page can't tell
+// the two apart.
+
+// Whether the page itself scrolls sideways: not with overflow-x hidden or clip on the root, or on
+// the body when the root leaves it visible (the body's then applies to the page)
+function pageScrollsSideways() {
+  const rootValue = getComputedStyle(document.documentElement).overflowX;
+  const value = rootValue === "visible" && document.body ? getComputedStyle(document.body).overflowX : rootValue;
+  return value !== "hidden" && value !== "clip";
+}
+
+function sidewaysScroll(event) {
+  const sides = { left: false, right: false };
+  const page = document.scrollingElement;
+  for (const node of event.composedPath()) {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      continue;
+    }
+    const isPage = node === page;
+    const style = getComputedStyle(node);
+    if (!isPage && !/^(auto|scroll|overlay)$/.test(style.overflowX)) {
+      continue;
+    }
+    const range = node.scrollWidth - node.clientWidth;
+    const scrolls = range >= 1 && (!isPage || pageScrollsSideways());
+    if (scrolls) {
+      // Right to left, scrollLeft runs from 0 at the right edge down to minus the range
+      const x = node.scrollLeft;
+      const rtl = style.direction === "rtl";
+      if (rtl ? x > -range + 0.5 : x > 0.5) {
+        sides.left = true;
+      }
+      if (rtl ? x < -0.5 : x < range - 0.5) {
+        sides.right = true;
+      }
+    }
+    if ((scrolls || isPage) && style.overscrollBehaviorX !== "auto") {
+      sides.left = true;
+      sides.right = true;
+    }
+    if (isPage || (sides.left && sides.right)) {
+      break;
+    }
+  }
+  return sides;
+}
+
+window.addEventListener(
+  "touchstart",
+  event => {
+    if (!event.isTrusted || event.touches.length !== 1) {
+      return;
+    }
+    const { left, right } = sidewaysScroll(event);
+    browser.runtime.sendNativeMessage(NATIVE_APP, { type: "sideScroll", left, right }).catch(() => {});
+  },
+  { capture: true, passive: true }
+);

@@ -55,7 +55,8 @@ private const val CRASH_LOOP_WINDOW_MS = 10_000L
  * reports nothing, and a Ctrl+click or middle click on a link, which GeckoView ignores; and that
  * hands over a picture a page copies with `navigator.clipboard.write`, which GeckoView can't put
  * on Android's clipboard; and that reports the icons a page names for itself, which GeckoView
- * doesn't (see assets/extensions/page_menu/pageMenu.js). Its manifest version must
+ * doesn't; and that says, as a touch starts, whether anything under it can scroll sideways, which
+ * GeckoView doesn't always (see assets/extensions/page_menu/pageMenu.js). Its manifest version must
  * go up whenever the script changes: `ensureBuiltIn` keeps an installed copy of the same version.
  */
 internal const val PAGE_MENU_EXTENSION_ID = "page-menu@rembrowse"
@@ -749,6 +750,7 @@ class GeckoBrowserEngine(
                             declaredSiteIcons(message, sender.url, sender.isTopLevel)?.takeIf { it.isNotEmpty() }?.let {
                                 handle.listener.onSiteIconsDeclared(handle.tabId, sender.url, it)
                             }
+                            pageSides(message)?.let { (sessionOwners[handle.session] as? PaneGeckoView)?.onPageSides(it) }
                             if (isPageImageCopy(message)) {
                                 // The page's promise settles with the answer: true once it is copied.
                                 // The picture is decoded and checked off this (the main) thread.
@@ -975,6 +977,19 @@ class GeckoBrowserEngine(
                 icons += DeclaredSiteIcon(url = url.toString(), isTouchIcon = isTouchIcon, sizes = sizes)
             }
             return icons.distinctBy { it.url }.take(SiteIcons.MAX_ICONS_PER_SITE)
+        }
+
+        /**
+         * What [message] from the page menu helper says about a touch that just started: whether
+         * anything under it can still scroll sideways each way ([PageSides]), or null when it is
+         * not such a message.
+         */
+        internal fun pageSides(message: Any?): PageSides? {
+            val json = message as? org.json.JSONObject ?: return null
+            if (json.optString("type") != "sideScroll") return null
+            val left = json.opt("left") as? Boolean ?: return null
+            val right = json.opt("right") as? Boolean ?: return null
+            return PageSides(keepsLeft = left, keepsRight = right)
         }
 
         /** Whether [message] from the page menu helper hands over a picture a page copied. */

@@ -18,6 +18,15 @@ enum class SwipeDirection { BACK, FORWARD }
  */
 data class PageScroll(val handled: Int, val scrollable: Int, val overscroll: Int)
 
+/**
+ * What the page itself says about the touch a swipe started with (RemBrowse's page helper, see
+ * assets/extensions/page_menu/pageMenu.js): whether a scroll box under the finger, or the page,
+ * still has a use for a sideways scroll towards the left ([keepsLeft]) or the right
+ * ([keepsRight]), because it can still scroll that way or its `overscroll-behavior-x` stops a
+ * scroll at its edge.
+ */
+data class PageSides(val keepsLeft: Boolean, val keepsRight: Boolean)
+
 /** Where a pane's two-finger swipes go: back and forward in the tab it shows. */
 interface SwipeNavigation {
     /** Swipes are turned on in Settings. */
@@ -63,6 +72,14 @@ object SwipeRules {
     const val HORIZONTAL_RATIO = 2.5f
 
     /**
+     * How long, from the first move the page sees, a swipe waits for the page's own word
+     * ([PageSides]) when GeckoView's answer may stand for a scroll box it doesn't name
+     * ([mayHideAScrollBox]). Pages the helper can't run in (Firefox's error pages, the PDF
+     * viewer) never answer: after this the swipe goes by GeckoView's answer alone.
+     */
+    const val PAGE_SIDES_WAIT_MS = 150L
+
+    /**
      * Moving right is Back, left is Forward. Android's pretend finger for a touchpad scroll moves
      * the way the page scrolls, not always the way the fingers do: with the touchpad's reverse
      * scrolling (`Settings.System` `touchpad_natural_scrolling` = 0) it moves against them. The
@@ -83,13 +100,19 @@ object SwipeRules {
      * (APZInputBridge.cpp); a page with `touch-action: none` there reports no overscroll, so
      * maps keep the gesture. Unknown or ignored results keep it too.
      *
+     * Gecko does not always name the container under the fingers: for an inner one that can't
+     * scroll down, such as a row of cards that scrolls sideways, it reports the page in its place
+     * (HANDLED, with the page's flags: Gecko's answers are made for a dynamic toolbar and
+     * pull-to-refresh, which only care about scrolling down and up). Such an answer is checked
+     * against the page's own word too ([mayHideAScrollBox], [pageSidesLeaveSwipe]).
+     *
      * Known limits, as Gecko reports only the container under the fingers: a page that turns
-     * off swipe navigation only on its root (`overscroll-behavior-x: none`) still navigates
-     * over an inner list, a zoomed-in or extra-wide page goes back instead of panning sideways
-     * when the fingers are over an inner list, and a page whose script takes touches itself (`preventDefault`, a
-     * carousel with `touch-action: pan-y`) can lose a swipe to navigation. Chrome navigates in
-     * the second case too, as it never hands touchpad swipes to a page's touch handlers.
-     * Settings turns swipes off.
+     * off swipe navigation only on its root (`overscroll-behavior-x: none`) may still navigate
+     * over an inner list when the page's own word doesn't come in time, a zoomed-in page goes back
+     * instead of panning sideways when the fingers are over an inner list, and a page whose
+     * script takes touches itself (`preventDefault`, a carousel with `touch-action: pan-y`) can
+     * lose a swipe to navigation. Chrome navigates in the last case too, as it never hands
+     * touchpad swipes to a page's touch handlers. Settings turns swipes off.
      */
     fun pageLeavesSwipe(scroll: PageScroll, direction: SwipeDirection): Boolean {
         val towards = when (direction) {
@@ -109,6 +132,23 @@ object SwipeRules {
     }
 
     /**
+     * Whether GeckoView's answer may stand for a scroll box under the fingers that it doesn't
+     * name: an answer naming the page (HANDLED) is also what Gecko gives for an inner box that
+     * can't scroll down, in the page's place (APZInputBridge.cpp, UpdateForTouchEvent).
+     */
+    fun mayHideAScrollBox(scroll: PageScroll): Boolean = scroll.handled == PanZoomController.INPUT_RESULT_HANDLED
+
+    /**
+     * Whether the page's own word leaves a sideways swipe alone: nothing under the finger has a
+     * use for a scroll that way. [direction] is in the page's terms, as for [pageLeavesSwipe].
+     */
+    fun pageSidesLeaveSwipe(sides: PageSides, direction: SwipeDirection): Boolean = when (direction) {
+        // Back shows what is to the left: nothing may still scroll left
+        SwipeDirection.BACK -> !sides.keepsLeft
+        SwipeDirection.FORWARD -> !sides.keepsRight
+    }
+
+    /**
      * A touchpad's two-finger scroll starting: Android reports it as one pretend finger on a
      * mouse source, pressed without a button. A pinch starts the same way; Android 14 and later
      * classify it, and an older one shows it with a second finger, which hands the gesture back.
@@ -125,9 +165,10 @@ object SwipeRules {
  * only when the page has nothing to scroll that way (see [SwipeRules.pageLeavesSwipe]) and the
  * tab has somewhere to go. The swipe's press goes to GeckoView with
  * `onTouchEventForDetailResult`, which says how the page handles it, possibly a few moves later;
- * until it is known, and once the page keeps the gesture, every event goes on to the page as
- * before. When the swipe is taken, the page gets a cancel and nothing more of that gesture, and
- * [feedback] shows the arrow. Up-and-down scrolling, pinches, clicks and the touchscreen never
+ * when that answer may stand for a scroll box it doesn't name, the page's own word
+ * ([onPageSides]) is waited for too, for a while. Until they are known, and once the page keeps
+ * the gesture, every event goes on to the page as before. When the swipe is taken, the page gets
+ * a cancel and nothing more of that gesture, and [feedback] shows the arrow. Up-and-down scrolling, pinches, clicks and the touchscreen never
  * reach the swipe logic.
  *
  * One per page view, after [TouchpadInputFilter] (so a resting pair of fingers has already been
@@ -173,6 +214,11 @@ class TouchpadSwipeNavigator(
     private var fingerSign = 1f
     private var downY = 0f
     private var pageScroll: PageScroll? = null
+    private var pageSides: PageSides? = null
+
+    /** When the page saw the first move, by event time; -1 before. */
+    private var firstMoveTime = -1L
+
     private var direction = SwipeDirection.BACK
     private var takenAtPx = 0f
     private var armed = false
@@ -219,6 +265,7 @@ class TouchpadSwipeNavigator(
             forward(event)
             return
         }
+        if (firstMoveTime < 0) firstMoveTime = event.eventTime
         val dx = event.x - downX
         val dy = event.y - downY
         val across = abs(dx)
@@ -234,10 +281,19 @@ class TouchpadSwipeNavigator(
                 val towards = SwipeRules.directionOf(dx * fingerSign)
                 val scroll = pageScroll
                 val nav = navigation
+                val sides = pageSides
                 when {
                     // Not known yet: the page has the moves until it is
                     scroll == null -> forward(event)
                     nav == null || !SwipeRules.pageLeavesSwipe(scroll, pageWay) || !nav.canGo(towards) -> {
+                        mode = Mode.PAGE
+                        forward(event)
+                    }
+                    // GeckoView may have named the page in place of a scroll box under the
+                    // fingers: the page's own word is waited for, a while
+                    sides == null && SwipeRules.mayHideAScrollBox(scroll) &&
+                        event.eventTime - firstMoveTime < SwipeRules.PAGE_SIDES_WAIT_MS -> forward(event)
+                    sides != null && !SwipeRules.pageSidesLeaveSwipe(sides, pageWay) -> {
                         mode = Mode.PAGE
                         forward(event)
                     }
@@ -296,6 +352,15 @@ class TouchpadSwipeNavigator(
         }
     }
 
+    /**
+     * The page's own word on the touch that started the gesture ([PageSides]), from its helper.
+     * Kept only while the swipe is still undecided: a word that comes later, or for a gesture
+     * that isn't a swipe (a touchscreen's), changes nothing.
+     */
+    fun onPageSides(sides: PageSides) {
+        if (mode == Mode.UNDECIDED) pageSides = sides
+    }
+
     /** Calls off a swipe in progress (the page went away): the arrow leaves, nothing navigates. */
     fun cancel() {
         if (mode == Mode.SWIPING) feedback?.end(navigated = false)
@@ -305,6 +370,8 @@ class TouchpadSwipeNavigator(
     private fun release() {
         mode = Mode.OFF
         pageScroll = null
+        pageSides = null
+        firstMoveTime = -1L
         armed = false
         velocity?.recycle()
         velocity = null
