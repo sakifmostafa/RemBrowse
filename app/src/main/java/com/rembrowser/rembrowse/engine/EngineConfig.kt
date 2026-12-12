@@ -9,12 +9,12 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Six preferences:
+ * Seven preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]), on every device. RemBrowse offers no page
  * translation, but GeckoView turns the machinery on, and it runs a language-detection worker
  * in every web content process: measured on a Googlebook with `about:memory`, about 17 MB per
- * process (`resource://gre/modules/translations/cld-worker.js`), for nothing.
+ * process (its `cld-worker.js`), for nothing.
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -23,6 +23,14 @@ import java.io.File
  * **A show-password button** ([REVEAL_PASSWORD_PREF] on), on every device. Gecko can draw an eye
  * button at the end of a page's password field that shows what was typed, as Chrome on Android
  * and Firefox's own Android browser offer; GeckoView leaves it off.
+ *
+ * **A page can't take the focus from another pane** ([DISABLE_WINDOW_FLIP_PREF] on), on every
+ * device. Desktop Firefox sets it; GeckoView leaves it off. Up to 161 the engine refused a page's
+ * `window.focus()` whenever its session didn't have the focus; since 162 it refuses only a page
+ * that is not on screen (`GeckoViewContent.sys.mjs`, `framefocusrequested`). In a split view every
+ * pane is on screen, so a page in one could take the engine's focus from the page being typed in:
+ * seen on an emulator with a page that calls `window.focus()` every 4 seconds, where each call
+ * took the caret out of the other pane's field and the next letter typed was lost.
  *
  * **Background tabs keep running** ([SUSPEND_INACTIVE_PREF] off), on every device. Gecko on
  * Android (only there; desktop Firefox has it off) suspends a background tab's page outright:
@@ -91,6 +99,9 @@ internal object EngineConfig {
     /** The eye button in a page's password fields that shows the password (off in GeckoView). */
     const val REVEAL_PASSWORD_PREF = "layout.forms.reveal-password-button.enabled"
 
+    /** Whether a page's script is kept from raising its own window with `window.focus()` (see above). */
+    const val DISABLE_WINDOW_FLIP_PREF = "dom.disable_window_flip"
+
     /** Gecko's own default: a desktop layout, shrunk to fit whatever is narrower. */
     const val GECKO_DESKTOP_WIDTH = 980
 
@@ -125,6 +136,7 @@ internal object EngineConfig {
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)
+        put(DISABLE_WINDOW_FLIP_PREF, true)
         val width = desktopViewportWidth(smallestScreenWidthDp)
         if (width != GECKO_DESKTOP_WIDTH) put(DESKTOP_WIDTH_PREF, width)
         if (hasMouseOrTouchpad) put(POINTER_PREF, FINE_POINTER_WITH_HOVER)
