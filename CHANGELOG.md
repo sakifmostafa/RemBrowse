@@ -2,15 +2,21 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
-## v0.16.6 (2026-12-11) — Firefox 162's engine and its security fixes
+## v0.16.6 (2026-12-12) — Firefox 162's engine and its security fixes
 
 ### Security
 * **The browser engine is GeckoView 162**, the engine of Firefox 162 (was 161.0.1). It brings the security fixes Mozilla lists for Firefox 162 in [MFSA 2026-136](https://www.mozilla.org/en-US/security/advisories/mfsa2026-136/), many of them rated high. Updating is recommended.
 
 ### Build
-* **GeckoView 162.0.20261204170453** (was 161.0.20261130185826).
+* **GeckoView 162.0.20261204170453** (was 161.0.20261130185826). This engine lets any page on screen take the focus with `window.focus()`, so in a split view a page in one pane could take the caret from the field being typed in in another, and letters were lost. RemBrowse turns that off (`dom.disable_window_flip`), as desktop Firefox does, so typing in a split view works as in 0.16.5.
 * **Coil 3.7.0** (was 3.6.3), which loads site and add-on icons. It fixes its memory cache dropping smaller pictures and how it sizes its disk cache.
 * **Gradle 9.9.4** (was 9.9.3), which fixes two security vulnerabilities in the build tool. `scripts/check-updates.sh` reports every dependency current.
+
+### Known issues
+* A screenshot of the whole page (`Ctrl+Alt+S`, then **Whole page**) fails with "Couldn't take the screenshot" on a page you came back to with Back. 0.16.5 does the same. It works on a page opened afresh.
+
+### Testing
+Automated: 1940 unit tests, 0 failed (129 render snapshots skipped as usual), lint without errors. On an Android 16 tablet emulator, the released 0.16.5 was installed afresh and updated in place to this version's release build: its tabs, a site's cookies and its stored data stayed. On that release build: in a split view, 20 letters typed in one pane all arrived while the page in the other called `window.focus()` every 4 seconds (before the fix, 4 of 12 were lost); a PDF, WebGL and WebGL 2, a secure site and uBlock Origin's popup showed properly; a sign-in style popup sent its message to the page that opened it and closed back to it; the print screen opened with its preview; with a virtual touchpad, a sideways swipe scrolled a row both ways and went back only once the row was at its edge. On a debug build of the same code: typing in a field and in an editable box, Back closing a page's dialog before leaving the page, a whole-page screenshot, and cookies kept over a restart. Not tried: a real device, Proton VPN, an SSH terminal, a real sign-in.
 
 ## v0.16.5 (2026-12-06) — Clear cookies and site data, touchpad swipes over rows of cards, and keys after a screenshot
 
