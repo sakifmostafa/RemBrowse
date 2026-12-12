@@ -17,7 +17,7 @@ flowchart TD
     EM["ExtensionManager (interface)"]
     REPO["BrowserStateRepository (SharedPreferences JSON)"]
     AMO["AmoApiClient (OkHttp -> addons.mozilla.org v5 API)"]
-    GECKO["GeckoBrowserEngine & GeckoExtensionManager (Mozilla GeckoView 161)"]
+    GECKO["GeckoBrowserEngine & GeckoExtensionManager (Mozilla GeckoView 162)"]
 
     UI --> BVM
     UI --> EVM
@@ -276,6 +276,8 @@ Up to 0.13.16 RemBrowse set no `PermissionDelegate`, so every request failed ("N
 * `desktopSiteByDefault`: the default for `createTabModel()`. Changing it also updates tabs that hold no website yet, so the next address typed into them uses it. A tab opened by a page inherits its opener's mode instead.
 
 ### Engine workarounds
+
+**GeckoView 162 (0.16.6).** Compared with 161's AAR and `omni.ja`: `ext-proxy.js` is identical, `SurfaceViewWrapper` and `PanZoomController` are the same bytecode, and `GeckoInputConnection` and `GeckoEditable` differ only in how they were compiled, so everything listed below as kept for 161 is kept for 162. Two things changed around it. The preference `dom.closewatcher.enabled` is gone. And a session's page now counts as its window's primary tab while the session is active (`GeckoView:SetActive`), no longer only while it has the focus (`GeckoView:SetFocused`), which is what `withEngineFocus` (`WindowScreenshot.kt`) works around; it is kept, as it does no harm.
 
 What RemBrowse does around GeckoView, as checked for 0.16.0 against GeckoView 161's source, its AAR and its `omni.ja`. This was a reading of the engine's code; the workarounds kept were not each tried again on a device.
 

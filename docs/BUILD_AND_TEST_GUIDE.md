@@ -19,7 +19,7 @@ Or by hand:
   sudo apt-get update && sudo apt-get install -y openjdk-21-jdk-headless unzip
   ```
   A Java runtime without the compiler (`javac`) isn't enough: Gradle stops with "does not provide the required capabilities: [JAVA_COMPILER]". Without sudo, unpack a JDK 21 such as [Eclipse Temurin](https://adoptium.net/temurin/releases/?version=21) in your home folder and set `JAVA_HOME` to it, then run the script with `SKIP_APT=1`. The build server does this: its JDK is at `~/android-sdk/jdk-21`, set in `~/.bashrc`.
-* **Android CLI** (`android`) & Android SDK 37.2 (API level 37's second minor release; GeckoView 161 needs it to compile against, set in `app/build.gradle.kts` as `release(37) { minorApiLevel = 2 }`):
+* **Android CLI** (`android`) & Android SDK 37.2 (API level 37's second minor release; GeckoView needs it since 161 to compile against, set in `app/build.gradle.kts` as `release(37) { minorApiLevel = 2 }`):
   ```bash
   curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
   android sdk install platforms/android-37.2 build-tools/36.0.0 platform-tools

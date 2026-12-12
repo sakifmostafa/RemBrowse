@@ -52,7 +52,7 @@ val releaseSigning = run {
  * above all its nightlies (see buildSrc's ReleaseVersions). Bump this for each stable release;
  * the nightlies after it then lead up to the patch after the new version.
  */
-val releaseVersion = "0.16.5"
+val releaseVersion = "0.16.6"
 
 val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
     releaseVersion,
@@ -80,7 +80,7 @@ val apkAbis = listOf("arm64-v8a", "x86_64")
 
 android {
     namespace = "com.rembrowser.rembrowse"
-    // API level 37's second minor release (platforms;android-37.2), which GeckoView 161 requires
+    // API level 37's second minor release (platforms;android-37.2), which GeckoView requires since 161
     // (Compose 1.13 needs 37.1 or later)
     compileSdk {
         version = release(37) {
@@ -350,15 +350,15 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Mozilla GeckoView — real browser engine with native WebExtensions (.xpi)
-    implementation("org.mozilla.geckoview:geckoview:161.0.20261130185826")
+    implementation("org.mozilla.geckoview:geckoview:162.0.20261204170453")
 
     // Networking: the update check and download, the add-on catalogue, notification icons
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Site and add-on icons. Coil 3 loads nothing from the network by itself: its network
     // fetcher (coil-network-core) is given a client over the engine's own network stack
     // (engine/GeckoImageNetworkClient.kt), so icons go the way pages do
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-core:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-core:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // SSH for terminal tabs: ConnectBot's client library (BSD 3-Clause), made for Android
@@ -492,7 +492,7 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
         const val PROXY_SCRIPT = "chrome/toolkit/content/extensions/parent/ext-proxy.js"
         const val PATCH_MARKER = "RemBrowse: proxy.settings is allowed on Android"
 
-        /** What is replaced in Firefox 161's ext-proxy.js; each is expected exactly once. */
+        /** What is replaced in ext-proxy.js (the same in Firefox 161 and 162); each is expected exactly once. */
         val PATCHES = listOf(
             // The refusal in validate(), which get(), set(), clear() and onChange all run
             "if (AppConstants.platform == \"android\") {" to "if (false /* $PATCH_MARKER */) {",
