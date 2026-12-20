@@ -52,7 +52,7 @@ val releaseSigning = run {
  * above all its nightlies (see buildSrc's ReleaseVersions). Bump this for each stable release;
  * the nightlies after it then lead up to the patch after the new version.
  */
-val releaseVersion = "0.16.6"
+val releaseVersion = "0.16.7"
 
 val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
     releaseVersion,
