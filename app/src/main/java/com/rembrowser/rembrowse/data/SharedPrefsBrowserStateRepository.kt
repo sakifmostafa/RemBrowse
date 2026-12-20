@@ -3,7 +3,10 @@ package com.rembrowser.rembrowse.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.rembrowser.rembrowse.model.AccentColor
+import com.rembrowser.rembrowse.model.BookmarkFolder
+import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkItem
+import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HomePage
@@ -52,6 +55,14 @@ class SharedPrefsBrowserStateRepository(
          */
         private const val KEY_LEGACY_DARK_THEME = "useDarkTheme"
 
+        /**
+         * The bookmark folders, and a bookmark's folder: new keys beside the old ones, so
+         * a state saved before folders reads as before, and an older version reading this one
+         * finds every bookmark where it was, only out of its folder.
+         */
+        private const val KEY_BOOKMARK_FOLDERS = "bookmarkFolders"
+        private const val KEY_BOOKMARK_FOLDER_ID = "folderId"
+
         /** [PersistedBrowserState.desktopSiteSetForDevice], in the saved settings. */
         private const val KEY_DESKTOP_SITE_SET_FOR_DEVICE = "desktopSiteSetForDevice"
 
@@ -97,10 +108,23 @@ class SharedPrefsBrowserStateRepository(
                         put("title", bookmark.title)
                         put("url", bookmark.url)
                         put("createdAtMillis", bookmark.createdAtMillis)
+                        bookmark.folderId?.let { put(KEY_BOOKMARK_FOLDER_ID, it) }
                     }
                 )
             }
             root.put("bookmarks", bookmarksArray)
+
+            val foldersArray = JSONArray()
+            state.bookmarkFolders.forEach { folder ->
+                foldersArray.put(
+                    JSONObject().apply {
+                        put("id", folder.id)
+                        put("name", folder.name)
+                        put("icon", folder.iconKey)
+                    }
+                )
+            }
+            root.put(KEY_BOOKMARK_FOLDERS, foldersArray)
 
             root.put(
                 "settings",
@@ -180,7 +204,28 @@ class SharedPrefsBrowserStateRepository(
                             id = id,
                             title = obj.optString("title", url),
                             url = url,
-                            createdAtMillis = obj.optLong("createdAtMillis", 0L)
+                            createdAtMillis = obj.optLong("createdAtMillis", 0L),
+                            folderId = obj.optString(KEY_BOOKMARK_FOLDER_ID, "").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+
+            // Absent before folders: every bookmark is then loose, as it was
+            val folders = mutableListOf<BookmarkFolder>()
+            val foldersArray = root.optJSONArray(KEY_BOOKMARK_FOLDERS)
+            if (foldersArray != null) {
+                for (i in 0 until foldersArray.length()) {
+                    val obj = foldersArray.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: continue
+                    if (folders.any { it.id == id }) continue
+                    val name = BookmarkShelf.folderName(obj.optString("name", "")) ?: continue
+                    folders.add(
+                        BookmarkFolder(
+                            id = id,
+                            name = name,
+                            // An icon only a later version knows is kept, and drawn as the plain folder
+                            iconKey = obj.optString("icon", "").ifBlank { BookmarkFolderIcons.DEFAULT }
                         )
                     )
                 }
@@ -226,7 +271,9 @@ class SharedPrefsBrowserStateRepository(
                 tabs = tabs,
                 paneTabIds = paneTabIds,
                 activePaneIndex = activePaneIndex,
-                bookmarks = bookmarks,
+                // A bookmark whose folder is gone (dropped above, or never saved) is loose again
+                bookmarks = BookmarkShelf.withoutStrayFolders(bookmarks, folders),
+                bookmarkFolders = folders,
                 settings = settings,
                 // Absent in states saved before layouts became free-form; unreadable ones are
                 // dropped the same way, and the layout is rebuilt from the fields above.

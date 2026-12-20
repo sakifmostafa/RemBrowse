@@ -723,6 +723,9 @@ fun RemBrowseScreen(
                         closeTabSwitcher()
                     },
                     onRemoveBookmark = browserViewModel::removeBookmark,
+                    onRenameFolder = browserViewModel::renameBookmarkFolder,
+                    onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
+                    onDeleteFolder = browserViewModel::deleteBookmarkFolder,
                     extensions = toolbarExtensions,
                     openPopupExtensionId = extensionsState.activePopup?.extensionId,
                     onTriggerExtensionAction = { id ->
@@ -1224,7 +1227,15 @@ fun RemBrowseScreen(
             onOpenBookmarkInNewTab = { url ->
                 browserViewModel.openBookmarkInNewTab(url)
                 closeTabSwitcher()
-            }
+            },
+            folders = browserState.bookmarkFolders,
+            onCreateFolder = { name, icon, bookmarkId ->
+                browserViewModel.createBookmarkFolder(name, icon, bookmarkId)
+            },
+            onMoveBookmark = browserViewModel::moveBookmarkToFolder,
+            onRenameFolder = browserViewModel::renameBookmarkFolder,
+            onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
+            onDeleteFolder = browserViewModel::deleteBookmarkFolder
         )
     }
 

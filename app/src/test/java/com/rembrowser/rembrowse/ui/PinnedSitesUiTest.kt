@@ -5,6 +5,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -24,6 +27,8 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.model.BookmarkFolder
+import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.PersistedBrowserState
@@ -66,11 +71,20 @@ class PinnedSitesUiTest {
     }
 
     /** Opens the browser on [tabs], the first in the single pane, with [bookmarks] pinned. */
-    private fun launch(tabs: List<BrowserTab>, bookmarks: List<BookmarkItem> = listOf(telegram, gmail)) {
+    private fun launch(
+        tabs: List<BrowserTab>,
+        bookmarks: List<BookmarkItem> = listOf(telegram, gmail),
+        folders: List<BookmarkFolder> = emptyList()
+    ) {
         browserVm = BrowserViewModel(
             engine,
             FakeBrowserStateRepository(
-                PersistedBrowserState(tabs = tabs, paneTabIds = listOf(tabs.first().id), bookmarks = bookmarks)
+                PersistedBrowserState(
+                    tabs = tabs,
+                    paneTabIds = listOf(tabs.first().id),
+                    bookmarks = bookmarks,
+                    bookmarkFolders = folders
+                )
             )
         )
         val extVm = ExtensionsViewModel(FakeExtensionManager(), FakeAmoApiClient(), uiScope)
@@ -222,7 +236,114 @@ class PinnedSitesUiTest {
         launch(listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")), bookmarks = emptyList())
 
         composeRule.onNodeWithTag("pinned_shelf").assertDoesNotExist()
+        composeRule.onNodeWithTag("pinned_shelf_divider").assertDoesNotExist()
         composeRule.onNodeWithTag("tab_bar_item_news").assertIsDisplayed()
+    }
+
+    private val ai = BookmarkFolder(id = "ai", name = "AI", iconKey = BookmarkFolderIcons.ROBOT)
+    private val chatgpt = BookmarkItem(id = "gpt", title = "ChatGPT", url = "https://chatgpt.com/", createdAtMillis = 0L, folderId = "ai")
+    private val gemini = BookmarkItem(id = "gem", title = "Gemini", url = "https://gemini.google.com/", createdAtMillis = 0L, folderId = "ai")
+
+    private fun stateIs(state: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
+
+    @Test
+    fun divider_sitsBetweenTheShelfAndTheTabs() {
+        launch(listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")))
+
+        val shelf = composeRule.onNodeWithTag("pinned_shelf").getUnclippedBoundsInRoot()
+        val line = composeRule.onNodeWithTag("pinned_shelf_divider").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val firstTab = composeRule.onNodeWithTag("tab_bar_item_news").getUnclippedBoundsInRoot()
+        assertEquals(1.dp, line.height)
+        assertTrue(line.top > shelf.bottom && line.bottom < firstTab.top)
+    }
+
+    @Test
+    fun folder_sitsAboveTheLooseSites_andATapOpensItInPlace() {
+        launch(
+            listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")),
+            bookmarks = listOf(telegram, chatgpt, gemini),
+            folders = listOf(ai)
+        )
+
+        val tile = composeRule.onNodeWithTag("pinned_folder_tile_ai")
+        tile.assertIsDisplayed().assert(stateIs("Collapsed"))
+        composeRule.onNodeWithContentDescription("AI, folder, 2 sites").assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned_site_gpt").assertDoesNotExist()
+        val folderTop = tile.getUnclippedBoundsInRoot().top
+        assertTrue(folderTop < composeRule.onNodeWithTag("pinned_site_tg").getUnclippedBoundsInRoot().top)
+
+        tile.performClick()
+        tile.assert(stateIs("Expanded"))
+        val site = composeRule.onNodeWithTag("pinned_site_gpt").assertIsDisplayed().getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("pinned_site_gem").assertIsDisplayed()
+        // Below the folder, above the loose sites, still on the shelf
+        assertTrue(site.top > folderTop)
+        assertTrue(site.bottom <= composeRule.onNodeWithTag("pinned_site_tg").getUnclippedBoundsInRoot().top)
+        assertEquals(48.dp * 4, composeRule.onNodeWithTag("pinned_shelf").getUnclippedBoundsInRoot().height)
+
+        // A site in it opens as a pin does
+        composeRule.onNodeWithTag("pinned_site_gpt").performClick()
+        assertEquals("https://chatgpt.com/", browserVm.uiState.value.activeTab!!.url)
+
+        // Kept open by the click until the next
+        tile.performClick()
+        tile.assert(stateIs("Collapsed"))
+        composeRule.onNodeWithTag("pinned_site_gpt").assertDoesNotExist()
+    }
+
+    @Test
+    fun folder_hasTheOpenDotWhileOneOfItsSitesIsOpen() {
+        launch(
+            listOf(BrowserTab(id = "chat", url = "https://chatgpt.com/c/123", title = "Chat")),
+            bookmarks = listOf(telegram, chatgpt, gemini),
+            folders = listOf(ai)
+        )
+
+        composeRule.onNodeWithTag("pinned_folder_open_dot_ai", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("AI, folder, 2 sites, one open").assertIsDisplayed()
+    }
+
+    @Test
+    fun folderSites_takeNoPlaceAmongTheSixPinnedSites() {
+        val loose = (1..7).map { BookmarkItem(id = "s$it", title = "Site $it", url = "https://s$it.example/", createdAtMillis = 0L) }
+        launch(
+            listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")),
+            bookmarks = listOf(chatgpt) + loose + gemini,
+            folders = listOf(ai)
+        )
+
+        (1..6).forEach { composeRule.onNodeWithTag("pinned_site_s$it").assertExists() }
+        composeRule.onNodeWithTag("pinned_site_s7").assertDoesNotExist()
+        composeRule.onNodeWithTag("pinned_folder_tile_ai").assertExists()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun folder_opensUnderThePointer_staysOpenOverItsSites_andClosesAMomentAfterThePointerLeaves() {
+        launch(
+            listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")),
+            bookmarks = listOf(telegram, chatgpt, gemini),
+            folders = listOf(ai)
+        )
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.onNodeWithTag("pinned_folder_tile_ai").performMouseInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(50)
+        composeRule.onNodeWithTag("pinned_site_gpt").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithTag("pinned_site_gpt").assertExists()
+
+        // Down onto a site: the same place to the pointer, so it stays open
+        composeRule.onNodeWithTag("pinned_site_gem").performMouseInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithTag("pinned_site_gem").assertExists()
+
+        // Off it, onto a tab: open for a moment, then closed
+        composeRule.onNodeWithTag("tab_bar_item_news").performMouseInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.onNodeWithTag("pinned_site_gem").assertExists()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithTag("pinned_site_gem").assertDoesNotExist()
     }
 
     @Test

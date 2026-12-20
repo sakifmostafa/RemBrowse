@@ -4,6 +4,10 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ## Unreleased
 
+### Added
+* **Bookmark folders on the tab rail.** In the bookmarks list, the **New folder** button makes a folder with a name and an icon chosen from sixteen, a robot's head among them for a folder of AI sites. A bookmark's menu has **Move to folder** (or back to **No folder**), and the list shows each folder with its bookmarks under it. A folder with bookmarks in it sits at the top of the pinned shelf: a click, a tap or Enter on it slides its sites out below it, and they stay until the next click; with a mouse or a touchpad, resting the pointer on it opens it, and moving away from it and its sites closes it a moment later. A dot on the folder says one of its sites has a tab open, as on a pinned site. A folder's menu (a right-click or a long press, on the rail or in the list) renames it, changes its icon or deletes it; deleting a folder keeps its bookmarks. Bookmarks in a folder leave the six pinned places to the others.
+* **A line between the pinned shelf and the open tabs**, so the tabs start a group of their own.
+
 ### Build
 * **GeckoView 162.0.20261214154921** (was 162.0.20261204170453), a newer build of the Firefox 162 engine.
 * **AndroidX Core 1.20.0** (was 1.19.1) and **Activity Compose 1.13.1** (was 1.13.0).

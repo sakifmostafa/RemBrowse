@@ -325,11 +325,18 @@ data class BrowserTab(
     }
 }
 
+/**
+ * A saved page.
+ *
+ * @param folderId the [BookmarkFolder] it is in, or null for a loose bookmark: one of the first
+ *   few of those is pinned to the rail ([BookmarkShelf.pinnedSites]).
+ */
 data class BookmarkItem(
     val id: String,
     val title: String,
     val url: String,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val folderId: String? = null
 )
 
 /**
@@ -347,6 +354,11 @@ data class PersistedBrowserState(
     val bookmarks: List<BookmarkItem> = emptyList(),
     val settings: BrowserSettings = BrowserSettings(),
     val layout: PaneNode? = null,
+    /**
+     * The folders [bookmarks] can be in. Empty in a state saved before folders, which then loads
+     * as it was: every bookmark loose.
+     */
+    val bookmarkFolders: List<BookmarkFolder> = emptyList(),
     /**
      * Whether [BrowserSettings.desktopSiteByDefault] has been set for the kind of device, once:
      * off on a phone (0.16.0). False for a new install and for a state saved by an older version,
@@ -367,6 +379,8 @@ data class BrowserUiState(
     val tabs: List<BrowserTab> = emptyList(),
     val activePaneIndex: Int = 0,
     val bookmarks: List<BookmarkItem> = emptyList(),
+    /** The folders [bookmarks] can be in, in the order the shelf and the bookmarks list show them. */
+    val bookmarkFolders: List<BookmarkFolder> = emptyList(),
     val addressBarInput: String = "",
     val isAddressBarFocused: Boolean = false,
     val settings: BrowserSettings = BrowserSettings(),

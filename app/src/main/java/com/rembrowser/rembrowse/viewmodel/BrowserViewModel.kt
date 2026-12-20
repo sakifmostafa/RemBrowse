@@ -13,7 +13,10 @@ import com.rembrowser.rembrowse.engine.SessionEventListener
 import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AccentColor
+import com.rembrowser.rembrowse.model.BookmarkFolder
+import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkItem
+import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ClearableSite
@@ -478,6 +481,7 @@ class BrowserViewModel(
             tabs = initialTabs,
             activePaneIndex = activePane,
             bookmarks = persisted.bookmarks,
+            bookmarkFolders = persisted.bookmarkFolders,
             addressBarInput = addressTextFor(activeTab),
             settings = persisted.settings
         )
@@ -1372,6 +1376,69 @@ class BrowserViewModel(
     }
 
     /**
+     * Makes a bookmark folder called [name] (trimmed; nothing happens for a blank one) with the
+     * icon [iconKey], after the folders there are. With [bookmarkId], that bookmark goes into it:
+     * "New folder" from a bookmark's Move to folder. Returns the new folder's id, or null.
+     */
+    fun createBookmarkFolder(name: String, iconKey: String, bookmarkId: String? = null): String? {
+        val folderName = BookmarkShelf.folderName(name) ?: return null
+        val folder = BookmarkFolder(id = idGenerator(), name = folderName, iconKey = BookmarkFolderIcons.resolve(iconKey))
+        _uiState.update { state ->
+            val folders = state.bookmarkFolders + folder
+            state.copy(
+                bookmarkFolders = folders,
+                bookmarks = if (bookmarkId != null) {
+                    BookmarkShelf.moveToFolder(state.bookmarks, folders, bookmarkId, folder.id)
+                } else {
+                    state.bookmarks
+                }
+            )
+        }
+        persistCurrentState()
+        return folder.id
+    }
+
+    /** Renames the folder [folderId]; a blank name leaves it as it was. */
+    fun renameBookmarkFolder(folderId: String, name: String) {
+        val folderName = BookmarkShelf.folderName(name) ?: return
+        updateFolder(folderId) { it.copy(name = folderName) }
+    }
+
+    /** Gives the folder [folderId] the icon [iconKey] (the plain folder's for a key not offered). */
+    fun setBookmarkFolderIcon(folderId: String, iconKey: String) {
+        updateFolder(folderId) { it.copy(iconKey = BookmarkFolderIcons.resolve(iconKey)) }
+    }
+
+    private fun updateFolder(folderId: String, change: (BookmarkFolder) -> BookmarkFolder) {
+        _uiState.update { state ->
+            state.copy(bookmarkFolders = state.bookmarkFolders.map { if (it.id == folderId) change(it) else it })
+        }
+        persistCurrentState()
+    }
+
+    /**
+     * Deletes the folder [folderId]. Its bookmarks are kept, loose again where they were in the
+     * list, so the first few of them may be pinned to the rail again.
+     */
+    fun deleteBookmarkFolder(folderId: String) {
+        _uiState.update { state ->
+            state.copy(
+                bookmarkFolders = state.bookmarkFolders.filterNot { it.id == folderId },
+                bookmarks = BookmarkShelf.releaseFolder(state.bookmarks, folderId)
+            )
+        }
+        persistCurrentState()
+    }
+
+    /** Moves the bookmark [bookmarkId] into the folder [folderId], or out of its folder for null. */
+    fun moveBookmarkToFolder(bookmarkId: String, folderId: String?) {
+        _uiState.update { state ->
+            state.copy(bookmarks = BookmarkShelf.moveToFolder(state.bookmarks, state.bookmarkFolders, bookmarkId, folderId))
+        }
+        persistCurrentState()
+    }
+
+    /**
      * Opens a saved page, a pinned site among them, without piling up tabs on it. A tab showing
      * the page or one below it ([PageAddress.isUnder]) is shown instead: one already in a pane
      * first, else the one used last. When that is the active tab and it has moved on to another
@@ -2069,6 +2136,7 @@ class BrowserViewModel(
                 bookmarks = state.bookmarks,
                 settings = state.settings,
                 layout = state.layout,
+                bookmarkFolders = state.bookmarkFolders,
                 // Set for the device at start (forDevice), before the first save
                 desktopSiteSetForDevice = true
             )

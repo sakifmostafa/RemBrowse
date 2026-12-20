@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -43,17 +45,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkItem
+import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PromptOption
 import com.rembrowser.rembrowse.util.UrlResolver
 
+/**
+ * The bookmarks: each folder with its bookmarks under it, then the bookmarks in no folder. The
+ * header's New folder button makes a folder (a name and an icon); a bookmark's menu moves it into
+ * one or out; a folder's menu (a right-click or a long press on it, or its More button) renames
+ * it, changes its icon or deletes it, which keeps its bookmarks.
+ */
 @Composable
 fun BookmarksDialog(
     bookmarks: List<BookmarkItem>,
@@ -61,11 +74,50 @@ fun BookmarksDialog(
     onRemoveBookmark: (String) -> Unit,
     onDismiss: () -> Unit,
     /** "Open in new tab" in a bookmark's menu, and a middle click. */
-    onOpenBookmarkInNewTab: (String) -> Unit = {}
+    onOpenBookmarkInNewTab: (String) -> Unit = {},
+    folders: List<BookmarkFolder> = emptyList(),
+    /** A new folder's name and icon, and the bookmark to put in it when made from its Move to folder. */
+    onCreateFolder: (name: String, iconKey: String, bookmarkId: String?) -> Unit = { _, _, _ -> },
+    onMoveBookmark: (bookmarkId: String, folderId: String?) -> Unit = { _, _ -> },
+    onRenameFolder: (folderId: String, name: String) -> Unit = { _, _ -> },
+    onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
+    onDeleteFolder: (folderId: String) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
-    RemDialog(title = "Bookmarks", onDismiss = onDismiss, testTag = "bookmarks_dialog") {
-        if (bookmarks.isEmpty()) {
+    // The bookmark a new folder is being made for, from its Move to folder; "" for the header's button
+    var creatingFor by remember { mutableStateOf<String?>(null) }
+    val row = @Composable { bookmark: BookmarkItem, indented: Boolean ->
+        BookmarkRow(
+            bookmark = bookmark,
+            folders = folders,
+            indented = indented,
+            onOpen = {
+                onOpenBookmark(bookmark.url)
+                onDismiss()
+            },
+            onOpenInNewTab = {
+                onOpenBookmarkInNewTab(bookmark.url)
+                onDismiss()
+            },
+            onRemove = { onRemoveBookmark(bookmark.id) },
+            onMove = { folderId -> onMoveBookmark(bookmark.id, folderId) },
+            onMoveToNewFolder = { creatingFor = bookmark.id }
+        )
+    }
+    RemDialog(
+        title = "Bookmarks",
+        onDismiss = onDismiss,
+        testTag = "bookmarks_dialog",
+        headerActions = {
+            RemIconButton(
+                icon = Icons.Outlined.CreateNewFolder,
+                label = "New folder",
+                onClick = { creatingFor = "" },
+                modifier = Modifier.testTag("bookmarks_new_folder")
+            )
+        }
+    ) {
+        if (bookmarks.isEmpty() && folders.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -89,41 +141,156 @@ fun BookmarksDialog(
                 )
             }
         } else {
+            val loose = BookmarkShelf.looseBookmarks(bookmarks, folders)
             LazyColumn(modifier = Modifier.padding(bottom = 8.dp)) {
-                items(bookmarks, key = { it.id }) { bookmark ->
-                    BookmarkRow(
-                        bookmark = bookmark,
-                        onOpen = {
-                            onOpenBookmark(bookmark.url)
-                            onDismiss()
-                        },
-                        onOpenInNewTab = {
-                            onOpenBookmarkInNewTab(bookmark.url)
-                            onDismiss()
-                        },
-                        onRemove = { onRemoveBookmark(bookmark.id) }
-                    )
+                folders.forEach { folder ->
+                    val inFolder = BookmarkShelf.bookmarksIn(bookmarks, folder.id)
+                    item(key = "folder-${folder.id}") {
+                        FolderHeaderRow(
+                            folder = folder,
+                            siteCount = inFolder.size,
+                            onRename = { onRenameFolder(folder.id, it) },
+                            onSetIcon = { onSetFolderIcon(folder.id, it) },
+                            onDelete = { onDeleteFolder(folder.id) }
+                        )
+                    }
+                    if (inFolder.isEmpty()) {
+                        item(key = "folder-empty-${folder.id}") {
+                            Text(
+                                text = "Empty. Move a bookmark here from its menu.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(start = FolderIndent + 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
+                            )
+                        }
+                    }
+                    items(inFolder, key = { it.id }) { bookmark -> row(bookmark, true) }
                 }
+                if (folders.isNotEmpty() && loose.isNotEmpty()) {
+                    item(key = "loose-header") {
+                        Text(
+                            text = "Not in a folder",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+                }
+                items(loose, key = { it.id }) { bookmark -> row(bookmark, false) }
             }
         }
+    }
+    creatingFor?.let { bookmarkId ->
+        BookmarkFolderEditor(
+            mode = FolderEditorMode.Create,
+            onConfirm = { name, icon ->
+                creatingFor = null
+                onCreateFolder(name, icon, bookmarkId.ifEmpty { null })
+            },
+            onDismiss = { creatingFor = null }
+        )
+    }
+}
+
+/** How far a folder's bookmarks sit in from the folder's row, under its name. */
+private val FolderIndent = 20.dp
+
+/**
+ * A folder in the bookmarks list, over its bookmarks: its icon, its name as a heading, and how
+ * many it holds. Its menu (a right-click or a long press, or the More button) is the rail's.
+ */
+@Composable
+private fun FolderHeaderRow(
+    folder: BookmarkFolder,
+    siteCount: Int,
+    onRename: (String) -> Unit,
+    onSetIcon: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    var showMenu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .contextMenuTrigger { showMenu = true }
+                .touchLongPress("More options") { showMenu = true }
+                .padding(start = 20.dp, end = 8.dp, top = 8.dp)
+                .testTag("bookmark_folder_${folder.id}"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = folderIcon(folder.iconKey).vector,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Text(
+                    text = if (siteCount == 1) "1 bookmark" else "$siteCount bookmarks",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
+            RemIconButton(
+                icon = Icons.Outlined.MoreVert,
+                label = "Folder options for ${folder.name}",
+                onClick = { showMenu = true },
+                modifier = Modifier.testTag("bookmark_folder_more_${folder.id}")
+            )
+        }
+        FolderMenu(
+            folder = folder,
+            siteCount = siteCount,
+            expanded = showMenu,
+            onDismiss = { showMenu = false },
+            onRename = onRename,
+            onSetIcon = onSetIcon,
+            onDelete = onDelete
+        )
     }
 }
 
 /**
  * A bookmark in the list. A click opens it as the pinned sites do (its open tab if there is one);
  * a middle click opens it in a new tab; a right-click or a long press opens a menu with Open,
- * Open in new tab and Remove bookmark, as on the rail.
+ * Open in new tab, Move to folder and Remove bookmark. Move to folder lists the folders, the one
+ * it is in ticked, with No folder and New folder.
  */
 @Composable
 private fun BookmarkRow(
     bookmark: BookmarkItem,
+    folders: List<BookmarkFolder>,
+    indented: Boolean,
     onOpen: () -> Unit,
     onOpenInNewTab: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onMove: (String?) -> Unit,
+    onMoveToNewFolder: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var showMoveMenu by remember { mutableStateOf(false) }
+    val currentFolder = bookmark.folderId?.takeIf { id -> folders.any { it.id == id } }
     Box {
-        BookmarkRowContent(bookmark, onOpen, onOpenInNewTab, onRemove, onOpenMenu = { showMenu = true })
+        BookmarkRowContent(
+            bookmark = bookmark,
+            onOpen = onOpen,
+            onOpenInNewTab = onOpenInNewTab,
+            onRemove = onRemove,
+            onOpenMenu = { showMenu = true },
+            startPadding = if (indented) 20.dp + FolderIndent else 20.dp
+        )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             RemMenuItem(
                 text = { Text("Open") },
@@ -142,12 +309,65 @@ private fun BookmarkRow(
                 modifier = Modifier.testTag("bookmark_menu_new_tab_${bookmark.id}")
             )
             RemMenuItem(
+                text = { Text("Move to folder") },
+                onClick = {
+                    showMenu = false
+                    showMoveMenu = true
+                },
+                modifier = Modifier.testTag("bookmark_menu_move_${bookmark.id}")
+            )
+            RemMenuItem(
                 text = { Text("Remove bookmark") },
                 onClick = {
                     showMenu = false
                     onRemove()
                 },
                 modifier = Modifier.testTag("bookmark_menu_remove_${bookmark.id}")
+            )
+        }
+        RemDropdownMenu(expanded = showMoveMenu, onDismissRequest = { showMoveMenu = false }) {
+            RemCheckableMenuItem(
+                text = { Text("No folder") },
+                checked = currentFolder == null,
+                onCheckedChange = {
+                    showMoveMenu = false
+                    onMove(null)
+                },
+                modifier = Modifier.testTag("bookmark_move_none_${bookmark.id}")
+            )
+            folders.forEach { folder ->
+                RemCheckableMenuItem(
+                    text = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    checked = currentFolder == folder.id,
+                    onCheckedChange = {
+                        showMoveMenu = false
+                        onMove(folder.id)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = folderIcon(folder.iconKey).vector,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("bookmark_move_${bookmark.id}_to_${folder.id}")
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            RemMenuItem(
+                text = { Text("New folder\u2026") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.CreateNewFolder,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                onClick = {
+                    showMoveMenu = false
+                    onMoveToNewFolder()
+                },
+                modifier = Modifier.testTag("bookmark_move_new_${bookmark.id}")
             )
         }
     }
@@ -159,7 +379,8 @@ private fun BookmarkRowContent(
     onOpen: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onRemove: () -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenMenu: () -> Unit,
+    startPadding: Dp = 20.dp
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -175,7 +396,7 @@ private fun BookmarkRowContent(
                 role = Role.Button,
                 onClick = onOpen
             )
-            .padding(start = 20.dp, end = 8.dp)
+            .padding(start = startPadding, end = 8.dp)
             .testTag("bookmark_item_${bookmark.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
