@@ -2,6 +2,13 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Build
+* **GeckoView 162.0.20261214154921** (was 162.0.20261204170453), a newer build of the Firefox 162 engine.
+* **AndroidX Core 1.20.0** (was 1.19.1) and **Activity Compose 1.13.1** (was 1.13.0).
+* The tests use **org.json 20261213** and **Apache MINA SSHD 2.21.0** (were 20260814 and 2.20.1).
+
 ## v0.16.6 (2026-12-12) — Firefox 162's engine and its security fixes
 
 ### Security
