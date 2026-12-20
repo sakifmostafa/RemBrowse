@@ -179,9 +179,11 @@ internal const val FolderHoverCloseDelayMillis = 300L
 /**
  * Whether a folder on the shelf is open, and why. A click, a tap or Enter opens it until the next
  * one ([pinned]); the pointer resting on it opens it while it stays there ([hoverOpen]). A click on
- * a folder the pointer opened keeps it open; a click on one already kept open closes it, and the
- * pointer then doesn't open it again until it has left and come back ([hoverSuppressed]), so the
- * click isn't undone under the pointer. Pure, so the rules are tested without a screen.
+ * a folder the pointer opened keeps it open; a click on one already kept open closes it, and when
+ * the pointer is on the folder the pointer then doesn't open it again until it has left and come
+ * back ([hoverSuppressed]), so the click isn't undone under the pointer. A tap or Enter with no
+ * pointer on it suppresses nothing, so the next time the pointer comes it opens the folder as
+ * usual. Pure, so the rules are tested without a screen.
  */
 internal data class FolderExpansion(
     val pinned: Boolean = false,
@@ -191,8 +193,9 @@ internal data class FolderExpansion(
     val expanded: Boolean
         get() = pinned || hoverOpen
 
-    /** A click, a tap or Enter on the folder. */
-    fun clicked(): FolderExpansion = if (pinned) FolderExpansion(hoverSuppressed = true) else copy(pinned = true)
+    /** A click, a tap or Enter on the folder, [hovering] when the mouse's pointer is on it or its sites. */
+    fun clicked(hovering: Boolean): FolderExpansion =
+        if (pinned) FolderExpansion(hoverSuppressed = hovering) else copy(pinned = true, hoverSuppressed = false)
 
     /** The pointer has rested on the folder or its sites for [FolderHoverOpenDelayMillis]. */
     fun hoverOpened(): FolderExpansion = if (hoverSuppressed) this else copy(hoverOpen = true)
@@ -202,6 +205,36 @@ internal data class FolderExpansion(
 
     /** The pointer has stayed away for [FolderHoverCloseDelayMillis]; a click-opened folder stays. */
     fun hoverClosed(): FolderExpansion = copy(hoverOpen = false)
+
+    companion object {
+        /**
+         * The folders of [states] no longer on the shelf ([shownFolderIds]): deleted, or emptied.
+         * Their state is dropped, so one that comes back (a bookmark moved into it again) comes
+         * back closed rather than as it was left.
+         */
+        fun gone(states: Map<String, FolderExpansion>, shownFolderIds: Set<String>): Set<String> =
+            states.keys.filterTo(HashSet()) { it !in shownFolderIds }
+    }
+}
+
+/**
+ * The shelf's places to hand the keyboard's focus to when the place at [at] in the shelf as it was
+ * has gone: [ids] (the shelf now) from the nearest out, the one that took its place first, then
+ * the one before it, then the one after that, and so on. A place inside a closed folder can't take
+ * the focus and is passed over by the caller, so the focus stays on the shelf while anything on it
+ * can have it.
+ */
+internal fun nearestShelfPlaces(ids: List<String>, at: Int): List<String> {
+    if (ids.isEmpty()) return emptyList()
+    val start = at.coerceIn(0, ids.size)
+    val order = ArrayList<String>(ids.size)
+    var offset = 0
+    while (order.size < ids.size) {
+        ids.getOrNull(start + offset)?.let(order::add)
+        ids.getOrNull(start - offset - 1)?.let(order::add)
+        offset++
+    }
+    return order
 }
 
 /**
@@ -382,11 +415,15 @@ fun TabRail(
     }
     val shelfSites = remember(pinned, folders) { folders.flatMap { it.second } + pinned }
     val openPins = remember(shelfSites, uiState.tabs) { openBookmarkIds(shelfSites, uiState.tabs) }
-    val openFolders = remember(folders, openPins) {
-        BookmarkShelf.openFolderIds(folders.map { it.first }, shelfSites, openPins)
+    val openSiteCounts = remember(folders, openPins) {
+        BookmarkShelf.openSiteCounts(folders.map { it.first }, shelfSites, openPins)
     }
     // Kept here, by folder, so a folder scrolled out of sight and back is as it was
     val folderExpansion = remember { mutableStateMapOf<String, FolderExpansion>() }
+    val shownFolderIds = folders.mapTo(HashSet()) { it.first.id }
+    LaunchedEffect(shownFolderIds) {
+        FolderExpansion.gone(folderExpansion, shownFolderIds).forEach { folderExpansion.remove(it) }
+    }
     val showShelf = pinned.isNotEmpty() || folders.isNotEmpty()
     val reduceMotion = rememberReduceMotion()
     val listState = rememberLazyListState()
@@ -462,7 +499,7 @@ fun TabRail(
         val removed = focusedPin[0]?.takeIf { it !in pinIds } ?: return@LaunchedEffect
         focusedPin[0] = null
         val at = before.indexOf(removed)
-        val places = listOfNotNull(pinIds.getOrNull(at), pinIds.getOrNull(at - 1)).mapNotNull { pinFocus[it] } +
+        val places = nearestShelfPlaces(pinIds, at).mapNotNull { pinFocus[it] } +
             listOfNotNull(tabIds.firstOrNull()?.let { rowFocus[it] }) + toggleFocus
         places.firstOrNull { runCatching { it.requestFocus() }.getOrDefault(false) }
     }
@@ -657,7 +694,7 @@ fun TabRail(
                                     pinned = pinned,
                                     folders = folders,
                                     openPins = openPins,
-                                    openFolders = openFolders,
+                                    openSiteCounts = openSiteCounts,
                                     folderExpansion = { folderExpansion[it] ?: FolderExpansion() },
                                     onFolderExpansion = { id, change ->
                                         folderExpansion[id] = change(folderExpansion[id] ?: FolderExpansion())
@@ -1455,7 +1492,7 @@ private fun folderFocusKey(folderId: String): String = "folder:$folderId"
 /**
  * The pinned sites, together on one tonal capsule at the top of the rail, so they never read as
  * open tabs: the folders first, then the loose sites. A dot on a site's icon says a tab is open at
- * its page or below it ([openPins]), and on a folder's that one of its sites has ([openFolders]).
+ * its page or below it ([openPins]), and on a folder's that one of its sites has ([openSiteCounts]).
  * On the expanded rail the shelf widens with it and each site's and folder's name shows beside its
  * icon, the round hover area stretching to a pill that still fits the shelf's round ends.
  */
@@ -1464,7 +1501,8 @@ private fun PinnedShelf(
     pinned: List<BookmarkItem>,
     folders: List<Pair<BookmarkFolder, List<BookmarkItem>>>,
     openPins: Set<String>,
-    openFolders: Set<String>,
+    /** By folder id, how many of its sites have a tab open; a folder with none is left out. */
+    openSiteCounts: Map<String, Int>,
     folderExpansion: (String) -> FolderExpansion,
     onFolderExpansion: (String, (FolderExpansion) -> FolderExpansion) -> Unit,
     showTitles: Boolean,
@@ -1479,10 +1517,11 @@ private fun PinnedShelf(
     pinModifier: @Composable (String) -> Modifier = { Modifier }
 ) {
     val shelf = pinnedShelfColors(MaterialTheme.colorScheme)
-    val site = @Composable { bookmark: BookmarkItem ->
+    val site = @Composable { bookmark: BookmarkItem, onMenuShown: (Boolean) -> Unit ->
         // By its bookmark, so a pin removed takes its own place with it, the focus included
         key(bookmark.id) {
             PinnedSiteItem(
+                onMenuShown = onMenuShown,
                 bookmark = bookmark,
                 isOpen = bookmark.id in openPins,
                 showTitle = showTitles,
@@ -1513,7 +1552,7 @@ private fun PinnedShelf(
                     PinnedFolder(
                         folder = folder,
                         siteCount = sites.size,
-                        isOpen = folder.id in openFolders,
+                        openSites = openSiteCounts[folder.id] ?: 0,
                         expansion = folderExpansion(folder.id),
                         onExpansion = { change -> onFolderExpansion(folder.id, change) },
                         showTitle = showTitles,
@@ -1523,12 +1562,12 @@ private fun PinnedShelf(
                         onSetIcon = { onSetFolderIcon(folder.id, it) },
                         onDelete = { onDeleteFolder(folder.id) },
                         pinModifier = pinModifier
-                    ) {
-                        sites.forEach { site(it) }
+                    ) { onMenuShown ->
+                        sites.forEach { bookmark -> site(bookmark) { shown -> onMenuShown(bookmark.id, shown) } }
                     }
                 }
             }
-            pinned.forEach { site(it) }
+            pinned.forEach { site(it) {} }
         }
     }
 }
@@ -1549,7 +1588,8 @@ private fun PinnedShelf(
 private fun PinnedFolder(
     folder: BookmarkFolder,
     siteCount: Int,
-    isOpen: Boolean,
+    /** How many of its sites have a tab open. */
+    openSites: Int,
     expansion: FolderExpansion,
     onExpansion: ((FolderExpansion) -> FolderExpansion) -> Unit,
     showTitle: Boolean,
@@ -1560,11 +1600,18 @@ private fun PinnedFolder(
     onDelete: () -> Unit,
     /** The shelf's, given the folder tile's key ([folderFocusKey]): where the keyboard's focus goes. */
     pinModifier: @Composable (String) -> Modifier,
-    sites: @Composable () -> Unit
+    /** Its sites, each saying, by its bookmark's id, when its menu opens and closes. */
+    sites: @Composable (onMenuShown: (String, Boolean) -> Unit) -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var hovering by remember { mutableStateOf(false) }
     var focusInSites by remember { mutableStateOf(false) }
+    // The sites whose menu is open. A menu is a window of its own, so the pointer moving onto it
+    // leaves the folder: the folder stays open while one is, or the site and its menu would go
+    val sitesWithMenu = remember { mutableStateMapOf<String, Boolean>() }
+    // Whether it was open when its own menu opened: it stays so until the menu closes
+    var openUnderMenu by remember { mutableStateOf(false) }
+    val isOpen = openSites > 0
     val tileFocus = remember { FocusRequester() }
     val change by rememberUpdatedState(onExpansion)
     LaunchedEffect(hovering) {
@@ -1577,7 +1624,8 @@ private fun PinnedFolder(
             change { it.hoverClosed() }
         }
     }
-    val open = expansion.expanded || focusInSites
+    // Its own menu too keeps it as it was, its entries' dialogs aside
+    val open = expansion.expanded || focusInSites || sitesWithMenu.isNotEmpty() || (showMenu && openUnderMenu)
     val groupFill by animateColorAsState(
         targetValue = if (open) colors.openFolder else colors.openFolder.copy(alpha = 0f),
         animationSpec = if (reduceMotion) snap() else RemMotion.defaultEffects(),
@@ -1616,7 +1664,7 @@ private fun PinnedFolder(
     ) {
         Box {
             RailTile(
-                label = pinnedFolderLabel(folder.name, siteCount, isOpen),
+                label = pinnedFolderLabel(folder.name, siteCount, openSites),
                 tooltip = folder.name,
                 selected = false,
                 highlighted = false,
@@ -1625,9 +1673,12 @@ private fun PinnedFolder(
                     // Closed by a click while the keyboard's focus is on one of its sites (which
                     // would keep it open): the focus comes back to the folder, and it closes
                     if (expansion.pinned && focusInSites) runCatching { tileFocus.requestFocus() }
-                    change { it.clicked() }
+                    change { it.clicked(hovering) }
                 },
-                onOpenMenu = { showMenu = true },
+                onOpenMenu = {
+                    openUnderMenu = open
+                    showMenu = true
+                },
                 style = RailTileStyle.Pinned,
                 title = folder.name,
                 showTitle = showTitle,
@@ -1698,7 +1749,7 @@ private fun PinnedFolder(
                     .testTag("pinned_folder_sites_${folder.id}"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                sites()
+                sites { id, shown -> if (shown) sitesWithMenu[id] = true else sitesWithMenu.remove(id) }
             }
         }
     }
@@ -1714,9 +1765,16 @@ private fun PinnedSiteItem(
     onOpen: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onRemove: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Told when its menu opens and closes, and closed when it goes with its menu open. */
+    onMenuShown: (Boolean) -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    val menuShown by rememberUpdatedState(onMenuShown)
+    DisposableEffect(showMenu) {
+        menuShown(showMenu)
+        onDispose { if (showMenu) menuShown(false) }
+    }
     Box {
         RailTile(
             // Said in words as well as shown by the dot, which is never the only sign; the

@@ -83,18 +83,20 @@ object BookmarkShelf {
         bookmarks.filter { it.folderId == folderId }
 
     /**
-     * The ids of the [folders] holding a bookmark with a tab open ([openBookmarkIds]), for the
-     * same dot on the folder's icon as on a pinned site's.
+     * By folder id, how many of the [folders]' bookmarks have a tab open ([openBookmarkIds]): a
+     * folder with any has the same dot on its icon as a pinned site, and its name says how many.
+     * A folder with none is left out.
      */
-    fun openFolderIds(
+    fun openSiteCounts(
         folders: List<BookmarkFolder>,
         bookmarks: List<BookmarkItem>,
         openBookmarkIds: Set<String>
-    ): Set<String> {
+    ): Map<String, Int> {
         val folderIds = folders.mapTo(HashSet()) { it.id }
         return bookmarks
             .filter { it.id in openBookmarkIds && isFoldered(it, folderIds) }
-            .mapNotNullTo(HashSet()) { it.folderId }
+            .groupingBy { it.folderId!! }
+            .eachCount()
     }
 
     /**

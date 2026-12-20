@@ -300,7 +300,7 @@ class PinnedSitesUiTest {
         )
 
         composeRule.onNodeWithTag("pinned_folder_open_dot_ai", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("AI, folder, 2 sites, one open").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("AI, folder, 2 sites, 1 open").assertIsDisplayed()
     }
 
     @Test
@@ -342,6 +342,34 @@ class PinnedSitesUiTest {
         composeRule.onNodeWithTag("tab_bar_item_news").performMouseInput { moveTo(center) }
         composeRule.mainClock.advanceTimeBy(100)
         composeRule.onNodeWithTag("pinned_site_gem").assertExists()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithTag("pinned_site_gem").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun folderOpenedByThePointer_staysOpenWhileASitesMenuIsOpen() {
+        launch(
+            listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")),
+            bookmarks = listOf(telegram, chatgpt, gemini),
+            folders = listOf(ai)
+        )
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.onNodeWithTag("pinned_folder_tile_ai").performMouseInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithTag("pinned_site_gem").performMouseInput { moveTo(center) }
+        composeRule.onNodeWithTag("pinned_site_gem").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.mainClock.advanceTimeBy(100)
+
+        // The pointer goes over to the menu, a window of its own: the rail sees it leave
+        composeRule.onNodeWithTag("tab_bar_item_news").performMouseInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithTag("pinned_site_gem").assertExists()
+        composeRule.onNodeWithText("Remove bookmark").assertExists()
+
+        // Once the menu is closed, the pointer being away closes the folder
+        composeRule.onNodeWithText("Open in new tab").performClick()
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNodeWithTag("pinned_site_gem").assertDoesNotExist()
     }

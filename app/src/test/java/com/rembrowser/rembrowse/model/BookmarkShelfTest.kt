@@ -82,15 +82,16 @@ class BookmarkShelfTest {
     }
 
     @Test
-    fun openFolderIds_areTheFoldersWithASiteOpen() {
+    fun openSiteCounts_countTheOpenSitesOfEachFolder() {
         val bookmarks = listOf(bookmark("chatgpt", ai.id), bookmark("perplexity", ai.id), bookmark("mail", work.id), bookmark("loose"))
         val folders = listOf(ai, work)
 
-        assertEquals(setOf(ai.id), BookmarkShelf.openFolderIds(folders, bookmarks, setOf("perplexity", "loose")))
-        assertEquals(setOf(ai.id, work.id), BookmarkShelf.openFolderIds(folders, bookmarks, setOf("chatgpt", "mail")))
-        assertTrue(BookmarkShelf.openFolderIds(folders, bookmarks, setOf("loose")).isEmpty())
+        assertEquals(mapOf(ai.id to 1), BookmarkShelf.openSiteCounts(folders, bookmarks, setOf("perplexity", "loose")))
+        assertEquals(mapOf(ai.id to 1, work.id to 1), BookmarkShelf.openSiteCounts(folders, bookmarks, setOf("chatgpt", "mail")))
+        assertEquals(mapOf(ai.id to 2), BookmarkShelf.openSiteCounts(folders, bookmarks, setOf("chatgpt", "perplexity")))
+        assertTrue(BookmarkShelf.openSiteCounts(folders, bookmarks, setOf("loose")).isEmpty())
         // A deleted folder's bookmark marks nothing
-        assertTrue(BookmarkShelf.openFolderIds(listOf(work), bookmarks, setOf("chatgpt")).isEmpty())
+        assertTrue(BookmarkShelf.openSiteCounts(listOf(work), bookmarks, setOf("chatgpt")).isEmpty())
     }
 
     @Test

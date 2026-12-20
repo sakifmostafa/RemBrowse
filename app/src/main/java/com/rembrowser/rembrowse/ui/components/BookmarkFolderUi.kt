@@ -96,10 +96,13 @@ internal fun folderIcon(key: String): FolderIcon {
     return FolderIcons.firstOrNull { it.key == resolved } ?: FolderIcons.first()
 }
 
-/** What a folder on the shelf is called to a screen reader: its name, and that a site in it is open. */
-internal fun pinnedFolderLabel(name: String, siteCount: Int, open: Boolean): String {
+/**
+ * What a folder on the shelf is called to a screen reader: its name, how many sites it holds, and
+ * how many of them have a tab open ([openSites]), said in words as the dot can't count.
+ */
+internal fun pinnedFolderLabel(name: String, siteCount: Int, openSites: Int): String {
     val sites = if (siteCount == 1) "1 site" else "$siteCount sites"
-    return if (open) "$name, folder, $sites, one open" else "$name, folder, $sites"
+    return if (openSites > 0) "$name, folder, $sites, $openSites open" else "$name, folder, $sites"
 }
 
 /** What the folder editor is for: each shows the parts it changes. */
