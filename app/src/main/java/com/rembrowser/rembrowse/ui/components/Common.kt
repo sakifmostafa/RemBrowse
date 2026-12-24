@@ -549,8 +549,12 @@ fun LayoutGlyph(
     }
 }
 
-/** Invokes [onClick] for a mouse/trackpad secondary click, without also triggering a tap. */
-fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = pointerInput(Unit) {
+/**
+ * Invokes [onClick] for a mouse/trackpad secondary click, without also triggering a tap. Its key
+ * is its own: given equal keys, Compose tells two handlers apart by their classes, and R8 merges
+ * this one's and [onTertiaryClick]'s in a release build.
+ */
+fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = pointerInput("secondary click") {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -576,7 +580,7 @@ fun Modifier.contextMenuTrigger(onClick: () -> Unit): Modifier {
  * middle-click gesture, and ChromeOS's browser takes it the same way. A finger on the screen
  * never presses it, and the touchpad's one- and two-finger clicks and taps are left as they are.
  */
-fun Modifier.onTertiaryClick(onClick: () -> Unit): Modifier = pointerInput(Unit) {
+fun Modifier.onTertiaryClick(onClick: () -> Unit): Modifier = pointerInput("tertiary click") {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)

@@ -249,9 +249,14 @@ private fun HistoryRowContent(
 
 /** The entries whose title or address contains every word of [query], in their order. */
 internal fun filterHistory(entries: List<HistoryEntry>, query: String): List<HistoryEntry> {
+    if (query.isBlank()) return entries
+    return entries.filter(historyMatcher(query))
+}
+
+/** Whether an entry's title or address contains every word of [query]; a blank one takes all. */
+internal fun historyMatcher(query: String): (HistoryEntry) -> Boolean {
     val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (words.isEmpty()) return entries
-    return entries.filter { entry -> words.all { entry.title.contains(it, true) || entry.url.contains(it, true) } }
+    return { entry -> words.all { entry.title.contains(it, true) || entry.url.contains(it, true) } }
 }
 
 /** [entries] (already newest first) split into days, newest day first. */

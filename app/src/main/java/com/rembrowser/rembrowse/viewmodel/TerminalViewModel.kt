@@ -353,8 +353,5 @@ class TerminalViewModel(
 
     companion object {
         fun hostPort(hostname: String, port: Int): String = "${hostname.lowercase()}:$port"
-
-        /** Whether [status] is one a connection can be started again from. */
-        fun canReconnect(status: TerminalStatus): Boolean = status is TerminalStatus.Disconnected
     }
 }

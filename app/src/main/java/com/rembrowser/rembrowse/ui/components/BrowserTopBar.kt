@@ -120,6 +120,7 @@ import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
+import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -188,7 +189,12 @@ fun BrowserTopBar(
      * active tab, then reloads the page. The site comes with the call, so the one cleared is
      * the one the menu showed.
      */
-    onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> }
+    onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> },
+    /**
+     * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
+     * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
+     */
+    splitRatios: () -> SplitRatios = { uiState.splitRatios }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -320,6 +326,7 @@ fun BrowserTopBar(
                     onDismiss = { showLayoutMenu = false },
                     anchor = moreAnchor,
                     uiState = uiState,
+                    splitRatios = splitRatios,
                     onSelectLayout = onSelectLayout,
                     onSplit = onSplit,
                     onSwapPanes = onSwapPanes,
@@ -340,6 +347,7 @@ fun BrowserTopBar(
                     onDismiss = { showLayoutMenu = false },
                     anchor = splitAnchor,
                     uiState = uiState,
+                    splitRatios = splitRatios,
                     onSelectLayout = onSelectLayout,
                     onSplit = onSplit,
                     onSwapPanes = onSwapPanes,
@@ -1132,6 +1140,7 @@ private fun SplitMenu(
     onDismiss: () -> Unit,
     anchor: MenuAnchor,
     uiState: BrowserUiState,
+    splitRatios: () -> SplitRatios,
     onSelectLayout: (LayoutMode) -> Unit,
     onSplit: (currentOnLeft: Boolean) -> Unit,
     onSwapPanes: () -> Unit,
@@ -1228,7 +1237,8 @@ private fun SplitMenu(
         if (mode != null && uiState.paneCount == 2) {
             HorizontalDivider(color = colors.outlineVariant)
             sectionLabel("Size")
-            val current = if (mode == LayoutMode.SPLIT_2X1) uiState.splitRatios.vertical else uiState.splitRatios.horizontal
+            val ratios = splitRatios()
+            val current = if (mode == LayoutMode.SPLIT_2X1) ratios.vertical else ratios.horizontal
             SPLIT_PRESETS.forEach { (fraction, label) ->
                 item(
                     label = label,

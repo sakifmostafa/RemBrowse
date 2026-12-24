@@ -128,6 +128,7 @@ import com.rembrowser.rembrowse.engine.SwipeNavigation
 import com.rembrowser.rembrowse.ui.components.SwipeIndicatorState
 import com.rembrowser.rembrowse.ui.components.SwipeNavigationIndicator
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 
 private const val TAG = "MainActivity"
 
@@ -443,7 +444,16 @@ class MainActivity : ComponentActivity() {
                 val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
                 // The activity handles uiMode changes itself, so the device switching between
                 // light and dark recomposes here instead of restarting the activity
-                val theme = resolveTheme(this@MainActivity, settings, systemIsDark = isSystemInDarkTheme())
+                val systemIsDark = isSystemInDarkTheme()
+                // Remembered, as a new ColorScheme never equals the last one and would redraw
+                // everything under the theme. Changed wallpaper colours arrive as a new configuration.
+                val theme = remember(
+                    settings.themeMode,
+                    settings.accent,
+                    settings.useSystemColors,
+                    systemIsDark,
+                    LocalConfiguration.current
+                ) { resolveTheme(this@MainActivity, settings, systemIsDark) }
                 val darkTheme = theme.dark
                 LaunchedEffect(settings.themeMode) { applyNightModeToWindow(settings.themeMode) }
                 LaunchedEffect(darkTheme) { applyWindowTheme(darkTheme) }

@@ -380,7 +380,8 @@ private fun BrowserPane(
             else -> paneViewport(tab, Modifier.fillMaxSize())
         }
 
-        if (tab.isLoading && tab.isWebPage) {
+        // Over the start page too, when Back or Forward leads from there to a page
+        if (tab.isLoading) {
             LinearProgressIndicator(
                 progress = { tab.progress.coerceIn(5, 100) / 100f },
                 modifier = Modifier

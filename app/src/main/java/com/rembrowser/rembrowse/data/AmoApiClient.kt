@@ -106,14 +106,19 @@ object AmoJsonParser {
 internal const val AMO_LANGUAGE = "en-US"
 
 class OkHttpAmoApiClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build(),
+    client: OkHttpClient? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val baseUrl: String = "https://addons.mozilla.org/api/v5/addons/search/",
     private val userAgent: String = "RemBrowse (Android; GeckoView)"
 ) : AmoApiClient {
+
+    // Building a client takes a while and this class is created at every start, so it is left to first use
+    private val client: OkHttpClient by lazy {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     override suspend fun fetchFeaturedExtensions(pageSize: Int): Result<List<AmoAddon>> {
         return queryAmo(query = null, pageSize = pageSize)

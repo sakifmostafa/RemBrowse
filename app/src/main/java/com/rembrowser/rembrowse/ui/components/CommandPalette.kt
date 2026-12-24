@@ -406,7 +406,9 @@ internal fun buildPaletteResults(
             )
         }
     val openUrls = tabs.map { it.url }.toSet()
-    results += filterHistory(history, needle)
+    // A sequence, so the search stops at the last row it has room for
+    results += history.asSequence()
+        .filter(historyMatcher(needle))
         .filter { it.url !in openUrls }
         .take(MAX_HISTORY_RESULTS)
         .map { entry ->

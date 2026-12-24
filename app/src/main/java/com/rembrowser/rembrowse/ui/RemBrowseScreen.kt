@@ -47,6 +47,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,10 @@ import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PxRect
+import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.forPanes
+import com.rembrowser.rembrowse.model.forTabRail
+import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
@@ -303,9 +310,17 @@ fun RemBrowseScreen(
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     extensionPopupContent: @Composable (Modifier) -> Unit
 ) {
-    val browserState by browserViewModel.uiState.collectAsStateWithLifecycle()
+    val wholeState = browserViewModel.uiState.collectAsStateWithLifecycle()
+    val browserState by wholeState
     val extensionsState by extensionsViewModel.uiState.collectAsStateWithLifecycle()
     val downloadsState by downloadsViewModel.uiState.collectAsStateWithLifecycle()
+    val railState by wholeState.rememberPart(BrowserUiState::forTabRail)
+    val panesState by wholeState.rememberPart(BrowserUiState::forPanes)
+    val toolbarState by wholeState.rememberPart(BrowserUiState::forToolbar)
+    // Only these parts, so that a download's progress doesn't recompose the screen
+    val downloadNotice by remember { derivedStateOf { downloadsState.notice } }
+    val downloadMessage by remember { derivedStateOf { downloadsState.message } }
+    val pendingDownload by remember { derivedStateOf { downloadsState.pendingRequest } }
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
 
     // Waiting a frame lets a closing dialog (the command palette) hand window focus back first
@@ -453,7 +468,9 @@ fun RemBrowseScreen(
     // handlers above, so it comes first; it stands aside while the tab switcher or a fullscreen
     // page is in front, whose own Back comes first. (Esc is read before the keyboard app, in
     // MainActivity.)
-    val findBarBackOn = findInPage != null && !fullscreen && !chrome.showTabSwitcher
+    // Whether it is open, not what is typed in it, which only the bar itself shows
+    val findOpen by remember { derivedStateOf { findInPage != null } }
+    val findBarBackOn = findOpen && !fullscreen && !chrome.showTabSwitcher
     BackHandler(enabled = findBarBackOn, onBack = findActions.onClose)
     // A terminal's touch selection (its handles, and Android's text toolbar), with how to put it
     // away, by tab. Back puts it away, as in Android's text fields, and does nothing else. Composed
@@ -526,11 +543,15 @@ fun RemBrowseScreen(
     }
     // The panes showing a web page, whose whole page can be taken: not the start page, Settings,
     // a terminal or a crashed page, which have no page for the engine to draw
-    val wholePageKeys = remember(browserState.tabs) {
-        browserState.tabs.filter { it.isWebPage && !it.crashed }.mapTo(HashSet()) { CaptureRegions.pane(it.id) }
+    val wholePageKeys by remember {
+        derivedStateOf(structuralEqualityPolicy()) {
+            browserState.tabs.filter { it.isWebPage && !it.crashed }.mapTo(HashSet()) { CaptureRegions.pane(it.id) }
+        }
     }
     val noticeScope = rememberCoroutineScope()
-    val updatesState = updatesViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    // Read where it is drawn; the screen itself only needs to know about the notice
+    val updates = updatesViewModel?.uiState?.collectAsStateWithLifecycle()
+    val updateNotice by remember(updates) { derivedStateOf { updates?.value?.notice } }
     val updateActions = remember(updatesViewModel) {
         updatesViewModel?.let { updates ->
             UpdateActions(
@@ -681,7 +702,7 @@ fun RemBrowseScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             if (showRail) {
                 TabRail(
-                    uiState = browserState,
+                    uiState = railState,
                     expanded = railExpanded,
                     onToggleExpanded = toggleTabRail,
                     floating = !besidePage,
@@ -757,7 +778,8 @@ fun RemBrowseScreen(
                 if (showRail) Spacer(modifier = Modifier.width(railRoom))
                 Column(modifier = Modifier.weight(1f)) {
                     if (!fullscreen) BrowserTopBar(
-                        uiState = browserState,
+                        uiState = toolbarState,
+                        splitRatios = { browserState.splitRatios },
                         compact = compact,
                         installedExtensions = extensionsState.installedExtensions,
                         addressBarFocusRequester = chrome.addressBarFocusRequester,
@@ -815,7 +837,7 @@ fun RemBrowseScreen(
 
                     Box(modifier = Modifier.weight(1f)) {
                         TiledBrowserGrid(
-                            uiState = browserState,
+                            uiState = panesState,
                             compact = compact,
                             onFocusPane = browserViewModel::focusPane,
                             onResizeSplit = browserViewModel::setSplitRatio,
@@ -863,7 +885,7 @@ fun RemBrowseScreen(
                                     modifier = pageModifier,
                                     history = history,
                                     historyActions = historyActions,
-                                    updates = updatesState,
+                                    updates = updates?.value,
                                     updateActions = updateActions,
                                     terminal = terminalState,
                                     terminalActions = terminalActions,
@@ -958,7 +980,7 @@ fun RemBrowseScreen(
             ) {
                 // Stays until answered, which is at most once per version; it waits out a fullscreen video
                 UpdateNoticeBar(
-                    update = updatesState?.notice?.takeUnless { fullscreen },
+                    update = updateNotice?.takeUnless { fullscreen },
                     onUpdate = {
                         updatesViewModel?.acceptNotice()
                         openSettings(SettingsSection.ABOUT)
@@ -967,8 +989,8 @@ fun RemBrowseScreen(
                 )
                 // Over the page, never in its way for long: it leaves by itself after a few seconds
                 DownloadNoticeBar(
-                    notice = downloadsState.notice,
-                    message = downloadsState.message,
+                    notice = downloadNotice,
+                    message = downloadMessage,
                     onOpen = openDownload,
                     onShowDownloads = openDownloads,
                     onDismiss = {
@@ -1272,7 +1294,7 @@ fun RemBrowseScreen(
         )
     }
 
-    downloadsState.pendingRequest?.let { request ->
+    pendingDownload?.let { request ->
         DownloadPromptDialog(request = request, onDecision = downloadsViewModel::answerPendingRequest)
     }
 
@@ -1351,6 +1373,15 @@ private fun KeyboardFirstBackHandler(keyboardUp: Boolean, anotherBackHandlerOn: 
         }
     }
 }
+
+/**
+ * The [part] of the state that one area of the screen draws from. An equal part stays the instance
+ * it was, so Compose skips the area; that takes naming the policy, as without one every new
+ * instance would count as a change.
+ */
+@Composable
+internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> BrowserUiState): State<BrowserUiState> =
+    remember(this) { derivedStateOf(structuralEqualityPolicy()) { part(value) } }
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
 private fun View.hideSoftKeyboard() {

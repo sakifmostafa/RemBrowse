@@ -141,15 +141,20 @@ class OkHttpUpdateSource(
     private val hostedAt: String? = null,
     private val branch: String = "main",
     private val folder: String = "build",
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build(),
+    client: OkHttpClient? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val userAgent: String = "RemBrowse (Android; GeckoView)",
     private val apiBaseUrl: String = "https://api.github.com",
     private val rawBaseUrl: String = "https://raw.githubusercontent.com"
 ) : UpdateSource {
+
+    // Building a client takes a while and this class is created at every start, so it is left to first use
+    private val client: OkHttpClient by lazy {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     override suspend fun fetchManifest(): Result<UpdateManifest> = withContext(ioDispatcher) {
         runCatching {

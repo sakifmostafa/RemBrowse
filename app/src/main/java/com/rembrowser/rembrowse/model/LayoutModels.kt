@@ -446,3 +446,53 @@ data class BrowserUiState(
             return pendingPrompts.firstOrNull { it.tabId in visible }
         }
 }
+
+// The parts of the state that the tab rail, the panes and the toolbar each draw from, so that one of
+// them is only redrawn when something it shows has changed. Each keeps the fields its part reads and
+// leaves every other field at its default: a field that is read later without being added here is
+// visibly wrong at once, rather than quietly out of date.
+
+/**
+ * What the tab rail reads. It only needs which tab is in which pane, so the ratios are evened and
+ * dragging a divider changes nothing here.
+ */
+fun BrowserUiState.forTabRail(): BrowserUiState = BrowserUiState(
+    layout = layout.withAllRatios(0.5f),
+    tabs = tabs.withoutProgress(),
+    activePaneIndex = activePaneIndex,
+    bookmarks = bookmarks,
+    bookmarkFolders = bookmarkFolders
+)
+
+/** What the grid of panes and each pane in it read: of the tabs, only the ones in a pane. */
+fun BrowserUiState.forPanes(): BrowserUiState {
+    val shown = paneTabIds
+    return BrowserUiState(
+        layout = layout,
+        tabs = tabs.filter { it.id in shown },
+        activePaneIndex = activePaneIndex,
+        settings = settings,
+        fullscreenTabId = fullscreenTabId
+    )
+}
+
+/**
+ * What the toolbar and its menus read, with the ratios evened. The open Split menu also shows the
+ * size in use, which it is handed separately ([BrowserUiState.splitRatios] is left out here).
+ */
+fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
+    layout = layout.withAllRatios(0.5f),
+    tabs = tabs.withoutProgress(),
+    activePaneIndex = activePaneIndex,
+    bookmarks = bookmarks,
+    addressBarInput = addressBarInput,
+    isAddressBarFocused = isAddressBarFocused,
+    settings = settings
+)
+
+/**
+ * The tabs without how far each has loaded. That changes many times during every page load, and
+ * only the page's own pane draws it: the rail and the toolbar go by [BrowserTab.isLoading].
+ */
+private fun List<BrowserTab>.withoutProgress(): List<BrowserTab> =
+    map { if (it.progress == 0) it else it.copy(progress = 0) }

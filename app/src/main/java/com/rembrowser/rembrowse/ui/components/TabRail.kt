@@ -406,7 +406,9 @@ fun TabRail(
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
     onDeleteFolder: (folderId: String) -> Unit = {}
 ) {
-    val pinned = BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
+    val pinned = remember(uiState.bookmarks, uiState.bookmarkFolders) {
+        BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
+    }
     // Folders with something in them, above the loose sites; an empty one waits in the bookmarks list
     val folders = remember(uiState.bookmarkFolders, uiState.bookmarks) {
         uiState.bookmarkFolders.mapNotNull { folder ->
@@ -414,7 +416,9 @@ fun TabRail(
         }
     }
     val shelfSites = remember(pinned, folders) { folders.flatMap { it.second } + pinned }
-    val openPins = remember(shelfSites, uiState.tabs) { openBookmarkIds(shelfSites, uiState.tabs) }
+    // Only the addresses of the web pages count, not a tab's title or how far it has loaded
+    val openAddresses = uiState.tabs.mapNotNull { tab -> tab.url.takeIf { tab.isWebPage } }
+    val openPins = remember(shelfSites, openAddresses) { openBookmarkIds(shelfSites, uiState.tabs) }
     val openSiteCounts = remember(folders, openPins) {
         BookmarkShelf.openSiteCounts(folders.map { it.first }, shelfSites, openPins)
     }
@@ -1426,7 +1430,7 @@ private fun RailTabItem(
                     }
                 )
         ) {
-            if (tab.isLoading && !tab.isNewTabPage) {
+            if (tab.isLoading) {
                 // In place of the site's icon, about its size
                 RemLoadingIndicator(modifier = Modifier.size(24.dp))
             } else {

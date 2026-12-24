@@ -13,12 +13,6 @@ interface DownloadHistoryStore {
     fun save(items: List<DownloadItem>)
 }
 
-/** Keeps nothing. Used where the list does not need to outlive the process. */
-object NoDownloadHistory : DownloadHistoryStore {
-    override fun load(): List<DownloadItem> = emptyList()
-    override fun save(items: List<DownloadItem>) = Unit
-}
-
 class SharedPrefsDownloadHistoryStore(context: Context) : DownloadHistoryStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
