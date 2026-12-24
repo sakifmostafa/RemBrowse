@@ -135,6 +135,7 @@ import com.rembrowser.rembrowse.ui.components.SettingsActions
 import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
 import com.rembrowser.rembrowse.ui.components.SettingsPage
 import com.rembrowser.rembrowse.ui.components.SyncActions
+import com.rembrowser.rembrowse.ui.components.SyncNoticeBar
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.ui.components.TabDragGhost
 import com.rembrowser.rembrowse.ui.components.TabDragState
@@ -430,6 +431,7 @@ fun RemBrowseScreen(
         }
     }
     val syncState = syncViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val syncNotice = syncViewModel?.notice?.collectAsStateWithLifecycle()?.value
     val syncActions = remember(syncViewModel) {
         syncViewModel?.let { sync ->
             SyncActions(
@@ -1066,6 +1068,14 @@ fun RemBrowseScreen(
                 )
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
+                SyncNoticeBar(
+                    notice = syncNotice,
+                    onShow = { tabId ->
+                        syncViewModel?.dismissNotice()
+                        browserViewModel.selectTab(tabId)
+                    },
+                    onDismiss = { syncViewModel?.dismissNotice() }
+                )
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,

@@ -36,7 +36,7 @@ private class FakeBrowser : SyncedBrowser {
     val opened = mutableListOf<String>()
     override fun applySyncedBookmarks(content: BookmarkShelfContent) =
         uiState.update { it.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders) }
-    override fun openSentPage(url: String) { opened += url }
+    override fun openSentPage(url: String): String { opened += url; return "tab-$url" }
 
     /** What a start after the process ended would find. */
     var saved = emptySet<String>()
@@ -63,11 +63,11 @@ class SyncViewModelTest {
         val browser = FakeBrowser()
         val store = InMemorySyncStore()
         val secrets = InMemorySecretStore()
-        val notices = mutableListOf<String>()
+        val notices get() = listOfNotNull(sync.notice.value?.message)
         private val make = {
             SyncViewModel(
                 browser, store, secrets, serverAt, scope, isPhone = false, defaultDeviceName = name,
-                onNotice = notices::add, clock = { 1_000_000 + test.testScheduler.currentTime },
+                clock = { 1_000_000 + test.testScheduler.currentTime },
                 worker = StandardTestDispatcher(test.testScheduler)
             )
         }
@@ -312,6 +312,7 @@ class SyncViewModelTest {
         settle()
         assertEquals(listOf("https://sent.example/"), b.browser.opened)
         assertEquals(listOf("From Laptop: Sent"), b.notices)
+        assertEquals("tab-https://sent.example/", b.sync.notice.value?.tabId)
         b.restart()
         settle()
         assertEquals(1, b.browser.opened.size)

@@ -31,6 +31,7 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.DeviceDocument
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
+import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncConfig
 import com.rembrowser.rembrowse.sync.SyncKeys
 import com.rembrowser.rembrowse.sync.SyncRoom
@@ -210,6 +211,25 @@ class SyncUiTest {
         val sent = server.docs.entries.first { "bbbb" in it.key && it.key.endsWith("-device") }
         val json = JSONObject(SyncRoom(secret).open("bbbbbbbbbbbbbbbb-device", sent.value.second)!!)
         assertEquals("https://en.wikipedia.org/wiki/Tide", DeviceDocument.fromJson(json).sent.single().page.url)
+    }
+
+    @Test
+    fun aPageThatArrivesIsShownFromItsNotice() {
+        launch(on = true)
+        val room = SyncRoom(secret)
+        val phone = DeviceDocument("Pixel 9", isPhone = true, at = 1, sent = listOf(
+            SentPage("s1", "bbbbbbbbbbbbbbbb", SyncedPage("https://sent.example/", "Sent page"), System.currentTimeMillis())
+        ))
+        server.docs["${room.name}/aaaaaaaaaaaaaaaa-device"] = 900L to room.seal("aaaaaaaaaaaaaaaa-device", phone.toJson().toString())
+        composeRule.runOnUiThread { sync.syncNow() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("From Pixel 9: Sent page").assertExists()
+        assertEquals("https://en.wikipedia.org/wiki/Tide", browser.uiState.value.activeTab!!.url)
+        picture("notice")
+        composeRule.onNodeWithTag("sync_notice_show").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://sent.example/", browser.uiState.value.activeTab!!.url)
+        composeRule.onNodeWithTag("sync_notice").assertDoesNotExist()
     }
 
     @Test

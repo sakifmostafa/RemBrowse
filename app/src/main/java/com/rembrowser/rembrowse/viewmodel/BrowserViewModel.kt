@@ -1413,9 +1413,10 @@ class BrowserViewModel(
     }
 
     /** Opens a page another of the user's devices sent, without leaving the one in front. */
-    override fun openSentPage(url: String) {
-        openTabInBackground(url, openerTabId = null)
+    override fun openSentPage(url: String): String {
+        val tabId = openTabInBackground(url, openerTabId = null)
         persistCurrentState()
+        return tabId
     }
 
     override fun flushSaved() = repository.flush()

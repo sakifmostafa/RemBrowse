@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -17,17 +18,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LaptopChromebook
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.sync.SyncAddress
 import com.rembrowser.rembrowse.util.UrlResolver
+import com.rembrowser.rembrowse.viewmodel.SyncNotice
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.SyncedDevice
+import kotlinx.coroutines.delay
 
 /** What Settings → Sync can do. */
 class SyncActions(
@@ -387,3 +394,39 @@ fun SendToDeviceDialog(devices: List<SyncedDevice>, onSend: (SyncedDevice) -> Un
         }
     }
 }
+
+/** A page arrived from another device, or was sent to one. Leaves by itself after a few seconds. */
+@Composable
+internal fun SyncNoticeBar(notice: SyncNotice?, onShow: (tabId: String) -> Unit, onDismiss: () -> Unit) {
+    if (notice == null) return
+    LaunchedEffect(notice) {
+        delay(if (notice.tabId != null) SYNC_ACTION_NOTICE_MILLIS else SYNC_NOTICE_MILLIS)
+        onDismiss()
+    }
+    NoticeSnackbar(
+        testTag = "sync_notice",
+        dismissLabel = "Dismiss",
+        onDismiss = onDismiss,
+        actionLabel = notice.tabId?.let { "Show" },
+        actionTestTag = "sync_notice_show",
+        onAction = { notice.tabId?.let(onShow) }
+    ) {
+        Icon(
+            imageVector = if (notice.isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Devices,
+            contentDescription = if (notice.isError) "Error" else null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = notice.message,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private const val SYNC_NOTICE_MILLIS = 4_000L
+
+/** Longer: there is a button to reach. */
+private const val SYNC_ACTION_NOTICE_MILLIS = 8_000L

@@ -69,11 +69,16 @@ data class SyncUiState(
     val isOn: Boolean get() = address != null
 }
 
+/** A few words on a page sent or arrived. [tabId] is the tab a page that arrived was opened in. */
+data class SyncNotice(val message: String, val isError: Boolean = false, val tabId: String? = null, val serial: Long = 0)
+
 /** What syncing needs of the browser. */
 interface SyncedBrowser {
     val uiState: StateFlow<BrowserUiState>
     fun applySyncedBookmarks(content: BookmarkShelfContent)
-    fun openSentPage(url: String)
+
+    /** Opens [url] in the background and returns the tab's id. */
+    fun openSentPage(url: String): String
 
     /** Writes now what the two above changed, if it isn't written yet. Not for the main thread. */
     fun flushSaved()
@@ -96,14 +101,16 @@ class SyncViewModel(
     private val scope: CoroutineScope,
     private val isPhone: Boolean,
     private val defaultDeviceName: String,
-    /** Says in a few words what arrived. */
-    private val onNotice: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = SyncCrypto::newId,
     private val worker: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
+
+    private val _notice = MutableStateFlow<SyncNotice?>(null)
+    val notice: StateFlow<SyncNotice?> = _notice.asStateFlow()
+    private var noticeSerial = 0L
 
     /** While sync is on: where and as whom. */
     private class Session(val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys)
@@ -329,13 +336,23 @@ class SyncViewModel(
             // The rest with the next answer: they all start loading at once
             .take(MAX_OPENED_AT_ONCE)
         if (arrived.isEmpty()) return
-        arrived.forEach { (_, sent) -> browser.openSentPage(sent.page.url) }
+        val tabIds = arrived.map { (_, sent) -> browser.openSentPage(sent.page.url) }
         remember(memory.copy(opened = (memory.opened + arrived.map { it.second.id }).takeLast(MAX_OPENED)))
         val (device, sent) = arrived.last()
-        onNotice(
-            if (arrived.size == 1) "From ${device.name}: ${sent.page.title.ifBlank { sent.page.url }}"
-            else "${arrived.size} pages from your other devices"
-        )
+        if (arrived.size == 1) {
+            say("From ${device.name}: ${sent.page.title.ifBlank { sent.page.url }}", tabId = tabIds.single())
+        } else {
+            say("${arrived.size} pages from your other devices")
+        }
+    }
+
+    private fun say(message: String, isError: Boolean = false, tabId: String? = null) {
+        // Numbered, so that the same words said again are a new notice
+        _notice.value = SyncNotice(message, isError, tabId, ++noticeSerial)
+    }
+
+    fun dismissNotice() {
+        _notice.value = null
     }
 
     private fun showDevices() {
@@ -370,11 +387,10 @@ class SyncViewModel(
         for ((id, text) in texts) {
             // Compared without the time, which alone is no news
             if (sentTexts[id] == text) continue
-            if (id != bookmarksDoc) {
-                val withoutTabs = device.copy(tabs = emptyList()).toJson().toString()
+            val withoutTabs = if (id == bookmarksDoc) null else device.copy(tabs = emptyList()).toJson().toString()
+            if (withoutTabs != null) {
                 if (withoutTabs == sentWithoutTabs && waitWithTabs()) continue
-                sentWithoutTabs = withoutTabs
-                tabsSentAt = clock()
+                sentWithoutTabs = null
             }
             val sealed = withContext(worker) {
                 current.room.seal(id, if (id == bookmarksDoc) text else device.copy(at = clock()).toJson().toString())
@@ -385,6 +401,10 @@ class SyncViewModel(
             if (session === current) {
                 sentTexts[id] = text
                 serverDocs += id
+                if (withoutTabs != null) {
+                    sentWithoutTabs = withoutTabs
+                    tabsSentAt = clock()
+                }
             }
         }
     }
@@ -584,13 +604,14 @@ class SyncViewModel(
         val now = clock()
         val kept = memory.sent.filter { it.at > now - KEEP_SENT_MS }
         if (kept.size >= MAX_SENT) {
-            onNotice("Not sent: $MAX_SENT pages are still waiting to be opened on your other devices.")
+            say("Not sent: $MAX_SENT pages are still waiting to be opened on your other devices.", isError = true)
             return
         }
         remember(memory.copy(sent = kept + SentPage(newId(), deviceId, page, now)))
         scope.launch {
             val works = trying { send(current) }
-            onNotice(if (works) "Sent to ${device.name}" else "Not sent yet. It goes to ${device.name} once the sync server answers.")
+            if (works) say("Sent to ${device.name}")
+            else say("Not sent yet. It goes to ${device.name} once the sync server answers.", isError = true)
         }
     }
 

@@ -320,8 +320,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             serverAt = { address, key -> HttpSyncServer(address, key, syncClient) },
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
-            defaultDeviceName = Build.MODEL,
-            onNotice = downloads::reportMessage
+            defaultDeviceName = Build.MODEL
         )
         app.openSync = sync
         // A terminal tab that closes takes its connection with it
