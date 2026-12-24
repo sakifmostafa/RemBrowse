@@ -4,9 +4,35 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ## Unreleased
 
+### Security
+* **The address bar keeps to the page on screen.** It used to change as soon as another page began to load. A page could make use of that to keep its own content on screen under another site's address. Now the address, the title and the lock change when the new page is there. An address you type yourself still shows at once, and gives way again if its page doesn't come. While it isn't clear which page is on screen, the lock is off.
+* **The question for a password names the site that asks for it.** After a redirect it named the site the link had pointed to.
+
 ### Added
 * **Bookmark folders on the tab rail.** In the bookmarks list, the **New folder** button makes a folder with a name and an icon chosen from sixteen, a robot's head among them for a folder of AI sites. A bookmark's menu has **Move to folder** (or back to **No folder**), and the list shows each folder with its bookmarks under it. A folder with bookmarks in it sits at the top of the pinned shelf: a click, a tap or Enter on it slides its sites out below it, and they stay until the next click; with a mouse or a touchpad, resting the pointer on it opens it, and moving away from it and its sites closes it a moment later. A dot on the folder says one of its sites has a tab open, as on a pinned site. A folder's menu (a right-click or a long press, on the rail or in the list) renames it, changes its icon or deletes it; deleting a folder keeps its bookmarks. Bookmarks in a folder leave the six pinned places to the others.
 * **A line between the pinned shelf and the open tabs**, so the tabs start a group of their own.
+
+### Changed
+* **Lighter and faster throughout.** Measured on an emulator against the build before, release build to release build: the window is drawn about 12% sooner at a start, a page load takes 27% less of the main thread's time, a letter typed in the address bar about 17% less, a frame while a split's divider is dragged 38% less, and a megabyte of terminal output 34% less. Changing tabs with 40 pages open takes about a quarter less processor time in all. The downloads are 6 MB smaller (99 and 104 MB).
+* **The browser engine is GeckoView 162.0.2**, the engine of Firefox 162.0.2 (was 162.0.1). It fixes right-to-left text (Arabic, Hebrew) with its letters reversed on some sites, YouTube and X among them, pages that crashed on certain SVG effects, some pages that stayed blank after a link was followed, and incoming calls that failed to connect in some web phones. Mozilla lists no security fixes for it.
+* **In the terminal, Print Screen is left to Android** instead of being sent to the remote program.
+
+### Fixed
+* **A page with something unsaved on it can be left again.** Such a page may ask first, and RemBrowse never showed the question, so links, typed addresses, Home and Reload did nothing there. It now asks: **Leave** or **Stay**. Reloading a page that came in answer to a form didn't work for the same reason; it now asks whether to send the form again.
+* **A question left over from a page whose process ended** goes away with that page. It stayed on screen, and answering it did nothing.
+* **A tab keeps its page's address after a download.** It took the file's address, lost its title, and asked for the file again the next time RemBrowse started. A new tab that only got a file shows the start page.
+* **Letters typed quickly into the address bar stay in order.** On a slower device, some could be lost or end up in the wrong place. The same went for the search for add-ons.
+* **A page whose process ended comes back as it was.** Android ends a page's process when memory runs short, and a page can crash its own. When that happened to a page on screen within ten seconds of its loading, the tab went back to the page before it, or to the start page, and the newer address was lost. The page could also be loaded again without being drawn, which left its pane blank.
+* **A page that keeps crashing is no longer loaded over and over.** The second time within ten seconds, the tab says that it stopped working and offers **Reload**; Back leads to the page before it. That message was there all along, but never came up.
+* **A fullscreen page whose process ended** comes back in its pane, instead of over the whole window without being fullscreen.
+* **A tab could come back empty.** For about a tenth of a second at every start, the saved copy of the tab in front had no address, until its page began to load. If Android closed RemBrowse in that moment, the tab opened on the start page the next time.
+* **Screen readers pointed beside things on the first page after a start**, off by the toolbar and the tab rail, until another tab had been opened.
+* **Pictures in the terminal**: text to the left of a picture is drawn, and the cursor and a selection show over one.
+* **Text copied from the terminal** no longer picks up spaces, or runs two lines together, after a program has cleared part of the screen.
+
+### Build
+* **Release builds are optimised** by R8 as well as stripped of unused code. Nothing is renamed, but the line numbers in a crash report have to be translated first: see "Reading a stack trace" in `docs/BUILD_AND_TEST_GUIDE.md`.
+* **GeckoView 162.0.20261218144139** (was 162.0.20261214154921). The download site's Cloudflare Tunnel image is **cloudflared 2026.12.2**.
 
 ## v0.16.7 (2026-12-19) — Firefox 162.0.1's security fix
 
