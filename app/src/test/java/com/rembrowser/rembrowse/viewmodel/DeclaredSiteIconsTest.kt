@@ -20,11 +20,14 @@ class DeclaredSiteIconsTest {
     private class MemoryStore(initial: Map<String, List<DeclaredSiteIcon>> = emptyMap()) : DeclaredSiteIconStore {
         var saved = initial
         var saves = 0
+        /** What has reached the device: saving alone may still be waiting. */
+        var written = initial
         override fun load() = saved
         override fun save(sites: Map<String, List<DeclaredSiteIcon>>) {
             saved = sites
             saves++
         }
+        override fun flush() { written = saved }
     }
 
     private val discordIcon = listOf(DeclaredSiteIcon("https://discord.com/assets/favicon.ico"))
@@ -61,6 +64,21 @@ class DeclaredSiteIconsTest {
     }
 
     @Test
+    fun withTheWindowHidden_theyAreWrittenAtOnce_andNotAtAllOnceANewerBrowserIsOpen() {
+        val store = MemoryStore()
+        val (engine, viewModel) = browser(store)
+        val tab = engine.activeTab(viewModel)
+        tab.simulatePageLoad("https://discord.com/channels/@me", "Discord")
+        viewModel.setWindowShown(false)
+        tab.listener.onSiteIconsDeclared(tab.tabId, "https://discord.com/channels/@me", discordIcon)
+        assertEquals(mapOf("https://discord.com" to discordIcon), store.written)
+
+        viewModel.handOver()
+        tab.listener.onSiteIconsDeclared(tab.tabId, "https://other.example/", discordIcon)
+        assertEquals(mapOf("https://discord.com" to discordIcon), store.saved)
+    }
+
+    @Test
     fun iconsSavedLastTime_areThereAtStart_forPinnedSitesAndRestoredTabs() {
         val (_, viewModel) = browser(MemoryStore(mapOf("https://discord.com" to discordIcon)))
         assertEquals(discordIcon, viewModel.declaredSiteIcons.value["https://discord.com"])
@@ -76,6 +94,7 @@ class DeclaredSiteIconsTest {
 
         assertTrue(viewModel.declaredSiteIcons.value.isEmpty())
         assertTrue(store.saved.isEmpty())
+        assertTrue("Cleared on the device at once", store.written.isEmpty())
         assertEquals(1, iconClears)
     }
 

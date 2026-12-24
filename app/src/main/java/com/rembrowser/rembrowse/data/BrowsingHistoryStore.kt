@@ -6,13 +6,14 @@ import com.rembrowser.rembrowse.model.HistoryEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 
 /** Remembers the browsing history between launches. */
 interface BrowsingHistoryStore {
     fun load(): List<HistoryEntry>
     fun save(entries: List<HistoryEntry>)
+
+    /** Writes now anything [save] has not written yet. */
+    fun flush() = Unit
 }
 
 /** Keeps nothing. Used where history does not need to outlive the process (tests, previews). */
@@ -23,18 +24,21 @@ object NoBrowsingHistory : BrowsingHistoryStore {
 
 /**
  * Stores the history as JSON in its own preferences file. Every page visit changes it, so
- * writes happen on a background thread, and a burst of visits is written once, with the
- * newest list.
+ * writes happen on a background thread a moment later, and a burst of changes (a visit, then
+ * its title) is written once, with the newest list.
  */
 class SharedPrefsBrowsingHistoryStore(
     context: Context,
-    private val writer: Executor = Executors.newSingleThreadExecutor()
+    writer: Executor = LatestWriter.delayedExecutor()
 ) : BrowsingHistoryStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val pending = AtomicReference<List<HistoryEntry>?>(null)
+    private val latest = LatestWriter<List<HistoryEntry>>(writer) { entries ->
+        prefs.edit().putString(KEY_ENTRIES, toJson(entries)).apply()
+    }
 
     override fun load(): List<HistoryEntry> {
+        flush()
         val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
@@ -45,15 +49,9 @@ class SharedPrefsBrowsingHistoryStore(
         }
     }
 
-    override fun save(entries: List<HistoryEntry>) {
-        // Only the first of several quick saves schedules a write; it writes the latest list
-        if (pending.getAndSet(entries) == null) {
-            writer.execute {
-                val latest = pending.getAndSet(null) ?: return@execute
-                prefs.edit().putString(KEY_ENTRIES, toJson(latest)).commit()
-            }
-        }
-    }
+    override fun save(entries: List<HistoryEntry>) = latest.submit(entries)
+
+    override fun flush() = latest.flush()
 
     private fun toJson(entries: List<HistoryEntry>): String {
         val array = JSONArray()

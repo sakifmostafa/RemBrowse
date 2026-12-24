@@ -375,7 +375,7 @@ class BrowserViewModel(
             val saved = SiteIcons.withSite(savedSiteIcons, origin, icons)
             if (saved === savedSiteIcons) return
             savedSiteIcons = saved
-            declaredIconStore.save(saved)
+            saveDeclaredIcons(saved)
         }
 
         override fun onCaptureDevicesChanged(tabId: String, devices: Set<SitePermissionKind>, pageOrigin: String?) {
@@ -417,6 +417,12 @@ class BrowserViewModel(
 
     /** Whether the browser window is on screen at all (false while it is minimised or covered). */
     private var windowShown = true
+
+    /** True once a newer browser has taken over what is saved; see [handOver]. */
+    private var handedOver = false
+
+    /** What this browser saved last. */
+    private var lastPersisted: PersistedBrowserState? = null
 
     /** Tabs using the camera or microphone, such as a call. They are never paused. */
     private val recordingTabIds = mutableSetOf<String>()
@@ -1128,6 +1134,26 @@ class BrowserViewModel(
         if (windowShown == shown) return
         windowShown = shown
         syncSessions()
+        // The process may be killed at any time once the window is hidden
+        if (!shown) flushStores()
+    }
+
+    /** Writes now what the stores are still holding back. */
+    private fun flushStores() {
+        repository.flush()
+        historyStore.flush()
+        declaredIconStore.flush()
+    }
+
+    /**
+     * A newer browser is about to load what is saved: the window was closed, and opened again
+     * before Android destroyed the old one. This browser saves what it has and nothing from then
+     * on, so that what its pages still do can't replace what the newer one saved.
+     */
+    fun handOver() {
+        persistCurrentState()
+        flushStores()
+        handedOver = true
     }
 
     /** The system's Back offered to a page and not answered yet, if any; see [goBack]. */
@@ -1610,6 +1636,8 @@ class BrowserViewModel(
 
     fun removeHistoryEntry(url: String) {
         updateHistory { entries -> entries.filterNot { it.url == url } }
+        // What the user removes is gone from the device now, not when the store gets to it
+        historyStore.flush()
     }
 
     /**
@@ -1618,6 +1646,7 @@ class BrowserViewModel(
      */
     fun clearHistory() {
         updateHistory { emptyList() }
+        historyStore.flush()
         siteIcons.clear()
         forgetDeclaredIcons()
     }
@@ -1626,7 +1655,15 @@ class BrowserViewModel(
     private fun forgetDeclaredIcons() {
         _declaredSiteIcons.value = emptyMap()
         savedSiteIcons = emptyMap()
-        declaredIconStore.save(emptyMap())
+        saveDeclaredIcons(emptyMap())
+        declaredIconStore.flush()
+    }
+
+    private fun saveDeclaredIcons(icons: Map<String, List<DeclaredSiteIcon>>) {
+        if (handedOver) return
+        declaredIconStore.save(icons)
+        // The process may be killed at any time while the window is hidden
+        if (!windowShown) declaredIconStore.flush()
     }
 
     /**
@@ -1653,7 +1690,10 @@ class BrowserViewModel(
         val updated = change(_history.value)
         if (updated == _history.value) return
         _history.value = updated
+        if (handedOver) return
         historyStore.save(updated)
+        // The process may be killed at any time while the window is hidden
+        if (!windowShown) historyStore.flush()
     }
 
     /**
@@ -1779,6 +1819,7 @@ class BrowserViewModel(
     fun shutdown() {
         dismissPrintPreview()
         persistCurrentState()
+        flushStores()
         pendingPermissions.keys.toList().forEach { resolvePermission(it, PermissionAnswer.DISMISS) }
         allowedOnce.clear()
         captures.clear()
@@ -2123,23 +2164,26 @@ class BrowserViewModel(
         }
     }
 
+    /** Saves the state, unless what is saved of it is the same as last time. */
     private fun persistCurrentState() {
+        if (handedOver) return
         val state = _uiState.value
-        repository.saveState(
-            PersistedBrowserState(
-                // For a version that only knows the first fixed layouts: the nearest one
-                layoutMode = state.layoutMode?.takeUnless { it == LayoutMode.SPLIT_1_2 } ?: LayoutMode.GRID_2X2,
-                splitRatios = state.splitRatios,
-                tabs = state.tabs,
-                paneTabIds = state.paneTabIds,
-                activePaneIndex = state.activePaneIndex,
-                bookmarks = state.bookmarks,
-                settings = state.settings,
-                layout = state.layout,
-                bookmarkFolders = state.bookmarkFolders,
-                // Set for the device at start (forDevice), before the first save
-                desktopSiteSetForDevice = true
-            )
+        val persisted = PersistedBrowserState(
+            // For a version that only knows the first fixed layouts: the nearest one
+            layoutMode = state.layoutMode?.takeUnless { it == LayoutMode.SPLIT_1_2 } ?: LayoutMode.GRID_2X2,
+            splitRatios = state.splitRatios,
+            tabs = state.tabs.map { it.asSaved() },
+            paneTabIds = state.paneTabIds,
+            activePaneIndex = state.activePaneIndex,
+            bookmarks = state.bookmarks,
+            settings = state.settings,
+            layout = state.layout,
+            bookmarkFolders = state.bookmarkFolders,
+            // Set for the device at start (forDevice), before the first save
+            desktopSiteSetForDevice = true
         )
+        if (persisted == lastPersisted) return
+        lastPersisted = persisted
+        repository.saveState(persisted)
     }
 }

@@ -52,13 +52,10 @@ import com.rembrowser.rembrowse.data.AndroidDownloadStorage
 import com.rembrowser.rembrowse.data.DownloadTarget
 import com.rembrowser.rembrowse.data.AndroidUpdateInstaller
 import com.rembrowser.rembrowse.data.CoilSiteIconCache
-import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.KeystoreSecretStore
 import com.rembrowser.rembrowse.data.OkHttpAmoApiClient
 import com.rembrowser.rembrowse.data.OkHttpUpdateSource
 import com.rembrowser.rembrowse.data.SharedPrefsAddonUpdatePreferences
-import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
-import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDefaultExtensionStore
 import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
@@ -192,7 +189,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
 
     init {
-        val runtime = (application as RemBrowseApplication).geckoRuntime
+        val app = application as RemBrowseApplication
+        val runtime = app.geckoRuntime
         val clipboard = GeckoImageClipboard(application, runtime)
         imageClipboard = clipboard
         screenshotClipboard = clipboard
@@ -209,14 +207,16 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             openUrlInNewTab = ::openTabForExtension
         )
         engine.onFocusedSessionChanged = extensionManager::setActiveSession
+        app.openBrowser?.handOver()
         browser = BrowserViewModel(
             engine = engine,
-            repository = SharedPrefsBrowserStateRepository(application),
-            historyStore = SharedPrefsBrowsingHistoryStore(application),
+            repository = app.browserStateRepository,
+            historyStore = app.browsingHistoryStore,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             siteIcons = CoilSiteIconCache(application),
-            declaredIconStore = SharedPrefsDeclaredSiteIconStore(application)
+            declaredIconStore = app.declaredSiteIconStore
         )
+        app.openBrowser = browser
         // Extensions' tabs.remove and tabs.update, on every tab (see ExtensionTabControl)
         GeckoExtensionTabs.connect(
             engine = engine,
@@ -325,10 +325,15 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         terminal.closeAll()
-        // The window is gone for good: nothing is kept running for it
-        keepAlive.onDisconnectAll = null
-        keepAlive.setOpenSshSessions(0)
-        keepAlive.setKeepPagesSetting(false)
+        val app = getApplication<RemBrowseApplication>()
+        // The window is gone for good: nothing is kept running for it. Unless it has been opened
+        // again already: then that is for the newer one to say.
+        if (app.openBrowser === browser) {
+            app.openBrowser = null
+            keepAlive.onDisconnectAll = null
+            keepAlive.setOpenSshSessions(0)
+            keepAlive.setKeepPagesSetting(false)
+        }
         downloads.shutdown()
         browser.shutdown()
         extensionManager.dismissPopup()

@@ -17,8 +17,11 @@ class BrowsingHistoryTest {
 
     private class MemoryHistory(initial: List<HistoryEntry> = emptyList()) : BrowsingHistoryStore {
         var saved: List<HistoryEntry> = initial
+        /** What has reached the device: saving alone may still be waiting. */
+        var written: List<HistoryEntry> = initial
         override fun load() = saved
         override fun save(entries: List<HistoryEntry>) { saved = entries }
+        override fun flush() { written = saved }
     }
 
     private val engine = FakeBrowserEngine()
@@ -114,6 +117,53 @@ class BrowsingHistoryTest {
         viewModel.clearHistory()
         assertTrue(viewModel.history.value.isEmpty())
         assertTrue(store.saved.isEmpty())
+    }
+
+    @Test
+    fun whatIsRemoved_leavesTheDeviceAtOnce() {
+        tab.simulatePageLoad("https://one.example/", "One")
+        tab.simulatePageLoad("https://two.example/", "Two")
+        assertTrue("A visit may wait to be written", store.written.isEmpty())
+
+        viewModel.removeHistoryEntry("https://one.example/")
+        assertEquals(listOf("https://two.example/"), store.written.map { it.url })
+
+        viewModel.clearHistory()
+        assertTrue(store.written.isEmpty())
+    }
+
+    @Test
+    fun hidingTheWindow_andClosingTheBrowser_writeWhatIsWaiting() {
+        tab.simulatePageLoad("https://one.example/", "One")
+        viewModel.setWindowShown(false)
+        assertEquals(listOf("https://one.example/"), store.written.map { it.url })
+
+        viewModel.setWindowShown(true)
+        tab.simulatePageLoad("https://two.example/", "Two")
+        assertEquals(1, store.written.size)
+        viewModel.shutdown()
+        assertEquals(2, store.written.size)
+    }
+
+    @Test
+    fun aBrowserThatHandedOver_savesNoMoreVisits() {
+        tab.simulatePageLoad("https://one.example/", "One")
+        viewModel.handOver()
+        assertEquals("What it had is written", listOf("https://one.example/"), store.written.map { it.url })
+
+        tab.simulatePageLoad("https://two.example/", "Two")
+        viewModel.shutdown()
+        assertEquals(listOf("https://one.example/"), store.saved.map { it.url })
+    }
+
+    @Test
+    fun withTheWindowHidden_visitsAreWrittenAtOnce() {
+        viewModel.setWindowShown(false)
+
+        // The page a link led to, arriving after Home was pressed
+        tab.simulatePageLoad("https://one.example/", "One")
+
+        assertEquals(listOf("https://one.example/"), store.written.map { it.url })
     }
 
     @Test

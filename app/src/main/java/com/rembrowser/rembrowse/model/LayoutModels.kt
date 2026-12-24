@@ -290,6 +290,9 @@ data class BrowserTab(
     val isNewTabPage: Boolean
         get() = !openedByPage && (url.isBlank() || url == NEW_TAB_URL)
 
+    /** This tab with only what is saved of it. The rest is about its page as it is loaded now. */
+    fun asSaved() = BrowserTab(id = id, url = url, title = title, desktopMode = desktopMode)
+
     /** One of RemBrowse's own pages (`rem://…`), drawn by the app rather than the web engine. */
     val isInternalPage: Boolean
         get() = url.startsWith(INTERNAL_SCHEME, ignoreCase = true)

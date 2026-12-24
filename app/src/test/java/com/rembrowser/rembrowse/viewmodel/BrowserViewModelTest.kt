@@ -236,6 +236,40 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun aBrowserThatHandedOver_leavesAloneWhatTheNewerOneSaves() {
+        viewModel.openNewTab("https://one.example/")
+        val oldTab = engine.sessions.getValue(viewModel.uiState.value.activeTabId!!)
+        oldTab.simulatePageLoad("https://one.example/", "One")
+
+        // The window closed and opened again, before Android destroyed the old one
+        viewModel.handOver()
+        val newer = BrowserViewModel(FakeBrowserEngine(), repository, idGenerator = { "newer-${++idCounter}" })
+        assertTrue("The newer one starts from the older one's tabs", newer.uiState.value.tabs.any { it.title == "One" })
+        newer.openNewTab("https://two.example/")
+        val saved = repository.storedState
+
+        // The old one's page goes elsewhere, and then the old one closes
+        oldTab.simulatePageLoad("https://elsewhere.example/", "Elsewhere")
+        viewModel.shutdown()
+
+        assertEquals(saved, repository.storedState)
+        assertTrue(saved.tabs.any { it.url == "https://two.example/" })
+    }
+
+    @Test
+    fun whatIsNotSavedOfATab_isNoReasonToSave() {
+        val tab = engine.sessions.getValue(viewModel.uiState.value.activeTabId!!)
+        tab.simulatePageLoad("https://one.example/", "One", canGoBack = false)
+        val savesBefore = repository.saveCount
+        assertEquals(BrowserTab(id = tab.tabId, url = "https://one.example/", title = "One"), repository.storedState.tabs.single())
+
+        // Loaded again: it reports its start, address, progress and title once more
+        tab.simulatePageLoad("https://one.example/", "One", canGoBack = true)
+        assertTrue(viewModel.uiState.value.activeTab!!.canGoBack)
+        assertEquals(savesBefore, repository.saveCount)
+    }
+
+    @Test
     fun addressBarSubmission_navigatesActivePaneAndResolvesUrls() {
         viewModel.setLayoutMode(LayoutMode.SPLIT_1X2)
         viewModel.focusPane(1)

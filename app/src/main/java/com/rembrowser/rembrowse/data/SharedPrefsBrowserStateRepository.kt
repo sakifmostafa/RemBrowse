@@ -21,23 +21,36 @@ import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executor
 
+/**
+ * Stores the browser state as JSON in preferences. It is saved at every page load, so it is
+ * turned into JSON on a background thread.
+ */
 class SharedPrefsBrowserStateRepository(
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    writer: Executor = LatestWriter.backgroundExecutor()
 ) : BrowserStateRepository {
 
-    constructor(context: Context) : this(
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    constructor(context: Context, writer: Executor = LatestWriter.backgroundExecutor()) : this(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        writer
     )
 
+    private val latest = LatestWriter<PersistedBrowserState>(writer) { state ->
+        prefs.edit().putString(KEY_STATE_JSON, encode(state)).apply()
+    }
+
     override fun loadState(): PersistedBrowserState {
+        // The browser can be opened again in the same process, before the last save was written
+        flush()
         val raw = prefs.getString(KEY_STATE_JSON, null) ?: return PersistedBrowserState()
         return runCatching { decode(raw) }.getOrElse { PersistedBrowserState() }
     }
 
-    override fun saveState(state: PersistedBrowserState) {
-        prefs.edit().putString(KEY_STATE_JSON, encode(state)).apply()
-    }
+    override fun saveState(state: PersistedBrowserState) = latest.submit(state)
+
+    override fun flush() = latest.flush()
 
     companion object {
         private const val PREFS_NAME = "rembrowse_state_v1"

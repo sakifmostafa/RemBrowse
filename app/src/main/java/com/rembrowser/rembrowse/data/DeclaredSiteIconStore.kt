@@ -7,8 +7,6 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Remembers, between launches, the icons each site visited names for itself (see
@@ -18,6 +16,9 @@ import java.util.concurrent.atomic.AtomicReference
 interface DeclaredSiteIconStore {
     fun load(): Map<String, List<DeclaredSiteIcon>>
     fun save(sites: Map<String, List<DeclaredSiteIcon>>)
+
+    /** Writes now anything [save] has not written yet. */
+    fun flush() = Unit
 }
 
 /** Keeps nothing. Used where nothing needs to outlive the process (tests, previews). */
@@ -28,18 +29,23 @@ object NoDeclaredSiteIcons : DeclaredSiteIconStore {
 
 /**
  * Stores the sites' icons as JSON in their own preferences file, in the order the sites were
- * last heard from. Writes happen on a background thread, and a burst of them is written once,
- * with the newest map.
+ * last heard from. Writes happen on a background thread a moment later, and a burst of them is
+ * written once, with the newest map.
  */
 class SharedPrefsDeclaredSiteIconStore(
     context: Context,
-    private val writer: Executor = Executors.newSingleThreadExecutor()
+    writer: Executor = LatestWriter.delayedExecutor()
 ) : DeclaredSiteIconStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val pending = AtomicReference<Map<String, List<DeclaredSiteIcon>>?>(null)
+    private val latest = LatestWriter<Map<String, List<DeclaredSiteIcon>>>(writer) { sites ->
+        val editor = prefs.edit()
+        if (sites.isEmpty()) editor.remove(KEY_SITES) else editor.putString(KEY_SITES, toJson(sites))
+        editor.apply()
+    }
 
     override fun load(): Map<String, List<DeclaredSiteIcon>> {
+        flush()
         val raw = prefs.getString(KEY_SITES, null) ?: return emptyMap()
         return try {
             fromJson(raw)
@@ -49,17 +55,9 @@ class SharedPrefsDeclaredSiteIconStore(
         }
     }
 
-    override fun save(sites: Map<String, List<DeclaredSiteIcon>>) {
-        // Only the first of several quick saves schedules a write; it writes the latest map
-        if (pending.getAndSet(sites) == null) {
-            writer.execute {
-                val latest = pending.getAndSet(null) ?: return@execute
-                val editor = prefs.edit()
-                if (latest.isEmpty()) editor.remove(KEY_SITES) else editor.putString(KEY_SITES, toJson(latest))
-                editor.commit()
-            }
-        }
-    }
+    override fun save(sites: Map<String, List<DeclaredSiteIcon>>) = latest.submit(sites)
+
+    override fun flush() = latest.flush()
 
     internal companion object {
         const val TAG = "DeclaredSiteIcons"

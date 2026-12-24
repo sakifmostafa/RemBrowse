@@ -39,6 +39,16 @@ class BrowsingHistoryStoreTest {
     }
 
     @Test
+    fun loadRightAfterASave_returnsIt_beforeTheExecutorHasRun() {
+        val held = SharedPrefsBrowsingHistoryStore(context, writer = { })
+        val entries = listOf(HistoryEntry("https://one.example/", "One", 1_000L))
+
+        held.save(entries)
+
+        assertEquals(entries, held.load())
+    }
+
+    @Test
     fun nothingSaved_orUnreadable_loadsEmpty() {
         assertTrue(store().load().isEmpty())
         context.getSharedPreferences("rembrowse_history", Context.MODE_PRIVATE).edit()

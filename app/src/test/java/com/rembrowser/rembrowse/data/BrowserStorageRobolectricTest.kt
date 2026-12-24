@@ -39,7 +39,20 @@ class BrowserStorageRobolectricTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("rembrowse_state_v1", Context.MODE_PRIVATE).edit().clear().commit()
-        repository = SharedPrefsBrowserStateRepository(context)
+        // Writes on the calling thread: some tests read the preferences right after a save
+        repository = SharedPrefsBrowserStateRepository(context, writer = { it.run() })
+    }
+
+    @Test
+    fun loadRightAfterASave_returnsIt_beforeTheExecutorHasRun() {
+        val tasks = mutableListOf<Runnable>()
+        val held = SharedPrefsBrowserStateRepository(context, writer = { tasks.add(it) })
+        val state = PersistedBrowserState(settings = BrowserSettings(accent = AccentColor.TEAL))
+
+        held.saveState(state)
+
+        assertEquals(state.settings, held.loadState().settings)
+        assertEquals(1, tasks.size)
     }
 
     @Test

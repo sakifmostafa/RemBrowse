@@ -6,6 +6,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import com.rembrowser.rembrowse.data.BrowserStateRepository
+import com.rembrowser.rembrowse.data.BrowsingHistoryStore
+import com.rembrowser.rembrowse.data.DeclaredSiteIconStore
+import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
+import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
+import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
@@ -14,6 +20,7 @@ import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.iconImageLoader
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
+import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import java.io.IOException
 import okhttp3.OkHttp
 import org.mozilla.geckoview.GeckoRuntime
@@ -41,6 +48,18 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     }
 
     val geckoRuntime: GeckoRuntime by runtimeOnce
+
+    /**
+     * What the browser keeps between launches. One of each for the process: they write in the
+     * background, and a browser opened before the last one has closed must still find everything
+     * that one saved. Only the newest browser, [openBrowser], writes to them.
+     */
+    val browserStateRepository: BrowserStateRepository by lazy { SharedPrefsBrowserStateRepository(this) }
+    val browsingHistoryStore: BrowsingHistoryStore by lazy { SharedPrefsBrowsingHistoryStore(this) }
+    val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
+
+    /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
+    var openBrowser: BrowserViewModel? = null
 
     /**
      * Keeps RemBrowse running in the background while SSH sessions are open, or pages are kept
