@@ -350,7 +350,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Mozilla GeckoView — real browser engine with native WebExtensions (.xpi)
-    implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921")
+    implementation("org.mozilla.geckoview:geckoview:162.0.20261218144139")
 
     // Networking: the update check and download, the add-on catalogue, notification icons
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
