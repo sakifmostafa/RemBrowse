@@ -31,12 +31,14 @@ import com.rembrowser.rembrowse.util.PageKeyTarget
  * then through a [TouchpadSwipeNavigator], so a two-finger sideways swipe the page has no use
  * for goes back or forward ([swipeNavigation]), with an arrow drawn by [swipeFeedback]. Hover
  * moves made up during a two-finger scroll are kept from the page ([TouchpadGestureHoverGuard]).
+ * On a touchscreen, a page pulled down from its top is loaded again ([PullToReload]).
  */
 @SuppressLint("ViewConstructor") // Only ever created in code
 class PaneGeckoView(
     context: Context,
     private val chromeHasPointer: () -> Boolean = { false },
-    swipeFeedback: SwipeFeedback? = null
+    swipeFeedback: SwipeFeedback? = null,
+    pullFeedback: PullFeedback? = null
 ) : GeckoView(context), PageKeyTarget {
 
     private val touchpad = TouchpadInputFilter(
@@ -51,16 +53,17 @@ class PaneGeckoView(
         touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
         sendDown = ::sendDownForResult,
         feedback = swipeFeedback,
-        haptic = {
-            performHapticFeedback(
-                if (Build.VERSION.SDK_INT >= 34) {
-                    HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
-                } else {
-                    HapticFeedbackConstants.CONTEXT_CLICK
-                }
-            )
-        },
+        haptic = ::tickAtThreshold,
         fingersMoveWithPage = { touchpadNaturalScrolling(context) }
+    )
+
+    private val pull = PullToReload(
+        density = resources.displayMetrics.density,
+        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        longPressMs = ViewConfiguration.getLongPressTimeout().toLong(),
+        sendDown = ::sendDownForResult,
+        feedback = pullFeedback,
+        haptic = ::tickAtThreshold
     )
 
     private val hoverGuard = TouchpadGestureHoverGuard()
@@ -71,6 +74,24 @@ class PaneGeckoView(
         set(value) {
             swipe.navigation = value
         }
+
+    /** What pulling this page down does; null leaves every touch to the page. */
+    var pullAction: PullAction?
+        get() = pull.action
+        set(value) {
+            pull.action = value
+        }
+
+    /** A tick under the finger: letting go now does something. */
+    private fun tickAtThreshold() {
+        performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 34) {
+                HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+            } else {
+                HapticFeedbackConstants.CONTEXT_CLICK
+            }
+        )
+    }
 
     private var pointerX = Float.NaN
     private var pointerY = Float.NaN
@@ -179,10 +200,13 @@ class PaneGeckoView(
         // whose page went away mid-way ends, so its arrow doesn't stay up.
         if (session == null) {
             swipe.cancel()
+            pull.cancel()
             return super.onTouchEvent(event)
         }
-        touchpad.filter(event) { filtered -> swipe.handle(filtered) { super.onTouchEvent(it) } }
-        // A held-back touchpad scroll, or a swipe taken from the page, is still this view's gesture
+        touchpad.filter(event) { filtered ->
+            swipe.handle(filtered) { left -> pull.handle(left) { super.onTouchEvent(it) } }
+        }
+        // A held-back touchpad scroll, or a gesture taken from the page, is still this view's
         return true
     }
 
@@ -196,8 +220,8 @@ class PaneGeckoView(
     }
 
     /**
-     * A possible swipe's press, handed to the page as `onTouchEvent` would, with word back of
-     * how the page handles it: what decides whether the swipe may navigate.
+     * The press of a possible swipe or pull, handed to the page as `onTouchEvent` would, with word
+     * back of how the page handles it: what decides whether the gesture may be taken from it.
      */
     private fun sendDownForResult(down: MotionEvent, result: (PageScroll) -> Unit) {
         onTouchEventForDetailResult(down).accept { detail ->

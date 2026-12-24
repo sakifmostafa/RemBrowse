@@ -416,4 +416,4 @@ private fun SessionState.at(index: Int, withPage: Boolean = true): SessionState 
 private val USER_INFO = Regex("^([a-z][a-z0-9+.-]*://)[^/?#]*@", RegexOption.IGNORE_CASE)
 
 /** The engine keeps a name and password in an address in the history, but reports it without them. */
-private fun String.withoutUserInfo(): String = if ('@' in this) replaceFirst(USER_INFO, "$1") else this
+internal fun String.withoutUserInfo(): String = if ('@' in this) replaceFirst(USER_INFO, "$1") else this

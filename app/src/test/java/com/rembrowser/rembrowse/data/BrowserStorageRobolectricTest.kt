@@ -104,6 +104,8 @@ class BrowserStorageRobolectricTest {
             pageRendering = PageRendering.DIRECT,
             swipeNavigation = false,
             reverseSwipeDirection = true,
+            pullToReload = false,
+            continueOnOtherDevices = false,
             tabRailExpanded = true
         )
         repository.saveState(PersistedBrowserState(settings = settings))

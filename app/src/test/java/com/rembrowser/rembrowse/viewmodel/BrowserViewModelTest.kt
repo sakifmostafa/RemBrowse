@@ -1232,6 +1232,48 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun setPullToReload_changesTheSettingAndSavesIt() {
+        val repository = FakeBrowserStateRepository()
+        val viewModel = BrowserViewModel(FakeBrowserEngine(), repository)
+        assertTrue(viewModel.uiState.value.settings.pullToReload)
+
+        viewModel.setPullToReload(false)
+        assertFalse(viewModel.uiState.value.settings.pullToReload)
+        assertFalse(repository.storedState.settings.pullToReload)
+    }
+
+    @Test
+    fun thePageInFront_isTheOneToContinueElsewhere_unlessTurnedOff() {
+        val repository = FakeBrowserStateRepository()
+        val engine = FakeBrowserEngine()
+        val viewModel = BrowserViewModel(engine, repository)
+        assertNull("The start page is no page to go on with", viewModel.uiState.value.pageToContinue)
+        viewModel.navigatePane(0, "https://example.com/story")
+        assertEquals("https://example.com/story", viewModel.uiState.value.pageToContinue)
+        viewModel.openSettings()
+        assertNull("Nor are RemBrowse's own", viewModel.uiState.value.pageToContinue)
+
+        viewModel.openNewTab("https://example.com/other")
+        viewModel.setContinueOnOtherDevices(false)
+        assertNull(viewModel.uiState.value.pageToContinue)
+        assertFalse(repository.storedState.settings.continueOnOtherDevices)
+    }
+
+    @Test
+    fun reload_loadsAWebPageAgain_evenWhileItLoads_andLeavesTheStartPageAlone() {
+        val session = engine.sessions.getValue("tab-1")
+        viewModel.reload(0)
+        assertEquals(0, session.reloadCount)
+        session.simulatePageLoad("https://example.com/", "Example")
+        viewModel.reload(0)
+        session.simulatePageStart("https://example.com/")
+        viewModel.reload(0)
+        assertEquals(2, session.reloadCount)
+        viewModel.reload(3)
+        assertEquals(2, session.reloadCount)
+    }
+
+    @Test
     fun setReverseSwipeDirection_changesTheSettingAndSavesIt() {
         val repository = FakeBrowserStateRepository()
         val viewModel = BrowserViewModel(FakeBrowserEngine(), repository)

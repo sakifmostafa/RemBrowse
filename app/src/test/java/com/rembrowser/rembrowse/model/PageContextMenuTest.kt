@@ -20,7 +20,8 @@ class PageContextMenuTest {
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
-                    PageMenuAction.COPY_LINK_TEXT
+                    PageMenuAction.COPY_LINK_TEXT,
+                    PageMenuAction.SHARE_LINK
                 )
             ),
             actions(menu)
@@ -31,7 +32,7 @@ class PageContextMenuTest {
     fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit() {
         val menu = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a")
         assertEquals(
-            listOf(listOf(PageMenuAction.OPEN_LINK_IN_NEW_TAB, PageMenuAction.COPY_LINK)),
+            listOf(listOf(PageMenuAction.OPEN_LINK_IN_NEW_TAB, PageMenuAction.COPY_LINK, PageMenuAction.SHARE_LINK)),
             actions(menu, canSplit = false)
         )
     }
@@ -46,8 +47,18 @@ class PageContextMenuTest {
         )
         assertEquals(
             listOf(
-                listOf(PageMenuAction.OPEN_LINK_IN_NEW_TAB, PageMenuAction.OPEN_LINK_IN_SPLIT, PageMenuAction.COPY_LINK),
-                listOf(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB, PageMenuAction.COPY_IMAGE, PageMenuAction.COPY_MEDIA_ADDRESS)
+                listOf(
+                    PageMenuAction.OPEN_LINK_IN_NEW_TAB,
+                    PageMenuAction.OPEN_LINK_IN_SPLIT,
+                    PageMenuAction.COPY_LINK,
+                    PageMenuAction.SHARE_LINK
+                ),
+                listOf(
+                    PageMenuAction.OPEN_MEDIA_IN_NEW_TAB,
+                    PageMenuAction.SAVE_MEDIA,
+                    PageMenuAction.COPY_IMAGE,
+                    PageMenuAction.COPY_MEDIA_ADDRESS
+                )
             ),
             actions(menu)
         )
@@ -108,13 +119,18 @@ class PageContextMenuTest {
     @Test
     fun copyImage_isOfferedForWebAndDataImages_betweenOpenAndCopyAddress() {
         val expected = listOf(
-            listOf(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB, PageMenuAction.COPY_IMAGE, PageMenuAction.COPY_MEDIA_ADDRESS)
+            listOf(
+                PageMenuAction.OPEN_MEDIA_IN_NEW_TAB,
+                PageMenuAction.SAVE_MEDIA,
+                PageMenuAction.COPY_IMAGE,
+                PageMenuAction.COPY_MEDIA_ADDRESS
+            )
         )
         listOf("https://cdn.example.com/p.png", "http://cdn.example.com/p.png").forEach { url ->
             assertEquals(expected, actions(PageContextMenu(tabId = "t", mediaUrl = url, mediaType = PageMediaType.IMAGE)))
         }
         val data = PageContextMenu(tabId = "t", mediaUrl = "data:image/png;base64,iVBORw0KGgo=", mediaType = PageMediaType.IMAGE)
-        assertEquals("data: pictures can't be opened in a tab", listOf(listOf(PageMenuAction.COPY_IMAGE, PageMenuAction.COPY_MEDIA_ADDRESS)), actions(data))
+        assertEquals("data: pictures can't be opened in a tab", listOf(listOf(PageMenuAction.SAVE_MEDIA, PageMenuAction.COPY_IMAGE, PageMenuAction.COPY_MEDIA_ADDRESS)), actions(data))
         assertEquals(data.mediaUrl, data.copyableImageUrl)
     }
 
@@ -123,7 +139,10 @@ class PageContextMenuTest {
         listOf(PageMediaType.VIDEO, PageMediaType.AUDIO).forEach { type ->
             val menu = PageContextMenu(tabId = "t", mediaUrl = "https://cdn.example.com/m.mp4", mediaType = type)
             assertNull(menu.copyableImageUrl)
-            assertEquals(listOf(listOf(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB, PageMenuAction.COPY_MEDIA_ADDRESS)), actions(menu))
+            assertEquals(
+                listOf(listOf(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB, PageMenuAction.SAVE_MEDIA, PageMenuAction.COPY_MEDIA_ADDRESS)),
+                actions(menu)
+            )
         }
         assertNull(PageContextMenu(tabId = "t", mediaUrl = "blob:https://example.com/1", mediaType = PageMediaType.IMAGE).copyableImageUrl)
         assertNull(PageContextMenu(tabId = "t", mediaUrl = "data:text/html,<b>x</b>", mediaType = PageMediaType.IMAGE).copyableImageUrl)

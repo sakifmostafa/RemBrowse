@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.model
 
+import com.rembrowser.rembrowse.PageHandoff
 import com.rembrowser.rembrowse.util.UrlResolver
 
 /** The fixed layouts offered by the Split menu and the keyboard: quick ways to build a [PaneNode]. */
@@ -193,6 +194,10 @@ data class BrowserSettings(
     val swipeNavigation: Boolean = true,
     /** Swipes the other way round: fingers moving left go back, right go forward. */
     val reverseSwipeDirection: Boolean = false,
+    /** On a touchscreen, pulling a page down from its top and letting go loads it again. */
+    val pullToReload: Boolean = true,
+    /** Android 17 may offer the page in front on the user's other devices (PageHandoff). */
+    val continueOnOtherDevices: Boolean = true,
     /**
      * The tab rail expanded, with each tab's title beside its icon, on windows wide enough for it
      * to sit beside the page (840dp and wider). Off by default: the rail is the narrow strip of
@@ -392,6 +397,10 @@ data class BrowserUiState(
     /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
     val fullscreenTabId: String? = null
 ) {
+    /** The web page to offer on the user's other devices: the one in front, unless Settings says no. */
+    val pageToContinue: String?
+        get() = activeTab?.url?.takeIf { settings.continueOnOtherDevices && PageHandoff.canGoOn(it) }
+
     /** Tab ids currently shown in a pane, in pane order. */
     val paneTabIds: List<String>
         get() = layout.tabIds

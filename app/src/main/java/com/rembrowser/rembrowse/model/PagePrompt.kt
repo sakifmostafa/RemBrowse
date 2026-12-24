@@ -2,8 +2,9 @@ package com.rembrowser.rembrowse.model
 
 /**
  * A dialog that web content asked the browser to show (JavaScript `alert`/`confirm`/`prompt`,
- * HTTP authentication, an HTML `<select>` picker, or the file picker of an upload button), or a
- * question the engine asks about the page: whether to leave it, or to send its form again.
+ * HTTP authentication, the pickers of an HTML `<select>`, a date, time or colour field and an upload
+ * button, or something the page shares), or a question the engine asks about the page: whether to
+ * leave it, or to send its form again.
  *
  * The engine owns the callbacks; the UI calls exactly one of them and then removes the prompt.
  */
@@ -75,6 +76,50 @@ sealed interface PagePrompt {
         /** MIME types to offer, such as `image/png` (a family ends in a wildcard). Never empty. */
         val mimeTypes: List<String>,
         val onResult: (uris: List<String>) -> Unit,
+        override val onDismiss: () -> Unit,
+        override val message: String? = null
+    ) : PagePrompt
+
+    /**
+     * A page's date or time field was tapped (`<input type="date">` and its like).
+     * [onResult] takes the text for the field, empty to clear it.
+     */
+    data class DateTime(
+        override val id: String,
+        override val tabId: String,
+        val request: DateTimeRequest,
+        val onResult: (value: String) -> Unit,
+        override val onDismiss: () -> Unit,
+        override val title: String? = null,
+        override val message: String? = null
+    ) : PagePrompt
+
+    /** A page's colour field was tapped (`<input type="color">`). [onResult] takes `#rrggbb`. */
+    data class Color(
+        override val id: String,
+        override val tabId: String,
+        val value: String?,
+        /** Colours the page offers, as `#rrggbb`; empty when it leaves the choice open. */
+        val suggestions: List<String>,
+        val onResult: (value: String) -> Unit,
+        override val onDismiss: () -> Unit,
+        override val title: String? = null,
+        override val message: String? = null
+    ) : PagePrompt
+
+    /**
+     * A page's own Share button (`navigator.share`). The UI opens Android's share sheet rather than
+     * a dialog, then calls [onResult] once an app was chosen, or [onDismiss] when none was.
+     */
+    data class Share(
+        override val id: String,
+        override val tabId: String,
+        override val title: String?,
+        val text: String?,
+        val url: String?,
+        val onResult: () -> Unit,
+        /** The sheet couldn't be opened. */
+        val onFailure: () -> Unit,
         override val onDismiss: () -> Unit,
         override val message: String? = null
     ) : PagePrompt

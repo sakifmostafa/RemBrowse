@@ -40,6 +40,12 @@ data class PageContextMenu(
             mediaType == PageMediaType.IMAGE && (isWebAddress(it) || it.startsWith("data:image/", ignoreCase = true))
         }
 
+    /**
+     * A picture, video or sound that can be saved: as above, one at a web address or a picture
+     * inside the page.
+     */
+    val savableMediaUrl: String? get() = openableMediaUrl ?: copyableImageUrl
+
     val isPageMenu: Boolean get() = linkUrl == null && mediaUrl == null
 
     private companion object {
@@ -56,7 +62,13 @@ enum class PageMenuAction {
     OPEN_LINK_IN_SPLIT,
     COPY_LINK,
     COPY_LINK_TEXT,
+
+    /** Opens Android's share sheet for the link. */
+    SHARE_LINK,
     OPEN_MEDIA_IN_NEW_TAB,
+
+    /** Saves the picture, video or sound in Downloads. */
+    SAVE_MEDIA,
     COPY_IMAGE,
     COPY_MEDIA_ADDRESS,
     BACK,
@@ -89,11 +101,13 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
         }
         if (menu.copyableLinkUrl != null) add(PageMenuEntry(PageMenuAction.COPY_LINK))
         if (menu.linkUrl != null && !menu.linkText.isNullOrBlank()) add(PageMenuEntry(PageMenuAction.COPY_LINK_TEXT))
+        if (menu.openableLinkUrl != null) add(PageMenuEntry(PageMenuAction.SHARE_LINK))
     }
     if (link.isNotEmpty()) add(link)
 
     val media = buildList {
         if (menu.openableMediaUrl != null) add(PageMenuEntry(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB))
+        if (menu.savableMediaUrl != null) add(PageMenuEntry(PageMenuAction.SAVE_MEDIA))
         if (menu.copyableImageUrl != null) add(PageMenuEntry(PageMenuAction.COPY_IMAGE))
         if (menu.copyableMediaUrl != null) add(PageMenuEntry(PageMenuAction.COPY_MEDIA_ADDRESS))
     }

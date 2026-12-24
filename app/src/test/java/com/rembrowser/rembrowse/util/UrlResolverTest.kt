@@ -1,6 +1,8 @@
 package com.rembrowser.rembrowse.util
 
+import com.rembrowser.rembrowse.model.BrowserTab
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +13,13 @@ class UrlResolverTest {
     fun resolveInput_preservesHttpAndHttpsUrls() {
         assertEquals("https://mozilla.org/en-US/", UrlResolver.resolveInput("https://mozilla.org/en-US/"))
         assertEquals("http://localhost:8080/test", UrlResolver.resolveInput("http://localhost:8080/test"))
+    }
+
+    @Test(timeout = 5_000)
+    fun resolveShared_takesNoTimeOverAnEndlessText() {
+        assertEquals("https://a", UrlResolver.resolveShared("https://a" + ")".repeat(2_000_000)))
+        assertEquals("https://a/(b)", UrlResolver.resolveShared("(see https://a/(b))"))
+        assertEquals("https://a/[b]", UrlResolver.resolveShared("[https://a/[b]]."))
     }
 
     @Test
@@ -144,5 +153,47 @@ class UrlResolverTest {
         assertEquals("C", UrlResolver.monogram("about:config"))
         assertEquals("N", UrlResolver.monogram("about:blank", "New tab"))
         assertEquals("•", UrlResolver.monogram("", ""))
+    }
+
+    @Test
+    fun resolveShared_findsTheAddressAmongTheWords() {
+        listOf(
+            "https://example.com/a?b=c#d" to "https://example.com/a?b=c#d",
+            "Look at this: https://example.com/a." to "https://example.com/a",
+            "Title\nhttps://example.com/a\nsent from an app" to "https://example.com/a",
+            "(see https://example.com/a)" to "https://example.com/a",
+            "“https://example.com/a”, they said" to "https://example.com/a",
+            "https://en.wikipedia.org/wiki/Mercury_(planet)" to "https://en.wikipedia.org/wiki/Mercury_(planet)",
+            "HTTPS://Example.com and http://other.example" to "HTTPS://Example.com",
+            "example.com/a" to "https://example.com/a"
+        ).forEach { (text, address) -> assertEquals(text, address, UrlResolver.resolveShared(text)) }
+    }
+
+    @Test
+    fun resolveShared_searchesForWords_andOpensNoOtherKindOfAddress() {
+        val brave = "https://search.brave.com/search?q="
+        assertEquals("${brave}best+ramen+nearby", UrlResolver.resolveShared(" best ramen nearby ", brave))
+        listOf("file:///sdcard/a.html", "about:config", "javascript:alert(1)", "rem://settings", "data:text/html,x", "https://").forEach {
+            val opened = UrlResolver.resolveShared(it, brave)!!
+            assertTrue("$it → $opened", opened.startsWith(brave))
+        }
+        assertNull(UrlResolver.resolveShared("  \n "))
+        assertTrue("A whole article is no search", UrlResolver.resolveShared("word ".repeat(100_000), brave)!!.length < 1_000)
+    }
+
+    @Test
+    fun toSiteDisplay_isThePagesSite_andNothingForOtherAddresses() {
+        mapOf(
+            "https://www.archdaily.com/a?b#c" to "www.archdaily.com",
+            "blob:https://evil.example/1-2#https://accounts.google.com" to "evil.example",
+            "http://user:pw@example.com:8080/" to "example.com:8080",
+            "https://accounts.google.com@evil.example/" to "evil.example",
+            "http://localhost:3000/x" to "localhost:3000",
+            "rem://settings/tabs" to null,
+            "about:blank#https://accounts.google.com" to null,
+            "data:text/html,https://accounts.google.com" to null,
+            BrowserTab.NEW_TAB_URL to null,
+            "" to null
+        ).forEach { (url, shown) -> assertEquals(url, shown, UrlResolver.toSiteDisplay(url)) }
     }
 }

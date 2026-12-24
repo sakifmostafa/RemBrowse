@@ -157,6 +157,8 @@ class SharedPrefsBrowserStateRepository(
                     put("keepHistory", state.settings.keepHistory)
                     put("pageRendering", state.settings.pageRendering.name)
                     put("swipeNavigation", state.settings.swipeNavigation)
+                    put("pullToReload", state.settings.pullToReload)
+                    put("continueOnOtherDevices", state.settings.continueOnOtherDevices)
                     put("reverseSwipeDirection", state.settings.reverseSwipeDirection)
                     put("tabRailExpanded", state.settings.tabRailExpanded)
                     // Saved under a new name: the first nightly saved "showHomeButton" as off, its default then,
@@ -269,6 +271,8 @@ class SharedPrefsBrowserStateRepository(
                     keepHistory = settingsObj.optBoolean("keepHistory", defaults.keepHistory),
                     pageRendering = PageRendering.fromNameOrDefault(settingsObj.optString("pageRendering", "")),
                     swipeNavigation = settingsObj.optBoolean("swipeNavigation", defaults.swipeNavigation),
+                    pullToReload = settingsObj.optBoolean("pullToReload", defaults.pullToReload),
+                    continueOnOtherDevices = settingsObj.optBoolean("continueOnOtherDevices", defaults.continueOnOtherDevices),
                     reverseSwipeDirection = settingsObj.optBoolean("reverseSwipeDirection", defaults.reverseSwipeDirection),
                     tabRailExpanded = settingsObj.optBoolean("tabRailExpanded", defaults.tabRailExpanded),
                     showHomeButton = settingsObj.optBoolean("homeButtonShown", defaults.showHomeButton),

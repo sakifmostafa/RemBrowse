@@ -1047,14 +1047,23 @@ class BrowserViewModel(
                 openFindInPage()
             }
             PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
-            // Copying happens in the UI, which has the clipboard, and so does the screenshot overlay
+            // Copying happens in the UI, which has the clipboard; so do sharing, saving and the
+            // screenshot overlay
             PageMenuAction.SCREENSHOT,
+            PageMenuAction.SHARE_LINK,
+            PageMenuAction.SAVE_MEDIA,
             PageMenuAction.COPY_LINK,
             PageMenuAction.COPY_LINK_TEXT,
             PageMenuAction.COPY_IMAGE,
             PageMenuAction.COPY_MEDIA_ADDRESS,
             PageMenuAction.COPY_PAGE_ADDRESS -> Unit
         }
+    }
+
+    /** Another app shared [text]: the address in it, or a search for it, opens in a new tab. */
+    fun openShared(text: String) {
+        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchEngine.queryUrl) ?: return
+        openNewTab(url)
     }
 
     /**
@@ -1342,6 +1351,12 @@ class BrowserViewModel(
         return newTab.id
     }
 
+    /** Loads the page in the pane again, also while it is still loading. */
+    fun reload(paneIndex: Int) {
+        val tab = _uiState.value.tabForPane(paneIndex) ?: return
+        if (tab.isWebPage) engine.getSession(tab.id)?.reload()
+    }
+
     fun reloadOrStop(paneIndex: Int = _uiState.value.activePaneIndex) {
         val tab = _uiState.value.tabForPane(paneIndex) ?: return
         val session = engine.getSession(tab.id) ?: return
@@ -1570,6 +1585,18 @@ class BrowserViewModel(
     /** Whether a touchpad's two-finger sideways swipe goes back and forward. */
     fun setSwipeNavigation(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(swipeNavigation = enabled)) }
+        persistCurrentState()
+    }
+
+    /** Whether pulling a page down on a touchscreen reloads it. */
+    fun setPullToReload(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(pullToReload = enabled)) }
+        persistCurrentState()
+    }
+
+    /** Whether the page in front may be offered on the user's other devices. */
+    fun setContinueOnOtherDevices(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(continueOnOtherDevices = enabled)) }
         persistCurrentState()
     }
 

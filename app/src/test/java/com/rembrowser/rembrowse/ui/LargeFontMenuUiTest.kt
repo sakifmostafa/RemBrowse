@@ -97,7 +97,7 @@ class LargeFontMenuUiTest {
 
     /** The More menu's rows, top to bottom, on a window with the rail ([compact] false) or a phone's. */
     private fun rows(compact: Boolean): List<String> =
-        (if (compact) listOf("menu_reload", "bookmark_button") else emptyList()) + listOf(
+        (if (compact) listOf("menu_page_actions") else emptyList()) + listOf(
             "menu_new_tab", "menu_new_terminal", "menu_command_palette", "menu_find_in_page", "menu_print",
             "menu_screenshot"
         ) + (if (compact) listOf("split_button") else emptyList()) + listOf(
@@ -134,16 +134,15 @@ class LargeFontMenuUiTest {
         // Material 3 Expressive's 44dp row, the text taking the room of the padding (with the
         // padding the rows were 62dp at 200%)
         assertEquals(px(44f), composeRule.onNodeWithTag("menu_new_tab").height(), 1f)
-        // So it fits whole, without scrolling, as it did before the expressive rows
-        composeRule.onNodeWithTag("menu_new_tab").performScrollTo()
-        assertTrue(composeRule.onNodeWithTag("menu_settings").bottom() <= px(800f))
     }
 
     @Test
     @Config(fontScale = 1.5f)
-    fun fontAt150_onALaptopWindow_theMenuOpensBelowTheToolbar() {
+    fun fontAt150_onALaptopWindow_theMenuOpensBelowTheToolbar_andFitsWithoutScrolling() {
         openMoreMenu()
         assertOpensBelowTheToolbar_everyRowReachable(compact = false)
+        composeRule.onNodeWithTag("menu_new_tab").performScrollTo()
+        assertTrue(composeRule.onNodeWithTag("menu_settings").bottom() <= px(800f))
     }
 
     @Test

@@ -14,6 +14,8 @@ import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
 import com.rembrowser.rembrowse.data.SitePermissionStore
 import com.rembrowser.rembrowse.data.UploadCache
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.DateTimeKind
+import com.rembrowser.rembrowse.model.DateTimeRequest
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
@@ -1532,6 +1534,68 @@ private class GeckoPagePrompts(
                 onDismiss = { completer.complete { prompt.dismiss() } }
             )
         }
+    }
+
+    /** The engine shows no picker of its own: unanswered, a date or time field can't be filled in. */
+    override fun onDateTimePrompt(
+        session: GeckoSession,
+        prompt: PromptDelegate.DateTimePrompt
+    ): GeckoResult<PromptDelegate.PromptResponse>? {
+        val kind = when (prompt.type) {
+            PromptDelegate.DateTimePrompt.Type.DATE -> DateTimeKind.DATE
+            PromptDelegate.DateTimePrompt.Type.MONTH -> DateTimeKind.MONTH
+            PromptDelegate.DateTimePrompt.Type.WEEK -> DateTimeKind.WEEK
+            PromptDelegate.DateTimePrompt.Type.TIME -> DateTimeKind.TIME
+            PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL -> DateTimeKind.DATE_TIME
+            else -> return super.onDateTimePrompt(session, prompt)
+        }
+        return present(prompt) { id, completer ->
+            PagePrompt.DateTime(
+                id = id,
+                tabId = tabId,
+                request = DateTimeRequest(
+                    kind = kind,
+                    value = prompt.defaultValue,
+                    min = prompt.minValue,
+                    max = prompt.maxValue,
+                    step = prompt.stepValue
+                ),
+                onResult = { value -> completer.complete { prompt.confirm(value) } },
+                onDismiss = { completer.complete { prompt.dismiss() } }
+            )
+        }
+    }
+
+    override fun onColorPrompt(
+        session: GeckoSession,
+        prompt: PromptDelegate.ColorPrompt
+    ): GeckoResult<PromptDelegate.PromptResponse> = present(prompt) { id, completer ->
+        PagePrompt.Color(
+            id = id,
+            tabId = tabId,
+            value = prompt.defaultValue,
+            suggestions = prompt.predefinedValues.orEmpty().filterNotNull(),
+            onResult = { value -> completer.complete { prompt.confirm(value) } },
+            onDismiss = { completer.complete { prompt.dismiss() } }
+        )
+    }
+
+    /** A page's Share button. The page is told whether an app was chosen, and not which. */
+    override fun onSharePrompt(
+        session: GeckoSession,
+        prompt: PromptDelegate.SharePrompt
+    ): GeckoResult<PromptDelegate.PromptResponse> = present(prompt) { id, completer ->
+        val answer = { result: Int -> completer.complete { prompt.confirm(result) } }
+        PagePrompt.Share(
+            id = id,
+            tabId = tabId,
+            title = prompt.title,
+            text = prompt.text,
+            url = prompt.uri,
+            onResult = { answer(PromptDelegate.SharePrompt.Result.SUCCESS) },
+            onFailure = { answer(PromptDelegate.SharePrompt.Result.FAILURE) },
+            onDismiss = { completer.complete { prompt.dismiss() } }
+        )
     }
 
     private fun flattenChoices(

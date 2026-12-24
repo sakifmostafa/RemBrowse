@@ -89,6 +89,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.rembrowser.rembrowse.PageHandoff
 import com.rembrowser.rembrowse.R
 import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.model.AccentColor
@@ -154,6 +156,8 @@ class SettingsActions(
     val onSetKeepPagesRunningInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
+    val onSetPullToReload: (Boolean) -> Unit = {},
+    val onSetContinueOnOtherDevices: (Boolean) -> Unit = {},
     val onSetSwipeNavigation: (Boolean) -> Unit = {},
     val onSetReverseSwipeDirection: (Boolean) -> Unit = {},
     val onSetSystemColors: (Boolean) -> Unit = {},
@@ -164,6 +168,13 @@ class SettingsActions(
     val onSaveCustomHomePage: (String) -> Boolean = { false },
     /** Clears every site's cookies and site data; asked for only after the user confirmed it. */
     val onClearAllSiteData: () -> Unit = {}
+)
+
+/** The choice of the browser that other apps' links open in, for About. */
+class DefaultBrowserActions(
+    /** Whether that is RemBrowse; null where Android offers no choice. */
+    val isRemBrowse: () -> Boolean?,
+    val onChoose: () -> Unit
 )
 
 /**
@@ -197,6 +208,8 @@ fun SettingsPage(
     /** The app's own updates, for About; null leaves the update controls out. */
     updates: UpdatesUiState? = null,
     updateActions: UpdateActions? = null,
+    /** For About too; null leaves the default browser out. */
+    defaultBrowser: DefaultBrowserActions? = null,
     /** Saved hosts and keys, for Terminal; null leaves the section empty. */
     terminal: TerminalUiState? = null,
     terminalActions: TerminalSettingsActions? = null,
@@ -310,7 +323,7 @@ fun SettingsPage(
                             entries = sitePermissions,
                             actions = sitePermissionActions
                         )
-                        SettingsSection.ABOUT -> AboutSection(versionName, updates, updateActions)
+                        SettingsSection.ABOUT -> AboutSection(versionName, updates, updateActions, defaultBrowser)
                         SettingsSection.TERMINAL -> if (terminal != null && terminalActions != null) {
                             TerminalSettingsSection(state = terminal, actions = terminalActions)
                         }
@@ -475,8 +488,8 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
     }
     Spacer(modifier = Modifier.height(24.dp))
 
-    // The pages and the touchpad: switches, one group
-    val switches = if (settings.swipeNavigation) 3 else 2
+    // The pages, the touchscreen and the touchpad: switches, one group
+    val switches = if (settings.swipeNavigation) 4 else 3
     SettingsRows {
         SwitchRow(
             title = "Ask for desktop sites",
@@ -488,13 +501,21 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
             place = RowPlace(0, switches)
         )
         SwitchRow(
+            title = "Pull down to reload",
+            description = "On a touchscreen, pull a page down from its top and let go to load it again.",
+            checked = settings.pullToReload,
+            onCheckedChange = actions.onSetPullToReload,
+            testTag = "setting_pull_to_reload",
+            place = RowPlace(1, switches)
+        )
+        SwitchRow(
             title = "Swipe with two fingers to go back",
             description = "On a touchpad, swipe right with two fingers to go back and left to go forward. " +
                 "Pages that scroll sideways keep the swipe until they reach their edge.",
             checked = settings.swipeNavigation,
             onCheckedChange = actions.onSetSwipeNavigation,
             testTag = "setting_swipe_navigation",
-            place = RowPlace(1, switches)
+            place = RowPlace(2, switches)
         )
         if (settings.swipeNavigation) {
             SwitchRow(
@@ -504,11 +525,26 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
                 checked = settings.reverseSwipeDirection,
                 onCheckedChange = actions.onSetReverseSwipeDirection,
                 testTag = "setting_reverse_swipe",
-                place = RowPlace(2, switches)
+                place = RowPlace(3, switches)
             )
         }
     }
     Spacer(modifier = Modifier.height(24.dp))
+
+    if (PageHandoff.isSupported) {
+        GroupTitle("On your other devices")
+        Spacer(modifier = Modifier.height(8.dp))
+        SwitchRow(
+            title = "Offer the page in front",
+            description = "Android shows it on your other devices nearby, such as in your laptop's taskbar for a " +
+                "page on your phone, to go on there. It needs Android 17 and \"Continue activity\" in Android's " +
+                "settings on both.",
+            checked = settings.continueOnOtherDevices,
+            onCheckedChange = actions.onSetContinueOnOtherDevices,
+            testTag = "setting_continue_elsewhere"
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+    }
 
     GroupTitle("In the background")
     Spacer(modifier = Modifier.height(8.dp))
@@ -1018,7 +1054,12 @@ internal fun ClearAllSiteDataDialog(onConfirm: () -> Unit, onDismiss: () -> Unit
 private val ConfirmDialogMaxWidth = 400.dp
 
 @Composable
-private fun AboutSection(versionName: String, updates: UpdatesUiState?, updateActions: UpdateActions?) {
+private fun AboutSection(
+    versionName: String,
+    updates: UpdatesUiState?,
+    updateActions: UpdateActions?,
+    defaultBrowser: DefaultBrowserActions?
+) {
     val colors = MaterialTheme.colorScheme
     Image(
         painter = painterResource(R.drawable.rembrowse_mark),
@@ -1036,6 +1077,39 @@ private fun AboutSection(versionName: String, updates: UpdatesUiState?, updateAc
     if (updates != null && updateActions != null) {
         Spacer(modifier = Modifier.height(32.dp))
         UpdatesBlock(state = updates, actions = updateActions)
+    }
+    if (defaultBrowser != null) DefaultBrowserBlock(defaultBrowser)
+}
+
+/** Whether other apps' links open in RemBrowse, with a button to have them do so. */
+@Composable
+private fun DefaultBrowserBlock(actions: DefaultBrowserActions) {
+    var isRemBrowse by remember { mutableStateOf(actions.isRemBrowse()) }
+    // It is chosen outside the app: in Android's question or its settings
+    LifecycleResumeEffect(actions) {
+        isRemBrowse = actions.isRemBrowse()
+        onPauseOrDispose { }
+    }
+    val chosen = isRemBrowse ?: return
+    Spacer(modifier = Modifier.height(32.dp))
+    GroupTitle("Default browser")
+    Text(
+        text = if (chosen) {
+            "Links in your other apps open in RemBrowse."
+        } else {
+            "Links in your other apps don't open in RemBrowse yet."
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .padding(top = 2.dp, bottom = 12.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("default_browser_status")
+    )
+    if (!chosen) {
+        RemOutlinedButton(onClick = actions.onChoose, modifier = Modifier.testTag("default_browser_choose")) {
+            Text("Make RemBrowse the default")
+        }
     }
 }
 

@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.util
 
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.SearchEngine
+import com.rembrowser.rembrowse.model.SiteOrigins
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -21,6 +22,12 @@ object UrlResolver {
     // TLD (letters only, 2+ chars) so "3.14" or "v1.2" are treated as searches, not hosts.
     private val DOMAIN_LIKE_REGEX =
         Regex("^[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)*\\.\\p{L}{2,}(:\\d+)?([/?#].*)?$")
+
+    private val SHARED_ADDRESS_REGEX = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+
+    /** The most of a shared text that is searched for: a whole article is no search. */
+    private const val MAX_SHARED_TEXT = 16_000
+    private const val MAX_SHARED_SEARCH = 300
 
     /**
      * Turns what was typed into an address: a URL is kept, a bare host gets a scheme, and
@@ -45,6 +52,43 @@ object UrlResolver {
 
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
         return "$searchUrlPrefix$encoded"
+    }
+
+    /**
+     * What to open for [text] another app shared: the first web address in it, which often comes
+     * with words around it ("Look at this: https://example.com/"), else a search for the text.
+     * Never another kind of address (`file:`, `about:`), which is no other app's to open here.
+     * Null when there is nothing in it.
+     */
+    fun resolveShared(text: String, searchUrlPrefix: String = DEFAULT_SEARCH_ENGINE_PREFIX): String? {
+        // Another app can send any amount of text; no address worth opening is longer than this
+        val trimmed = text.trim().take(MAX_SHARED_TEXT)
+        if (trimmed.isEmpty()) return null
+        SHARED_ADDRESS_REGEX.find(trimmed)?.let { found ->
+            val address = withoutClosingPunctuation(found.value)
+            if (address.substringAfter("://").isNotEmpty()) return address
+        }
+        val words = trimmed.take(MAX_SHARED_SEARCH)
+        return resolveInput(words, searchUrlPrefix).takeIf { isWebUrl(it) && it.substringAfter("://").isNotBlank() }
+            ?: "$searchUrlPrefix${URLEncoder.encode(words, StandardCharsets.UTF_8.name())}"
+    }
+
+    /** [address] without the full stop or bracket of the sentence it stood in; its own brackets stay. */
+    private fun withoutClosingPunctuation(address: String): String {
+        var end = address.length
+        // How many more of each bracket close than open
+        var round = address.count { it == ')' } - address.count { it == '(' }
+        var square = address.count { it == ']' } - address.count { it == '[' }
+        while (end > 0) {
+            val closesSentence = when (val last = address[end - 1]) {
+                ')' -> round-- > 0
+                ']' -> square-- > 0
+                else -> last in ".,;:!?'\"\u2019\u201D\u2026"
+            }
+            if (!closesSentence) break
+            end--
+        }
+        return address.take(end)
     }
 
     fun extractDisplayHost(url: String): String {
@@ -79,6 +123,15 @@ object UrlResolver {
             trimmed
         }
     }
+
+    /**
+     * What a phone's unfocused address bar shows for [url]: a web page's site, as there is room
+     * for little more, and the start of an address can pass for another site
+     * (`https://accounts.google.com.sign-in.example/`). The rest shows once the bar is tapped.
+     * A page made by a site (`blob:`) shows that site. Null for any other address.
+     */
+    fun toSiteDisplay(url: String): String? =
+        SiteOrigins.originOf(url.trim().removePrefix("blob:"))?.let(SiteOrigins::displayHost)
 
     /** Conventional icon location for a site, or null for pages that are not on the web. */
     fun faviconUrl(url: String): String? {

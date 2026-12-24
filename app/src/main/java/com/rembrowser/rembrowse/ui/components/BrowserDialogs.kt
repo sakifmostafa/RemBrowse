@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -547,8 +548,32 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
         }
 
         is PagePrompt.Choice -> ChoicePromptDialog(prompt = prompt, onDismiss = ::dismiss, onResolved = onResolved)
-        // Answered by the system file picker, which the screen opens instead of a dialog
-        is PagePrompt.FilePicker -> Unit
+
+        is PagePrompt.DateTime -> key(prompt.id) {
+            DateTimePromptDialog(
+                request = prompt.request,
+                onChosen = {
+                    prompt.onResult(it)
+                    onResolved()
+                },
+                onDismiss = ::dismiss
+            )
+        }
+
+        is PagePrompt.Color -> key(prompt.id) {
+            ColorPromptDialog(
+                value = prompt.value,
+                suggestions = prompt.suggestions,
+                onChosen = {
+                    prompt.onResult(it)
+                    onResolved()
+                },
+                onDismiss = ::dismiss
+            )
+        }
+
+        // Answered by the system's file picker and share sheet, which the screen opens instead of a dialog
+        is PagePrompt.FilePicker, is PagePrompt.Share -> Unit
     }
 }
 

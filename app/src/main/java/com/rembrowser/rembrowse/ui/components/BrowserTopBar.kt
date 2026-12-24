@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
@@ -165,6 +167,8 @@ fun BrowserTopBar(
     onTriggerExtensionAction: (String) -> Unit,
     modifier: Modifier = Modifier,
     onPrint: () -> Unit = {},
+    /** Opens the share sheet for the active page; null when its address is of no use to another app. */
+    onShare: (() -> Unit)? = null,
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
     onTakeScreenshot: () -> Unit = {},
     onNewTerminal: () -> Unit = {},
@@ -232,8 +236,8 @@ fun BrowserTopBar(
             )
         }
         val isLoading = activeTab?.isLoading == true
-        // On a phone-width window reload and bookmark live in the menu, so the address keeps
-        // enough room to be read.
+        // On a phone-width window reload and bookmark are at the top of the menu, so the address
+        // keeps enough room to be read.
         if (!compact) {
             RemIconButton(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
@@ -310,6 +314,7 @@ fun BrowserTopBar(
                 onOpenHistory = onOpenHistory,
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
+                onShare = onShare,
                 onTakeScreenshot = onTakeScreenshot,
                 onOpenExtensions = onOpenExtensions,
                 onOpenSettings = onOpenSettings,
@@ -451,8 +456,15 @@ private fun AddressPill(
 
     // Unfocused: the tidy display form. Focused: the full address, selected, ready to replace.
     // In a split this one bar always shows, and acts on, the focused pane.
-    val shown = if (isFocused) input else displayOverride ?: UrlResolver.toDisplayUrl(input)
-    var value by remember { mutableStateOf(TextFieldValue(shown)) }
+    // On a phone, the site alone.
+    val site = if (isFocused || displayOverride != null || !compact) null else UrlResolver.toSiteDisplay(input)
+    val shown = if (isFocused) input else displayOverride ?: site ?: UrlResolver.toDisplayUrl(input)
+    // Unfocused, the caret goes where the address must be seen, as a text field scrolls to its
+    // caret: to the start, for the site and not the tail of its path; to the end of a site shown
+    // by itself, as the end is what says whose it is. (Never to the end of a whole address: the
+    // page chooses that.)
+    fun unfocused(text: String) = TextFieldValue(text, if (site != null) TextRange(text.length) else TextRange.Zero)
+    var value by remember { mutableStateOf(unfocused(shown)) }
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
@@ -467,7 +479,7 @@ private fun AddressPill(
 
     LaunchedEffect(isFocused) {
         if (!isFocused) {
-            value = TextFieldValue(shown)
+            value = unfocused(shown)
             menuAt = null
             edited = false
             suggestionsClosed = false
@@ -478,10 +490,8 @@ private fun AddressPill(
         // While the text is being edited the field's own is the right one. What comes back is what
         // was typed, a moment late, and taking it would undo the letters typed since.
         if (value.text != shown && !(isFocused && edited)) {
-            // Unfocused, the caret goes to the start: a text field scrolls to its caret, and an
-            // address too long for the bar must show its site, not the tail of its path. Focused
-            // (the short form giving way to the full address), the selection stays.
-            value = if (isFocused) value.withTextKeepingSelection(shown) else TextFieldValue(shown, TextRange.Zero)
+            // Focused (the short form giving way to the full address), the selection stays
+            value = if (isFocused) value.withTextKeepingSelection(shown) else unfocused(shown)
         }
     }
 
@@ -913,6 +923,7 @@ private fun MoreMenu(
     onOpenHistory: () -> Unit,
     onFindInPage: () -> Unit,
     onPrint: () -> Unit,
+    onShare: (() -> Unit)?,
     onTakeScreenshot: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -937,31 +948,46 @@ private fun MoreMenu(
     }
 
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, anchor = anchor) {
+        // What a phone's toolbar has no room for, one tap away under the thumb that opened the
+        // menu, and in one row, so the rest of a long menu starts higher up
         if (compact) {
-            RemMenuItem(
-                text = { Text(if (isLoading) "Stop loading" else "Reload") },
-                leadingIcon = { MenuIcon(if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh) },
-                enabled = pageActionsEnabled || isLoading,
-                onClick = run(onReloadOrStop),
-                modifier = Modifier.testTag("menu_reload")
-            )
-            // Beside Reload, as on the wider toolbar
-            if (showHome) {
-                RemMenuItem(
-                    text = { Text("Home") },
-                    leadingIcon = { MenuIcon(Icons.Outlined.Home) },
-                    trailingIcon = hint("Alt+Home"),
-                    onClick = run(onHome),
-                    modifier = Modifier.testTag("menu_home")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("menu_page_actions"),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                // Beside Reload, as on the wider toolbar
+                if (showHome) {
+                    RemIconButton(
+                        icon = Icons.Outlined.Home,
+                        label = "Home",
+                        shortcut = "Alt+Home",
+                        onClick = run(onHome),
+                        modifier = Modifier.testTag("menu_home")
+                    )
+                }
+                RemIconButton(
+                    icon = if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    label = if (isBookmarked) "Remove bookmark" else "Bookmark this page",
+                    onClick = run(onToggleBookmark),
+                    enabled = pageActionsEnabled,
+                    tint = if (isBookmarked && pageActionsEnabled) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    modifier = Modifier.testTag("bookmark_button")
+                )
+                RemIconButton(
+                    icon = Icons.Outlined.Share,
+                    label = "Share page",
+                    onClick = run { onShare?.invoke() },
+                    enabled = onShare != null,
+                    modifier = Modifier.testTag("menu_share")
+                )
+                RemIconButton(
+                    icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
+                    label = if (isLoading) "Stop loading" else "Reload",
+                    onClick = run(onReloadOrStop),
+                    enabled = pageActionsEnabled || isLoading,
+                    modifier = Modifier.testTag("menu_reload")
                 )
             }
-            RemMenuItem(
-                text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark this page") },
-                leadingIcon = { MenuIcon(if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder) },
-                enabled = pageActionsEnabled,
-                onClick = run(onToggleBookmark),
-                modifier = Modifier.testTag("bookmark_button")
-            )
             divider()
         }
         RemMenuItem(
@@ -1007,6 +1033,15 @@ private fun MoreMenu(
             onClick = run(onPrint),
             modifier = Modifier.testTag("menu_print")
         )
+        if (!compact) {
+            RemMenuItem(
+                text = { Text("Share page…") },
+                leadingIcon = { MenuIcon(Icons.Outlined.Share) },
+                enabled = onShare != null,
+                onClick = run { onShare?.invoke() },
+                modifier = Modifier.testTag("menu_share")
+            )
+        }
         // Anything in the window can be taken, so it is never greyed out
         RemMenuItem(
             text = { Text("Take screenshot") },

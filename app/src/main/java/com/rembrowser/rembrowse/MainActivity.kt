@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.Application
 import android.app.DownloadManager
+import android.app.HandoffActivityData
+import android.app.HandoffActivityDataRequestInfo
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -15,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -68,25 +71,30 @@ import com.rembrowser.rembrowse.engine.EngineConfig
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoExtensionManager
 import com.rembrowser.rembrowse.engine.GeckoExtensionTabs
+import com.rembrowser.rembrowse.engine.GeckoMediaFetcher
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.PaneGeckoView
+import com.rembrowser.rembrowse.engine.PullAction
 import com.rembrowser.rembrowse.engine.WindowTouchpadInput
 import com.rembrowser.rembrowse.engine.WholePageShot
 import com.rembrowser.rembrowse.engine.WindowScreenshot
 import com.rembrowser.rembrowse.engine.asPageLayer
 import com.rembrowser.rembrowse.engine.captureWholePage
 import com.rembrowser.rembrowse.engine.usePageRendering
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.CaptureGeometry
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PxRect
+import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
+import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
@@ -112,6 +120,8 @@ import java.util.Locale
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+import androidx.annotation.RequiresApi
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -125,6 +135,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import com.rembrowser.rembrowse.engine.SwipeDirection
 import com.rembrowser.rembrowse.engine.SwipeNavigation
+import com.rembrowser.rembrowse.ui.components.PullIndicatorState
+import com.rembrowser.rembrowse.ui.components.PullToReloadIndicator
 import com.rembrowser.rembrowse.ui.components.SwipeIndicatorState
 import com.rembrowser.rembrowse.ui.components.SwipeNavigationIndicator
 import androidx.compose.ui.Modifier
@@ -174,6 +186,18 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      */
     var filePickerPromptId: String? = null
 
+    /** Android's share sheet, for the user and for pages with a Share button of their own. */
+    val shareSheet = ShareSheet(
+        context = application,
+        requestOf = { id ->
+            browser.uiState.value.pendingPrompts.firstOrNull { it.id == id } as? PagePrompt.Share
+        },
+        onAnswered = { id -> browser.resolvePrompt(id) }
+    )
+
+    /** Fetches pictures and other media from pages to save (the page menu's Save image). */
+    private val mediaFetcher: GeckoMediaFetcher
+
     /** Puts pictures from pages on the clipboard (the page menu's Copy image). */
     val imageClipboard: ImageClipboard
 
@@ -194,6 +218,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         val runtime = app.geckoRuntime
         val clipboard = GeckoImageClipboard(application, runtime)
         imageClipboard = clipboard
+        mediaFetcher = GeckoMediaFetcher(runtime)
         screenshotClipboard = clipboard
         engine = GeckoBrowserEngine(
             application,
@@ -298,6 +323,15 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /** Saves the picture, video or sound at [url], shown on [tab]'s page, among the downloads. */
+    fun saveMedia(url: String, tab: BrowserTab) = mediaFetcher.fetch(
+        url = url,
+        pageUrl = tab.url,
+        tabId = tab.id,
+        onReady = downloads::onDownloadRequested,
+        onFailed = { downloads.reportMessage("Couldn't save that. The site didn't send it.") }
+    )
+
     private fun openTabForExtension(url: String) {
         browser.openNewTab(url)
     }
@@ -386,6 +420,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    /** Pulling the page in [view] down loads it again. Not a fullscreen one, such as a video. */
+    private fun pullActionFor(view: GeckoView, browser: BrowserViewModel): PullAction =
+        object : PullAction {
+            override val enabled: Boolean
+                get() {
+                    val state = browser.uiState.value
+                    return state.settings.pullToReload && state.fullscreenTabId != paneViewTabs[view]
+                }
+
+            override fun reload() {
+                val tabId = paneViewTabs[view] ?: return
+                browser.uiState.value.paneIndexOf(tabId).takeIf { it >= 0 }?.let(browser::reload)
+            }
+        }
+
     // The window was made fullscreen for a page and should be given back when the page leaves it
     private var desktopFullscreenRequested = false
 
@@ -401,6 +450,20 @@ class MainActivity : ComponentActivity() {
     private val pickFilesLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> -> onFilesPicked(uris) }
+
+    private val pageShareLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { holder.shareSheet.onSheetClosed() }
+
+    private val defaultBrowser by lazy { DefaultBrowser(this) }
+    private var askedForDefaultAt = 0L
+
+    private val defaultBrowserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val unasked = SystemClock.elapsedRealtime() - askedForDefaultAt < DefaultBrowser.UNASKED_WITHIN_MS
+        if (unasked && defaultBrowser.isRemBrowse() == false) openDefaultBrowserSettings()
+    }
 
     private val pickLocalXpiLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -434,6 +497,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
+        offerPageElsewhere()
 
         val initialSettings = holder.browser.uiState.value.settings
         val settingsFlow = holder.browser.uiState.map { it.settings }.distinctUntilChanged()
@@ -515,7 +579,13 @@ class MainActivity : ComponentActivity() {
                             onSaveScreenshot = { saveWholePage() },
                             onShowKeyboardShortcuts = ::requestShowKeyboardShortcuts,
                             onPickFiles = ::pickFilesFor,
+                            onShare = ::share,
+                            onShareForPage = ::shareForPage,
+                            onSaveMedia = holder::saveMedia,
                             updatesViewModel = holder.updates,
+                            defaultBrowser = remember {
+                                DefaultBrowserActions({ defaultBrowser.isRemBrowse() }, ::chooseDefaultBrowser)
+                            },
                             terminalViewModel = holder.terminal,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
@@ -527,6 +597,7 @@ class MainActivity : ComponentActivity() {
                                 key(rendering) {
                                     val geckoViewHolder = remember { arrayOfNulls<GeckoView>(1) }
                                     val swipeArrow = remember { SwipeIndicatorState() }
+                                    val pullArrow = remember { PullIndicatorState() }
                                     DisposableEffect(Unit) {
                                         onDispose {
                                             geckoViewHolder[0]?.let {
@@ -535,12 +606,12 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    // The swipe arrow is drawn over the page, inside its pane
+                                    // The gestures' arrows are drawn over the page, inside its pane
                                     Box(modifier = modifier) {
                                         AndroidView(
                                             modifier = Modifier.fillMaxSize(),
                                             factory = { ctx ->
-                                                PaneGeckoView(ctx, chromePointerIcon::isClaimed, swipeArrow).apply {
+                                                PaneGeckoView(ctx, chromePointerIcon::isClaimed, swipeArrow, pullArrow).apply {
                                                     usePageRendering(rendering)
                                                     // Set once: covering again on every update would hide
                                                     // a page that has already painted.
@@ -548,6 +619,7 @@ class MainActivity : ComponentActivity() {
                                                     geckoViewHolder[0] = this
                                                     paneViewTabs[this] = tab.id
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
+                                                    pullAction = pullActionFor(this, holder.browser)
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },
@@ -558,6 +630,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                         )
                                         SwipeNavigationIndicator(swipeArrow, Modifier.matchParentSize())
+                                        PullToReloadIndicator(pullArrow, Modifier.matchParentSize())
                                     }
                                 }
                             },
@@ -655,6 +728,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Has Android ask whether RemBrowse may be the default browser. */
+    private fun chooseDefaultBrowser() {
+        val question = defaultBrowser.question() ?: return openDefaultBrowserSettings()
+        askedForDefaultAt = SystemClock.elapsedRealtime()
+        try {
+            defaultBrowserLauncher.launch(question)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "This device doesn't ask for the default browser", e)
+            openDefaultBrowserSettings()
+        }
+    }
+
+    private fun openDefaultBrowserSettings() {
+        try {
+            startActivity(defaultBrowser.settings())
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "This device has no settings for default apps", e)
+        }
+    }
+
+    /** Hands a page or a link to another app of the user's choice. */
+    private fun share(content: SharedContent) {
+        try {
+            startActivity(holder.shareSheet.intentFor(content))
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "This device has no share sheet", e)
+        }
+    }
+
+    /** A page's own Share button: as [share], and the page hears whether an app was chosen. */
+    private fun shareForPage(prompt: PagePrompt.Share) {
+        val sheet = holder.shareSheet.intentFor(prompt) ?: return
+        try {
+            pageShareLauncher.launch(sheet)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "This device has no share sheet", e)
+            holder.shareSheet.onSheetFailed()
+        }
+    }
+
     /** Opens the system file picker for a page's upload button, unless it is already open. */
     private fun pickFilesFor(prompt: PagePrompt.FilePicker) {
         if (holder.filePickerPromptId == prompt.id) return
@@ -705,6 +818,20 @@ class MainActivity : ComponentActivity() {
         // Back from the screen that lets RemBrowse install apps: finish a waiting update
         holder.updates.onResumed()
     }
+
+    /** Has Android offer the web page in front on the user's other devices (see [PageHandoff]). */
+    private fun offerPageElsewhere() {
+        if (!PageHandoff.isSupported) return
+        lifecycleScope.launch {
+            holder.browser.uiState.map { it.pageToContinue != null }.distinctUntilChanged().collect { hasPage ->
+                setHandoffEnabled(hasPage, PageHandoff.params())
+            }
+        }
+    }
+
+    @RequiresApi(37)
+    override fun onHandoffActivityDataRequested(requestInfo: HandoffActivityDataRequestInfo): HandoffActivityData =
+        PageHandoff.dataFor(componentName, holder.browser.uiState.value.pageToContinue)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -973,6 +1100,16 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == GeckoSiteNotifications.ACTION_OPEN) {
             openSiteNotification(intent)
+            return
+        }
+        if (intent?.action == Intent.ACTION_SEND) {
+            // Another app's extras: whatever is in there, it must not end RemBrowse
+            val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
+            if (text != null) holder.browser.openShared(text)
+            return
+        }
+        PageHandoff.urlIn(intent)?.let { page ->
+            holder.browser.openNewTab(url = page)
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return

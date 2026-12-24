@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.engine
 
+import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DownloadItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,5 +82,20 @@ class DownloadRequestsTest {
 
         assertEquals("download.png", request.fileName)
         assertEquals("A blob: address names no site", "", request.sourceHost)
+    }
+
+    @Test
+    fun aPictureSavedFromThePage_isAskedAbout_whenTheSiteSendsAnotherFile() {
+        val mimes = mapOf("png" to "image/png", "mp4" to "video/mp4", "apk" to "application/vnd.android.package-archive")
+        fun file(name: String, type: String) = DownloadRequest(
+            tabId = "t", url = "https://a.example/pic", fileName = name, mimeType = type,
+            contentLength = 1, skipConfirmation = false, body = "x".byteInputStream()
+        )
+        fun isMedia(name: String, type: String) = GeckoMediaFetcher.isMedia(file(name, type), mimes::get)
+        assertTrue(isMedia("pic.png", "image/png"))
+        assertTrue(isMedia("clip.MP4", "video/mp4"))
+        assertFalse(isMedia("pic.apk", "image/png"))
+        assertFalse(isMedia("pic.png", "application/vnd.android.package-archive"))
+        assertFalse(isMedia("pic", "image/png"))
     }
 }

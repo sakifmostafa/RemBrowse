@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Terminal
@@ -80,6 +81,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PagePrompt
+import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.TerminalTarget
@@ -95,6 +97,7 @@ import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
+import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.DownloadNoticeBar
 import com.rembrowser.rembrowse.ui.components.FindInPageActions
 import com.rembrowser.rembrowse.ui.components.FindInPageOverlay
@@ -287,8 +290,16 @@ fun RemBrowseScreen(
      * (its onResult or onDismiss) and then resolves it in [browserViewModel].
      */
     onPickFiles: (PagePrompt.FilePicker) -> Unit = {},
+    /** Opens Android's share sheet for a page or a link. */
+    onShare: (SharedContent) -> Unit = {},
+    /** Opens it for a page's own Share button, and answers and resolves the prompt as [onPickFiles] does. */
+    onShareForPage: (PagePrompt.Share) -> Unit = {},
+    /** Saves the picture, video or sound at an address, shown on the given tab's page, in Downloads. */
+    onSaveMedia: (url: String, tab: BrowserTab) -> Unit = { _, _ -> },
     /** RemBrowse's own updates; null leaves them out (as in tests that don't need them). */
     updatesViewModel: UpdatesViewModel? = null,
+    /** The choice of the default browser, for Settings → About; null leaves it out. */
+    defaultBrowser: DefaultBrowserActions? = null,
     /** Terminal tabs and Settings → Terminal; null leaves them empty (as in tests that don't need them). */
     terminalViewModel: TerminalViewModel? = null,
     /**
@@ -536,6 +547,10 @@ fun RemBrowseScreen(
         chrome.showTabSwitcher = false
         browserViewModel.printPage()
     }
+    // Null when there is no address another app could open: RemBrowse's own pages, a file
+    val sharePage: (() -> Unit)? = browserState.activeTab?.takeIf { UrlResolver.isWebUrl(it.url) }?.let { tab ->
+        { onShare(SharedContent.ofAddress(tab.url, tab.title)) }
+    }
     // The tab switcher stays open: it can be taken too
     val takeScreenshot = {
         chrome.screenCapture.start()
@@ -585,6 +600,8 @@ fun RemBrowseScreen(
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
             onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
             onSetKeepHistory = browserViewModel::setKeepHistory,
+            onSetPullToReload = browserViewModel::setPullToReload,
+            onSetContinueOnOtherDevices = browserViewModel::setContinueOnOtherDevices,
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
@@ -816,6 +833,7 @@ fun RemBrowseScreen(
                         onOpenHistory = openHistory,
                         onFindInPage = openFindInPage,
                         onPrint = printPage,
+                        onShare = sharePage,
                         onTakeScreenshot = takeScreenshot,
                         onOpenExtensions = openExtensions,
                         onOpenSettings = { openSettings(null) },
@@ -887,6 +905,7 @@ fun RemBrowseScreen(
                                     historyActions = historyActions,
                                     updates = updates?.value,
                                     updateActions = updateActions,
+                                    defaultBrowser = defaultBrowser,
                                     terminal = terminalState,
                                     terminalActions = terminalActions,
                                     sitePermissions = sitePermissions,
@@ -916,6 +935,12 @@ fun RemBrowseScreen(
                                             pageMenuCopyText(menu, action, tab.url)?.let { clipboard.setText(AnnotatedString(it)) }
                                             if (action == PageMenuAction.COPY_IMAGE) {
                                                 menu.copyableImageUrl?.let { onCopyImage(it, tab.url) }
+                                            }
+                                            if (action == PageMenuAction.SAVE_MEDIA) {
+                                                menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
+                                            }
+                                            if (action == PageMenuAction.SHARE_LINK) {
+                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(it, menu.linkText)) }
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                         }
@@ -1152,6 +1177,9 @@ fun RemBrowseScreen(
             },
             PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
             PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
+            sharePage?.let { share ->
+                PaletteCommand("share", "Share page…", Icons.Outlined.Share, keywords = listOf("send", "link"), promotable = false, action = share)
+            },
             PaletteCommand(
                 "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, "Ctrl+Alt+S",
                 keywords = listOf("screenshot", "capture", "snip"), action = takeScreenshot
@@ -1281,6 +1309,11 @@ fun RemBrowseScreen(
         if (prompt is PagePrompt.FilePicker) {
             // An upload button: the system file picker answers it, once per request
             LaunchedEffect(prompt.id) { onPickFiles(prompt) }
+            return@let
+        }
+        if (prompt is PagePrompt.Share) {
+            // Likewise the share sheet
+            LaunchedEffect(prompt.id) { onShareForPage(prompt) }
             return@let
         }
         val origin = browserState.tabs.firstOrNull { it.id == prompt.tabId }

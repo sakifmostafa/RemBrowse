@@ -3,13 +3,22 @@ package com.rembrowser.rembrowse.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
@@ -20,6 +29,7 @@ import com.rembrowser.rembrowse.fakes.FakeExtensionManager
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.DropZone
+import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
@@ -31,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +72,8 @@ class CompactWindowUiTest {
         uiScope.cancel()
     }
 
+    private val shared = mutableListOf<SharedContent>()
+
     private fun launch() {
         composeRule.setContent {
             CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
@@ -70,6 +83,7 @@ class CompactWindowUiTest {
                         extensionsViewModel = extVm,
                         downloadsViewModel = downloadsVm,
                         onPickLocalXpi = {},
+                        onShare = { shared += it },
                         paneViewport = { tab, modifier -> Box(modifier) { Text(tab.displayTitle) } },
                         extensionPopupContent = { Box(it) }
                     )
@@ -180,5 +194,68 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("split_close_pane").performClick()
         assertEquals(listOf(first, second), browserVm.uiState.value.paneTabIds)
         composeRule.onNodeWithTag("browser_pane_2").assertDoesNotExist()
+    }
+
+    @Test
+    fun compactWindow_hasWhatItsToolbarHasNoRoomForAtTheTopOfTheMenu() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+        fun open() = composeRule.onNodeWithTag("more_button").performClick()
+
+        open()
+        val menu = composeRule.onNodeWithTag("menu_page_actions").getUnclippedBoundsInRoot()
+        for (tag in listOf("bookmark_button", "menu_share", "menu_reload")) {
+            val button = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$tag is a full touch target: $button", button.width >= 48.dp && button.height >= 48.dp)
+            assertTrue("$tag is in the one row", button.top >= menu.top && button.bottom <= menu.bottom)
+        }
+        composeRule.onNodeWithTag("menu_share").performClick()
+        composeRule.onNodeWithTag("menu_page_actions").assertDoesNotExist()
+        assertEquals(listOf("https://one.example/"), shared.map { it.text })
+
+        open()
+        composeRule.onNodeWithTag("bookmark_button").performClick()
+        assertEquals(listOf("https://one.example/"), browserVm.uiState.value.bookmarks.map { it.url })
+        open()
+        composeRule.onNodeWithContentDescription("Remove bookmark").assertIsDisplayed()
+    }
+
+    @Test
+    fun compactWindow_offersNoPageActionsOnTheStartPage() {
+        launch()
+        composeRule.onNodeWithTag("more_button").performClick()
+        for (label in listOf("Bookmark this page", "Share page", "Reload")) {
+            composeRule.onNodeWithContentDescription(label).assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun compactWindow_showsThePagesSiteInTheAddressBar_andTheWholeAddressOnceTapped() {
+        browserVm.openNewTab("https://www.archdaily.com/projects/house?page=2")
+        launch()
+        val bar = composeRule.onNodeWithTag("omnibox_input")
+        bar.assert(hasText("www.archdaily.com"))
+        bar.performClick()
+        composeRule.waitForIdle()
+        bar.assert(hasText("https://www.archdaily.com/projects/house?page=2"))
+        val field = bar.fetchSemanticsNode().config
+        assertEquals("All of it selected, to be replaced", 47, field[SemanticsProperties.TextSelectionRange].length)
+    }
+
+    @Test
+    fun compactWindow_anAddressThatIsNoSites_showsItsStart() {
+        browserVm.openNewTab("data:text/html,sign-in-here-with-your-account-and-password-https://accounts.google.com")
+        launch()
+        val field = composeRule.onNodeWithTag("omnibox_input").fetchSemanticsNode().config
+        assertEquals("The page chooses the end", TextRange.Zero, field[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test
+    fun compactWindow_aSiteTooLongForTheBar_showsItsEnd() {
+        browserVm.openNewTab("https://accounts.google.com.sign-in.session.check.example/login")
+        launch()
+        val field = composeRule.onNodeWithTag("omnibox_input").fetchSemanticsNode().config
+        val end = "accounts.google.com.sign-in.session.check.example".length
+        assertEquals("The bar scrolls to its caret", TextRange(end), field[SemanticsProperties.TextSelectionRange])
     }
 }

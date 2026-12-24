@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.ColorScheme
@@ -16,7 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rembrowser.rembrowse.data.InMemoryUpdatePreferences
@@ -39,6 +41,7 @@ import com.rembrowser.rembrowse.fakes.FakeExtensionManager
 import com.rembrowser.rembrowse.fakes.FakeUpdateInstaller
 import com.rembrowser.rembrowse.fakes.FakeUpdateSource
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.components.railScrimAlpha
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -68,7 +71,7 @@ import kotlin.math.abs
 class UpdatesUiTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
     val folder = TemporaryFolder()
@@ -111,6 +114,10 @@ class UpdatesUiTest {
 
     private val chrome = BrowserChromeState()
 
+    /** Whether RemBrowse is the default browser; null for a device without the choice. */
+    private var isDefaultBrowser: Boolean? = false
+    private var timesAskedForDefault = 0
+
     /** The theme's colours, as drawn. */
     private lateinit var colors: ColorScheme
 
@@ -127,6 +134,7 @@ class UpdatesUiTest {
                         versionName = "0.12",
                         onPickLocalXpi = {},
                         updatesViewModel = updatesVm,
+                        defaultBrowser = DefaultBrowserActions({ isDefaultBrowser }, { timesAskedForDefault++ }),
                         paneViewport = { _, modifier -> Box(modifier) },
                         extensionPopupContent = { Box(it) }
                     )
@@ -177,6 +185,38 @@ class UpdatesUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("update_status").assertTextContains("RemBrowse 0.13 is available", substring = true)
         composeRule.onNodeWithTag("update_action").assertTextContains("Download and install")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-mdpi")
+    fun about_offersToBeTheDefaultBrowser_untilItIs() {
+        launch()
+        browserVm.openSettings(SettingsSection.ABOUT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("default_browser_status").performScrollTo()
+            .assertTextContains("Links in your other apps don't open in RemBrowse yet.")
+        composeRule.onNodeWithTag("default_browser_choose").performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, timesAskedForDefault)
+
+        // Chosen in Android's question, over the app
+        isDefaultBrowser = true
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("default_browser_status").assertTextContains("Links in your other apps open in RemBrowse.")
+        composeRule.onNodeWithTag("default_browser_choose").assertDoesNotExist()
+    }
+
+    @Test
+    fun about_leavesTheDefaultBrowserOut_whereAndroidHasNoChoice() {
+        isDefaultBrowser = null
+        launch()
+        browserVm.openSettings(SettingsSection.ABOUT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("update_status").assertExists()
+        composeRule.onNodeWithTag("default_browser_status").assertDoesNotExist()
     }
 
     @Test
