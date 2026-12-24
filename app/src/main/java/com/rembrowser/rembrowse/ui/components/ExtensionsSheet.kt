@@ -465,10 +465,17 @@ private fun DiscoverAmoTab(
         uiState.installedExtensions.map { it.id }.toSet()
     }
 
+    // Kept here as well: what comes back from the view model is a moment late, and a field that
+    // takes it mixes up letters typed quickly
+    var query by remember { mutableStateOf(uiState.searchQuery) }
+
     Column {
         OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onSearchQueryChange,
+            value = query,
+            onValueChange = {
+                query = it
+                onSearchQueryChange(it)
+            },
             label = { Text("Search Firefox Add-ons") },
             placeholder = { Text("uBlock Origin, Dark Reader, Bitwarden…") },
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },

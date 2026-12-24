@@ -475,7 +475,9 @@ private fun AddressPill(
         }
     }
     LaunchedEffect(shown) {
-        if (value.text != shown) {
+        // While the text is being edited the field's own is the right one. What comes back is what
+        // was typed, a moment late, and taking it would undo the letters typed since.
+        if (value.text != shown && !(isFocused && edited)) {
             // Unfocused, the caret goes to the start: a text field scrolls to its caret, and an
             // address too long for the bar must show its site, not the tail of its path. Focused
             // (the short form giving way to the full address), the selection stays.
@@ -497,13 +499,14 @@ private fun AddressPill(
     }
 
     fun edit(next: TextFieldValue) {
-        if (next.text != value.text) {
+        val textChanged = next.text != value.text
+        value = next
+        if (textChanged) {
             edited = true
             suggestionsClosed = false
             highlighted = null
+            onChange(next.text)
         }
-        value = next
-        if (next.text != input) onChange(next.text)
     }
 
     val windowSize = screenSizeDp()
