@@ -2,7 +2,7 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
-## Unreleased
+## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security
 * **The address bar keeps to the page on screen.** It used to change as soon as another page began to load. A page could make use of that to keep its own content on screen under another site's address. Now the address, the title and the lock change when the new page is there. An address you type yourself still shows at once, and gives way again if its page doesn't come. While it isn't clear which page is on screen, the lock is off.
@@ -41,6 +41,9 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 ### Build
 * **Release builds are optimised** by R8 as well as stripped of unused code. Nothing is renamed, but the line numbers in a crash report have to be translated first: see "Reading a stack trace" in `docs/BUILD_AND_TEST_GUIDE.md`.
 * **GeckoView 162.0.20261218144139** (was 162.0.20261214154921). The download site's Cloudflare Tunnel image is **cloudflared 2026.12.2**.
+
+### Testing
+Automated: 2197 unit tests, 0 failed (145 skipped: the render snapshots, and one that needs a sync server). On an Android emulator at phone size, a build of the same code was paired with a second device through a local sync server: bookmarks added and deleted there arrived, also after the app had been stopped in between, and pages were sent both ways.
 
 ## v0.16.7 (2026-12-19) — Firefox 162.0.1's security fix
 
