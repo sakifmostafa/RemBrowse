@@ -8,10 +8,18 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **Bookmark folders on the tab rail.** In the bookmarks list, the **New folder** button makes a folder with a name and an icon chosen from sixteen, a robot's head among them for a folder of AI sites. A bookmark's menu has **Move to folder** (or back to **No folder**), and the list shows each folder with its bookmarks under it. A folder with bookmarks in it sits at the top of the pinned shelf: a click, a tap or Enter on it slides its sites out below it, and they stay until the next click; with a mouse or a touchpad, resting the pointer on it opens it, and moving away from it and its sites closes it a moment later. A dot on the folder says one of its sites has a tab open, as on a pinned site. A folder's menu (a right-click or a long press, on the rail or in the list) renames it, changes its icon or deletes it; deleting a folder keeps its bookmarks. Bookmarks in a folder leave the six pinned places to the others.
 * **A line between the pinned shelf and the open tabs**, so the tabs start a group of their own.
 
+## v0.16.7 (2026-12-19) — Firefox 162.0.1's security fix
+
+### Security
+* **The browser engine is GeckoView 162.0.1**, the engine of Firefox 162.0.1 (was 162.0). It brings the security fix Mozilla lists for Firefox 162.0.1 in [MFSA 2026-142](https://www.mozilla.org/en-US/security/advisories/mfsa2026-142/). Updating is recommended.
+
 ### Build
-* **GeckoView 162.0.20261214154921** (was 162.0.20261204170453), a newer build of the Firefox 162 engine.
+* **GeckoView 162.0.20261214154921** (was 162.0.20261204170453).
 * **AndroidX Core 1.20.0** (was 1.19.1) and **Activity Compose 1.13.1** (was 1.13.0).
 * The tests use **org.json 20261213** and **Apache MINA SSHD 2.21.0** (were 20260814 and 2.20.1).
+
+### Testing
+Automated: 1940 unit tests, 0 failed (129 render snapshots skipped as usual). On an Android tablet emulator the release build installed in place of an earlier copy and started its engine.
 
 ## v0.16.6 (2026-12-12) — Firefox 162's engine and its security fixes
 

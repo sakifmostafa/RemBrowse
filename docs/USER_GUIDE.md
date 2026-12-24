@@ -1,4 +1,4 @@
-# RemBrowse User Guide (`v0.16.6`)
+# RemBrowse User Guide (`v0.16.7`)
 
 RemBrowse is a minimal, tiled web browser with Firefox extension support, built for Android laptops (Googlebook OS) and Android devices.
 
