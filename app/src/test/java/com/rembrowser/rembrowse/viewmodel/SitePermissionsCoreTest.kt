@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.engine.GeckoSitePermissions
+import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.model.PermissionAnswer
@@ -478,6 +479,21 @@ class SitePermissionsCoreTest {
         val tab3 = secondTab()
         // The grant belonged to the closed tab, not to the site
         assertNull(engine.simulatePermissionRequest(tab3, site, setOf(CAMERA)).answer)
+    }
+
+    @Test
+    fun aNewEngineWindowEndsAnAllowOnceGrantAndTheRequestsStillWaiting() {
+        val first = engine.simulatePermissionRequest("tab-1", site, setOf(CAMERA))
+        viewModel.answerPermission(first.id, PermissionAnswer.ALLOW_ONCE)
+        val waiting = engine.simulatePermissionRequest("tab-1", site, setOf(LOCATION))
+
+        // The page's process died: the window opened in its place starts without an address
+        val tab = engine.sessions.getValue("tab-1")
+        tab.listener.onSessionUpdated("tab-1", SessionNavigationUpdate(isPageStart = true))
+        assertEquals(PermissionAnswer.DISMISS, waiting.answer)
+        assertEquals(site, SiteOrigins.originOf(viewModel.uiState.value.tabs.single { it.id == "tab-1" }.url))
+
+        assertNull(engine.simulatePermissionRequest("tab-1", site, setOf(CAMERA)).answer)
     }
 
     @Test

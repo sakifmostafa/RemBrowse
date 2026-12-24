@@ -69,6 +69,18 @@ class BrowsingHistoryTest {
     }
 
     @Test
+    fun aPageTheTabNeverLeft_isNotVisitedAgain() {
+        tab.simulatePageLoad("https://one.example/", "One")
+        now = 5_000L
+        tab.holdLoads = true
+        viewModel.navigatePane(0, "https://files.example/report.zip")
+        tab.simulatePageStart("https://files.example/report.zip")
+        tab.simulateStillThere("https://one.example/")
+
+        assertEquals(listOf(HistoryEntry("https://one.example/", "One", 1_000L)), viewModel.history.value)
+    }
+
+    @Test
     fun aTitleThatArrivesLater_fillsInTheEntry() {
         tab.simulatePageStart("https://news.example/story")
         tab.simulateHistoryMove("https://news.example/story", canGoBack = true, canGoForward = false)
@@ -78,6 +90,14 @@ class BrowsingHistoryTest {
             session.simulatePageLoad("https://news.example/story", "Big story")
         }
         assertEquals("Big story", viewModel.history.value.single().title)
+    }
+
+    @Test
+    fun aPageWithoutATitle_isNotRecordedUnderTheLastOnes() {
+        tab.simulatePageLoad("https://news.example/story", "Big story")
+        tab.simulateHistoryMove("https://news.example/photo.png", canGoBack = true, canGoForward = false)
+        tab.simulateSecurityChange(true, isOther = true)
+        assertEquals(listOf("", "Big story"), viewModel.history.value.map { it.title })
     }
 
     @Test

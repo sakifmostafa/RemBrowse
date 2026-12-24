@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.rembrowser.rembrowse.BuildConfig
@@ -14,6 +13,7 @@ import com.rembrowser.rembrowse.data.PageImageClipboard
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
 import com.rembrowser.rembrowse.data.SitePermissionStore
 import com.rembrowser.rembrowse.data.UploadCache
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
@@ -22,9 +22,11 @@ import com.rembrowser.rembrowse.model.PromptOption
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SiteIcons
+import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.util.ErrorPages
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -47,8 +49,8 @@ private const val TAG = "GeckoBrowserEngine"
 private const val ADOPTION_TIMEOUT_MS = 2_000L
 private const val ADOPTION_POLL_MS = 50L
 
-/** A second crash this soon after a restore is treated as a crash loop and left for the user. */
-private const val CRASH_LOOP_WINDOW_MS = 10_000L
+/** How long the page that says why a load failed may take to come, after that load has ended. */
+private const val ERROR_PAGE_WAIT_MS = 1_000L
 
 /**
  * RemBrowse's page menu helper, shipped in the APK's assets: a content script that reports a
@@ -125,8 +127,16 @@ class GeckoSessionHandle(
     val session: GeckoSession,
     private val mainHandler: Handler,
     internal val listener: SessionEventListener,
-    private val onFocused: (GeckoSession) -> Unit
+    private val onFocused: (GeckoSession) -> Unit,
+    /** The view that shows the session now, if one does. */
+    private val shownIn: () -> GeckoView?
 ) : BrowserSessionHandle {
+
+    /** What this session's engine window was told and has reported (see [EngineWindow]). */
+    internal val window = EngineWindow()
+
+    /** The page the tab is on, as opposed to one it was only sent to. */
+    internal val page = TabPage()
 
     /**
      * True for a session created on behalf of `window.open` / `target=_blank` / `tabs.create`.
@@ -134,31 +144,28 @@ class GeckoSessionHandle(
      */
     internal var awaitingGeckoOpen = false
 
-    internal var lastUrl: String? = null
     internal var lastTitle: String? = null
-    internal var lastState: GeckoSession.SessionState? = null
 
-    private var needsRestore = false
     /** Whether the page is meant to be active: what [setVisible] was last told. */
     internal var isVisible = false
         private set
-    private var lastRestoreAt = 0L
     private var closed = false
 
     override fun loadUrl(url: String) {
         runOnMain {
-            lastUrl = url
-            whenOpen {
-                needsRestore = false
-                session.loadUri(url)
+            if (page.isGone) {
+                startAgain { goOnTo(url) }
+            } else {
+                page.sentTo(url)
+                whenOpen { session.loadUri(url) }
             }
         }
     }
 
     override fun reload() {
         runOnMain {
-            if (needsRestore) {
-                restore()
+            if (page.isGone) {
+                startAgain { comeBack() }
             } else {
                 whenOpen { session.reload() }
             }
@@ -169,12 +176,20 @@ class GeckoSessionHandle(
         runOnMain { if (session.isOpen) session.stop() }
     }
 
-    override fun goBack() {
-        runOnMain { if (session.isOpen) session.goBack() }
-    }
+    override fun goBack() = go(-1) { session.goBack() }
 
-    override fun goForward() {
-        runOnMain { if (session.isOpen) session.goForward() }
+    override fun goForward() = go(1) { session.goForward() }
+
+    private fun go(by: Int, toPage: () -> Unit) {
+        runOnMain {
+            if (page.isGone) {
+                startAgain { move(by) }
+            } else if (session.isOpen) {
+                page.goes(by)
+                reportDoubt()
+                toPage()
+            }
+        }
     }
 
     override fun handleBack(onHandled: () -> Unit, onUnhandled: () -> Unit) {
@@ -214,14 +229,68 @@ class GeckoSessionHandle(
     override fun setVisible(visible: Boolean) {
         runOnMain {
             isVisible = visible
-            if (visible && needsRestore) {
+            if (visible && page.isGone && !page.waitsForUser) {
                 // The OS reclaimed this tab's process while it was in the background.
-                restore()
+                startAgain { comeBack() }
             } else if (session.isOpen) {
-                session.setActive(visible)
+                tellActivity()
             } else if (visible && awaitingGeckoOpen) {
-                whenOpen { session.setActive(isVisible) }
+                whenOpen { tellActivity() }
             }
+        }
+    }
+
+    /** The tab is still on [url], though the user sent it elsewhere. */
+    internal fun reportStayed(url: String) {
+        reportAddress(url, title = lastTitle?.takeIf { it.isNotBlank() }, isSecure = page.isSecure)
+    }
+
+    /** The user's Back or Forward is taking the tab to [url]. */
+    internal fun reportGoingTo(url: String) {
+        reportAddress(url, title = null, isSecure = false)
+    }
+
+    /** Takes the lock away while another page may be on screen than the one the address is of. */
+    internal fun reportDoubt() {
+        if (page.isInDoubt) listener.onSessionUpdated(tabId, SessionNavigationUpdate(isSecure = false))
+    }
+
+    private fun reportAddress(url: String, title: String?, isSecure: Boolean) {
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(
+                url = url,
+                title = if (url == BrowserTab.NEW_TAB_URL) "" else title,
+                isSecure = isSecure,
+                isAddressOnly = true
+            )
+        )
+    }
+
+    /** Loading ended with a failure. If no page comes that says so, the tab is still where it was. */
+    internal fun awaitErrorPage() {
+        val awaited = page.awaitedErrorPage ?: return
+        mainHandler.postDelayed({ page.errorPageOverdue(awaited)?.let(::reportStayed) }, ERROR_PAGE_WAIT_MS)
+    }
+
+    /** Tells the engine whether the page is active, unless it has been told already. */
+    internal fun tellActivity() {
+        if (window.shouldTell(active = isVisible, inView = shownIn() != null)) session.setActive(isVisible)
+    }
+
+    /**
+     * Opens the session's engine window. Everything that opens one goes through here.
+     *
+     * A session whose page's process died is opened again in the view that shows it. GeckoSession
+     * gave that view's surface to its first window and kept nothing of it, so the view has to
+     * take the session anew: without that the page loads, but is never drawn.
+     */
+    internal fun openWindow() {
+        session.open(runtime)
+        window.opened()
+        shownIn()?.takeIf { it.session === session }?.let { view ->
+            view.releaseSession()
+            view.setSession(session)
         }
     }
 
@@ -279,18 +348,23 @@ class GeckoSessionHandle(
         }
     }
 
-    /** Called when the content process behind this session crashed or was killed by the OS. */
-    internal fun onContentProcessGone(crashed: Boolean) {
+    /**
+     * Called when the content process behind this session crashed or was killed by the OS. Which
+     * of the two is not known: without Mozilla's crash reporter, which RemBrowse does not use,
+     * GeckoView reports a crash as a kill. So a page that dies again soon counts as a crash loop.
+     */
+    internal fun onContentProcessGone() {
         if (closed) return
-        needsRestore = true
-        val crashLoop = crashed && SystemClock.uptimeMillis() - lastRestoreAt < CRASH_LOOP_WINDOW_MS
-        if (isVisible && !crashLoop) {
-            restore()
+        // It had a process, so if Gecko was to open it, it has
+        awaitingGeckoOpen = false
+        page.processEnded(onScreen = isVisible)
+        if (isVisible && !page.waitsForUser) {
+            startAgain { comeBack() }
         } else {
-            // Background tabs restore lazily when shown again; a crash loop waits for a manual reload.
+            // Background tabs come back when shown again; a crash loop waits for the user.
             listener.onSessionUpdated(
                 tabId,
-                SessionNavigationUpdate(isLoading = false, progress = 100, crashed = isVisible)
+                SessionNavigationUpdate(isLoading = false, progress = 100, crashed = page.waitsForUser)
             )
         }
     }
@@ -301,27 +375,20 @@ class GeckoSessionHandle(
         awaitingGeckoOpen = false
         if (!session.isOpen) {
             Log.w(TAG, "Gecko did not open the adopted session for tab $tabId; opening it directly")
-            session.open(runtime)
-            session.setActive(isVisible)
-            lastUrl?.takeIf { it.isNotBlank() }?.let { session.loadUri(it) }
+            openWindow()
+            tellActivity()
+            page.target?.takeIf { it.isNotBlank() }?.let { session.loadUri(it) }
         }
     }
 
-    private fun restore() {
+    /** Opens a new window for a tab whose page is gone, to go on from where [from] says. */
+    private fun startAgain(from: TabPage.() -> TabPage.Start?) {
         if (closed) return
-        needsRestore = false
-        lastRestoreAt = SystemClock.uptimeMillis()
-        if (!session.isOpen) {
-            session.open(runtime)
-        }
-        session.setActive(isVisible)
-        val state = lastState
-        val url = lastUrl
-        if (state != null) {
-            session.restoreState(state)
-        } else if (!url.isNullOrBlank()) {
-            session.loadUri(url)
-        }
+        val start = page.from() ?: return
+        if (!session.isOpen) openWindow()
+        tellActivity()
+        start.state?.let { session.restoreState(it) }
+        start.address?.let { session.loadUri(it) }
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(crashed = false))
     }
 
@@ -337,7 +404,7 @@ class GeckoSessionHandle(
             mainHandler.postDelayed({ whenOpen(block) }, ADOPTION_POLL_MS)
             return
         }
-        session.open(runtime)
+        openWindow()
         block()
     }
 
@@ -437,9 +504,10 @@ class GeckoBrowserEngine(
             session = geckoSession,
             mainHandler = mainHandler,
             listener = listener,
-            onFocused = { focused -> onFocusedSessionChanged?.invoke(focused) }
+            onFocused = { focused -> onFocusedSessionChanged?.invoke(focused) },
+            shownIn = { sessionOwners[geckoSession] }
         )
-        handle.lastUrl = initialUrl
+        handle.page.opensOn(initialUrl, byPage = adopt)
         installDelegates(geckoSession, handle, listener)
         listenForPageMenus(handle)
         sessions[tabId] = handle
@@ -452,7 +520,7 @@ class GeckoBrowserEngine(
             mainHandler.postDelayed({ handle.openIfGeckoNeverDid() }, ADOPTION_TIMEOUT_MS)
         } else {
             runOnMain {
-                if (!geckoSession.isOpen) geckoSession.open(runtime)
+                if (!geckoSession.isOpen) handle.openWindow()
                 if (initialUrl.isNotBlank()) {
                     geckoSession.loadUri(initialUrl)
                 }
@@ -487,6 +555,14 @@ class GeckoBrowserEngine(
         listener: SessionEventListener
     ) {
         val tabId = handle.tabId
+        val prompts = GeckoPagePrompts(
+            tabId = tabId,
+            listener = listener,
+            context = appContext,
+            uploads = uploads,
+            page = handle.page,
+            onStayed = { handle.page.stayed()?.let(handle::reportStayed) }
+        )
 
         geckoSession.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
@@ -495,18 +571,29 @@ class GeckoBrowserEngine(
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean
             ) {
-                if (!url.isNullOrBlank()) {
-                    handle.lastUrl = url
-                    listener.onSessionUpdated(tabId, SessionNavigationUpdate(url = url))
+                if (!url.isNullOrBlank() && !handle.window.isOwnBlankPage(url, handle.page.target)) {
+                    val isOther = handle.page.arrived(url)
+                    if (isOther) handle.lastTitle = null
+                    handle.window.pageChanged()
+                    listener.onSessionUpdated(
+                        tabId,
+                        SessionNavigationUpdate(
+                            url = url,
+                            title = "".takeIf { isOther },
+                            isSecure = handle.page.isSecure
+                        )
+                    )
                 }
                 sitePermissions.onLocationChange(handle, url, perms)
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                handle.page.canGoBack = canGoBack
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoBack = canGoBack))
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                handle.page.canGoForward = canGoForward
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoForward = canGoForward))
             }
 
@@ -524,6 +611,7 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: WebRequestError
             ): GeckoResult<String>? {
+                handle.page.failed()
                 val (title, message) = describeLoadError(error)
                 return GeckoResult.fromValue(
                     ErrorPages.buildDataUrl(failedUrl = uri.orEmpty(), title = title, message = message)
@@ -553,9 +641,11 @@ class GeckoBrowserEngine(
         }
 
         geckoSession.contentDelegate = object : GeckoSession.ContentDelegate {
+            private var isFullScreen = false
+
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 handle.lastTitle = title
-                if (!title.isNullOrBlank()) {
+                if (!title.isNullOrBlank() && handle.page.isAtAddress) {
                     listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title))
                 }
             }
@@ -563,6 +653,7 @@ class GeckoBrowserEngine(
             // A response Gecko cannot show: a file to save. The body's network channel stays
             // suspended until the first read, so it can wait for the user's answer.
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                handle.page.gotFile()
                 val body = response.body ?: return
                 listener.onDownloadRequested(
                     downloadRequestFrom(
@@ -579,6 +670,7 @@ class GeckoBrowserEngine(
             // Without this the page only fills its own view: the browser has to give it the
             // whole window.
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                isFullScreen = fullScreen
                 listener.onFullScreenChanged(tabId, fullScreen)
             }
 
@@ -613,43 +705,51 @@ class GeckoBrowserEngine(
                 listener.onCloseRequested(tabId)
             }
 
-            // A dead content process captures nothing, and can't send the "stopped" report itself.
-            // Without this the tab still counted as capturing on its old site, and blocking that
-            // site's camera later reloaded it wherever it had gone since.
-            private fun captureEnded() {
-                listener.onRecordingChanged(tabId, false)
-                listener.onCaptureDevicesChanged(tabId, emptySet(), null)
-            }
-
             override fun onCrash(session: GeckoSession) {
                 Log.w(TAG, "Content process crashed for tab $tabId")
-                sitePermissions.onPageGone(handle)
-                captureEnded()
-                handle.onContentProcessGone(crashed = true)
+                onPageGone()
             }
 
             override fun onKill(session: GeckoSession) {
                 Log.w(TAG, "Content process was killed for tab $tabId")
+                onPageGone()
+            }
+
+            // A dead content process captures nothing and fills no window, and can't report
+            // either itself. Without this the tab still counted as capturing on its old site, and
+            // blocking that site's camera later reloaded it wherever it had gone since; and the
+            // page came back over the whole window, with the panes beside it hidden and paused.
+            private fun onPageGone() {
                 sitePermissions.onPageGone(handle)
-                captureEnded()
-                handle.onContentProcessGone(crashed = false)
+                listener.onRecordingChanged(tabId, false)
+                listener.onCaptureDevicesChanged(tabId, emptySet(), null)
+                if (isFullScreen) {
+                    isFullScreen = false
+                    listener.onFullScreenChanged(tabId, false)
+                }
+                prompts.onPageGone()
+                handle.onContentProcessGone()
             }
         }
 
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 sitePermissions.onPageStart(handle, url)
+                // Without an address for the blank page a new window starts on: the tab isn't going there
+                val address = url.takeUnless { handle.window.isOwnBlankPage(it, handle.page.target) }
+                val isUsersMove = address != null && handle.page.started(address)
                 listener.onSessionUpdated(
                     tabId,
                     SessionNavigationUpdate(
-                        url = url,
-                        isLoading = true,
+                        url = address,
+                        // A blank page is there at once: a new tab would only flash as loading
+                        isLoading = true.takeUnless { address == null || address == BrowserTab.NEW_TAB_URL },
                         progress = 10,
-                        isSecure = false,
                         crashed = false,
                         isPageStart = true
                     )
                 )
+                if (isUsersMove) handle.reportGoingTo(url) else handle.reportDoubt()
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -660,9 +760,18 @@ class GeckoBrowserEngine(
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
+                handle.window.pageStopped()
+                // Whether it was a success says nothing of a page: that a file came is one, too
+                handle.page.stopped()?.let(handle::reportStayed)
+                handle.awaitErrorPage()
                 listener.onSessionUpdated(
                     tabId,
-                    SessionNavigationUpdate(isLoading = false, progress = 100)
+                    SessionNavigationUpdate(
+                        isLoading = false,
+                        progress = 100,
+                        // Given back when the page that started was not on screen after all
+                        isSecure = handle.page.isSecure.takeIf { handle.page.isAtAddress }
+                    )
                 )
             }
 
@@ -670,9 +779,12 @@ class GeckoBrowserEngine(
                 session: GeckoSession,
                 securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
+                val isOther = handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                if (isOther) handle.lastTitle = null
+                if (!handle.page.isAtAddress) return
                 listener.onSessionUpdated(
                     tabId,
-                    SessionNavigationUpdate(isSecure = securityInfo.isSecure && !securityInfo.isException)
+                    SessionNavigationUpdate(title = "".takeIf { isOther }, isSecure = handle.page.isSecure)
                 )
             }
 
@@ -681,12 +793,11 @@ class GeckoBrowserEngine(
                 sessionState: GeckoSession.SessionState
             ) {
                 // Kept so history and scroll position survive a content process crash or kill.
-                handle.lastState = sessionState
+                handle.page.collected(sessionState)
             }
         }
 
-        geckoSession.promptDelegate = GeckoPagePrompts(tabId, listener, appContext, uploads)
-
+        geckoSession.promptDelegate = prompts
         geckoSession.permissionDelegate = sitePermissions.delegateFor(handle)
 
         // Set before a view takes the session, so GeckoView keeps it instead of its own
@@ -695,7 +806,7 @@ class GeckoBrowserEngine(
             session = geckoSession,
             // Only a page on screen prints: a page in a background tab cannot open the print screen
             isOnScreen = { sessionOwners[geckoSession]?.session === geckoSession && handle.isVisible },
-            pageTitle = { handle.lastTitle?.takeIf { it.isNotBlank() } ?: handle.lastUrl?.let { Uri.parse(it).host } },
+            pageTitle = { handle.lastTitle?.takeIf { it.isNotBlank() } ?: handle.page.address?.let { Uri.parse(it).host } },
             onReady = { file, name, byPage -> listener.onPrintReady(tabId, file.path, name, byPage) }
         )
     }
@@ -776,8 +887,6 @@ class GeckoBrowserEngine(
 
     override fun getSession(tabId: String): BrowserSessionHandle? = sessions[tabId]
 
-    fun getGeckoSession(tabId: String): GeckoSession? = sessions[tabId]?.session
-
     /** Told about each tab's session as it is created, after its own delegates (see ExtensionTabControl). */
     var onGeckoSessionCreated: ((GeckoSession) -> Unit)? = null
 
@@ -804,24 +913,31 @@ class GeckoBrowserEngine(
             if (currentSessionOnView != null && currentSessionOnView !== targetSession) {
                 geckoView.releaseSession()
                 if (sessionOwners[currentSessionOnView] === geckoView) {
-                    sessionOwners.remove(currentSessionOnView)
+                    forgetView(currentSessionOnView)
                 }
             }
 
-            // A session Gecko is about to open (new window) must be left closed until it does.
-            val canOpen = !handle.awaitingGeckoOpen
+            // A session Gecko is about to open (new window) must be left closed until it does,
+            // and one whose page is gone until the page comes back: it is opened with it.
+            val canOpen = !handle.awaitingGeckoOpen && !handle.page.isGone
             if (!targetSession.isOpen && canOpen) {
-                targetSession.open(runtime)
+                handle.openWindow()
             }
 
             geckoView.setSession(targetSession)
+            sessionOwners[targetSession] = geckoView
             // A newly shown tab paints at once; a pane nobody can see (under a fullscreen page,
             // or while the window is away) stays paused
             if (targetSession.isOpen) {
-                targetSession.setActive(handle.isVisible)
+                handle.tellActivity()
             }
-            sessionOwners[targetSession] = geckoView
         }
+    }
+
+    /** No view shows [session] any more. */
+    private fun forgetView(session: GeckoSession) {
+        sessionOwners.remove(session)
+        sessions.values.firstOrNull { it.session === session }?.window?.leftView()
     }
 
     fun detachView(geckoView: GeckoView) {
@@ -830,7 +946,7 @@ class GeckoBrowserEngine(
             if (current != null) {
                 geckoView.releaseSession()
                 if (sessionOwners[current] === geckoView) {
-                    sessionOwners.remove(current)
+                    forgetView(current)
                 }
             }
         }
@@ -1175,15 +1291,21 @@ private class GeckoPagePrompts(
     private val tabId: String,
     private val listener: SessionEventListener,
     private val context: Context,
-    private val uploads: UploadCache
+    private val uploads: UploadCache,
+    private val page: TabPage,
+    /** The user was asked whether to leave the page, and stays. */
+    private val onStayed: () -> Unit
 ) : PromptDelegate {
 
+    /** What backs out of each prompt still open, by its id. */
+    private val open = LinkedHashMap<String, () -> Unit>()
+
     /** Completes a prompt's result at most once, whichever of its callbacks fires first. */
-    private class Completer(val result: GeckoResult<PromptDelegate.PromptResponse>) {
-        private var done = false
+    private inner class Completer(private val id: String) {
+        val result = GeckoResult<PromptDelegate.PromptResponse>()
+
         fun complete(response: () -> PromptDelegate.PromptResponse) {
-            if (done) return
-            done = true
+            if (open.remove(id) == null) return
             runCatching { result.complete(response()) }
                 .onFailure { Log.w(TAG, "Prompt was already resolved", it) }
         }
@@ -1194,14 +1316,28 @@ private class GeckoPagePrompts(
         build: (id: String, completer: Completer) -> PagePrompt
     ): GeckoResult<PromptDelegate.PromptResponse> {
         val id = UUID.randomUUID().toString()
-        val completer = Completer(GeckoResult())
+        val completer = Completer(id)
         prompt.setDelegate(object : PromptDelegate.PromptInstanceDelegate {
             override fun onPromptDismiss(prompt: PromptDelegate.BasePrompt) {
+                open -= id
                 listener.onPromptDismissed(id)
             }
         })
-        listener.onPromptRequested(build(id, completer))
+        val request = build(id, completer)
+        open[id] = request.onDismiss
+        listener.onPromptRequested(request)
         return completer.result
+    }
+
+    /**
+     * The page's process ended, and its prompts with it. Gecko takes none of them back: they
+     * stayed over the page once it was loaded again, and answering them did nothing.
+     */
+    fun onPageGone() {
+        open.toMap().forEach { (id, backOut) ->
+            backOut()
+            listener.onPromptDismissed(id)
+        }
     }
 
     override fun onAlertPrompt(
@@ -1241,6 +1377,53 @@ private class GeckoPagePrompts(
         )
     }
 
+    /**
+     * A page with something unsaved on it asks before it is left. Unanswered the engine takes it
+     * that the user stays: links, typed addresses, Home and Reload did nothing on such a page.
+     */
+    override fun onBeforeUnloadPrompt(
+        session: GeckoSession,
+        prompt: PromptDelegate.BeforeUnloadPrompt
+    ): GeckoResult<PromptDelegate.PromptResponse> {
+        if (page.isLeftForErrorPage) return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
+        return present(prompt) { id, completer ->
+            val answer = { leave: Boolean ->
+                completer.complete { prompt.confirm(if (leave) AllowOrDeny.ALLOW else AllowOrDeny.DENY) }
+                if (leave) page.agreedToLeave() else onStayed()
+            }
+            PagePrompt.Confirm(
+                id = id,
+                tabId = tabId,
+                title = "Leave this page?",
+                message = "What you entered on it may not be saved.",
+                onResult = answer,
+                onDismiss = { answer(false) },
+                confirmLabel = "Leave",
+                cancelLabel = "Stay"
+            )
+        }
+    }
+
+    /** The page came in answer to a form, and is to be loaded again. Unanswered it was not. */
+    override fun onRepostConfirmPrompt(
+        session: GeckoSession,
+        prompt: PromptDelegate.RepostConfirmPrompt
+    ): GeckoResult<PromptDelegate.PromptResponse> = present(prompt) { id, completer ->
+        val answer = { again: Boolean ->
+            completer.complete { prompt.confirm(if (again) AllowOrDeny.ALLOW else AllowOrDeny.DENY) }
+        }
+        PagePrompt.Confirm(
+            id = id,
+            tabId = tabId,
+            title = "Send the form again?",
+            message = "This page came in answer to a form. Loading it again sends the form once more, " +
+                "which repeats what it did, such as placing an order.",
+            onResult = answer,
+            onDismiss = { answer(false) },
+            confirmLabel = "Send again"
+        )
+    }
+
     override fun onTextPrompt(
         session: GeckoSession,
         prompt: PromptDelegate.TextPrompt
@@ -1263,15 +1446,21 @@ private class GeckoPagePrompts(
         val options = prompt.authOptions
         val flags = options.flags
         val passwordOnly = flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD != 0
+        val byProxy = flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.PROXY != 0
         PagePrompt.Authentication(
             id = id,
             tabId = tabId,
-            title = prompt.title,
+            title = if (byProxy) "Sign in to your proxy server" else prompt.title,
             message = prompt.message,
             passwordOnly = passwordOnly,
             defaultUsername = options.username.orEmpty(),
             previousAttemptFailed =
                 flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.PREVIOUS_FAILED != 0,
+            site = options.uri?.let { asking ->
+                // Written as the engine shows it (its displaySpec)
+                SiteOrigins.rememberDisplayForm(asking)
+                SiteOrigins.originOf(asking)?.let(SiteOrigins::displayHost)
+            },
             onResult = { username, password ->
                 completer.complete {
                     if (passwordOnly) prompt.confirm(password) else prompt.confirm(username, password)

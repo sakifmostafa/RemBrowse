@@ -1,0 +1,720 @@
+package com.rembrowser.rembrowse.engine
+
+import android.app.Application
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoSession.SessionState
+import org.robolectric.annotation.Config
+
+/** The page a tab is on, and where it goes on after that page's process ended. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], application = Application::class)
+class TabPageTest {
+
+    private val a = "https://a.example/"
+    private val b = "https://b.example/"
+    private val file = "https://a.example/report.zip"
+    private val blank = "about:blank"
+
+    private var now = 1_000_000L
+    private val page = TabPage { now }
+
+    /** A state as the engine collects it, on entry [on] of [addresses] and scrolled down. */
+    private fun state(vararg addresses: String, on: Int = addresses.lastIndex): SessionState {
+        val entries = addresses.joinToString { """{"url":"$it","title":"t"}""" }
+        return SessionState.fromString(
+            // The engine counts from 1
+            """{"history":{"index":${on + 1},"entries":[$entries]},"scrolldata":{"scroll":"0,3000"}}"""
+        )!!
+    }
+
+    /** A tab opened for the first of [pages] that went on to the others. */
+    private fun visited(vararg pages: String) {
+        page.opensOn(pages.first(), byPage = false)
+        pages.forEach(page::arrived)
+    }
+
+    private fun TabPage.Start?.check(pages: List<String>, on: Int, address: String?, scrolls: Boolean) {
+        assertEquals("history", pages, this!!.state?.map { it.uri }.orEmpty())
+        if (pages.isNotEmpty()) assertEquals("current page", on, state!!.currentIndex)
+        assertEquals("loaded on top", address, this.address)
+        assertEquals("scrolled", scrolls, state?.let { JSONObject(it.toString()!!).has("scrolldata") } ?: false)
+    }
+
+    @Test
+    fun aPageInTheCollectedState_comesBackAsItWas() {
+        visited(a, b)
+        page.collected(state(a, b))
+        page.processEnded(onScreen = true)
+        page.comeBack().check(listOf(a, b), on = 1, address = null, scrolls = true)
+    }
+
+    @Test
+    fun aPageTheEngineHadNotCollectedYet_isLoadedOnTopOfTheHistory_atItsTop() {
+        visited(a, b)
+        page.collected(state(a))
+        page.processEnded(onScreen = true)
+        page.comeBack().check(listOf(a), on = 0, address = b, scrolls = false)
+    }
+
+    @Test
+    fun aNewTab_comesBackToThePageItWasOpenedFor() {
+        page.sentTo(a)
+        // The blank page of a window that had only just opened is not worth going Back to
+        page.collected(state(blank))
+        page.processEnded(onScreen = true)
+        page.comeBack().check(emptyList(), on = 0, address = a, scrolls = false)
+    }
+
+    /** A new document as the engine reports one: its address, and right after it whether it is secure. */
+    private fun TabPage.shows(url: String, isSecure: Boolean = true): Boolean {
+        val isOtherSite = arrived(url)
+        assertFalse("Not said twice", secured(isSecure) && isOtherSite)
+        return isOtherSite
+    }
+
+    @Test
+    fun aPageOfAnotherSite_isAnother_andSaysNothingOfItselfYet() {
+        visited(a)
+        page.secured(true)
+        page.started(b)
+        assertTrue("Only the engine knows about the next page", page.isSecure)
+        assertTrue(page.arrived(b))
+        assertFalse(page.isSecure)
+        assertFalse("It is known already", page.secured(true))
+        assertTrue(page.isSecure)
+        assertEquals(b, page.target)
+    }
+
+    @Test
+    fun aPageOfTheSameSite_isAnother_onceTheEngineSaysThatItIsADocument() {
+        visited(a)
+        page.secured(true)
+        page.started("${a}next")
+        assertFalse("It may have moved within itself", page.arrived("${a}next"))
+        assertTrue(page.isSecure)
+        assertTrue(page.secured(true))
+        assertNull(page.stopped())
+
+        // Loaded again
+        page.started("${a}next")
+        assertFalse(page.arrived("${a}next"))
+        assertFalse(page.secured(true))
+        assertNull(page.stopped())
+    }
+
+    @Test
+    fun aPageThatMovesWithinItself_isTheSamePage_alsoWhileAnotherLoads() {
+        visited(a)
+        page.secured(true)
+        assertFalse(page.arrived("$a#part"))
+        assertTrue("It is as secure as it was", page.isSecure)
+        assertFalse("Its first picture without a secure connection, say", page.secured(false))
+
+        page.started(file)
+        assertFalse(page.arrived("${a}moved"))
+        page.gotFile()
+        assertNull(page.stopped())
+        assertEquals("${a}moved", page.address)
+        assertFalse(page.secured(true))
+    }
+
+    @Test
+    fun aSavedTabsOwnPage_isNoOtherPage_soItKeepsItsTitle() {
+        page.opensOn(a, byPage = false)
+        page.started(a)
+        assertFalse(page.arrived(a))
+        assertFalse(page.secured(true))
+
+        // Sent on by its site
+        val moved = TabPage { now }
+        moved.opensOn(a, byPage = false)
+        moved.started(a)
+        assertFalse(moved.arrived("${a}login"))
+        assertTrue(moved.secured(true))
+    }
+
+    @Test
+    fun whatThePageShownSaysOfItself_isNotSaidOfTheAddressTyped() {
+        visited(a)
+        page.secured(false)
+        assertTrue(page.isAtAddress)
+        page.sentTo(b)
+        page.started(b)
+        assertFalse(page.isAtAddress)
+        assertFalse(page.secured(true))
+        assertEquals("The page shown stays", a, page.stopped())
+        assertTrue(page.isAtAddress)
+        assertTrue("What it said meanwhile is not lost", page.isSecure)
+
+        // Its own address again
+        page.sentTo(a)
+        assertTrue(page.isAtAddress)
+        page.started(a)
+        assertEquals("The app has to hear about it", a, page.stopped())
+    }
+
+    @Test
+    fun aPageThatNeverComes_leavesTheTabWhereItWas() {
+        visited(a)
+        // Typed, and stopped by the user or answered with nothing
+        page.sentTo(b)
+        page.started(b)
+        assertEquals(a, page.stopped())
+        assertEquals(a, page.target)
+        assertNull("Said once", page.stopped())
+
+        // A link: the app never said that the tab was elsewhere
+        page.started(b)
+        assertNull(page.stopped())
+        assertEquals(a, page.address)
+    }
+
+    @Test
+    fun aPageThatCame_isWhereTheTabIs() {
+        visited(a)
+        page.sentTo(b)
+        page.started(b)
+        page.arrived(b)
+        assertNull(page.stopped())
+        assertEquals(b, page.address)
+    }
+
+    @Test
+    fun aLoadGivenUpForAnother_saysNothing() {
+        visited(a)
+        page.sentTo(b)
+        page.started(b)
+        page.sentTo("https://c.example/")
+        assertNull("The first one's end", page.stopped())
+        assertEquals("https://c.example/", page.target)
+    }
+
+    @Test
+    fun aPageThatFailed_isShownAsAnError() {
+        visited(a)
+        page.sentTo(b)
+        page.started(b)
+        page.failed()
+        assertNull("The error page is still to come", page.stopped())
+        val awaited = page.awaitedErrorPage!!
+        assertTrue(page.shows(b, isSecure = false))
+        assertEquals(b, page.address)
+        assertNull("It came", page.errorPageOverdue(awaited))
+
+        // An address no page can start loading for
+        page.failed()
+        assertNull(page.stopped())
+        assertNull(page.awaitedErrorPage)
+    }
+
+    @Test
+    fun aFailureThePageShownMadeUp_doesNotKeepTheAddressTyped() {
+        visited(a)
+        page.sentTo(b)
+        page.started(b)
+        // The page asks for something the engine refuses, and stops the load
+        page.failed()
+        assertNull(page.stopped())
+        val awaited = page.awaitedErrorPage!!
+        // Whatever it starts then says nothing of the address typed
+        page.started("https://c.example/")
+        assertEquals(a, page.errorPageOverdue(awaited))
+        assertEquals(a, page.address)
+        assertNull("Said once", page.errorPageOverdue(awaited))
+
+        // Another address typed meanwhile is not taken back
+        page.sentTo(b)
+        page.started(b)
+        page.failed()
+        assertNull(page.stopped())
+        val first = page.awaitedErrorPage!!
+        page.sentTo("https://d.example/")
+        assertNull(page.errorPageOverdue(first))
+        assertEquals("https://d.example/", page.target)
+    }
+
+    @Test
+    fun aPageLeftForOneThatFailed_isNotAskedAgain() {
+        visited(a)
+        page.sentTo(b)
+        assertFalse(page.isLeftForErrorPage)
+        page.agreedToLeave()
+        page.started(b)
+        assertFalse("Another load may have started", page.isLeftForErrorPage)
+        page.failed()
+        page.stopped()
+        assertTrue(page.isLeftForErrorPage)
+        page.shows(b, isSecure = false)
+        assertFalse(page.isLeftForErrorPage)
+
+        // Nothing came: the page shown is asked anew
+        page.agreedToLeave()
+        page.started(a)
+        page.stopped()
+        page.started(a)
+        page.failed()
+        assertFalse(page.isLeftForErrorPage)
+    }
+
+    @Test
+    fun backAndForward_showWhereTheyLeadAtOnce() {
+        // Before the engine collected anything
+        visited(a, b)
+        page.canGoBack = true
+        page.goes(-1)
+        assertTrue(page.started(a))
+        assertEquals(a, page.target)
+        assertFalse("The page shown is still the one left", page.isAtAddress)
+        assertTrue(page.arrived(a))
+        assertTrue(page.isAtAddress)
+
+        page.canGoForward = true
+        page.goes(1)
+        assertTrue(page.started(b))
+        // Stopped, or the page asked and the user stays
+        assertEquals(a, page.stopped())
+        assertEquals(a, page.address)
+
+        // After a start of the app. The engine passes over a page that added itself.
+        val restored = TabPage { now }
+        restored.opensOn(b, byPage = false)
+        restored.arrived(b)
+        restored.collected(state(a, "${a}added", b))
+        restored.canGoBack = true
+        restored.goes(-1)
+        assertTrue(restored.started(a))
+    }
+
+    @Test
+    fun backWhileAnotherPageLoads_orPressedAgain_showsWhereItLeads() {
+        val c = "https://c.example/"
+        visited(a, b, c)
+        page.canGoBack = true
+        page.sentTo("https://d.example/")
+        page.started("https://d.example/")
+        page.goes(-1)
+        assertEquals("The end of that page", c, page.stopped())
+        assertTrue(page.started(b))
+
+        page.goes(-1)
+        page.arrived(b)
+        assertTrue(page.started(a))
+    }
+
+    @Test
+    fun aPageGoingBackByItself_takesTheLockAway_untilTheEngineSaysWhichPageIsThere() {
+        visited(a, b)
+        page.shows(b)
+        page.stopped()
+        assertTrue(page.isSecure)
+        // history.back(), in the page or a frame of it. The page of a may be on screen from now on.
+        assertFalse(page.started(a))
+        assertFalse("b's lock is not for what may be a's page", page.isSecure)
+        page.shows(a)
+        assertTrue(page.isSecure)
+
+        // Only a link to b after all, and nothing came of it
+        page.started(b)
+        assertFalse(page.isSecure)
+        page.stopped()
+        assertTrue(page.isSecure)
+        // Pages of the same site, or one never seen, can't be mistaken for another
+        page.started("${a}next")
+        assertTrue(page.isSecure)
+        page.started("https://c.example/")
+        assertTrue(page.isSecure)
+    }
+
+    @Test
+    fun backWhileThePageShownStillLoads_takesTheLockAway_asTheEngineReportsNoStart() {
+        visited(a, b)
+        page.canGoBack = true
+        page.started(b)
+        page.shows(b)
+        assertTrue(page.isSecure)
+        page.goes(-1)
+        assertFalse(page.isSecure)
+        page.arrived("$b#moved")
+        assertFalse("b moving within itself says nothing of what comes after it", page.isSecure)
+        page.shows(a)
+        assertTrue(page.isSecure)
+
+        // Back led nowhere
+        page.started(a)
+        page.goes(-1)
+        page.stopped()
+        assertTrue(page.isSecure)
+
+        // The page asked, and the user stays
+        page.canGoForward = true
+        page.started(a)
+        page.goes(1)
+        page.stayed()
+        assertTrue(page.isSecure)
+    }
+
+    @Test
+    fun aPageLoadedMeanwhile_isNotWhereBackLeads() {
+        visited(a, b)
+        page.canGoBack = true
+        page.goes(-1)
+        assertFalse(page.started("https://c.example/"))
+        assertTrue(page.started(a))
+        page.arrived(a)
+        assertFalse("One page for one press", page.started(b))
+
+        // The user stayed after all, the page only moved within itself, or there was none to go to
+        page.goes(-1)
+        assertNull(page.stayed())
+        assertFalse(page.started(b))
+        page.goes(-1)
+        page.arrived("$a#top")
+        assertFalse(page.started(b))
+        page.canGoBack = false
+        page.goes(-1)
+        assertFalse(page.started(b))
+    }
+
+    @Test
+    fun homeBeforeTheFirstPageCame_leadsToTheStartPage() {
+        page.opensOn(a, byPage = false)
+        page.started(a)
+        page.sentTo(blank)
+        assertNull("The page's end", page.stopped())
+        // The engine leaves out the address of a window's first page when that is a blank one
+        page.started(blank)
+        assertEquals(blank, page.stopped())
+        assertNull("Said once", page.stopped())
+        assertEquals(blank, page.address)
+
+        // It is a start page like any other
+        page.sentTo(b)
+        page.started(b)
+        assertNull(page.stopped())
+        assertEquals(b, page.address)
+    }
+
+    @Test
+    fun aPagesOwnBlankPage_neverStandsUnderAnotherAddress() {
+        // The page sends its tab there, by a script of a window it opened, say. That script can
+        // write on the blank page, and stop whatever is loaded over it.
+        visited(a)
+        page.started(blank)
+        assertTrue(page.arrived(blank))
+        page.sentTo(b)
+        page.started(b)
+        assertEquals(blank, page.stopped())
+        // Nor when the user goes back to it
+        page.sentTo(b)
+        page.started(b)
+        page.arrived(b)
+        page.canGoBack = true
+        page.goes(-1)
+        assertTrue(page.started(blank))
+        page.arrived(blank)
+        page.sentTo(b)
+        page.started(b)
+        assertEquals(blank, page.stopped())
+        // Also from a page that is gone
+        val gone = TabPage { now }
+        gone.opensOn(b, byPage = false)
+        gone.arrived(b)
+        gone.collected(state(blank, b))
+        gone.processEnded(onScreen = true)
+        assertEquals(0, gone.move(-1)!!.state!!.currentIndex)
+        assertTrue(gone.started(blank))
+        gone.arrived(blank)
+        gone.sentTo(b)
+        gone.started(b)
+        assertEquals(blank, gone.stopped())
+
+        // The start page is the app's own, and drawn by it: an address typed there can stay
+        page.sentTo(blank)
+        page.arrived(blank)
+        page.sentTo(b)
+        page.started(b)
+        assertNull(page.stopped())
+        assertEquals(b, page.address)
+    }
+
+    @Test
+    fun aWindowThePageOpened_neverStandsUnderAnAddressTypedThere() {
+        for (openedFor in listOf(a, blank)) {
+            val popup = TabPage { now }
+            popup.opensOn(openedFor, byPage = true)
+            popup.arrived(blank)
+            assertEquals(openedFor, popup.address)
+            popup.sentTo(b)
+            popup.started(b)
+            assertEquals(blank, popup.stopped())
+        }
+    }
+
+    @Test
+    fun aFile_leavesTheTabWhereItWas() {
+        visited(a)
+        page.sentTo(file)
+        page.started(file)
+        page.gotFile()
+        assertEquals(a, page.stopped())
+        page.started(file)
+        page.gotFile()
+        assertNull("A link to it", page.stopped())
+        // One from a frame, or a link that only saves
+        page.gotFile()
+        assertNull(page.stopped())
+        assertEquals(a, page.target)
+    }
+
+    @Test
+    fun aFileInATabWithNothingToShow_leavesTheStartPage() {
+        page.sentTo(file)
+        page.started(file)
+        page.gotFile()
+        assertEquals(blank, page.stopped())
+        assertNull(page.stopped())
+        page.comeBack().check(emptyList(), on = 0, address = blank, scrolls = false)
+
+        val start = TabPage { now }
+        start.sentTo(blank)
+        start.arrived(blank)
+        start.sentTo(file)
+        start.started(file)
+        start.gotFile()
+        assertEquals(blank, start.stopped())
+        assertEquals(blank, start.address)
+    }
+
+    @Test
+    fun aFileForThePageOnScreen_doesNotKeepTheNextPageFromComing() {
+        visited(a)
+        page.sentTo(b)
+        page.started(b)
+        page.gotFile()
+        assertTrue(page.arrived(b))
+        assertNull(page.stopped())
+        assertEquals(b, page.address)
+    }
+
+    @Test
+    fun aTabWithNothingToShow_keepsAnAddressNoPageCameFrom() {
+        for (from in listOf(null, blank)) {
+            val tab = TabPage { now }
+            from?.let {
+                tab.sentTo(it)
+                tab.arrived(it)
+            }
+            tab.sentTo(a)
+            tab.started(a)
+            assertNull("It can be tried again", tab.stopped())
+            // The engine says so too, a moment before it says that the page's process ended
+            tab.processEnded(onScreen = true)
+            assertEquals(a, tab.comeBack().address)
+        }
+    }
+
+    @Test
+    fun stayingOnAPageThatAsked_isWhereTheTabIs() {
+        visited(a)
+        page.collected(state(a))
+        // Home, and a typed address
+        for (address in listOf(blank, b)) {
+            page.sentTo(address)
+            assertEquals(a, page.stayed())
+            assertNull(page.stayed())
+            page.processEnded(onScreen = false)
+            page.comeBack().check(listOf(a), on = 0, address = null, scrolls = true)
+            assertEquals("What the new window is opened for", a, page.target)
+            page.arrived(a)
+        }
+    }
+
+    @Test
+    fun aPageWhoseProcessEndsWhileAnotherLoads_comesBackItself() {
+        visited(a)
+        page.collected(state(a))
+        page.sentTo(b)
+        page.processEnded(onScreen = true)
+        page.comeBack().check(listOf(a), on = 0, address = null, scrolls = true)
+    }
+
+    @Test
+    fun theStartPage_staysTheStartPage() {
+        page.sentTo(blank)
+        page.arrived(blank)
+        page.comeBack().check(emptyList(), on = 0, address = blank, scrolls = false)
+
+        // Reached with Home, before the engine collected it
+        visited(a, blank)
+        page.collected(state(a))
+        page.comeBack().check(listOf(a), on = 0, address = blank, scrolls = false)
+    }
+
+    @Test
+    fun aWindowThePageOpened_goesOnToItsPage_unlessItIsMeantToStayBlank() {
+        // The engine opens these itself and reports the blank page they are on first
+        page.opensOn(a, byPage = true)
+        page.arrived(blank)
+        assertEquals(a, page.comeBack().address)
+
+        for (written in listOf("", blank, "javascript:open()")) {
+            val popup = TabPage { now }
+            popup.opensOn(written, byPage = true)
+            popup.arrived(blank)
+            popup.collected(state(blank))
+            popup.comeBack().check(listOf(blank), on = 0, address = null, scrolls = true)
+        }
+    }
+
+    @Test
+    fun aNewWindowsStateFromBeforeItsPageCame_doesNotReplaceTheHistory() {
+        visited(a, b)
+        page.collected(state(a, b))
+        page.collected(state(blank))
+        page.collected(SessionState.fromString("{}")!!)
+        page.comeBack().check(listOf(a, b), on = 1, address = null, scrolls = true)
+    }
+
+    @Test
+    fun aPageGoneBackTo_keepsItsPlaceInTheHistory() {
+        visited(a, b, a)
+        page.collected(state(a, b))
+        // A link to the page before is a new visit
+        page.comeBack().check(listOf(a, b), on = 1, address = a, scrolls = false)
+
+        val back = TabPage { now }
+        back.sentTo(b)
+        back.collected(state(a, b))
+        back.arrived(a)
+        back.canGoForward = true
+        back.comeBack().check(listOf(a, b), on = 0, address = null, scrolls = false)
+        // The state is on that page from now on
+        back.comeBack().check(listOf(a, b), on = 0, address = null, scrolls = false)
+    }
+
+    @Test
+    fun aPasswordInTheAddress_isNoReasonToLoadThePageOnTop() {
+        // The engine reports the address without it
+        visited("https://a.example/@me?to=b@c")
+        val collected = state("https://user:p%40ss@a.example/@me?to=b@c")
+        page.collected(collected)
+        assertSame(collected, page.comeBack().state)
+        assertNull(page.comeBack().address)
+    }
+
+    @Test
+    fun aPageOnScreenThatEndsAgainSoon_waitsForTheUser() {
+        visited(a)
+        assertFalse(page.isGone)
+        page.processEnded(onScreen = true)
+        assertTrue(page.isGone)
+        assertFalse("The first time it comes back by itself", page.waitsForUser)
+
+        page.comeBack()
+        assertFalse(page.isGone)
+        now += 9_999
+        page.processEnded(onScreen = true)
+        assertTrue(page.isGone)
+        assertTrue(page.waitsForUser)
+
+        // Reloaded by the user; it holds for a while this time
+        page.comeBack()
+        assertFalse(page.waitsForUser)
+        now += 10_000
+        page.processEnded(onScreen = true)
+        assertFalse(page.waitsForUser)
+    }
+
+    @Test
+    fun aPageOutOfSight_neverWaitsForTheUser() {
+        visited(a)
+        page.processEnded(onScreen = true)
+        page.comeBack()
+        page.processEnded(onScreen = false)
+        assertTrue(page.isGone)
+        assertFalse("It comes back when it is shown", page.waitsForUser)
+    }
+
+    @Test
+    fun goingElsewhereFromAPageThatIsGone_keepsTheHistory() {
+        visited(a, b)
+        page.collected(state(a, b))
+        page.processEnded(onScreen = true)
+        page.goOnTo("https://c.example/").check(listOf(a, b), on = 1, address = "https://c.example/", scrolls = false)
+        assertFalse(page.isGone)
+        assertEquals("https://c.example/", page.target)
+
+        // The page's own address: the same as reloading it
+        visited(a, b)
+        val collected = state(a, b)
+        page.collected(collected)
+        page.processEnded(onScreen = true)
+        assertSame(collected, page.goOnTo(b).state)
+
+        val fresh = TabPage { now }
+        fresh.sentTo(a)
+        fresh.goOnTo(b).check(emptyList(), on = 0, address = b, scrolls = false)
+    }
+
+    @Test
+    fun afterAPageThatIsGone_nothingIsShownUntilTheNextPageComes() {
+        fun goneFrom(next: TabPage.() -> TabPage.Start?) = TabPage { now }.apply {
+            opensOn(a, byPage = false)
+            arrived(a)
+            arrived(b)
+            collected(state(a, b))
+            processEnded(onScreen = true)
+            checkNotNull(next())
+        }
+        // Reload, a typed address, Back
+        for (next in listOf<TabPage.() -> TabPage.Start?>({ comeBack() }, { goOnTo("https://c.example/") }, { move(-1) })) {
+            val tab = goneFrom(next)
+            val expected = tab.target
+            tab.started(expected!!)
+            assertNull("The page that is gone is not there to stay on", tab.stopped())
+            assertEquals(expected, tab.address)
+        }
+        // The page brought back keeps its title
+        assertFalse(goneFrom { comeBack() }.arrived(b))
+        assertTrue(goneFrom { move(-1) }.arrived(a))
+    }
+
+    @Test
+    fun backAndForwardFromAPageThatIsGone_leadToThePagesAroundIt() {
+        val c = "https://c.example/"
+        fun onB() = TabPage { now }.apply {
+            sentTo(b)
+            arrived(b)
+            collected(state(a, b, c, on = 1))
+            processEnded(onScreen = true)
+        }
+        onB().move(-1).check(listOf(a, b, c), on = 0, address = null, scrolls = false)
+        onB().move(1).check(listOf(a, b, c), on = 2, address = null, scrolls = false)
+
+        // Collected before the page that is gone: its own page is the one before
+        visited(a, b)
+        page.collected(state(a))
+        page.processEnded(onScreen = true)
+        assertNull("Nothing comes after it", page.move(1))
+        assertTrue("Nothing was done", page.isGone)
+        page.move(-1).check(listOf(a), on = 0, address = null, scrolls = true)
+        assertFalse(page.isGone)
+        assertEquals(a, page.target)
+    }
+
+    @Test
+    fun withNothingKnownBefore_backLeadsNowhere() {
+        visited(a)
+        assertNull(page.move(-1))
+        page.collected(state(a))
+        assertNull(page.move(-1))
+    }
+}

@@ -2,7 +2,8 @@ package com.rembrowser.rembrowse.model
 
 /**
  * A dialog that web content asked the browser to show (JavaScript `alert`/`confirm`/`prompt`,
- * HTTP authentication, an HTML `<select>` picker, or the file picker of an upload button).
+ * HTTP authentication, an HTML `<select>` picker, or the file picker of an upload button), or a
+ * question the engine asks about the page: whether to leave it, or to send its form again.
  *
  * The engine owns the callbacks; the UI calls exactly one of them and then removes the prompt.
  */
@@ -29,7 +30,9 @@ sealed interface PagePrompt {
         override val title: String?,
         override val message: String?,
         val onResult: (confirmed: Boolean) -> Unit,
-        override val onDismiss: () -> Unit
+        override val onDismiss: () -> Unit,
+        val confirmLabel: String = "OK",
+        val cancelLabel: String = "Cancel"
     ) : PagePrompt
 
     data class TextInput(
@@ -51,7 +54,12 @@ sealed interface PagePrompt {
         val defaultUsername: String,
         val previousAttemptFailed: Boolean,
         val onResult: (username: String, password: String) -> Unit,
-        override val onDismiss: () -> Unit
+        override val onDismiss: () -> Unit,
+        /**
+         * The host that asks and gets what is entered. It need not be that of the page on screen,
+         * which stays until the site has let the user in, and may show a picture of another site.
+         */
+        val site: String? = null
     ) : PagePrompt
 
     /**

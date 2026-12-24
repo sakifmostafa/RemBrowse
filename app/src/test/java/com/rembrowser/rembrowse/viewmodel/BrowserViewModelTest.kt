@@ -467,15 +467,113 @@ class BrowserViewModelTest {
     }
 
     @Test
-    fun pageStart_dropsThePreviousPagesTitle() {
+    fun aLinkBeingFollowed_changesTheTabOnlyOnceItsPageIsThere() {
         val session = engine.sessions.getValue("tab-1")
         session.simulatePageLoad("https://first.example/", "First page")
-        assertEquals("First page", viewModel.uiState.value.activeTab!!.displayTitle)
+        session.simulateSecurityChange(true)
 
+        // A page can start going to a site that never answers. With that site's address over it
+        // the page still on screen would pass for that site's own.
         session.simulatePageStart("https://second.example/untitled")
+        val loading = viewModel.uiState.value
+        assertTrue(loading.activeTab!!.isLoading)
+        assertEquals("https://first.example/", loading.activeTab!!.url)
+        assertEquals("https://first.example/", loading.addressBarInput)
+        assertEquals("First page", loading.activeTab!!.displayTitle)
+        assertTrue(loading.activeTab!!.isSecure)
 
-        // Until the new page reports a title, show its host rather than the stale title
-        assertEquals("second.example", viewModel.uiState.value.activeTab!!.displayTitle)
+        session.simulateArrival("https://second.example/untitled")
+        val there = viewModel.uiState.value
+        assertEquals("https://second.example/untitled", there.addressBarInput)
+        assertEquals("Its host until it gives a title", "second.example", there.activeTab!!.displayTitle)
+        assertFalse(there.activeTab!!.isSecure)
+    }
+
+    @Test
+    fun aWindowAPageOpened_hasNoAddressBeforeItsPageIsThere() {
+        val opener = engine.sessions.getValue("tab-1")
+        opener.simulatePageLoad("https://opener.example/", "Opener")
+        opener.simulateNewTab("https://bank.example/login")
+        val window = engine.sessions.getValue(viewModel.uiState.value.activeTabId!!)
+
+        // The blank page it is on first is the opener's to write in
+        window.simulateArrival("about:blank")
+        window.simulatePageStart("https://bank.example/login")
+        assertEquals("about:blank", viewModel.uiState.value.addressBarInput)
+
+        window.simulateArrival("https://bank.example/login")
+        assertEquals("https://bank.example/login", viewModel.uiState.value.addressBarInput)
+    }
+
+    @Test
+    fun anAddressNoPageCameFrom_givesWayToThePageOnScreen() {
+        val session = engine.sessions.getValue("tab-1")
+        session.simulatePageLoad("https://first.example/", "First page")
+        session.simulateSecurityChange(true)
+
+        session.holdLoads = true
+        viewModel.navigatePane(0, "https://files.example/report.zip")
+        assertEquals("https://files.example/report.zip", viewModel.uiState.value.addressBarInput)
+        session.simulatePageStart("https://files.example/report.zip")
+        session.simulateDownload("https://files.example/report.zip", "report.zip")
+        session.simulateStillThere("https://first.example/", isSecure = true)
+
+        val state = viewModel.uiState.value
+        assertEquals("https://first.example/", state.addressBarInput)
+        assertEquals("First page", state.activeTab!!.displayTitle)
+        assertTrue(state.activeTab!!.isSecure)
+        assertFalse(state.activeTab!!.isLoading)
+        // With the file's address it was asked for again at every start of the app
+        assertEquals("https://first.example/", repository.storedState.tabs.single().url)
+        assertEquals("First page", repository.storedState.tabs.single().title)
+    }
+
+    @Test
+    fun back_showsWhereItLeadsAtOnce_andIsNoVisitBeforeThePageCame() {
+        val session = engine.sessions.getValue("tab-1")
+        session.simulatePageLoad("https://first.example/", "First page")
+        session.simulatePageLoad("https://second.example/", "Second page")
+        session.simulateSecurityChange(true)
+        val visits = viewModel.history.value
+
+        viewModel.goBack()
+        session.simulateGoingTo("https://first.example/")
+        val going = viewModel.uiState.value
+        assertEquals("https://first.example/", going.addressBarInput)
+        assertFalse("The page still on screen may be secure, this one is not known to be", going.activeTab!!.isSecure)
+        assertTrue(going.activeTab!!.isLoading)
+        assertEquals(visits, viewModel.history.value)
+
+        session.simulateArrival("https://first.example/")
+        assertEquals("https://first.example/", viewModel.history.value.first().url)
+    }
+
+    @Test
+    fun thePagesOwnAddressTypedAgain_leavesItsLockOn() {
+        val session = engine.sessions.getValue("tab-1")
+        session.simulatePageLoad("https://first.example/", "First page")
+        session.simulateSecurityChange(true)
+        session.holdLoads = true
+
+        viewModel.navigatePane(0, "https://first.example/")
+        assertTrue(viewModel.uiState.value.activeTab!!.isSecure)
+        viewModel.navigatePane(0, "https://second.example/")
+        assertFalse(viewModel.uiState.value.activeTab!!.isSecure)
+    }
+
+    @Test
+    fun aNewTabThatOnlyGotAFile_isTheStartPageAgain() {
+        viewModel.openNewTab("https://files.example/report.zip")
+        val tabId = viewModel.uiState.value.activeTabId!!
+        val session = engine.sessions.getValue(tabId)
+        session.simulatePageStart("https://files.example/report.zip")
+        assertFalse(viewModel.uiState.value.activeTab!!.isNewTabPage)
+
+        session.simulateDownload("https://files.example/report.zip", "report.zip")
+        session.simulateStillThere("about:blank")
+
+        assertTrue(viewModel.uiState.value.activeTab!!.isNewTabPage)
+        assertEquals("", viewModel.uiState.value.addressBarInput)
     }
 
     @Test
@@ -1534,9 +1632,12 @@ class BrowserViewModelTest {
         assertNull("Its pane went on to show another tab", viewModel.uiState.value.fullscreenTabId)
         assertEquals("The page is told, so it does not stay fullscreen unseen", 1, redditSession.exitFullScreenCount)
 
+        val beside = engine.sessions.getValue(viewModel.uiState.value.paneTabIds[0])
         engine.sessions.getValue(news).simulateFullScreen(true)
+        assertFalse("Paused under the fullscreen page", beside.visibleState)
         engine.sessions.getValue(news).simulateCrashLoop()
         assertNull("A crashed page shows nothing", viewModel.uiState.value.fullscreenTabId)
+        assertTrue("The pane beside it runs again", beside.visibleState)
     }
 
     // --- Page context menu ---

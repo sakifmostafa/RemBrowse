@@ -194,10 +194,14 @@ class BrowserViewModel(
         }
 
         private fun applySessionUpdate(tabId: String, update: SessionNavigationUpdate) {
+            // The page the tab is on. One that only started loading isn't on screen yet and may
+            // never be: until it comes the tab keeps the address, the title and the lock of the
+            // page that is
+            val shownUrl = update.url?.takeUnless { update.isPageStart }
             // A tab Home sent to the start page: arriving there, or anywhere else, settles it
-            val arrivedAtStartPage = if (tabId in tabsGoingToStartPage && update.url != null && !update.isPageStart) {
+            val arrivedAtStartPage = if (tabId in tabsGoingToStartPage && shownUrl != null) {
                 tabsGoingToStartPage -= tabId
-                if (update.url == BrowserTab.NEW_TAB_URL) setOf(tabId) else emptySet()
+                if (shownUrl == BrowserTab.NEW_TAB_URL) setOf(tabId) else emptySet()
             } else {
                 emptySet()
             }
@@ -207,10 +211,8 @@ class BrowserViewModel(
             }
             // A menu about the page that was there goes with it
             if (update.isPageStart && _pageMenu.value?.tabId == tabId) _pageMenu.value = null
-            if (update.isPageStart && update.url != null) onNewDocument(tabId, update.url)
-            // A location reported outside a page start means a document is now showing. A new
-            // session's own about:blank does not count.
-            val shownUrl = update.url?.takeUnless { update.isPageStart }
+            if (update.isPageStart) onNewDocument(tabId, update.url)
+            // A new session's own about:blank is no content
             if (!shownUrl.isNullOrBlank() && shownUrl != BrowserTab.NEW_TAB_URL) tabsWithContent += tabId
             _uiState.update { state ->
                 val updatedTabs = state.tabs.map { tab ->
@@ -219,11 +221,6 @@ class BrowserViewModel(
                     if (tab.id != tabId || tab.isInternalPage) {
                         tab
                     } else {
-                        // A new document is loading: drop the previous page's title so a page
-                        // without a <title> does not keep showing the old one.
-                        val startsNewPage = update.isPageStart && update.url != null && update.url != tab.url
-                        val title = update.title?.takeIf { it.isNotBlank() }
-                            ?: if (startsNewPage) "" else tab.title
                         // Home took a tab a page opened to the start page: from here it is an
                         // ordinary tab, which shows the start page (one a page opened shows web
                         // content even at about:blank) and is not closed by Back or a download
@@ -231,8 +228,8 @@ class BrowserViewModel(
                         tab.copy(
                             openedByPage = tab.openedByPage && !homeReached,
                             openerTabId = tab.openerTabId.takeUnless { homeReached },
-                            url = update.url ?: tab.url,
-                            title = title,
+                            url = shownUrl ?: tab.url,
+                            title = update.title ?: tab.title,
                             isLoading = update.isLoading ?: tab.isLoading,
                             progress = update.progress ?: tab.progress,
                             canGoBack = update.canGoBack ?: tab.canGoBack,
@@ -242,23 +239,18 @@ class BrowserViewModel(
                         )
                     }
                 }
-                // A page whose process died is not showing its video any more
-                val leftFullscreen = update.crashed == true && state.fullscreenTabId == tabId
-                val newState = state.copy(
-                    tabs = updatedTabs,
-                    fullscreenTabId = if (leftFullscreen) null else state.fullscreenTabId
-                )
-                val syncedInput = if (!newState.isAddressBarFocused && newState.activeTabId == tabId && update.url != null) {
+                val newState = state.copy(tabs = updatedTabs)
+                val syncedInput = if (!newState.isAddressBarFocused && newState.activeTabId == tabId && shownUrl != null) {
                     addressTextFor(newState.activeTab)
                 } else {
                     newState.addressBarInput
                 }
                 newState.copy(addressBarInput = syncedInput)
             }
-            if (update.url != null || update.title != null) {
+            if (shownUrl != null || update.title != null) {
                 persistCurrentState()
             }
-            recordHistory(tabId, shownUrl, update.title)
+            recordHistory(tabId, shownUrl.takeUnless { update.isAddressOnly }, update.title)
         }
 
         override fun onNewTabRequested(url: String, openerTabId: String?) {
@@ -699,7 +691,12 @@ class BrowserViewModel(
 
         _uiState.update { state ->
             val updatedTabs = state.tabs.map {
-                if (it.id == tab.id) it.copy(url = resolvedUrl, isSecure = false, crashed = false) else it
+                if (it.id == tab.id) {
+                    // The page's own address loads it again: what is known of the connection still holds
+                    it.copy(url = resolvedUrl, isSecure = it.isSecure && it.url == resolvedUrl, crashed = false)
+                } else {
+                    it
+                }
             }
             val updated = state.copy(tabs = updatedTabs)
             val updatedAddress = if (paneIndex == state.activePaneIndex && !state.isAddressBarFocused) {
@@ -1347,11 +1344,10 @@ class BrowserViewModel(
 
     fun reloadOrStop(paneIndex: Int = _uiState.value.activePaneIndex) {
         val tab = _uiState.value.tabForPane(paneIndex) ?: return
-        if (!tab.isWebPage) return
         val session = engine.getSession(tab.id) ?: return
         if (tab.isLoading) {
             session.stop()
-        } else {
+        } else if (tab.isWebPage) {
             session.reload()
         }
     }
@@ -1676,8 +1672,9 @@ class BrowserViewModel(
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
             val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
-        } else if (!title.isNullOrBlank() && UrlResolver.isWebUrl(tab.url)) {
-            // The title usually arrives after the address; it belongs to the entry just made
+        } else if (title != null && UrlResolver.isWebUrl(tab.url)) {
+            // The title usually arrives after the address; it belongs to the entry just made. So
+            // does a blank one: on the same site, the last page's title goes only then
             val current = _history.value
             val index = current.indexOfFirst { it.url == tab.url }
             if (index >= 0 && current[index].title != title) {
@@ -2023,9 +2020,10 @@ class BrowserViewModel(
     /**
      * Tab [tabId] started loading [url] as a new document (not a change within the page). Its
      * requests belong to the document that made them, which is going, so they are withdrawn,
-     * also for a reload or a page of the same site. Its one-time grants end with the site.
+     * also for a reload or a page of the same site. Its one-time grants end with the site, or
+     * with the engine window: a new one, after its page's process died, starts without a [url].
      */
-    private fun onNewDocument(tabId: String, url: String) {
+    private fun onNewDocument(tabId: String, url: String?) {
         pendingPermissions
             .filter { (_, ask) -> ask.tabId == tabId }
             .keys.toList()

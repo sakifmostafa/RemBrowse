@@ -955,6 +955,82 @@ class RemBrowseUiTest {
     }
 
     @Test
+    fun aQuestionWithItsOwnAnswers_namesThemOnItsButtons() {
+        launch()
+        val tabId = browserVm.uiState.value.activeTabId!!
+        loadPage(tabId, "https://mail.example/compose", "New message")
+        val answers = mutableListOf<Boolean>()
+        fun ask(id: String) = composeRule.runOnUiThread {
+            engine.sessions.getValue(tabId).simulatePrompt(
+                PagePrompt.Confirm(
+                    id = id,
+                    tabId = tabId,
+                    title = "Leave this page?",
+                    message = "What you entered on it may not be saved.",
+                    onResult = { answers += it },
+                    onDismiss = { answers += false },
+                    confirmLabel = "Leave",
+                    cancelLabel = "Stay"
+                )
+            )
+        }
+
+        ask("leave-1")
+        composeRule.onNodeWithText("Leave this page?").assertIsDisplayed()
+        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        composeRule.onNodeWithText("Cancel").assertDoesNotExist()
+        composeRule.onNodeWithText("Stay").performClick()
+        assertEquals(listOf(false), answers)
+
+        ask("leave-2")
+        composeRule.onNodeWithText("Leave").performClick()
+        assertEquals(listOf(false, true), answers)
+        composeRule.onNodeWithText("Leave this page?").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPasswordQuestion_namesTheSiteThatAsks_notThePageStillOnScreen() {
+        launch()
+        val tabId = browserVm.uiState.value.activeTabId!!
+        loadPage(tabId, "https://links.example/", "Links")
+        fun ask(id: String, site: String?) = composeRule.runOnUiThread {
+            engine.sessions.getValue(tabId).simulatePrompt(
+                PagePrompt.Authentication(
+                    id = id,
+                    tabId = tabId,
+                    title = null,
+                    message = null,
+                    passwordOnly = false,
+                    defaultUsername = "",
+                    previousAttemptFailed = false,
+                    onResult = { _, _ -> },
+                    onDismiss = {},
+                    site = site
+                )
+            )
+        }
+
+        ask("sign-in-1", "bank.example:8443")
+        composeRule.onNodeWithText("Sign in to bank.example:8443").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        ask("sign-in-2", null)
+        composeRule.onNodeWithText("Sign in to links.example").assertIsDisplayed()
+    }
+
+    @Test
+    fun leavingTheStartPage_offersToStopWhatIsLoading() {
+        launch()
+        val session = engine.sessions.getValue(browserVm.uiState.value.activeTabId!!)
+        composeRule.onNodeWithContentDescription("Reload").assertIsNotEnabled()
+
+        composeRule.runOnUiThread { session.simulatePageStart("https://slow.example/") }
+        composeRule.onNodeWithTag("new_tab_page").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Stop loading").assertIsEnabled().performClick()
+        assertEquals(1, session.stopCount)
+    }
+
+    @Test
     fun uploadButton_opensTheSystemFilePickerOnceInsteadOfADialog() {
         launch()
         val tabId = browserVm.uiState.value.activeTabId!!

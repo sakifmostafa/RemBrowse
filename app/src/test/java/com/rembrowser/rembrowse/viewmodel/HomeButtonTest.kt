@@ -93,6 +93,46 @@ class HomeButtonTest {
     }
 
     @Test
+    fun goHome_beforeTheTabsFirstPageCame_showsTheStartPage() {
+        viewModel.openNewTab("https://slow.example/")
+        val session = engine.sessions.getValue(viewModel.uiState.value.activeTabId!!)
+        session.holdLoads = true
+        session.simulatePageStart("https://slow.example/")
+
+        viewModel.goHome()
+        assertEquals(BrowserTab.NEW_TAB_URL, session.loadedUrls.last())
+        // The engine reports no address for it: the tab has shown nothing else yet
+        session.simulatePageStart(BrowserTab.NEW_TAB_URL)
+        session.simulateStillThere(BrowserTab.NEW_TAB_URL)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.activeTab!!.isNewTabPage)
+        assertFalse(state.activeTab!!.isLoading)
+        assertEquals("", state.addressBarInput)
+        assertEquals(BrowserTab.NEW_TAB_URL, repository.storedState.tabs.last().url)
+    }
+
+    @Test
+    fun backFromTheStartPage_showsThatAPageIsLoading_andCanBeStopped() {
+        val session = engine.sessions.getValue(onAPage())
+        viewModel.goHome()
+        session.simulateHistoryMove(BrowserTab.NEW_TAB_URL, canGoBack = true, canGoForward = false)
+        val reloads = session.reloadCount
+        viewModel.reloadOrStop()
+        assertEquals("The start page has nothing to reload", reloads, session.reloadCount)
+        assertEquals(0, session.stopCount)
+
+        viewModel.goBack()
+        session.simulatePageStart("https://example.org/article")
+        val loading = viewModel.uiState.value.activeTab!!
+        assertTrue("Until the page is there", loading.isNewTabPage)
+        assertTrue(loading.isLoading)
+
+        viewModel.reloadOrStop()
+        assertEquals(1, session.stopCount)
+    }
+
+    @Test
     fun goHome_fromATabAPageOpened_makesItAnOrdinaryStartPage() {
         val openerId = onAPage()
         engine.sessions.getValue(openerId).simulateNewTab("https://popup.example")

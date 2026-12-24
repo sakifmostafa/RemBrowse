@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.StateFlow
 
 data class SessionNavigationUpdate(
+    /** The page the tab is on now; with [isPageStart] only the one it started to load. */
     val url: String? = null,
+    /** Blank for a page that has just come and not said its title yet. */
     val title: String? = null,
     val isLoading: Boolean? = null,
     val progress: Int? = null,
@@ -25,8 +27,18 @@ data class SessionNavigationUpdate(
     val canGoForward: Boolean? = null,
     val isSecure: Boolean? = null,
     val crashed: Boolean? = null,
-    /** A new document started loading (as opposed to an in-page navigation). */
-    val isPageStart: Boolean = false
+    /**
+     * A new document started loading (as opposed to an in-page navigation). It may never come: the
+     * page on screen stays until it does. Without a [url] it is the blank page a new engine
+     * window starts on, which is not where the tab is going.
+     */
+    val isPageStart: Boolean = false,
+    /**
+     * No page has just come: [url] is only what to say of the tab. It is still on that page,
+     * though the user sent it elsewhere (a file came instead of a page, no page came at all, or
+     * the user chose to stay), or that is where the user's Back or Forward is taking it.
+     */
+    val isAddressOnly: Boolean = false
 )
 
 /**

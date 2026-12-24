@@ -449,7 +449,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
             title = { PromptTitle(title ?: "$originLabel asks") },
             text = { PromptMessage(prompt.message) },
             confirmButton = {
-                PrimaryDialogButton("OK") {
+                PrimaryDialogButton(prompt.confirmLabel) {
                     prompt.onResult(true)
                     onResolved()
                 }
@@ -460,7 +460,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                         prompt.onResult(false)
                         onResolved()
                     }
-                ) { Text("Cancel") }
+                ) { Text(prompt.cancelLabel) }
             }
         )
 
@@ -502,7 +502,8 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
             }
             AlertDialog(
                 onDismissRequest = ::dismiss,
-                title = { PromptTitle(title ?: "Sign in to $originLabel") },
+                // Whole, however long: the end of a site's name says whose it is
+                title = { PromptTitle(title ?: "Sign in to ${prompt.site ?: originLabel}", maxLines = Int.MAX_VALUE) },
                 text = {
                     TouchpadAsMouseInDialog()
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -667,8 +668,8 @@ private fun ChoiceRow(option: PromptOption, multiple: Boolean, selected: Boolean
 }
 
 @Composable
-private fun PromptTitle(text: String) {
-    Text(text = text, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun PromptTitle(text: String, maxLines: Int = 2) {
+    Text(text = text, style = MaterialTheme.typography.titleMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

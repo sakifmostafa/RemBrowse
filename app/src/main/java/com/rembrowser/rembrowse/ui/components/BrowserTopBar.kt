@@ -231,7 +231,7 @@ fun BrowserTopBar(
                 onClick = onForward
             )
         }
-        val isLoading = activeTab?.isLoading == true && !noWebPage
+        val isLoading = activeTab?.isLoading == true
         // On a phone-width window reload and bookmark live in the menu, so the address keeps
         // enough room to be read.
         if (!compact) {
@@ -239,7 +239,7 @@ fun BrowserTopBar(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
                 label = if (isLoading) "Stop loading" else "Reload",
                 onClick = onReloadOrStop,
-                enabled = !noWebPage
+                enabled = !noWebPage || isLoading
             )
             // Where Chrome has it: after Reload, before the address
             if (uiState.settings.showHomeButton) HomeButton(onHome = onHome)
@@ -941,7 +941,7 @@ private fun MoreMenu(
             RemMenuItem(
                 text = { Text(if (isLoading) "Stop loading" else "Reload") },
                 leadingIcon = { MenuIcon(if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh) },
-                enabled = pageActionsEnabled,
+                enabled = pageActionsEnabled || isLoading,
                 onClick = run(onReloadOrStop),
                 modifier = Modifier.testTag("menu_reload")
             )

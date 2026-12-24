@@ -12,6 +12,7 @@ import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AddonUpdateResult
 import com.rembrowser.rembrowse.model.AddonUpdateTarget
 import com.rembrowser.rembrowse.model.AmoAddon
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
 import com.rembrowser.rembrowse.model.ExtensionPopupState
 import com.rembrowser.rembrowse.model.InstalledExtension
@@ -122,8 +123,11 @@ class FakeSessionHandle(
         pendingFind?.invoke(result)
     }
 
+    private var isFullScreen = false
+
     /** The page pressed (or left) its fullscreen button. */
     fun simulateFullScreen(fullScreen: Boolean) {
+        isFullScreen = fullScreen
         listener.onFullScreenChanged(tabId, fullScreen)
     }
 
@@ -191,18 +195,54 @@ class FakeSessionHandle(
         )
     }
 
+    /** A page started loading. Whether it ever comes is another matter; see [simulateArrival]. */
     fun simulatePageStart(url: String) {
         listener.onSessionUpdated(
             tabId,
-            SessionNavigationUpdate(url = url, isLoading = true, progress = 10, isSecure = false, isPageStart = true)
+            SessionNavigationUpdate(
+                url = url,
+                isLoading = true.takeUnless { url == BrowserTab.NEW_TAB_URL },
+                progress = 10,
+                crashed = false,
+                isPageStart = true
+            )
         )
     }
 
-    fun simulateSecurityChange(isSecure: Boolean) {
-        listener.onSessionUpdated(tabId, SessionNavigationUpdate(isSecure = isSecure))
+    /** The page that was loading is on screen now, and has said nothing of itself yet. */
+    fun simulateArrival(url: String) {
+        committedUrl = url
+        listener.onSessionUpdated(tabId, SessionNavigationUpdate(url = url, title = "", isSecure = false))
+    }
+
+    /** The user's Back or Forward is taking the tab to [url], whose page is yet to come. */
+    fun simulateGoingTo(url: String) {
+        simulatePageStart(url)
+        val title = "".takeIf { url == BrowserTab.NEW_TAB_URL }
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = url, title = title, isSecure = false, isAddressOnly = true)
+        )
+    }
+
+    /** Nothing came of where the user sent the tab: it is still on the page it was on. */
+    fun simulateStillThere(url: String, isSecure: Boolean = false) {
+        val title = "".takeIf { url == BrowserTab.NEW_TAB_URL }
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = url, title = title, isSecure = isSecure, isAddressOnly = true)
+        )
+        listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = false, progress = 100))
+    }
+
+    /** The engine says whether the page is secure; only then is it known to be another one of the same site ([isOther]). */
+    fun simulateSecurityChange(isSecure: Boolean, isOther: Boolean = false) {
+        listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = "".takeIf { isOther }, isSecure = isSecure))
     }
 
     fun simulateCrashLoop() {
+        // As the engine reports it: a dead page fills no window
+        if (isFullScreen) simulateFullScreen(false)
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = false, crashed = true))
     }
 
