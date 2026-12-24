@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
+import android.view.View
 import android.view.ViewConfiguration
 import org.mozilla.geckoview.GeckoView
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -80,6 +81,14 @@ class PaneGeckoView(
      */
     val lastPointerPosition: PointF?
         get() = if (pointerX.isNaN()) null else PointF(pointerX, pointerY)
+
+    // Tells the page where it is on the screen, which GeckoView does by itself only for a page drawn
+    // on a SurfaceView. Any other page kept the place its view had when it got the session: for the
+    // first page after a start the window's corner, so what a screen reader outlined and pressed was
+    // off by the toolbar and the tab rail. (gatherTransparentRegion is the call GeckoView looks in.)
+    init {
+        addOnAttachStateChangeListener(PlaceWatcher { gatherTransparentRegion(null) })
+    }
 
     // The keyboard app's connection to the page's focused text box, wrapped to see whether it
     // holds a word it is still composing
@@ -219,6 +228,25 @@ class PaneGeckoView(
     override fun requestNewSurface() {
         letNextTextureFrameThrough()
         super.requestNewSurface()
+    }
+}
+
+/**
+ * Calls [onPlaced] each time the layout around a view is put somewhere, once the view is there.
+ * That layout is the one Compose moves; the view itself stays in its corner.
+ */
+internal class PlaceWatcher(private val onPlaced: () -> Unit) : View.OnAttachStateChangeListener {
+
+    private val placed = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onPlaced() }
+    private var surrounding: View? = null
+
+    override fun onViewAttachedToWindow(view: View) {
+        surrounding = (view.parent as? View)?.also { it.addOnLayoutChangeListener(placed) }
+    }
+
+    override fun onViewDetachedFromWindow(view: View) {
+        surrounding?.removeOnLayoutChangeListener(placed)
+        surrounding = null
     }
 }
 

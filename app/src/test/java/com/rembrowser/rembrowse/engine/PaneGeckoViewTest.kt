@@ -1,12 +1,15 @@
 package com.rembrowser.rembrowse.engine
 
+import android.app.Activity
 import android.app.Application
 import android.graphics.PointF
+import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
+import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -16,6 +19,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -64,6 +69,28 @@ class PaneGeckoViewTest {
 
         chromeHasPointer = false
         assertEquals(pageCursor, cursorAt(2f, 150f))
+    }
+
+    @Test
+    fun aPaneThatMoves_isNoticed_withItsViewAlreadyThere_untilItGoes() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val inPane = View(activity)
+        val seen = mutableListOf<List<Int>>()
+        inPane.addOnAttachStateChangeListener(PlaceWatcher { seen += IntArray(2).also(inPane::getLocationOnScreen).toList() })
+        val pane = FrameLayout(activity).apply { addView(inPane, FrameLayout.LayoutParams(400, 300)) }
+        val content = FrameLayout(activity).apply { addView(pane, FrameLayout.LayoutParams(400, 300)) }
+        activity.setContentView(content)
+        shadowOf(Looper.getMainLooper()).idle()
+        val (left, top) = IntArray(2).also(content::getLocationOnScreen)
+        seen.clear()
+
+        pane.layout(57, 77, 457, 377)
+        pane.layout(257, 77, 657, 377)
+        assertEquals(listOf(listOf(left + 57, top + 77), listOf(left + 257, top + 77)), seen)
+
+        content.removeView(pane)
+        pane.layout(0, 0, 400, 300)
+        assertEquals("Not once it has left the window", 2, seen.size)
     }
 
     @Test
