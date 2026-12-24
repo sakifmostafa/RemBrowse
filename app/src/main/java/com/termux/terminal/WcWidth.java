@@ -1,5 +1,7 @@
 package com.termux.terminal;
 
+// Modified for RemBrowse: fast path in width() returning 1 for printable ASCII (32..126).
+
 /**
  * Implementation of wcwidth(3) for Unicode 15.
  *
@@ -512,6 +514,9 @@ public final class WcWidth {
 
     /** Return the terminal display width of a code point: 0, 1 || 2. */
     public static int width(int ucs) {
+        // RemBrowse: printable ASCII is always width 1.
+        if (ucs >= 32 && ucs < 127) return 1;
+
         if (ucs == 0 ||
             ucs == 0x034F ||
             (0x200B <= ucs && ucs <= 0x200F) ||

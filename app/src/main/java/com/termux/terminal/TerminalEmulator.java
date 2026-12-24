@@ -14,6 +14,8 @@ package com.termux.terminal;
  * - The logs for a control string that ran too long or could not be kept, and for an OSC 52 that
  *   could not be decoded, give lengths instead of the text, which for OSC 52 is what a program
  *   copied.
+ * - append() looks for unused inline images once per chunk of output, not processCodePoint() at
+ *   every character: the check takes a lock, and was a third of the work of showing output.
  */
 
 import android.util.Base64;
@@ -723,6 +725,8 @@ public final class TerminalEmulator {
      * @param length the number of bytes in the array to process
      */
     public void append(byte[] buffer, int length) {
+        // RemBrowse: here once per chunk of output, not in processCodePoint() at every character
+        mScreen.doTerminalBitmapsGC(300000);
         for (int i = 0; i < length; i++)
             processByte(buffer[i]);
     }
@@ -793,8 +797,6 @@ public final class TerminalEmulator {
     }
 
     public void processCodePoint(int b) {
-        mScreen.doTerminalBitmapsGC(300000);
-
         if (mEscapeState == ESC_OSC && mIsFastPathOsc) {
             mContinueSequence = false;
             receiveOsc(b);
