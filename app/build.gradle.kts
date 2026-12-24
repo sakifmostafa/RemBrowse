@@ -58,7 +58,7 @@ val releaseVersion = "0.16.7"
  * The version the nightlies lead up to. Once a stable release has reached it, they lead up to that
  * release's next patch until this is raised again.
  */
-val nextVersion = "0.18.0"
+val nextVersion = "0.17.0"
 
 val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
     releaseVersion,

@@ -106,7 +106,7 @@ class SyncUiTest {
                         downloadsViewModel = DownloadsViewModel(
                             storage = FakeDownloadStorage(), history = FakeDownloadHistoryStore(), scope = uiScope, ioDispatcher = Dispatchers.Unconfined
                         ),
-                        versionName = "0.18.0",
+                        versionName = "0.17.0",
                         onPickLocalXpi = {},
                         syncViewModel = sync,
                         paneViewport = { tab, modifier ->
