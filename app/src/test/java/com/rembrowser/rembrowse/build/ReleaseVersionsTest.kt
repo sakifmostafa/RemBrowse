@@ -26,12 +26,24 @@ class ReleaseVersionsTest {
 
     @Test
     fun aNightly_leadsUpToTheNextPatch() {
-        val nightly = ReleaseVersions.nightly("0.16.2", 1)
+        val nightly = ReleaseVersions.nightly("0.16.2", "0.1.0", 1)
         assertEquals("0.16.3-nightly.1", nightly.name)
         assertEquals(160301, nightly.code)
         assertEquals("nightly", nightly.channel)
-        assertEquals("0.16.3-nightly.98", ReleaseVersions.nightly("0.16.2", 98).name)
-        assertEquals(160398, ReleaseVersions.nightly("0.16.2", 98).code)
+        assertEquals("0.16.3-nightly.98", ReleaseVersions.nightly("0.16.2", "0.1.0", 98).name)
+        assertEquals(160398, ReleaseVersions.nightly("0.16.2", "0.1.0", 98).code)
+    }
+
+    @Test
+    fun aNightly_leadsUpToTheNextVersionUntilThatIsReleased() {
+        val nightly = ReleaseVersions.forBuild("0.16.7", "0.18.0", "nightly", "14")
+        assertEquals("0.18.0-nightly.14", nightly.name)
+        assertEquals(180014, nightly.code)
+        assertTrue(nightly.code < ReleaseVersions.stable("0.18.0").code)
+        assertEquals("0.18.0-nightly.1", ReleaseVersions.nightly("0.17.9", "0.18.0", 1).name)
+        assertEquals("0.18.1-nightly.1", ReleaseVersions.nightly("0.18.0", "0.18.0", 1).name)
+        assertEquals("0.18.2-nightly.1", ReleaseVersions.nightly("0.18.1", "0.18.0", 1).name)
+        assertThrows(IllegalArgumentException::class.java) { ReleaseVersions.nightly("0.16.7", "0.18", 1) }
     }
 
     @Test
@@ -39,10 +51,10 @@ class ReleaseVersionsTest {
         // 0.16.2 shipped as versionCode 39, before this numbering
         val order = listOf(
             39,
-            ReleaseVersions.nightly("0.16.2", 1).code,
-            ReleaseVersions.nightly("0.16.2", 98).code,
+            ReleaseVersions.nightly("0.16.2", "0.1.0", 1).code,
+            ReleaseVersions.nightly("0.16.2", "0.1.0", 98).code,
             ReleaseVersions.stable("0.16.3").code,
-            ReleaseVersions.nightly("0.16.3", 1).code,
+            ReleaseVersions.nightly("0.16.3", "0.1.0", 1).code,
             ReleaseVersions.stable("0.17.0").code
         )
         assertEquals(listOf(39, 160301, 160398, 160399, 160401, 170099), order)
@@ -52,10 +64,10 @@ class ReleaseVersionsTest {
 
     @Test
     fun forBuild_readsTheGradleProperties() {
-        assertEquals("0.16.2", ReleaseVersions.forBuild("0.16.2", null, null).name)
-        assertEquals(160299, ReleaseVersions.forBuild("0.16.2", "", null).code)
-        assertEquals("A stable build ignores the number", 160299, ReleaseVersions.forBuild("0.16.2", "stable", "4").code)
-        val nightly = ReleaseVersions.forBuild("0.16.2", "nightly", " 4 ")
+        assertEquals("0.16.2", ReleaseVersions.forBuild("0.16.2", "0.1.0", null, null).name)
+        assertEquals(160299, ReleaseVersions.forBuild("0.16.2", "0.1.0", "", null).code)
+        assertEquals("A stable build ignores the number", 160299, ReleaseVersions.forBuild("0.16.2", "0.1.0", "stable", "4").code)
+        val nightly = ReleaseVersions.forBuild("0.16.2", "0.1.0", "nightly", " 4 ")
         assertEquals("0.16.3-nightly.4", nightly.name)
         assertEquals(160304, nightly.code)
     }
@@ -63,7 +75,7 @@ class ReleaseVersionsTest {
     @Test
     fun forBuild_refusesWhatItCannotNumber() {
         fun refused(release: String, channel: String?, number: String?) =
-            assertThrows(IllegalArgumentException::class.java) { ReleaseVersions.forBuild(release, channel, number) }
+            assertThrows(IllegalArgumentException::class.java) { ReleaseVersions.forBuild(release, "0.1.0", channel, number) }
 
         refused("0.16.2", "beta", null)
         refused("0.16.2", "nightly", null)

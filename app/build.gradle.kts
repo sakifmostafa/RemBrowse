@@ -46,16 +46,23 @@ val releaseSigning = run {
 /**
  * The last stable version, the one source of every build's version. A stable build is this version;
  * a nightly build (-Prembrowse.channel=nightly -Prembrowse.nightlyNumber=N, N from 1 to 98) leads
- * up to its next patch and is named "X.Y.(Z+1)-nightly.N". versionCode is 100 times
+ * up to nextVersion and is named "<nextVersion>-nightly.N". versionCode is 100 times
  * (X*10000 + Y*100 + Z), plus 99 for a stable build or N for a nightly, Y and Z at most 99: so
  * 0.16.3-nightly.1 is 160301, above 0.16.2 (versionCode 39), and the stable 0.16.3 is 160399,
  * above all its nightlies (see buildSrc's ReleaseVersions). Bump this for each stable release;
- * the nightlies after it then lead up to the patch after the new version.
+ * the nightlies after it then lead up to a version after the new one.
  */
 val releaseVersion = "0.16.7"
 
+/**
+ * The version the nightlies lead up to. Once a stable release has reached it, they lead up to that
+ * release's next patch until this is raised again.
+ */
+val nextVersion = "0.18.0"
+
 val buildVersion: ReleaseVersions.Version = ReleaseVersions.forBuild(
     releaseVersion,
+    nextVersion,
     project.findProperty("rembrowse.channel")?.toString(),
     project.findProperty("rembrowse.nightlyNumber")?.toString()
 )

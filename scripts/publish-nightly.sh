@@ -18,7 +18,8 @@
 #     for the VirusTotal key) linked to ../RemBrowser/ as in the other worktrees. Each run resets it
 #     to the tip of next, so it must never be edited by hand.
 #  2. The nightly number N is the count of commits since the tag v<releaseVersion> (the last stable
-#     version, from app/build.gradle.kts); the version is X.Y.(Z+1)-nightly.N. N must be 1..98.
+#     version, from app/build.gradle.kts); the version is <nextVersion>-nightly.N, or
+#     X.Y.(Z+1)-nightly.N when nextVersion isn't above releaseVersion. N must be 1..98.
 #     The v* tags are fetched first: a tag vX.Y.Z above releaseVersion (a stable release tagged
 #     without bumping it) stops the run. So do commits since the stable tag whose messages, author
 #     or committer carry names or trailers that must not reach the public repo.
@@ -125,9 +126,11 @@ main() {
   echo "==> Building nightly at ${SHA:0:12}: $SUBJECT"
 
   # ---- 2. Nightly number and version ----
-  local RV TAG N VMAJ VMIN VPATCH EXPECTED_VN
+  local RV NV TAG N VMAJ VMIN VPATCH NMAJ NMIN NPATCH EXPECTED_VN
   RV="$(sed -n 's/^[[:space:]]*val releaseVersion = "\([0-9]\{1,4\}\.[0-9]\{1,4\}\.[0-9]\{1,4\}\)".*/\1/p' "$WT/app/build.gradle.kts" | head -n1)"
   [ -n "$RV" ] || fail "app/build.gradle.kts has no line val releaseVersion = \"X.Y.Z\""
+  NV="$(sed -n 's/^[[:space:]]*val nextVersion = "\([0-9]\{1,4\}\.[0-9]\{1,2\}\.[0-9]\{1,2\}\)".*/\1/p' "$WT/app/build.gradle.kts" | head -n1)"
+  [ -n "$NV" ] || fail "app/build.gradle.kts has no line val nextVersion = \"X.Y.Z\""
   TAG="v$RV"
   if ! git -C "$WT" rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
     echo "==> Fetching tag $TAG"
@@ -149,7 +152,13 @@ main() {
   fi
   [ "$N" -le 98 ] || fail "$N commits since $TAG: nightly numbers stop at 98, release a stable version first"
   IFS=. read -r VMAJ VMIN VPATCH <<< "$RV"
-  EXPECTED_VN="$VMAJ.$VMIN.$((10#$VPATCH + 1))-nightly.$N"
+  IFS=. read -r NMAJ NMIN NPATCH <<< "$NV"
+  # As ReleaseVersions.next
+  if (( 10#$NMAJ * 10000 + 10#$NMIN * 100 + 10#$NPATCH > 10#$VMAJ * 10000 + 10#$VMIN * 100 + 10#$VPATCH )); then
+    EXPECTED_VN="$NV-nightly.$N"
+  else
+    EXPECTED_VN="$VMAJ.$VMIN.$((10#$VPATCH + 1))-nightly.$N"
+  fi
   echo "    releaseVersion $RV, $N commit(s) since $TAG: nightly $N, versionName $EXPECTED_VN"
   public_repo_guard "$WT" "$TAG" "$SHA"
 

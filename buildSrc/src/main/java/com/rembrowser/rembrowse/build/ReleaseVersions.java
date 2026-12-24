@@ -11,13 +11,14 @@ import java.util.regex.Pattern;
  * <p>A version X.Y.Z has the code {@code X*10000 + Y*100 + Z}, with Y and Z at most 99:
  * <ul>
  *   <li>A stable build of X.Y.Z is named "X.Y.Z" with versionCode {@code code(X.Y.Z)*100 + 99}.</li>
- *   <li>Nightly build N (1 to 98) after the stable X.Y.Z leads up to the next patch, X.Y.(Z+1):
- *       it is named "X.Y.(Z+1)-nightly.N" with versionCode {@code code(X.Y.(Z+1))*100 + N}.</li>
+ *   <li>Nightly build N (1 to 98) after the stable X.Y.Z leads up to the next version, which is
+ *       the build's nextVersion when that is above X.Y.Z and otherwise the next patch, X.Y.(Z+1).
+ *       It is named "X.Y.(Z+1)-nightly.N" with versionCode {@code code(X.Y.(Z+1))*100 + N}.</li>
  * </ul>
  * So 0.16.3-nightly.1 (160301) installs over 0.16.2, which shipped as versionCode 39, and over
  * every earlier nightly, and the stable 0.16.3 (160399) installs over every 0.16.3 nightly. Each
  * stable release must bump the build's releaseVersion; nightlies then count again from 1 towards
- * the patch after it.
+ * the version after it.
  */
 public final class ReleaseVersions {
 
@@ -64,26 +65,32 @@ public final class ReleaseVersions {
         return new Version(releaseVersion, versionCode(code(releaseVersion), 99), STABLE);
     }
 
-    /** Nightly build {@code number} after the stable {@code releaseVersion}, leading up to its next patch. */
-    public static Version nightly(String releaseVersion, int number) {
+    /** Nightly build {@code number} after the stable {@code releaseVersion}, leading up to {@link #next}. */
+    public static Version nightly(String releaseVersion, String nextVersion, int number) {
         if (number < 1 || number > MAX_NIGHTLY) {
             throw new IllegalArgumentException(
                 "The nightly number must be from 1 to " + MAX_NIGHTLY + ", not " + number);
         }
+        String next = next(releaseVersion, nextVersion);
+        return new Version(next + "-" + NIGHTLY + "." + number, versionCode(code(next), number), NIGHTLY);
+    }
+
+    /** The version after {@code releaseVersion}: {@code nextVersion} if it is above it, else its next patch. */
+    public static String next(String releaseVersion, String nextVersion) {
+        if (code(nextVersion) > code(releaseVersion)) return nextVersion;
         int[] parts = parse(releaseVersion);
         if (parts[2] == 99) {
             throw new IllegalArgumentException(
                 releaseVersion + " has no next patch version (it would be above 99); release a new minor version");
         }
-        String next = parts[0] + "." + parts[1] + "." + (parts[2] + 1);
-        return new Version(next + "-" + NIGHTLY + "." + number, versionCode(code(next), number), NIGHTLY);
+        return parts[0] + "." + parts[1] + "." + (parts[2] + 1);
     }
 
     /**
      * The build asked for by the Gradle properties rembrowse.channel ("stable" when null or blank)
      * and rembrowse.nightlyNumber (required for a nightly, unused for a stable build).
      */
-    public static Version forBuild(String releaseVersion, String channel, String nightlyNumber) {
+    public static Version forBuild(String releaseVersion, String nextVersion, String channel, String nightlyNumber) {
         String chosen = channel == null || channel.trim().isEmpty() ? STABLE : channel.trim();
         if (STABLE.equals(chosen)) return stable(releaseVersion);
         if (!NIGHTLY.equals(chosen)) {
@@ -101,7 +108,7 @@ public final class ReleaseVersions {
             throw new IllegalArgumentException(
                 "-Prembrowse.nightlyNumber must be a whole number from 1 to " + MAX_NIGHTLY + ", not \"" + nightlyNumber + "\"");
         }
-        return nightly(releaseVersion, number);
+        return nightly(releaseVersion, nextVersion, number);
     }
 
     /**
