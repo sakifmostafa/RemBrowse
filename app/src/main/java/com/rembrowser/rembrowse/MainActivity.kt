@@ -105,7 +105,11 @@ import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.sync.HttpSyncServer
+import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
+import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
+import okhttp3.OkHttpClient
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
 import org.mozilla.geckoview.GeckoView
 import android.graphics.Bitmap
@@ -179,6 +183,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val downloads: DownloadsViewModel
     val updates: UpdatesViewModel
     val terminal: TerminalViewModel
+    val sync: SyncViewModel
 
     /**
      * The upload request the system file picker is open for. Kept here, not in the activity, so
@@ -233,6 +238,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             openUrlInNewTab = ::openTabForExtension
         )
         engine.onFocusedSessionChanged = extensionManager::setActiveSession
+        app.openSync?.handOver()
         app.openBrowser?.handOver()
         browser = BrowserViewModel(
             engine = engine,
@@ -305,6 +311,19 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             postToMain = { mainHandler.post(it) },
             onTabTitleChanged = browser::setTerminalTitle
         )
+        // Sync's own client, made when first used: its calls last as long as the server lets them wait
+        val syncClient by lazy { OkHttpClient() }
+        sync = SyncViewModel(
+            browser = browser,
+            store = SharedPrefsSyncStore(application),
+            secrets = KeystoreSecretStore(application),
+            serverAt = { address, key -> HttpSyncServer(address, key, syncClient) },
+            scope = viewModelScope,
+            isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
+            defaultDeviceName = Build.MODEL,
+            onNotice = downloads::reportMessage
+        )
+        app.openSync = sync
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
             browser.uiState
@@ -365,6 +384,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         // again already: then that is for the newer one to say.
         if (app.openBrowser === browser) {
             app.openBrowser = null
+            app.openSync = null
             keepAlive.onDisconnectAll = null
             keepAlive.setOpenSshSessions(0)
             keepAlive.setKeepPagesSetting(false)
@@ -587,6 +607,7 @@ class MainActivity : ComponentActivity() {
                                 DefaultBrowserActions({ defaultBrowser.isRemBrowse() }, ::chooseDefaultBrowser)
                             },
                             terminalViewModel = holder.terminal,
+                            syncViewModel = holder.sync,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },
@@ -797,6 +818,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         holder.browser.setWindowShown(true)
         holder.keepAlive.setWindowShown(true)
+        holder.sync.setWindowShown(true)
         // Only a window on screen can show the system's permission dialog
         holder.androidPermissions.attach(launchAndroidPermissions)
     }
@@ -809,7 +831,10 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         holder.browser.setWindowShown(false)
         // Being re-created is not leaving the screen
-        if (!isChangingConfigurations) holder.keepAlive.setWindowShown(false)
+        if (!isChangingConfigurations) {
+            holder.keepAlive.setWindowShown(false)
+            holder.sync.setWindowShown(false)
+        }
         holder.androidPermissions.detach(launchAndroidPermissions)
     }
 

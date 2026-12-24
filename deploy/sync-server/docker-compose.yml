@@ -1,0 +1,38 @@
+# RemBrowse sync server. See README.md.
+#
+#   echo "SYNC_KEY=$(openssl rand -hex 24)" > .env && chmod 600 .env
+#   docker compose up -d
+
+name: rembrowse-sync
+
+services:
+  sync:
+    build: .
+    image: rembrowse-sync
+    container_name: rembrowse-sync
+    restart: unless-stopped
+    read_only: true
+    environment:
+      SYNC_KEY: ${SYNC_KEY:?make one with openssl rand -hex 24 and put it in .env}
+    volumes:
+      - data:/data
+    ports:
+      # This computer only. SYNC_BIND=0.0.0.0 opens it to your home network.
+      - "${SYNC_BIND:-127.0.0.1}:${SYNC_PORT:-8475}:8080"
+    mem_limit: 256m
+    logging:
+      options:
+        max-size: 1m
+        max-file: "2"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  data: {}

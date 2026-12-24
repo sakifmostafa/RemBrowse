@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FindInPage
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
@@ -130,7 +132,10 @@ import com.rembrowser.rembrowse.ui.components.rememberReduceMotion
 import com.rembrowser.rembrowse.ui.components.reportCaptureRegion
 import com.rembrowser.rembrowse.ui.components.sendPdfToPrinter
 import com.rembrowser.rembrowse.ui.components.SettingsActions
+import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
 import com.rembrowser.rembrowse.ui.components.SettingsPage
+import com.rembrowser.rembrowse.ui.components.SyncActions
+import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.ui.components.TabDragGhost
 import com.rembrowser.rembrowse.ui.components.TabDragState
 import com.rembrowser.rembrowse.ui.components.TabRail
@@ -147,6 +152,7 @@ import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
 import androidx.compose.ui.platform.LocalContext
@@ -171,6 +177,9 @@ class BrowserChromeState {
     var tabSwitcherBack by mutableFloatStateOf(0f)
         internal set
     var showCommandPalette by mutableStateOf(false)
+
+    /** The page to choose another device for, while the dialog asking for it is open. */
+    var pageToSend by mutableStateOf<SyncedPage?>(null)
     var showBookmarks by mutableStateOf(false)
 
     /**
@@ -216,6 +225,7 @@ class BrowserChromeState {
             return
         }
         showCommandPalette = false
+        pageToSend = null
         showTabSwitcher = false
         showGoToAddress = true
     }
@@ -302,6 +312,8 @@ fun RemBrowseScreen(
     defaultBrowser: DefaultBrowserActions? = null,
     /** Terminal tabs and Settings → Terminal; null leaves them empty (as in tests that don't need them). */
     terminalViewModel: TerminalViewModel? = null,
+    /** Settings → Sync and sending pages to other devices; null leaves them out. */
+    syncViewModel: SyncViewModel? = null,
     /**
      * Copies the window pixels in the area (window coordinates, the overlay already gone) to the
      * clipboard as a picture, and says what became of it. Cancelled if it takes too long, after
@@ -416,6 +428,23 @@ fun RemBrowseScreen(
             is TerminalTarget.Address -> "ssh ${target.display}"
             is TerminalTarget.SavedHost -> terminalState?.hosts?.firstOrNull { it.id == target.hostId }?.let { "ssh ${it.address}" } ?: "Terminal"
         }
+    }
+    val syncState = syncViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val syncActions = remember(syncViewModel) {
+        syncViewModel?.let { sync ->
+            SyncActions(
+                onSetUp = sync::setUp,
+                onJoin = sync::join,
+                onTurnOff = sync::turnOff,
+                onSyncNow = sync::syncNow,
+                onSetSyncBookmarks = sync::setSyncBookmarks,
+                onSetShareTabs = sync::setShareTabs,
+                onShowPairingCode = sync::showPairingCode,
+                onClosePairing = sync::closePairing,
+                onRemoveDevice = sync::removeDevice,
+                onOpenPage = { url -> browserViewModel.openNewTab(url) }
+            )
+        } ?: SyncActions()
     }
     val terminalActions = remember(terminalViewModel) {
         terminalViewModel?.let { terminal ->
@@ -550,6 +579,14 @@ fun RemBrowseScreen(
     // Null when there is no address another app could open: RemBrowse's own pages, a file
     val sharePage: (() -> Unit)? = browserState.activeTab?.takeIf { UrlResolver.isWebUrl(it.url) }?.let { tab ->
         { onShare(SharedContent.ofAddress(tab.url, tab.title)) }
+    }
+    val otherDevices = syncState?.devices.orEmpty()
+    // The page is remembered from when it was asked for: a pane can change under the dialog
+    val sendToDevice: (() -> Unit)? = browserState.activeTab
+        ?.takeIf { otherDevices.isNotEmpty() && UrlResolver.isWebUrl(it.url) }
+        ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, tab.title) } }
+    val showOtherDevices: (() -> Unit)? = if (otherDevices.isEmpty()) null else {
+        { openSettings(SettingsSection.SYNC) }
     }
     // The tab switcher stays open: it can be taken too
     val takeScreenshot = {
@@ -834,6 +871,8 @@ fun RemBrowseScreen(
                         onFindInPage = openFindInPage,
                         onPrint = printPage,
                         onShare = sharePage,
+                        onSendToDevice = sendToDevice,
+                        onShowOtherDevices = showOtherDevices,
                         onTakeScreenshot = takeScreenshot,
                         onOpenExtensions = openExtensions,
                         onOpenSettings = { openSettings(null) },
@@ -908,6 +947,8 @@ fun RemBrowseScreen(
                                     defaultBrowser = defaultBrowser,
                                     terminal = terminalState,
                                     terminalActions = terminalActions,
+                                    sync = syncState,
+                                    syncActions = syncActions,
                                     sitePermissions = sitePermissions,
                                     sitePermissionActions = sitePermissionActions
                                 )
@@ -1180,6 +1221,12 @@ fun RemBrowseScreen(
             sharePage?.let { share ->
                 PaletteCommand("share", "Share page…", Icons.Outlined.Share, keywords = listOf("send", "link"), promotable = false, action = share)
             },
+            sendToDevice?.let { send ->
+                PaletteCommand("send_to_device", "Send to your device…", Icons.Outlined.Devices, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = send)
+            },
+            showOtherDevices?.let { show ->
+                PaletteCommand("other_devices", "Tabs on other devices", Icons.Outlined.Sync, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = show)
+            },
             PaletteCommand(
                 "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, "Ctrl+Alt+S",
                 keywords = listOf("screenshot", "capture", "snip"), action = takeScreenshot
@@ -1262,6 +1309,17 @@ fun RemBrowseScreen(
             },
             onEnterTaken = { chrome.swallowNextEnterUp = true },
             onDismiss = chrome::closeGoToAddress
+        )
+    }
+
+    chrome.pageToSend?.let { page ->
+        SendToDeviceDialog(
+            devices = otherDevices,
+            onSend = { device ->
+                chrome.pageToSend = null
+                syncViewModel?.sendPage(device.id, page.url, page.title)
+            },
+            onDismiss = { chrome.pageToSend = null }
         )
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FindInPage
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -169,6 +171,10 @@ fun BrowserTopBar(
     onPrint: () -> Unit = {},
     /** Opens the share sheet for the active page; null when its address is of no use to another app. */
     onShare: (() -> Unit)? = null,
+    /** Sends the active page to another of the user's devices; null while there is none, or no page to send. */
+    onSendToDevice: (() -> Unit)? = null,
+    /** Shows the pages open on the user's other devices; null while there is none. */
+    onShowOtherDevices: (() -> Unit)? = null,
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
     onTakeScreenshot: () -> Unit = {},
     onNewTerminal: () -> Unit = {},
@@ -315,6 +321,8 @@ fun BrowserTopBar(
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
                 onShare = onShare,
+                onSendToDevice = onSendToDevice,
+                onShowOtherDevices = onShowOtherDevices,
                 onTakeScreenshot = onTakeScreenshot,
                 onOpenExtensions = onOpenExtensions,
                 onOpenSettings = onOpenSettings,
@@ -924,6 +932,8 @@ private fun MoreMenu(
     onFindInPage: () -> Unit,
     onPrint: () -> Unit,
     onShare: (() -> Unit)?,
+    onSendToDevice: (() -> Unit)?,
+    onShowOtherDevices: (() -> Unit)?,
     onTakeScreenshot: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1042,6 +1052,14 @@ private fun MoreMenu(
                 modifier = Modifier.testTag("menu_share")
             )
         }
+        if (onSendToDevice != null) {
+            RemMenuItem(
+                text = { Text("Send to your device…") },
+                leadingIcon = { MenuIcon(Icons.Outlined.Devices) },
+                onClick = run(onSendToDevice),
+                modifier = Modifier.testTag("menu_send_to_device")
+            )
+        }
         // Anything in the window can be taken, so it is never greyed out
         RemMenuItem(
             text = { Text("Take screenshot") },
@@ -1072,6 +1090,14 @@ private fun MoreMenu(
             onClick = run(onOpenHistory),
             modifier = Modifier.testTag("menu_history")
         )
+        if (onShowOtherDevices != null) {
+            RemMenuItem(
+                text = { Text("Tabs on other devices") },
+                leadingIcon = { MenuIcon(Icons.Outlined.Sync) },
+                onClick = run(onShowOtherDevices),
+                modifier = Modifier.testTag("menu_other_devices")
+            )
+        }
         RemMenuItem(
             text = { Text("Downloads") },
             leadingIcon = { MenuIcon(Icons.Outlined.FileDownload) },

@@ -21,6 +21,7 @@ import com.rembrowser.rembrowse.engine.iconImageLoader
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import java.io.IOException
 import okhttp3.OkHttp
 import org.mozilla.geckoview.GeckoRuntime
@@ -60,6 +61,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null
+
+    /** [openBrowser]'s sync, which stops with it. */
+    var openSync: SyncViewModel? = null
 
     /**
      * Keeps RemBrowse running in the background while SSH sessions are open, or pages are kept

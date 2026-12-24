@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
@@ -104,6 +105,7 @@ import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
 import com.rembrowser.rembrowse.model.UpdateStatus
 import com.rembrowser.rembrowse.model.UpdatesUiState
@@ -139,6 +141,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
         SettingsSection.EXTENSIONS -> Icons.Outlined.Extension
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal
+        SettingsSection.SYNC -> Icons.Outlined.Sync
         SettingsSection.ABOUT -> Icons.Outlined.Info
     }
 
@@ -213,6 +216,9 @@ fun SettingsPage(
     /** Saved hosts and keys, for Terminal; null leaves the section empty. */
     terminal: TerminalUiState? = null,
     terminalActions: TerminalSettingsActions? = null,
+    /** The user's other devices, for Sync; null leaves the section empty. */
+    sync: SyncUiState? = null,
+    syncActions: SyncActions = SyncActions(),
     /** The remembered site permission decisions, for Site permissions. */
     sitePermissions: List<SitePermissionEntry> = emptyList(),
     sitePermissionActions: SitePermissionActions = SitePermissionActions()
@@ -327,6 +333,7 @@ fun SettingsPage(
                         SettingsSection.TERMINAL -> if (terminal != null && terminalActions != null) {
                             TerminalSettingsSection(state = terminal, actions = terminalActions)
                         }
+                        SettingsSection.SYNC -> if (sync != null) SyncSettingsSection(state = sync, actions = syncActions)
                         SettingsSection.EXTENSIONS, SettingsSection.HISTORY -> Unit
                     }
                 }

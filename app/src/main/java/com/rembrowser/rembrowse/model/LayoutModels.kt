@@ -137,6 +137,9 @@ enum class SettingsSection(val path: String, val label: String) {
     DOWNLOADS("downloads", "Downloads"),
     EXTENSIONS("extensions", "Extensions"),
     TERMINAL("terminal", "Terminal"),
+
+    /** The user's other devices: bookmarks kept the same, and the pages open there. */
+    SYNC("sync", "Sync"),
     ABOUT("about", "About");
 
     val url: String

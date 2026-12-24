@@ -51,6 +51,7 @@ import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.util.DownloadFileNames
+import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.io.File
 import java.io.FileInputStream
@@ -109,9 +110,9 @@ class BrowserViewModel(
      * with it, like [siteIcons].
      */
     private val declaredIconStore: DeclaredSiteIconStore = NoDeclaredSiteIcons
-) {
+) : SyncedBrowser {
     private val _uiState = MutableStateFlow(BrowserUiState())
-    val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+    override val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     /** Pages visited, most recent first; one entry per address (see [HistoryEntry]). */
     private val _history = MutableStateFlow(historyStore.load())
@@ -1404,6 +1405,20 @@ class BrowserViewModel(
         _uiState.value = current.copy(bookmarks = updatedBookmarks)
         persistCurrentState()
     }
+
+    /** The bookmarks and folders as the user's other devices have changed them, too (see SyncViewModel). */
+    override fun applySyncedBookmarks(content: BookmarkShelfContent) {
+        _uiState.update { it.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders) }
+        persistCurrentState()
+    }
+
+    /** Opens a page another of the user's devices sent, without leaving the one in front. */
+    override fun openSentPage(url: String) {
+        openTabInBackground(url, openerTabId = null)
+        persistCurrentState()
+    }
+
+    override fun flushSaved() = repository.flush()
 
     fun removeBookmark(bookmarkId: String) {
         _uiState.update { state ->
