@@ -145,17 +145,13 @@ android {
             }
         }
         release {
-            // Shrink only (see proguard-rules.pro): removes unused library code, mostly the
-            // bundled icon set, without renaming or rewriting anything.
+            // Removes unused library code, mostly the bundled icon set, and optimises the rest
+            // without renaming anything (see proguard-rules.pro)
             isMinifyEnabled = true
             // Drops resources nothing uses (about 0.3 MB)
             isShrinkResources = true
-            // No getDefaultProguardFile(): Android Gradle Plugin 9 offers only
-            // proguard-android-optimize.txt, whose -allowaccessmodification makes R8 turn private
-            // members public even with -dontoptimize. proguard-defaults.pro is AGP's
-            // proguard-android.txt (the same keep rules, without that line).
             proguardFiles(
-                "proguard-defaults.pro",
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
             // Only ever signed with the RemBrowse key: without it, packaging a release stops with

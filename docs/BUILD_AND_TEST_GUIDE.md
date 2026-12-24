@@ -24,7 +24,7 @@ Or by hand:
   curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
   android sdk install platforms/android-37.2 build-tools/36.0.0 platform-tools
   ```
-* **The build tools themselves** are fetched by Gradle; nothing to install: Gradle 9.9.2 (the wrapper) and Android Gradle Plugin 9.5.3, which compiles the Kotlin code itself with Kotlin 2.4.21 (there is no separate Kotlin Android plugin; the version is pinned in the root `build.gradle.kts`). Both need a JDK 17 or newer to run. Gradle 9 writes its problems report (compiler warnings) to `build/reports/problems/` at the repository root; it is scratch output, not a release file, and `.gitignore` leaves it out.
+* **The build tools themselves** are fetched by Gradle; nothing to install: Gradle 9.9.4 (the wrapper) and Android Gradle Plugin 9.5.3, which compiles the Kotlin code itself with Kotlin 2.5.0 (there is no separate Kotlin Android plugin; the version is pinned in the root `build.gradle.kts`). Both need a JDK 17 or newer to run. Gradle 9 writes its problems report (compiler warnings) to `build/reports/problems/` at the repository root; it is scratch output, not a release file, and `.gitignore` leaves it out.
 * Ensure `local.properties` points to your Android SDK directory:
   ```properties
   sdk.dir=/home/droid/Android/Sdk
@@ -46,7 +46,7 @@ PROJECT_CACHE_DIR="$HOME/.cache/projects/$(basename "$PWD")-$(pwd -P | sha1sum |
 
 ## 3. Running Automated Tests
 
-Run all **688 tests** (JVM unit tests, Robolectric persistence and headless Jetpack Compose UI tests):
+Run all the tests, about 2,000 (JVM unit tests, Robolectric persistence and headless Jetpack Compose UI tests):
 
 ```bash
 ./gradlew testDebugUnitTest --no-daemon \
@@ -157,7 +157,7 @@ build/update.json
 
 To publish a new version: first `bash scripts/check-updates.sh`, which lists every library, plugin, the Gradle wrapper and GeckoView that has a newer stable release (alpha, beta and release candidates are ignored; GeckoView is compared on the same artifact, so the same channel; uBlock Origin's current version on addons.mozilla.org is shown for information only, as the app installs the latest copy from there). It needs only `curl` and standard tools, prints one line per item and a summary, and exits 0 when everything is current, 1 when something is outdated and 2 when a lookup failed. Update what it reports, or decide to wait, before building. Then `./gradlew publishApk` (above), then `bash scripts/virustotal-scan.sh`, then `bash scripts/publish-to-site.sh` (see "The download site" below), then commit, push, and create the GitHub release. The scan uploads both APKs to VirusTotal (or reuses an existing analysis of the same SHA-256), waits up to about 20 minutes per file, and writes `build/virustotal.json` (read by the download page) and `build/virustotal.md` (the release-notes block). `--dir <folder>` scans a release written to another folder, as the nightly script does. It exits non-zero if any engine reports malicious or suspicious, because APKs sometimes get false positives: open the report links, and rerun with `--allow-detections` only after looking. `--dry-run` writes fixture output without a key or network (the site refuses that file). **The API key** is read from the `VT_API_KEY` environment variable, else from the `VT_API_KEY=` line in the repo-root `.env` (gitignored, mode 600; read as text, not sourced), else from `~/.config/virustotal/api_key` (mode 600). It is passed to curl from a private temp file and never printed. The free API allows 4 requests a minute and 500 a day, so a scan takes a few minutes.
 
-To publish a new version, then, run `bash scripts/publish-to-site.sh` (`--skip-virustotal` to publish without a scan), commit `VERSION.txt`, `update.json`, `virustotal.json` and `virustotal.md` to keep the record (the APKs are not committed since 0.14.0; `.gitignore` leaves them out), push, and attach all three release files to a GitHub release: `gh release create v$VERSION build/RemBrowse-arm64-v8a.apk build/RemBrowse-x86_64.apk build/update.json --title "RemBrowse $VERSION" --notes-file <(cat <the CHANGELOG entry> ; echo ; cat build/virustotal.md)` (the notes carry `build/virustotal.md`). `update.json` holds the version, the oldest Android the APKs install on (`minSdk`) and each APK's size and SHA-256; copies of RemBrowse already installed read it from the latest GitHub release for **Settings → About → Updates** and the daily check (`https://github.com/sakifmostafa/RemBrowse/releases/latest/download/update.json`, which GitHub redirects to the newest release's copy), and fetch the APKs from the same release, so a release must carry all three files and never be edited to swap one. The download page reads the site's own copy. A build that looks for updates elsewhere: `./gradlew publishApk -Prembrowse.updateUrl=https://example.com/rembrowse/`. Release APKs are about 104–109 MB: the native engine is stored compressed, GeckoView's `omni.ja` is stored uncompressed so the engine can read it in place, Gecko's crash-report tools (`libcrashtools.so`) are left out, and unused library code and resources are removed (shrink only; nothing is renamed or optimised, see `app/proguard-rules.pro`; `app/proguard-defaults.pro` is Android Gradle Plugin's standard keep rules, copied because AGP 9 only offers them with `-allowaccessmodification`, which would make private code public).
+To publish a new version, then, run `bash scripts/publish-to-site.sh` (`--skip-virustotal` to publish without a scan), commit `VERSION.txt`, `update.json`, `virustotal.json` and `virustotal.md` to keep the record (the APKs are not committed since 0.14.0; `.gitignore` leaves them out), push, and attach all three release files to a GitHub release: `gh release create v$VERSION build/RemBrowse-arm64-v8a.apk build/RemBrowse-x86_64.apk build/update.json --title "RemBrowse $VERSION" --notes-file <(cat <the CHANGELOG entry> ; echo ; cat build/virustotal.md)` (the notes carry `build/virustotal.md`). `update.json` holds the version, the oldest Android the APKs install on (`minSdk`) and each APK's size and SHA-256; copies of RemBrowse already installed read it from the latest GitHub release for **Settings → About → Updates** and the daily check (`https://github.com/sakifmostafa/RemBrowse/releases/latest/download/update.json`, which GitHub redirects to the newest release's copy), and fetch the APKs from the same release, so a release must carry all three files and never be edited to swap one. The download page reads the site's own copy. A build that looks for updates elsewhere: `./gradlew publishApk -Prembrowse.updateUrl=https://example.com/rembrowse/`. Release APKs are about 99–104 MB: the native engine is stored compressed, GeckoView's `omni.ja` is stored uncompressed so the engine can read it in place, Gecko's crash-report tools (`libcrashtools.so`) are left out, and R8 removes unused code and resources and optimises the rest, without renaming anything (see `app/proguard-rules.pro`, and "Reading a stack trace" below for what that does to a crash report).
 
 ### The download site
 
@@ -195,6 +195,15 @@ APK="build/RemBrowse-x86_64.apk"
 "$HOME/Android/Sdk/build-tools/36.0.0/aapt2" dump badging "$APK" | grep -E 'package:|targetSdkVersion:|application-label:|native-code:'
 "$HOME/Android/Sdk/build-tools/36.0.0/apksigner" verify --verbose "$APK"
 ```
+
+### Reading a stack trace
+
+A release build's stack trace names real classes and methods, since nothing is renamed, but its line numbers are R8's own, and a method that was merged into its caller is missing. The build's `mapping.txt` puts both back. It is not kept with a release (it is about 95 MB): the same commit builds the same file again.
+
+1. Check out the commit the build came from: the `commit` in its `update.json`, or the release's `v*` tag.
+2. Build the file: `./gradlew :app:minifyReleaseWithR8` writes `app/build/outputs/mapping/release/mapping.txt`. It needs no signing key.
+3. Compare the ids: the trace has `r8-map-id-` and an id where a file name would be, and that id is the `pg_map_id` at the top of the right `mapping.txt`.
+4. Translate the trace: `"$HOME/Android/Sdk/cmdline-tools/latest/bin/retrace" app/build/outputs/mapping/release/mapping.txt trace.txt`.
 
 ---
 

@@ -1,7 +1,12 @@
-# Release builds are shrunk only: unused classes are removed, but nothing is renamed or
-# rewritten, so stack traces stay readable and behaviour matches the debug build.
+# R8 removes unused code from release builds and optimises the rest, with the rules the Android
+# Gradle Plugin ships for that (proguard-android-optimize.txt) and the ones here. Nothing is
+# renamed, so a stack trace still names real classes and methods. Methods that were merged into
+# their caller are missing from it, and the line numbers are R8's own: the build's mapping.txt
+# translates both (see "Reading a stack trace" in docs/BUILD_AND_TEST_GUIDE.md).
+#
+# The tests run the code as compiled, before R8. After updating R8 (it comes with the Android
+# Gradle Plugin), Kotlin or a library that finds classes by name, try a release build on a device.
 -dontobfuscate
--dontoptimize
 
 # GeckoView is driven from native code and by reflection; keep all of it.
 -keep class org.mozilla.geckoview.** { *; }
