@@ -10,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.ArrivedPage
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.Autocomplete.LoginEntry
 import org.mozilla.geckoview.Autocomplete.LoginSaveOption
@@ -53,7 +54,7 @@ class PagePasswordsTest {
 
     /** The tab is on the page at [url], as the engine reports it. */
     private fun visit(url: String, tabId: String = "a") {
-        page(tabId).arrived(url)
+        page(tabId).arrived(url, ArrivedPage.NEW)
         passwords.onLocationChange(tabId, url)
     }
 
@@ -254,7 +255,7 @@ class PagePasswordsTest {
         visit(shop)
         val behind = Select(placeholder)
         enter(behind)
-        page("a").arrived("https://evil.example/")
+        page("a").arrived("https://evil.example/", ArrivedPage.NEW)
         assertFalse(passwords.fillIn(entered.last(), alice))
         assertTrue(behind.isDismissed)
 

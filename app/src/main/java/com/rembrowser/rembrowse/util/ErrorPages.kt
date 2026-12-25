@@ -10,7 +10,9 @@ object ErrorPages {
 
     fun buildHtml(failedUrl: String, title: String, message: String): String {
         val retry = if (UrlResolver.isWebUrl(failedUrl)) {
-            """<a class="retry" href="${escapeHtml(failedUrl)}">Try again</a>"""
+            // Loaded again, not gone to: this page has that address, so with a # in it the link would
+            // only look for that place in here. The link itself is for opening it in a new tab, say.
+            """<a class="retry" href="${escapeHtml(failedUrl)}" onclick="location.reload(); return false">Try again</a>"""
         } else {
             ""
         }
