@@ -95,10 +95,7 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
      */
     val mediaPlayback: MediaPlayback by lazy {
         val main = Handler(Looper.getMainLooper())
-        MediaPlayback(mediaOutput, after = { millis, block ->
-            main.postDelayed(block, millis);
-            { main.removeCallbacks(block) }
-        })
+        MediaPlayback(mediaOutput, after = main::callLater)
     }
 
     /** Gives a media key to the media controls; false when there are none. */
@@ -175,4 +172,13 @@ internal fun keepComposeInputAsTested() {
     // A Compose view with nothing focusable of its own left out of Android's focus search, and
     // Tab handled differently between Compose and the views inside it (pages, terminals)
     ComposeUiFlags.isBypassUnfocusableComposeViewEnabled = false
+}
+
+/** Runs [block] after [millis], unless what this returns is called before. */
+internal fun Handler.callLater(millis: Long, block: () -> Unit): () -> Unit {
+    // One object for both: handed over as a function, each call would wrap it in a Runnable of its
+    // own, and the handler finds what to remove by identity
+    val task = Runnable(block)
+    postDelayed(task, millis)
+    return { removeCallbacks(task) }
 }

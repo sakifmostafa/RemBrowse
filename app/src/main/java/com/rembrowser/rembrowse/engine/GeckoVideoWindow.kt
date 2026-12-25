@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.mozilla.geckoview.ExperimentalGeckoViewApi
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -16,6 +17,7 @@ import org.mozilla.geckoview.PictureInPictureController.SessionPictureInPicture
  *
  * Main thread only.
  */
+@androidx.annotation.OptIn(ExperimentalGeckoViewApi::class)
 class GeckoVideoWindow internal constructor(private val sessions: VideoSessions) {
 
     class Player(val tabId: String, val session: GeckoSession, internal val source: GeckoSession)
@@ -111,6 +113,7 @@ internal interface VideoSessions {
     fun close(session: GeckoSession)
 }
 
+@androidx.annotation.OptIn(ExperimentalGeckoViewApi::class)
 internal class GeckoVideoSessions(private val runtime: GeckoRuntime) : VideoSessions {
 
     override fun request(source: GeckoSession, onDone: () -> Unit, onError: (Throwable?) -> Unit) {

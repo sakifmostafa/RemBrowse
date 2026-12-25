@@ -5,6 +5,7 @@ import com.rembrowser.rembrowse.model.DownloadedLanguage
 import com.rembrowser.rembrowse.model.LanguagePair
 import com.rembrowser.rembrowse.model.PageLanguage
 import com.rembrowser.rembrowse.model.TranslationLanguages
+import org.mozilla.geckoview.ExperimentalGeckoViewApi
 import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -79,6 +80,7 @@ internal interface TranslationCommands {
     fun forgetLanguages()
 }
 
+@androidx.annotation.OptIn(ExperimentalGeckoViewApi::class)
 private object GeckoTranslationCommands : TranslationCommands {
     override fun translate(session: GeckoSession, pair: LanguagePair): GeckoResult<Void> =
         session.sessionTranslation?.translate(pair.from, pair.to, TranslationOptions.Builder().downloadModel(true).build())
@@ -94,6 +96,7 @@ private object GeckoTranslationCommands : TranslationCommands {
     private const val RECENT_LANGUAGES_PREF = "browser.translations.mostRecentTargetLanguages"
 }
 
+@androidx.annotation.OptIn(ExperimentalGeckoViewApi::class)
 class GeckoPageTranslator internal constructor(private val commands: TranslationCommands) : PageTranslator {
     constructor() : this(GeckoTranslationCommands)
 

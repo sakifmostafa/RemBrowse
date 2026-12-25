@@ -118,7 +118,7 @@ internal class AndroidMediaOutput(
     }
 
     // For as long as something can be heard, which may be all night (see MediaPlayback.updateAwake)
-    @SuppressLint("WakelockTimeout")
+    @SuppressLint("WakelockTimeout", "Wakelock")
     override fun stayAwake(awake: Boolean) = if (awake) wakeLock.acquire() else wakeLock.release()
 
     // Of any app, but while RemBrowse has the sound the others are quiet

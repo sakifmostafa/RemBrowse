@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 /** The extensions being restarted right now, by id, kept on disk. */
 interface ExtensionRestartStore {
@@ -17,7 +18,7 @@ class SharedPrefsExtensionRestartStore(context: Context) : ExtensionRestartStore
 
     // On disk before Gecko starts: a note still on its way there is no use when the process dies
     override fun save(extensionIds: Set<String>) {
-        prefs.edit().putStringSet(KEY, extensionIds.toSet()).commit()
+        prefs.edit(commit = true) { putStringSet(KEY, extensionIds.toSet()) }
     }
 
     private companion object {

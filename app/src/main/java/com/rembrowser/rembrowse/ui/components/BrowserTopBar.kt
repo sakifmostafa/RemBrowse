@@ -75,6 +75,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -547,7 +548,7 @@ private fun AddressPill(
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
-    var fieldWidth by remember { mutableStateOf(0) }
+    var fieldWidth by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(isFocused) {
         if (!isFocused) {

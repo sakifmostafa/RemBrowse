@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.data
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.ReadingListRemoval
@@ -26,10 +27,10 @@ class SharedPrefsReadingListStore(
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val latest = LatestWriter<ReadingListContent>(writer) { content ->
-        prefs.edit()
-            .putString(KEY_ENTRIES, toJson(content.entries))
-            .putString(KEY_REMOVALS, removalsToJson(content.removals))
-            .apply()
+        prefs.edit {
+            putString(KEY_ENTRIES, toJson(content.entries))
+            putString(KEY_REMOVALS, removalsToJson(content.removals))
+        }
     }
 
     override fun load(): ReadingListContent {

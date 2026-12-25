@@ -36,6 +36,7 @@ import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.ExperimentalGeckoViewApi
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -610,6 +611,7 @@ class GeckoBrowserEngine(
         return adopted
     }
 
+    @androidx.annotation.OptIn(ExperimentalGeckoViewApi::class)
     private fun installDelegates(
         geckoSession: GeckoSession,
         handle: GeckoSessionHandle,

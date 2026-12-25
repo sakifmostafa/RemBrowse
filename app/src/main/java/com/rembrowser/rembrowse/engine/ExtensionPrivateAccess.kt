@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ArchivedAdBlocker
 import com.rembrowser.rembrowse.model.DefaultAdBlocker
 
@@ -28,7 +29,7 @@ class SharedPrefsExtensionPrivateAccessStore(context: Context) : ExtensionPrivat
         if (prefs.contains(extensionId)) prefs.getBoolean(extensionId, false) else null
 
     override fun setChoice(extensionId: String, allowed: Boolean?) {
-        prefs.edit().apply { if (allowed == null) remove(extensionId) else putBoolean(extensionId, allowed) }.apply()
+        prefs.edit { if (allowed == null) remove(extensionId) else putBoolean(extensionId, allowed) }
     }
 }
 

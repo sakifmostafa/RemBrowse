@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.data
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ClosedTab
 import java.util.concurrent.Executor
 import org.json.JSONArray
@@ -33,7 +34,7 @@ class SharedPrefsClosedTabStore(
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val latest = LatestWriter<List<ClosedTab>>(writer) { tabs ->
-        prefs.edit().putString(KEY_TABS, toJson(tabs)).apply()
+        prefs.edit { putString(KEY_TABS, toJson(tabs)) }
     }
 
     override fun load(): List<ClosedTab> {

@@ -9,8 +9,10 @@ import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageMenuAction
+import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.hasPrivateTabs
 import com.rembrowser.rembrowse.model.showsPrivateTab
+import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.sync.asSyncedPages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -223,6 +225,28 @@ class PrivateTabsTest {
         assertFalse(state.hasPrivateTabs)
         assertFalse(state.showsPrivateTab)
         assertTrue("no private session is left behind", engine.sessions.values.none { it.isPrivate })
+    }
+
+    @Test
+    fun aZoomSetInAPrivateTab_countsThereOnly_isNeverSaved_andGoesWithTheLastOne() {
+        val open = viewModel.openNewTab("https://secret.example/open")
+        session(open).simulatePageLoad("https://secret.example/open", "Open")
+        val first = openPrivatePage()
+        val second = openPrivatePage()
+        viewModel.zoomPage(ZoomChange.LARGER, second)
+
+        assertEquals(110, state.zoomOf(SECRET, isPrivate = true))
+        assertEquals("The same site in an ordinary tab", 100, state.zoomOf(SECRET))
+        assertEquals(mapOf("secret.example" to 110), engine.privateZoom)
+        assertTrue(engine.pageZoom!!.second.isEmpty())
+        assertTrue(repository.storedState.settings.siteZoom.isEmpty())
+
+        viewModel.closeTab(second)
+        assertEquals("Another private tab is open", 110, state.zoomOf(SECRET, isPrivate = true))
+        viewModel.closeTab(first)
+        assertEquals(100, state.zoomOf(SECRET, isPrivate = true))
+        assertTrue(engine.privateZoom.isEmpty())
+        assertTrue(repository.storedState.settings.siteZoom.isEmpty())
     }
 
     @Test
