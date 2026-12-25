@@ -356,4 +356,36 @@ class WorkspacesSnapshotTest {
         click("workspace_menu_new")
         save("workspaces-32-small-laptop-new-dialog")
     }
+
+    /** The name and the count share a line; the count is the one to give way. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi", fontScale = 1.5f)
+    fun phoneSwitcher_withLargerText() {
+        launch()
+        browserVm.renameWorkspace("work", "Reading list")
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        save("workspaces-33-phone-larger-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi", fontScale = 1.5f)
+    fun phoneHeldSideways_withLargerText() {
+        launch()
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        click("switcher_workspace_button")
+        click("workspace_menu_new")
+        save("workspaces-34-sideways-larger-text-new-dialog")
+    }
+
+    @Test
+    fun menuAmongMany() {
+        launch(railExpanded = true)
+        val ids = (1..27).map { browserVm.createWorkspace("Number $it", "work")!! }
+        browserVm.goToWorkspace(ids[17])
+        composeRule.waitForIdle()
+        click("workspace_button")
+        save("workspaces-35-menu-among-many", width = 520.dp, height = 800.dp)
+    }
 }

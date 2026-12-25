@@ -43,7 +43,9 @@ class FakeSessionHandle(
             isOnErrorPage = false
         }
     var desktopModeEnabled: Boolean = initialDesktopMode
-    var visibleState: Boolean = false
+
+    /** True from the start: every window of the engine starts active, and stays so until it is told. */
+    var visibleState: Boolean = true
     var focusedForExtensionsState: Boolean = false
     var reloadCount: Int = 0
     var stopCount: Int = 0

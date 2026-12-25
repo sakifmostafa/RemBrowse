@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,10 +57,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,15 +76,23 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
@@ -98,6 +111,9 @@ import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.holdsPage
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /** Stands for making a workspace, and for those of no other sign. */
 internal val WorkspaceIcon: ImageVector = Icons.Outlined.Workspaces
@@ -267,6 +283,48 @@ internal fun SwitcherWorkspaceButton(rows: List<WorkspaceRow>, actions: Workspac
     }
 }
 
+/**
+ * That button and, beside it, how many tabs are open in the workspace. Its name comes first: where
+ * both don't fit, on a phone with large text, the count gets shorter, down to the number, before the
+ * name does. A screen reader hears it in full ([countLabel]).
+ */
+@Composable
+internal fun SwitcherWorkspaceHeader(rows: List<WorkspaceRow>, actions: WorkspaceActions, countLabel: String, count: Int) {
+    Layout(
+        content = {
+            SwitcherWorkspaceButton(rows, actions)
+            Spacer(
+                Modifier.semantics {
+                    heading()
+                    text = AnnotatedString(countLabel)
+                }
+            )
+            for (shown in listOf(countLabel, tabCountLabel(count), "$count")) {
+                Text(
+                    text = shown,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.clearAndSetSemantics {}
+                )
+            }
+        }
+    ) { parts, constraints ->
+        val gap = 12.dp.roundToPx()
+        val upTo = constraints.copy(minWidth = 0, minHeight = 0)
+        val counts = parts.drop(2).map { it.measure(upTo) }
+        val besideName = constraints.maxWidth - gap - parts[0].maxIntrinsicWidth(constraints.maxHeight)
+        val shown = counts.firstOrNull { it.width <= besideName } ?: counts.last()
+        val button = parts[0].measure(upTo.copy(maxWidth = (constraints.maxWidth - gap - shown.width).coerceAtLeast(0)))
+        val heard = parts[1].measure(Constraints.fixed(shown.width, shown.height))
+        val height = maxOf(button.height, shown.height)
+        layout(button.width + gap + shown.width, height) {
+            button.placeRelative(0, (height - button.height) / 2)
+            for (part in listOf(shown, heard)) part.placeRelative(button.width + gap, (height - shown.height) / 2)
+        }
+    }
+}
+
 /** At the end of a button that opens a menu. */
 @Composable
 private fun MenuChevron() {
@@ -281,7 +339,8 @@ internal fun WorkspaceMenu(rows: List<WorkspaceRow>, expanded: Boolean, onDismis
         onDismiss()
         action()
     }
-    RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    val scroll = rememberScrollState()
+    RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, scrollState = scroll) {
         rows.forEach { row ->
             RemSelectableMenuItem(
                 text = { WorkspaceRowText(row) },
@@ -290,7 +349,7 @@ internal fun WorkspaceMenu(rows: List<WorkspaceRow>, expanded: Boolean, onDismis
                 leadingIcon = { WorkspaceSign(row) },
                 // As wide as the tick, so that the counts stand in one line
                 trailingIcon = { Spacer(Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("workspace_menu_${row.workspace.id}")
+                modifier = (if (row.isCurrent) Modifier.menuOpensHere(scroll) else Modifier).testTag("workspace_menu_${row.workspace.id}")
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -320,6 +379,27 @@ internal fun WorkspaceMenu(rows: List<WorkspaceRow>, expanded: Boolean, onDismis
             modifier = Modifier.testTag("workspace_menu_delete")
         )
     }
+}
+
+/**
+ * On the ticked row of a menu that [scroll] scrolls: the menu opens with it in sight, however many
+ * there are, and with the keyboard's focus on it, which would else begin at the top.
+ */
+@Composable
+private fun Modifier.menuOpensHere(scroll: ScrollState): Modifier {
+    val focus = remember { FocusRequester() }
+    var place by remember { mutableStateOf<IntRange?>(null) }
+    LaunchedEffect(Unit) {
+        val row = snapshotFlow { place }.filterNotNull().first()
+        scroll.scrollTo(if (row.last <= scroll.viewportSize) 0 else (row.first + row.last - scroll.viewportSize) / 2)
+        // What has the focus is brought into sight: from where it is then, not from where it was
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
+    return onPlaced {
+        val top = it.positionInParent().y.roundToInt()
+        place = top..top + it.size.height
+    }.focusRequester(focus)
 }
 
 /** A workspace's name with how many tabs it has, and the sign of sound in it; read as [workspaceLabel]. */
@@ -661,8 +741,9 @@ internal fun WorkspaceDialog(
         },
         text = {
             TouchpadAsMouseInDialog()
-            // Scrolls where the on-screen keyboard leaves little room
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Scrolls where the on-screen keyboard, or a phone lying on its side, leaves little room
+            val scroll = rememberScrollState()
+            Column(modifier = Modifier.linesWhereCut(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (showsName) {
                     DialogNameField(
                         value = name,
@@ -700,9 +781,23 @@ internal fun WorkspaceDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         modifier = Modifier
+            .ignoresKeyPressedBefore()
             .padding(horizontal = 24.dp)
             .testTag("workspace_dialog")
     )
+}
+
+/** A line along the edge of what [scroll] scrolls where there is more behind it. Often nothing else tells of that. */
+@Composable
+private fun Modifier.linesWhereCut(scroll: ScrollState): Modifier {
+    val color = MaterialTheme.colorScheme.outline
+    return drawWithContent {
+        drawContent()
+        val width = 1.dp.toPx()
+        fun lineAt(y: Float) = drawLine(color, Offset(0f, y), Offset(size.width, y), width)
+        if (scroll.canScrollBackward) lineAt(width / 2)
+        if (scroll.canScrollForward) lineAt(size.height - width / 2)
+    }
 }
 
 /** What becomes of the pages open in [tabs] when their workspace is deleted: how many come back, and which don't. */
@@ -720,7 +815,11 @@ internal fun deletedTabsText(tabs: List<BrowserTab>): String {
     return "$closing. Reopen closed tab brings $back.$privateGone"
 }
 
-/** Asks before a workspace with pages open goes, and says how to get them back. */
+/**
+ * Asks before a workspace with pages open goes, and says how to get them back. With a keyboard,
+ * Enter means Cancel at first: where the buttons stand one above the other, Compose would begin with
+ * the one that deletes.
+ */
 @Composable
 private fun DeleteWorkspaceDialog(workspace: Workspace, tabs: List<BrowserTab>, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -748,7 +847,15 @@ private fun DeleteWorkspaceDialog(workspace: Workspace, tabs: List<BrowserTab>, 
                 modifier = Modifier.testTag("delete_workspace_confirm")
             ) { Text("Delete workspace") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        modifier = Modifier.testTag("delete_workspace_dialog")
+        dismissButton = {
+            // Asked for in the dialog's own window: until that is there, it counts as used by touch,
+            // where a button takes no focus
+            val cancelFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+            TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus).testTag("delete_workspace_cancel")) { Text("Cancel") }
+        },
+        modifier = Modifier
+            .ignoresKeyPressedBefore()
+            .testTag("delete_workspace_dialog")
     )
 }

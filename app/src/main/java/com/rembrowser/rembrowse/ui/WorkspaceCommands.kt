@@ -26,16 +26,17 @@ import com.rembrowser.rembrowse.ui.components.workspacePicture
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 
 /**
- * What the rail, the tab switcher and the palette do with workspaces, done by [viewModel]; [onEdit]
- * shows the dialog that asks for a name or an icon, or before pages close.
+ * What the rail, the tab switcher and the palette do with workspaces, done by [viewModel], once the
+ * dialog that asks for a name or an icon, or before pages close ([BrowserChromeState.workspaceEdit]),
+ * has its answer.
  */
 @Composable
 internal fun rememberWorkspaceActions(
     viewModel: BrowserViewModel,
     chrome: BrowserChromeState,
-    onEdit: (WorkspaceEdit) -> Unit
+    hasKeyboard: Boolean
 ): WorkspaceActions {
-    val showDialog by rememberUpdatedState(onEdit)
+    val typesAtOnce by rememberUpdatedState(hasKeyboard)
     return remember(viewModel, chrome) {
         object : WorkspaceActions {
             override fun goTo(workspaceId: String) = arriving { viewModel.goToWorkspace(workspaceId) }
@@ -44,7 +45,7 @@ internal fun rememberWorkspaceActions(
 
             override fun edit(edit: WorkspaceEdit) {
                 val nothingToAsk = edit is WorkspaceEdit.Delete && viewModel.uiState.value.tabsOf(edit.workspaceId).none { it.holdsPage }
-                if (nothingToAsk) delete((edit as WorkspaceEdit.Delete).workspaceId) else showDialog(edit)
+                if (nothingToAsk) delete((edit as WorkspaceEdit.Delete).workspaceId) else chrome.workspaceEdit = edit
             }
 
             override fun move(what: WorkspaceMove, workspaceId: String) = when (what) {
@@ -53,10 +54,14 @@ internal fun rememberWorkspaceActions(
             }
 
             // To the page that is in front now. The rail over the page and the tab switcher stay, to
-            // choose a tab there, and keep the keyboard.
+            // choose a tab there, and keep the keyboard. The button that had it goes with the last
+            // but one workspace: then it is in the switcher's search again, as when that opened.
             private fun arriving(change: () -> Unit) {
                 change()
-                if (!chrome.tabRailOverlayOpen && !chrome.showTabSwitcher) chrome.focusContent()
+                when {
+                    chrome.showTabSwitcher -> if (typesAtOnce && viewModel.uiState.value.workspaces.size == 1) chrome.focusTabSearch()
+                    !chrome.tabRailOverlayOpen -> chrome.focusContent()
+                }
             }
         }
     }
@@ -67,11 +72,15 @@ internal fun rememberWorkspaceActions(
  *
  * As with groups ([tabGroupCommands]), only that one is ever put first, and only for "workspace"
  * and "new workspace": with a workspace called News, "news" and Enter still searches for the news.
+ * It is also the only one in Go to address, where the others, all found by "wo", would leave no room
+ * for a page.
  */
 internal fun workspaceCommands(state: BrowserUiState, actions: WorkspaceActions): List<PaletteCommand> {
     val commands = mutableListOf<PaletteCommand>()
     fun add(id: String, label: String, icon: ImageVector, promotedBy: List<String>? = null, action: () -> Unit) {
-        commands += PaletteCommand(id, label, icon, promotable = promotedBy != null, promotedBy = promotedBy, action = action)
+        commands += PaletteCommand(
+            id, label, icon, promotable = promotedBy != null, promotedBy = promotedBy, inGoToAddress = promotedBy != null, action = action
+        )
     }
 
     add("workspace_new", "New workspace…", WorkspaceIcon, promotedBy = listOf("workspace", "new workspace")) { actions.edit(WorkspaceEdit.New()) }

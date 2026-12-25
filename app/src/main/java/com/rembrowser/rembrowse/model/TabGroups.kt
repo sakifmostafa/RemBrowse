@@ -122,12 +122,23 @@ object TabGroups {
     /** Long enough for any sensible name; the headings cut it short with an ellipsis anyway. */
     const val MAX_NAME = 40
 
-    /** A group's name as typed, trimmed. Unlike a folder's it may be empty. */
+    /** A group's name as typed, trimmed. Unlike a folder's it may be empty, and is when nobody could see it. */
     fun groupName(input: String): String {
         val name = input.trim().take(MAX_NAME)
         // Not half of a character that takes two
-        return (if (name.lastOrNull()?.isHighSurrogate() == true) name.dropLast(1) else name).trim()
+        val whole = (if (name.lastOrNull()?.isHighSurrogate() == true) name.dropLast(1) else name).trim()
+        return if (whole.codePoints().anyMatch(::canBeSeen)) whole else ""
     }
+
+    /** Not a space of whatever width, a character that only steers those around it, or one of the letters drawn as nothing. */
+    private fun canBeSeen(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
+        Character.SPACE_SEPARATOR, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+        Character.CONTROL, Character.FORMAT, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK -> false
+        else -> codePoint !in BLANK_LETTERS
+    }
+
+    /** The fillers of Hangul and Braille's cell without a dot. */
+    private val BLANK_LETTERS = setOf(0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0)
 
     /**
      * [content] with the rules above put right where they are broken. A group's tabs come together

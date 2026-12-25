@@ -10,11 +10,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -853,6 +855,7 @@ fun RemDropdownMenu(
     /** Not focusable for a menu that acts on a text field, which must keep its focus meanwhile. */
     properties: PopupProperties = PopupProperties(focusable = true),
     anchor: MenuAnchor? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
@@ -865,6 +868,7 @@ fun RemDropdownMenu(
             .widthIn(min = 220.dp)
             .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow) else Modifier),
         offset = offset,
+        scrollState = scrollState,
         properties = properties,
         shape = MaterialTheme.shapes.medium,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -910,6 +914,27 @@ internal fun Modifier.keepsHeldKeyInPlace(): Modifier = onKeyEvent { it.isHeldPr
  * first row: Close tab.
  */
 private fun Modifier.ignoresHeldKey(): Modifier = onPreviewKeyEvent { it.isHeldPress() }
+
+/**
+ * Keeps a key pressed before this window opened, and still held, from pressing anything in it. The
+ * palette runs a command as Enter goes down, and what the command asks is a window of its own: it
+ * takes the focus and gets the key's repeats and its release, so holding Enter answered the
+ * question too. A key pressed in here goes on as ever, as Space does in a name. For the outermost
+ * of what a dialog shows.
+ */
+@Composable
+internal fun Modifier.ignoresKeyPressedBefore(): Modifier {
+    val pressedHere = remember { mutableSetOf<Key>() }
+    return onPreviewKeyEvent { event ->
+        when {
+            event.isHeldPress() -> event.key !in pressedHere
+            else -> {
+                if (event.isPress()) pressedHere += event.key else if (event.type == KeyEventType.KeyUp) pressedHere -= event.key
+                false
+            }
+        }
+    }
+}
 
 /** A repeat of a held key that presses what has the focus. */
 private fun KeyEvent.isHeldPress(): Boolean = isPress() && nativeKeyEvent.repeatCount > 0
@@ -1386,6 +1411,7 @@ fun RemDialog(
         TouchpadAsMouseInDialog()
         Surface(
             modifier = modifier
+                .ignoresKeyPressedBefore()
                 .keepsHeldKeyInPlace()
                 .padding(16.dp)
                 .widthIn(max = maxWidth)

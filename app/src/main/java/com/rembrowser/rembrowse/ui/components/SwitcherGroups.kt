@@ -121,7 +121,8 @@ internal fun SwitcherGroupHeading(
     actions: TabGroupActions,
     /** One place down (1) or up (-1), with its tabs, for a screen reader. */
     onStep: (delta: Int) -> Unit,
-    workspaces: List<WorkspaceRow>,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
     workspaceActions: WorkspaceActions,
     modifier: Modifier = Modifier
 ) {

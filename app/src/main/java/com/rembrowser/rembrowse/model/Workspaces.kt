@@ -197,6 +197,25 @@ object Workspaces {
     }
 
     /**
+     * With the page that opened the tab [tabId] in front of it, which is about to close, as when a
+     * popup window closes: in its pane, or with the focus if that was there and the page is on screen
+     * beside it. So too in a workspace that isn't in front: it is found that way later.
+     */
+    fun returnToOpener(state: BrowserUiState, tabId: String): BrowserUiState {
+        val tab = state.groupedTabs.tab(tabId) ?: return state
+        val opener = state.openerOf(tab)?.id ?: return state
+        val panes = state.panesOf(tab.workspaceId) ?: return state
+        val shown = panes.layout.tabIds
+        val returned = when {
+            tabId !in shown -> return state
+            opener !in shown -> panes.copy(layout = panes.layout.replaceTab(tabId, opener))
+            shown.getOrNull(panes.activePaneIndex) == tabId -> panes.copy(activePaneIndex = shown.indexOf(opener))
+            else -> return state
+        }
+        return state.withPanes(tab.workspaceId, returned)
+    }
+
+    /**
      * With the tab [tabId] in the workspace [workspaceId] instead of its own: at the end, in no
      * group. A pane that showed it is filled as if it had closed; nothing else on screen changes, in
      * either workspace.

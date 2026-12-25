@@ -135,6 +135,10 @@ fun TabSwitcher(
         }
     }
     val groupedTabs = uiState.groupedTabs
+    // For the menus, which read them when they open: a card handed them would be drawn anew with every
+    // change of any tab
+    val latestState by rememberUpdatedState(uiState)
+    val latestWorkspaces by rememberUpdatedState(workspaces)
     val searching = query.isNotBlank()
     val cells = remember(tabs, groupedTabs, searching, uiState.paneTabIds) {
         if (searching) {
@@ -219,20 +223,20 @@ fun TabSwitcher(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val nothingFound = searching && tabs.isEmpty()
+                if (workspaces.size > 1 && !nothingFound) {
+                    SwitcherWorkspaceHeader(workspaces, workspaceActions, openTabsLabel(content.tabs.size), content.tabs.size)
+                    return@Row
+                }
                 if (workspaces.size > 1) {
                     SwitcherWorkspaceButton(workspaces, workspaceActions, Modifier.weight(1f, fill = false))
                     Spacer(modifier = Modifier.width(12.dp))
                 }
                 Text(
-                    text = when {
-                        nothingFound -> "No open tabs match “${query.trim()}”"
-                        content.tabs.size == 1 -> "1 open tab"
-                        else -> "${content.tabs.size} open tabs"
-                    },
+                    text = if (nothingFound) "No open tabs match “${query.trim()}”" else openTabsLabel(content.tabs.size),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.onSurfaceVariant,
-                    // The count is short and leaves a workspace's name the room; what was typed can be long
-                    modifier = (if (nothingFound) Modifier.weight(1f, fill = false) else Modifier).semantics { heading() }
+                    // What was typed can be long, and so can a workspace's name beside it
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() }
                 )
             }
 
@@ -264,7 +268,7 @@ fun TabSwitcher(
                                     place.stepped = row.key
                                     groupActions.stepGroup(row.group.id, delta)
                                 },
-                                workspaces = workspaces,
+                                workspaces = { latestWorkspaces },
                                 workspaceActions = workspaceActions
                             )
                         }
@@ -276,7 +280,7 @@ fun TabSwitcher(
                             group = group,
                             showGroup = searching,
                             // Its own workspace's, which a tab found by a search need not share
-                            content = { uiState.contentOf(tab.workspaceId) },
+                            content = { latestState.contentOf(tab.workspaceId) },
                             groupActions = groupActions,
                             onStep = { delta ->
                                 place.stepped = tab.id
@@ -290,7 +294,7 @@ fun TabSwitcher(
                             onSetMuted = { muted -> onSetTabMuted(tab.id, muted) },
                             onReopenClosed = onReopenClosedTab,
                             elsewhere = if (tab.workspaceId == uiState.workspaceId) null else uiState.workspaces.firstOrNull { it.id == tab.workspaceId },
-                            otherWorkspaces = workspaces.filterNot { it.workspace.id == tab.workspaceId },
+                            workspaces = { latestWorkspaces },
                             workspaceActions = workspaceActions
                         )
                     }
@@ -300,6 +304,8 @@ fun TabSwitcher(
         }
     }
 }
+
+private fun openTabsLabel(count: Int): String = if (count == 1) "1 open tab" else "$count open tabs"
 
 @Composable
 private fun TabSearchField(
@@ -393,7 +399,8 @@ private fun TabCard(
     onReopenClosed: (() -> Unit)?,
     /** Its workspace, for a tab that a search found in another one than that in front. */
     elsewhere: Workspace?,
-    otherWorkspaces: List<WorkspaceRow>,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
     workspaceActions: WorkspaceActions
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -415,6 +422,7 @@ private fun TabCard(
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             val moving = WorkspaceMove.Tab(tab.id)
+            val otherWorkspaces = workspaces().filterNot { it.workspace.id == tab.workspaceId }
             val workspaceMenu = remember { MenuChoiceState() }
             if (workspaceMenu.choosing) {
                 WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })

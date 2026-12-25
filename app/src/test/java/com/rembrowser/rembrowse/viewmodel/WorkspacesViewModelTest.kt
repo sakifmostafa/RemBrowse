@@ -292,6 +292,74 @@ class WorkspacesViewModelTest {
         assertLine("a! | >c d!", "Its neighbour here, not its page there")
     }
 
+    @Test
+    fun aPopupThatClosesItselfBehind_leavesThePageThatOpenedItInItsPane() {
+        launch(">a b | c")
+        session("a").simulateNewTab(page("popup"))
+        assertLine(">a b popup! | c!")
+        viewModel.goToWorkspace("2")
+        session(idOf("popup")).simulateCloseRequest()
+        assertLine("a! b | >c!", "Not the neighbour")
+        assertEquals("The view stays", page("c"), state.addressBarInput)
+        viewModel.goToWorkspace("1")
+        assertLine(">a! b | c!")
+        assertEquals(page("a"), state.addressBarInput)
+    }
+
+    @Test
+    fun aPopupThatClosesItselfBehind_inASplit_leavesTheFocusWithThePageThatOpenedIt() {
+        launch(">a! b! d! | c")
+        session("b").simulateNewTab(page("popup"))
+        val popup = idOf("popup")
+        viewModel.dropTabOnPane("b", 0, DropZone.CENTER)
+        viewModel.focusPane(state.paneIndexOf(popup))
+        assertLine(">a b! d! popup! | c!")
+        viewModel.goToWorkspace("2")
+        session(popup).simulateCloseRequest()
+        viewModel.goToWorkspace("1")
+        assertEquals("b", state.activeTabId)
+        assertTrue(state.line(), "b!" in state.line() && "popup" !in state.line())
+    }
+
+    @Test
+    fun aPopupThatClosesItself_besideThePaneInUse_leavesTheFocusThere() {
+        launch(">a! b! | c")
+        session("a").simulateNewTab(page("popup"))
+        viewModel.focusPane(state.paneIndexOf("b"))
+        session(idOf("popup")).simulateCloseRequest()
+        assertLine(">a! b! | c!")
+        assertEquals("b", state.activeTabId)
+    }
+
+    @Test
+    fun backAnsweredByAPageThatIsBehindByThen_showsThePageThatOpenedItThere() {
+        launch(">a b | c")
+        session("a").simulateNewTab(page("popup"))
+        val popup = session(idOf("popup")).apply { answersBackLater = true }
+        viewModel.goBack(pageFirst = true)
+        viewModel.goToWorkspace("2")
+        popup.answerBack(handled = false)
+        assertLine("a! b | >c!")
+    }
+
+    @Test
+    fun aBackThatWaitsForAPagesAnswer_isNotGivenToThePageOfAnotherWorkspace() {
+        launch(">a! b | c")
+        val first = session("a").apply { answersBackLater = true }
+        repeat(2) { viewModel.goBack(pageFirst = true) }
+        viewModel.goToWorkspace("2")
+        first.answerBack(handled = true)
+        assertEquals(1, first.handleBackCount)
+        assertEquals(0, session("c").handleBackCount)
+        // One pressed there meanwhile is
+        viewModel.goToWorkspace("1")
+        viewModel.goBack(pageFirst = true)
+        viewModel.goToWorkspace("2")
+        viewModel.goBack(pageFirst = true)
+        first.answerBack(handled = true)
+        assertEquals(1, session("c").handleBackCount)
+    }
+
     // --- closing ---
 
     @Test
@@ -387,6 +455,20 @@ class WorkspacesViewModelTest {
     }
 
     @Test
+    fun whatIsMovedToAStartPageInAGroup_leavesTheGroupThere() {
+        for ((what, move) in listOf<Pair<String, () -> Unit>>(
+            "w:new! b" to { viewModel.moveTabToWorkspace("b", "2") },
+            "w:new! x:c x:d" to { viewModel.moveTabGroupToWorkspace("x", "2") }
+        )) {
+            launch(">a b x:c x:d | w:new1")
+            move()
+            assertTrue(state.line(), state.line().endsWith("| $what"))
+            assertWorkspacesHold(state)
+            assertNotNull("The group just made there", state.groupedTabs.group("w"))
+        }
+    }
+
+    @Test
     fun aWorkspace_isRenamed_andGetsAnotherIcon() {
         launch(">a | b")
         viewModel.renameWorkspace("2", " Reading ")
@@ -430,6 +512,32 @@ class WorkspacesViewModelTest {
         viewModel.goToWorkspace("1")
         repeat(4) { viewModel.reopenClosedTab() }
         assertLine("a! | >b w:c w:d e!")
+    }
+
+    @Test
+    fun whateverWasClosed_inWhicheverWorkspace_reopenedInAnyOrder_isAsItWas() {
+        // Without what is in front and on screen, which reopening changes
+        fun lines() = state.line().filterNot { it in ">!" }
+        repeat(300) { seed ->
+            val random = Random(seed)
+            var tabs = 0
+            fun some(group: String) = List(random.nextInt(1, 4)) { "$group${('a' + tabs / 26)}${'a' + tabs++ % 26}" }
+            launch(">" + (1..3).joinToString(" | ") { at -> (some("") + some("g$at:") + some("") + some("h$at:") + some("")).joinToString(" ") })
+            val before = lines()
+
+            repeat(random.nextInt(1, 16)) {
+                // Two stay in each, so that no pane needs a start page
+                val own = state.tabsOf(state.workspaces.random(random).id).takeIf { it.size > 2 } ?: return@repeat
+                val group = own.random(random).groupId
+                when {
+                    group == null || own.count { it.groupId != group } < 2 -> viewModel.closeTab(own.random(random).id)
+                    else -> viewModel.closeTabGroup(group)
+                }
+            }
+            val left = lines()
+            while (viewModel.closedTabs.value.isNotEmpty()) viewModel.reopenClosedTab(viewModel.closedTabs.value.random(random).id)
+            assertEquals("seed $seed, from $left", before, lines())
+        }
     }
 
     @Test

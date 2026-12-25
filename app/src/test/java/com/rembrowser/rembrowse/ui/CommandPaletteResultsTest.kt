@@ -228,6 +228,22 @@ class CommandPaletteResultsTest {
         assertTrue(ranked("work").containsAll(ids.filter { it != "workspace_new" }.take(3)))
     }
 
+    /** Each has "workspace" or its group's name in its own, and Go to address has four to six rows. */
+    @Test
+    fun inGoToAddress_theCommandsAboutGroupsAndWorkspaces_leaveRoomForThePages() {
+        val open = listOf("Wood for spaceships", "Working in space").mapIndexed { index, title ->
+            BrowserTab("$index", url = "https://$index.example/", title = title)
+        }
+        val offered = browserCommands(inGroup = true).filter { it.inGoToAddress }
+        val rowsOnAPhone = goToAddressRowLimit(compact = true, windowHeight = 740.dp, keyboardHeight = 0.dp)
+        for (typed in listOf("wo", "space")) {
+            val shown = limitKeepingGoRow(buildPaletteResults(typed, offered, open, {}, {}), rowsOnAPhone).map { it.id }
+            assertEquals(typed, listOf("go", "workspace_new", "tab-0", "tab-1"), shown)
+        }
+        val about = (groupCommands(inGroup = true) + workspaceCommands).map { it.id }.toSet()
+        assertEquals(listOf("group_new", "workspace_new"), offered.map { it.id }.filter { it in about })
+    }
+
     @Test
     fun aTabInAnotherWorkspace_comesAfterThoseInFront_andSaysWhereItIs() {
         fun tab(id: String, workspaceId: String) = BrowserTab(id, url = "https://$id.example/", title = "News $id", workspaceId = workspaceId)

@@ -126,7 +126,9 @@ fun CommandPalette(
     otherWorkspaces: Map<String, String> = emptyMap(),
     onNavigate: (String) -> Unit,
     onSelectTab: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Enter was taken here: the rest of its press must not reach the page once the palette is gone. */
+    onEnterTaken: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
@@ -210,6 +212,13 @@ fun CommandPalette(
                                     Key.DirectionUp -> {
                                         if (results.isNotEmpty()) {
                                             highlighted = (highlighted - 1 + results.size) % results.size
+                                        }
+                                        true
+                                    }
+                                    Key.Enter, Key.NumPadEnter -> {
+                                        results.getOrNull(highlighted)?.let {
+                                            onEnterTaken()
+                                            run(it)
                                         }
                                         true
                                     }

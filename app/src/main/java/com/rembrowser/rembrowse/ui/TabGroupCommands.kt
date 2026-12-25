@@ -27,18 +27,16 @@ import com.rembrowser.rembrowse.ui.components.TabGroupIcon
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 
 /**
- * What the rail, the tab switcher and the palette do with groups, done by [viewModel]; [onEdit]
- * shows the dialog that asks for a name or a colour.
+ * What the rail, the tab switcher and the palette do with groups, done by [viewModel], once the
+ * dialog that asks for a name or a colour ([BrowserChromeState.tabGroupEdit]) has its answer.
  */
 @Composable
 internal fun rememberTabGroupActions(
     viewModel: BrowserViewModel,
     chrome: BrowserChromeState,
-    hasKeyboard: Boolean,
-    onEdit: (TabGroupEdit) -> Unit
+    hasKeyboard: Boolean
 ): TabGroupActions {
     val typesAtOnce by rememberUpdatedState(hasKeyboard)
-    val showDialog by rememberUpdatedState(onEdit)
     return remember(viewModel, chrome) {
         object : TabGroupActions {
             override fun setCollapsed(groupId: String, collapsed: Boolean) = viewModel.setTabGroupCollapsed(groupId, collapsed)
@@ -51,7 +49,7 @@ internal fun rememberTabGroupActions(
                 if (typesAtOnce) chrome.focusAddressBar()
             }
 
-            override fun edit(edit: TabGroupEdit) = showDialog(edit)
+            override fun edit(edit: TabGroupEdit) { chrome.tabGroupEdit = edit }
             override fun add(tabId: String, groupId: String) = viewModel.addTabToGroup(tabId, groupId)
             override fun remove(tabId: String) = viewModel.removeTabFromGroup(tabId)
             override fun ungroup(groupId: String) = viewModel.ungroupTabs(groupId)
@@ -71,14 +69,18 @@ internal fun rememberTabGroupActions(
  *
  * Those that name a group are never put first (see [PaletteCommand.promotable]): with a group
  * called News, "news" and Enter still searches for the news. The one that makes a group is, but
- * only for "group" and "new group": "add", "move" or "tab" and Enter mean something else.
+ * only for "group" and "new group": "add", "move" or "tab" and Enter mean something else. It is also
+ * the only one in Go to address, where the others, all found by "group" and by the group's name,
+ * would leave no room for a page.
  */
 internal fun tabGroupCommands(state: BrowserUiState, actions: TabGroupActions): List<PaletteCommand> {
     val tab = state.activeTab ?: return emptyList()
     val content = state.contentOf()
     val commands = mutableListOf<PaletteCommand>()
     fun add(id: String, label: String, icon: ImageVector, promotedBy: List<String>? = null, action: () -> Unit) {
-        commands += PaletteCommand(id, label, icon, promotable = promotedBy != null, promotedBy = promotedBy, action = action)
+        commands += PaletteCommand(
+            id, label, icon, promotable = promotedBy != null, promotedBy = promotedBy, inGoToAddress = promotedBy != null, action = action
+        )
     }
 
     val verb = if (tab.groupId == null) "Add" else "Move"

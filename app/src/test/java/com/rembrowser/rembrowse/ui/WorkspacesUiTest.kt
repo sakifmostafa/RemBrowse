@@ -7,11 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
@@ -21,15 +26,20 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -38,7 +48,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -46,6 +58,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
@@ -80,6 +93,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Workspaces on screen: the button and the menus of the rail and of a phone's tab switcher, the
@@ -309,6 +323,41 @@ class WorkspacesUiTest {
         assertEquals("The counts stand in one line", count.right, otherCount.right, 1f)
     }
 
+    private fun many(count: Int, inFront: Int) = (1..count).joinToString(" | ") { (if (it == inFront) ">" else "") + "t$it" }
+
+    private fun numbered(count: Int) = (1..count).map { Workspace("$it", "Number $it") }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun amongMany_theMenuOpensAtTheOneInFront_andTheKeyboardStartsThere() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        launch(many(30, inFront = 22), workspaces = numbered(30))
+        click("workspace_button")
+        node("workspace_menu_22").assertIsDisplayed().assertIsSelected().assertIsFocused()
+        node("workspace_menu_1").assertIsNotDisplayed()
+        node("workspace_menu_22").performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        node("workspace_menu_23").assertIsFocused()
+        back()
+
+        // The first ones are in sight from the top
+        browserVm.goToWorkspace("3")
+        composeRule.waitForIdle()
+        click("workspace_button")
+        node("workspace_menu_1").assertIsDisplayed()
+        node("workspace_menu_3").assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_amongMany_theMenuOpensAtTheOneInFront() {
+        launch(many(30, inFront = 30), workspaces = numbered(30))
+        openSwitcher()
+        click("switcher_workspace_button")
+        node("workspace_menu_30").assertIsDisplayed()
+        node("workspace_menu_1").assertIsNotDisplayed()
+    }
+
     @Test
     fun soundElsewhere_isOnTheButtonAndOnItsRow_andSoundHereOnItsRowOnly() {
         launch(">a b | c d | e")
@@ -324,6 +373,51 @@ class WorkspacesUiTest {
         click("workspace_button")
         node("workspace_menu_1").assertContentDescriptionEquals("Work, 2 tabs, playing sound")
         node("workspace_menu_2").assertContentDescriptionEquals("Home, 2 tabs, playing sound")
+    }
+
+    /** How often each of [names] was composed while [act] ran, by the marks the compiler leaves for tracing. */
+    @OptIn(InternalComposeTracingApi::class)
+    private fun composedDuring(vararg names: String, act: () -> Unit): Map<String, Int> {
+        val times = names.associateWithTo(LinkedHashMap()) { 0 }
+        var isCounting = true
+        Composer.setTracer(object : CompositionTracer {
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                times.computeIfPresent(info.substringBefore(" (").substringAfterLast('.')) { _, before -> before + 1 }
+            }
+            override fun traceEventEnd() = Unit
+            override fun isTraceInProgress() = isCounting
+        })
+        composeRule.runOnUiThread(act)
+        composeRule.waitForIdle()
+        isCounting = false
+        return times
+    }
+
+    /** Each tile and card has the workspaces in its menu, and which of them play changes with every sound. */
+    @Test
+    fun soundThatStartsOrStops_drawsNoOtherTileAgain() {
+        launch(">a! b w:c w:d | e f")
+        play("b")
+        play("e")
+        for (inSwitcher in listOf(false, true)) {
+            if (inSwitcher) openSwitcher()
+            val tiles = if (inSwitcher) arrayOf("TabCard", "SwitcherGroupHeading") else arrayOf("RailTabItem", "RailGroupHeading")
+            for (playing in listOf(false, true)) {
+                val media = TabMedia(playing = true).takeIf { playing }
+                val here = composedDuring(*tiles) { engine.sessions.getValue("b").simulateMedia(media) }
+                assertEquals("b plays: $playing", mapOf(tiles[0] to 1, tiles[1] to 0), here)
+                val elsewhere = composedDuring(*tiles) { engine.sessions.getValue("e").simulateMedia(media) }
+                assertEquals("e plays: $playing", mapOf(tiles[0] to 0, tiles[1] to 0), elsewhere)
+            }
+        }
+        // The menu is as of now all the same
+        composeRule.runOnUiThread { chrome.showTabSwitcher = false }
+        composeRule.waitForIdle()
+        browserVm.renameWorkspace("2", "Garden")
+        composeRule.waitForIdle()
+        tabNode("a").rightClick()
+        click("menu_to_workspace")
+        node("menu_workspace_2").assertContentDescriptionEquals("Garden, 2 tabs, playing sound")
     }
 
     @Test
@@ -350,6 +444,55 @@ class WorkspacesUiTest {
         click("tab_bar_item_d")
         assertLine("a! b | >c d!")
         assertFalse(chrome.tabRailOverlayOpen)
+    }
+
+    private fun type(address: String) {
+        click("omnibox_input")
+        node("omnibox_input").performTextReplacement(address)
+        composeRule.waitForIdle()
+    }
+
+    private fun typed() = node("omnibox_input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    /** It was for the tab in front before, and Enter would send this one there. A tab moved elsewhere leaves that one in front. */
+    @Test
+    fun anAddressHalfTyped_staysBehind_whenAnotherWorkspaceComesInFront() {
+        launch(">a b | c")
+        type("exam")
+        composeRule.runOnUiThread { browserVm.createWorkspace("One", "home", tabId = "b") }
+        composeRule.waitForIdle()
+        assertEquals("exam", typed())
+
+        composeRule.runOnUiThread { browserVm.goToWorkspace("2") }
+        composeRule.waitForIdle()
+        node("omnibox_input").assertIsNotFocused()
+        assertTrue(typed(), "c.example" in typed())
+
+        type("exam")
+        composeRule.runOnUiThread { browserVm.createWorkspace("Two", "home") }
+        composeRule.waitForIdle()
+        assertEquals("", typed())
+    }
+
+    /** Closing, the rail gives the keyboard back, and what was being typed: that was for the tab in front before. */
+    @Test
+    fun theRailOverThePage_leavesAHalfTypedAddress_behind() {
+        launch()
+        windowSize.value = DpSize(700.dp, 800.dp)
+        composeRule.waitForIdle()
+        type("exam")
+        click("tab_rail_toggle")
+        composeRule.runOnUiThread { chrome.closeTabRailOverlay() }
+        composeRule.waitForIdle()
+        assertEquals("exam", typed())
+
+        click("tab_rail_toggle")
+        click("workspace_button")
+        click("workspace_menu_2")
+        composeRule.runOnUiThread { chrome.closeTabRailOverlay() }
+        composeRule.waitForIdle()
+        node("omnibox_input").assertIsNotFocused()
+        assertTrue(typed(), "c.example" in typed())
     }
 
     /** A notification, or an extension, can bring it in front at any time. */
@@ -513,6 +656,80 @@ class WorkspacesUiTest {
         click("workspace_menu_delete")
         node("delete_workspace_dialog").assertDoesNotExist()
         assertLine(">c!")
+    }
+
+    @Test
+    fun aSpaceHeldInAName_goesOnTyping() {
+        launch()
+        click("workspace_button")
+        click("workspace_menu_rename")
+        node("workspace_name_field").performTextInput("My")
+        node("workspace_name_field").performKeyInput {
+            keyDown(Key.Spacebar)
+            advanceEventTime(1200)
+            keyUp(Key.Spacebar)
+        }
+        composeRule.waitForIdle()
+        node("workspace_name_field").assertTextContains("My   ", substring = true)
+    }
+
+    /** From a link in another app or a notification: the page would come up behind the question. */
+    @Test
+    fun aPageFromOutside_putsAnOpenQuestionAway() {
+        launch(">a w:b | c")
+        fun fromTheButton(command: String): () -> Unit = {
+            click("workspace_button")
+            click("workspace_menu_$command")
+        }
+        val questions = listOf(
+            fromTheButton("new"), fromTheButton("rename"), fromTheButton("icon"), fromTheButton("delete"),
+            {
+                node("rail_group_w").rightClick()
+                click("group_menu_rename")
+            }
+        )
+        questions.forEachIndexed { index, ask ->
+            ask()
+            composeRule.onNode(isDialog()).assertExists("Question $index")
+            composeRule.runOnUiThread {
+                browserVm.selectTab("c")
+                chrome.makeWayForPage()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNode(isDialog()).assertDoesNotExist()
+            composeRule.onNodeWithText("Viewport:c").assertIsDisplayed()
+            browserVm.goToWorkspace("1")
+            composeRule.waitForIdle()
+        }
+        assertLine(">a! w:b | c!", "None of them was answered")
+    }
+
+    /** On its side, a phone with large text shows the name and the first icons, which end at a whole row. */
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi", fontScale = 1.5f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onALowWindow_aLineShowsThatTheDialogGoesOn() {
+        launch()
+        openSwitcher()
+        click("switcher_workspace_button")
+        click("workspace_menu_new")
+        val part = composeRule.onNode(hasScrollAction() and hasAnyAncestor(hasTestTag("workspace_dialog")) and hasAnyDescendant(hasTestTag("workspace_icon_picker")))
+        // Whether there is one along the top and one along the bottom of what is in sight, as drawn
+        fun linesAt(): Pair<Boolean, Boolean> {
+            composeRule.waitForIdle()
+            val node = part.fetchSemanticsNode()
+            val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            val left = node.positionOnScreen.x.toInt() + 2
+            val top = node.positionOnScreen.y.toInt()
+            // Two pixels wide at this density; the third is the dialog's own colour
+            fun isLine(edge: Int, inside: Int) = screen.getPixel(left, edge) != screen.getPixel(left, inside)
+            val bottom = top + node.size.height - 1
+            return isLine(top, top + 4) to isLine(bottom, bottom - 4)
+        }
+        assertEquals("More below only", false to true, linesAt())
+        node("workspace_icon_book").performScrollTo()
+        part.performScrollToNode(hasTestTag("workspace_icon_picker"))
+        assertEquals("More above only", true to false, linesAt())
     }
 
     @Test
@@ -692,6 +909,68 @@ class WorkspacesUiTest {
         val count = composeRule.onNodeWithText("2 open tabs").assertIsDisplayed().fetchSemanticsNode()
         assertTrue("$button beside ${count.boundsInRoot}", button.right < count.boundsInRoot.left && count.boundsInRoot.right <= 360 * 2f)
         assertEquals("On one line, not cut", count.size.width.toFloat(), count.boundsInRoot.width, 1f)
+    }
+
+    /** What is said of the tabs beside the button, of the three ways to say it, and the button itself. */
+    private fun header(): Pair<Float, Rect> {
+        val count = composeRule.onNodeWithText("2 open tabs").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        return count.fetchSemanticsNode().size.width.toFloat() to bounds("switcher_workspace_button")
+    }
+
+    /** With large text on a phone the count gets shorter before the name does. */
+    @Test
+    @Config(qualifiers = "w800dp-h740dp-land-xhdpi", fontScale = 1.5f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onAPhoneWithLargeText_theCountGivesWay_notTheName() {
+        // First with all the room it likes
+        launch(workspaces = listOf(known[0].copy(name = "Reading list"), known[1]))
+        openSwitcher()
+        val (fullCount, fullButton) = header()
+
+        windowSize.value = DpSize(360.dp, 740.dp)
+        composeRule.waitForIdle()
+        val (count, button) = header()
+        assertEquals("The whole name", fullButton.width, button.width, 1f)
+        assertTrue("$count, of $fullCount", count < fullCount * 0.8f)
+
+        browserVm.renameWorkspace("1", "Everything about the house and the garden")
+        composeRule.waitForIdle()
+        val (number, cut) = header()
+        assertTrue("Only the number: $number after $count", number < count / 2)
+        assertTrue(cut.width > button.width)
+    }
+
+    private fun deleteDownToOneInTheSwitcher(press: (String) -> Unit) {
+        launch(">a | c")
+        openSwitcher()
+        press("switcher_workspace_button")
+        press("workspace_menu_delete")
+        press("delete_workspace_confirm")
+        assertLine(">c!")
+        assertTrue(chrome.showTabSwitcher)
+        node("switcher_workspace_button").assertDoesNotExist()
+    }
+
+    /** The button that had the keyboard is gone then, and Android would give it to the first one of the window behind. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-keysexposed-qwerty")
+    fun deletingDownToOne_inTheSwitcher_leavesTheKeyboardInItsSearch() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        deleteDownToOneInTheSwitcher { tag ->
+            node(tag).performSemanticsAction(SemanticsActions.RequestFocus)
+            composeRule.waitForIdle()
+            node(tag).assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            composeRule.waitForIdle()
+        }
+        node("switcher_search").assertIsFocused()
+    }
+
+    /** There, a field with the focus brings up the on-screen keyboard. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun deletingDownToOne_onAPhone_bringsUpNoKeyboard() {
+        deleteDownToOneInTheSwitcher(::click)
+        node("switcher_search").assertIsNotFocused()
     }
 
     private fun find(text: String) {

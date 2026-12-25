@@ -378,7 +378,7 @@ internal fun TabGroupMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     actions: TabGroupActions,
-    workspaces: List<WorkspaceRow>,
+    workspaces: () -> List<WorkspaceRow>,
     workspaceActions: WorkspaceActions
 ) {
     fun run(action: () -> Unit): () -> Unit = {
@@ -387,7 +387,7 @@ internal fun TabGroupMenu(
     }
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         val moving = WorkspaceMove.Group(group.id)
-        val otherWorkspaces = workspaces.filterNot { it.isCurrent }
+        val otherWorkspaces = workspaces().filterNot { it.isCurrent }
         val workspaceMenu = remember { MenuChoiceState() }
         if (workspaceMenu.choosing) {
             WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss)
@@ -548,6 +548,7 @@ internal fun TabGroupEditor(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         modifier = Modifier
+            .ignoresKeyPressedBefore()
             .padding(horizontal = 24.dp)
             .testTag("group_editor")
     )

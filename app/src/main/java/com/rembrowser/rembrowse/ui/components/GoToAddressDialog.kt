@@ -191,6 +191,7 @@ fun GoToAddressDialog(
         BlurBehindAndPlace(topOffset = goToAddressTopOffset(compact, windowHeight))
         Surface(
             modifier = Modifier
+                .ignoresKeyPressedBefore()
                 .padding(horizontal = if (compact) 12.dp else 16.dp)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()

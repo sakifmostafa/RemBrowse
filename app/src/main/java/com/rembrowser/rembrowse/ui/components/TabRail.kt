@@ -516,6 +516,7 @@ fun TabRail(
         TabGroups.rows(groupedTabs, uiState.paneTabIds)
     }
     val latestGroupedTabs by rememberUpdatedState(groupedTabs)
+    val latestWorkspaces by rememberUpdatedState(workspaces)
     val shownRows = remember(uiState.workspaceId) { ShownRows(rows, uiState.tabs) }
     val places = remember { WorkspacePlaces(uiState.workspaceId) }
     val rowFade = rememberWorkspaceFade(uiState.workspaceId)
@@ -881,7 +882,7 @@ fun TabRail(
                                 },
                                 dragState = dragState,
                                 onDrop = { drop -> onDropped(DraggedItem.Group(row.group.id), drop) },
-                                workspaces = workspaces,
+                                workspaces = { latestWorkspaces },
                                 workspaceActions = workspaceActions,
                                 modifier = rowModifier(row.key),
                                 fade = rowFade
@@ -919,7 +920,7 @@ fun TabRail(
                                 shiftTabbed[0] = false
                                 fromElsewhere
                             },
-                            workspaces = workspaces,
+                            workspaces = { latestWorkspaces },
                             workspaceActions = workspaceActions,
                             modifier = rowModifier(tab.id),
                             fade = rowFade
@@ -1623,7 +1624,8 @@ private fun RailTabItem(
     dragState: TabDragState?,
     onDrop: (TabDrop) -> Unit,
     arrivedByShiftTab: () -> Boolean,
-    workspaces: List<WorkspaceRow>,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
     workspaceActions: WorkspaceActions,
     modifier: Modifier = Modifier,
     /** On the whole row, the line beside the tile too: how it comes in with another workspace. */
@@ -1716,7 +1718,7 @@ private fun RailTabItem(
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             val moving = WorkspaceMove.Tab(tab.id)
-            val otherWorkspaces = workspaces.filterNot { it.isCurrent }
+            val otherWorkspaces = workspaces().filterNot { it.isCurrent }
             val workspaceMenu = remember { MenuChoiceState() }
             if (workspaceMenu.choosing) {
                 WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })

@@ -294,7 +294,8 @@ internal fun RailGroupHeading(
     onStep: (delta: Int) -> Unit,
     dragState: TabDragState?,
     onDrop: (TabDrop) -> Unit,
-    workspaces: List<WorkspaceRow>,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
     workspaceActions: WorkspaceActions,
     modifier: Modifier = Modifier,
     /** How the row comes in with another workspace. */

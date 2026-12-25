@@ -637,6 +637,8 @@ class BrowserViewModel(
         val activePane = paneTabIds.indexOf(focusTabId).takeIf { it >= 0 }
             ?: current.activePaneIndex.coerceIn(0, paneTabIds.lastIndex)
         val activeTab = current.tabs.firstOrNull { it.id == paneTabIds[activePane] }
+        // A Back pressed for a pane of another workspace isn't meant for the one there now
+        if (current.workspaceId != _uiState.value.workspaceId) backWaitingPane = null
         _uiState.value = current.copy(
             layout = layout,
             splitRatios = current.splitRatios.following(layout),
@@ -1603,17 +1605,12 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane.
+     * opener's pane ([Workspaces.returnToOpener]).
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
-        val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
-        val opener = state.openerOf(tab)?.id
-        val pane = state.paneIndexOf(tabId)
-        if (opener != null && pane >= 0) {
-            val openerPane = state.paneIndexOf(opener)
-            if (openerPane < 0) assignTabToPane(pane, opener) else if (pane == state.activePaneIndex) focusPane(openerPane)
-        }
+        val returned = Workspaces.returnToOpener(state, tabId)
+        if (returned !== state) applyLayout(returned)
         closeTab(tabId, remember)
     }
 
@@ -2073,8 +2070,9 @@ class BrowserViewModel(
         val moved = move(current)
         if (moved == current) return
         applyLayout(moved)
-        // Where there was nothing but an untouched start page, what came shows in its place
-        val startPage = current.tabsOf(workspaceId).singleOrNull()?.takeIf { it.isUntouchedStartPage }
+        // Where there was nothing but an untouched start page, what came shows in its place, unless a
+        // group would go with it
+        val startPage = current.tabsOf(workspaceId).singleOrNull()?.takeIf { it.isUntouchedStartPage && it.groupId == null }
         if (startPage != null) closeTab(startPage.id)
     }
 

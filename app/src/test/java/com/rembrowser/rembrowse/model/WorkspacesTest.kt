@@ -201,6 +201,44 @@ class WorkspacesTest {
         assertSame(state, Workspaces.close(state, "gone", startPage))
     }
 
+    /** [line], with the tab p opened by the page of the tab a. */
+    private fun withPopup(line: String, focusOn: String? = null): BrowserUiState = state(line).let { state ->
+        val opened = state.copy(tabs = state.tabs.map { if (it.id == "p") it.copy(openedByPage = true, openerTabId = "a") else it })
+        val panes = opened.panesOf("1")!!
+        opened.withPanes("1", panes.copy(activePaneIndex = panes.layout.tabIds.indexOf(focusOn).coerceAtLeast(0)))
+    }
+
+    private fun returned(state: BrowserUiState): String {
+        val after = Workspaces.returnToOpener(state, "p")
+        assertWorkspacesHold(after)
+        val panes = after.panesOf("1")!!
+        return after.asLine() + ", " + panes.layout.tabIds[panes.activePaneIndex]
+    }
+
+    @Test
+    fun thePageThatOpenedATab_takesItsPaneAgain_inFrontOrBehind() {
+        assertEquals(">a! b p | c!, a", returned(withPopup(">a b p! | c")))
+        assertEquals("a! b p | >c!, a", returned(withPopup("a b p! | >c")))
+        assertEquals("The focus stays where it was", "a! b! p | >c!, b", returned(withPopup("a b! p! | >c", focusOn = "b")))
+        assertEquals("a! b! p | >c!, a", returned(withPopup("a b! p! | >c", focusOn = "p")))
+    }
+
+    @Test
+    fun thePageThatOpenedATab_onScreenBesideIt_hasTheFocusOnlyWhenThatWasThere() {
+        for ((front, behind) in listOf(">" to "", "" to ">")) {
+            assertEquals("${front}a! b! p! | ${behind}c!, a", returned(withPopup("${front}a! b! p! | ${behind}c", focusOn = "p")))
+            assertEquals("${front}a! b! p! | ${behind}c!, b", returned(withPopup("${front}a! b! p! | ${behind}c", focusOn = "b")))
+        }
+    }
+
+    @Test
+    fun aTabNoPageHereOpened_orThatIsNotOnScreen_changesNothing() {
+        for (state in listOf(state(">a p! | c"), withPopup(">a! p | c"), withPopup("a! p | >c"), withPopup(">b | a! p"))) {
+            assertSame(state, Workspaces.returnToOpener(state, "p"))
+            assertSame(state, Workspaces.returnToOpener(state, "gone"))
+        }
+    }
+
     // --- moving ---
 
     @Test
@@ -270,6 +308,7 @@ class WorkspacesTest {
     fun aName_isTrimmed_andNeverBlank() {
         assertEquals("Work", Workspaces.name("  Work "))
         assertNull(Workspaces.name("   "))
+        assertNull("Nobody would see it", Workspaces.name("\u200B"))
         assertEquals(40, Workspaces.name("x".repeat(90))!!.length)
     }
 

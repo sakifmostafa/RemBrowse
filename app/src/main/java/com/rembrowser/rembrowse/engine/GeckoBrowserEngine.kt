@@ -270,7 +270,9 @@ class GeckoSessionHandle(
                 startAgain { comeBack() }
             } else if (session.isOpen) {
                 tellActivity()
-            } else if (visible && awaitingGeckoOpen) {
+            } else if (awaitingGeckoOpen) {
+                // Seen or not: every window starts active (geckoview.js), also one that a page out of
+                // sight has asked for
                 whenOpen { tellActivity() }
             }
         }

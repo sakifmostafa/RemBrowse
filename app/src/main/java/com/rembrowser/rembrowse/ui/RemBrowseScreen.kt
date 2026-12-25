@@ -342,6 +342,12 @@ class BrowserChromeState {
     /** A tab or a group being dragged from the rail. */
     val tabDrag = TabDragState()
 
+    /** What the dialog about tab groups is open for: one being made, named or recoloured. */
+    internal var tabGroupEdit by mutableStateOf<TabGroupEdit?>(null)
+
+    /** What the dialog about workspaces is open for: one being made, named, given an icon or deleted. */
+    internal var workspaceEdit by mutableStateOf<WorkspaceEdit?>(null)
+
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
         showTabSwitcher = false
@@ -374,11 +380,14 @@ class BrowserChromeState {
 
     /**
      * A page comes to the front from outside: from a link in another app, a page on the Home screen,
-     * a notification, another device. What was open here to go somewhere else makes way for it. It
-     * has the keyboard, so an address half typed is dropped, as when a link is followed.
+     * a notification, another device. What was open here to go somewhere else makes way for it, and so
+     * does a dialog about groups or workspaces. It has the keyboard, so an address half typed is
+     * dropped, as when a link is followed.
      */
     fun makeWayForPage() {
         focusContent()
+        tabGroupEdit = null
+        workspaceEdit = null
         showTabSwitcher = false
         showCommandPalette = false
         showGoToAddress = false
@@ -545,12 +554,8 @@ fun RemBrowseScreen(
         browserState.activeTabId?.let { browserViewModel.closeTab(it) }
         Unit
     }
-    // The group being made, named or recoloured, for the dialog at the end
-    var tabGroupEdit by remember { mutableStateOf<TabGroupEdit?>(null) }
-    val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard) { tabGroupEdit = it }
-    // The workspace being made, named, given an icon or deleted, likewise
-    var workspaceEdit by remember { mutableStateOf<WorkspaceEdit?>(null) }
-    val workspaceActions = rememberWorkspaceActions(browserViewModel, chrome) { workspaceEdit = it }
+    val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard)
+    val workspaceActions = rememberWorkspaceActions(browserViewModel, chrome, hasKeyboard)
     val workspaceRows by remember(wholeState) { derivedStateOf(structuralEqualityPolicy()) { wholeState.value.workspaceRows } }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
@@ -1714,7 +1719,8 @@ fun RemBrowseScreen(
                 browserViewModel.selectTab(tabId)
                 closeTabSwitcher()
             },
-            onDismiss = { chrome.showCommandPalette = false }
+            onDismiss = { chrome.showCommandPalette = false },
+            onEnterTaken = { chrome.swallowNextEnterUp = true }
         )
     }
 
@@ -1750,7 +1756,7 @@ fun RemBrowseScreen(
         )
     }
 
-    tabGroupEdit?.let { edit ->
+    chrome.tabGroupEdit?.let { edit ->
         // A new group's colour is chosen beside those of its tab's workspace
         val home = (edit as? TabGroupEdit.New)?.let { new -> browserState.groupedTabs.tab(new.tabId)?.workspaceId }
         TabGroupEditor(
@@ -1759,12 +1765,12 @@ fun RemBrowseScreen(
             onCreate = browserViewModel::createTabGroup,
             onRename = browserViewModel::renameTabGroup,
             onRecolour = browserViewModel::setTabGroupColor,
-            onDismiss = { tabGroupEdit = null },
+            onDismiss = { chrome.tabGroupEdit = null },
             onEnterTaken = { chrome.swallowNextEnterUp = true }
         )
     }
 
-    workspaceEdit?.let { edit ->
+    chrome.workspaceEdit?.let { edit ->
         WorkspaceDialog(
             edit = edit,
             state = browserState,
@@ -1785,7 +1791,7 @@ fun RemBrowseScreen(
             onRename = browserViewModel::renameWorkspace,
             onSetIcon = browserViewModel::setWorkspaceIcon,
             onDelete = workspaceActions::delete,
-            onDismiss = { workspaceEdit = null },
+            onDismiss = { chrome.workspaceEdit = null },
             onEnterTaken = { chrome.swallowNextEnterUp = true }
         )
     }
