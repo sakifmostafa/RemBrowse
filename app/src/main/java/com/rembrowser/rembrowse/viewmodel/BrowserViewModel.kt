@@ -341,7 +341,7 @@ class BrowserViewModel(
             // A page may close only a tab a page opened, never one the user opened
             if (!tab.openedByPage) return
             // Nothing the user closed, so nothing to offer again: a sign-in popup, mostly
-            closeReturningToOpener(tabId, remember = false)
+            leavingTypingAlone { closeReturningToOpener(tabId, remember = false) }
         }
 
         override fun onPromptRequested(prompt: PagePrompt) {
@@ -794,14 +794,42 @@ class BrowserViewModel(
     fun onAddressBarFocusChange(focused: Boolean) {
         _uiState.update { state ->
             val input = if (!focused) addressTextFor(state.activeTab) else state.addressBarInput
-            state.copy(isAddressBarFocused = focused, addressBarInput = input)
+            state.copy(
+                isAddressBarFocused = focused,
+                addressBarInput = input,
+                addressBarTabId = state.activeTabId.takeIf { focused }
+            )
         }
+    }
+
+    /** The address bar begins anew, for the tab now in front ([BrowserUiState.isAddressForTabBefore]). */
+    fun restartAddressBar() {
+        _uiState.update { it.withAddressBarFor(it.activeTab) }
+    }
+
+    /** With an address bar that has forgotten what was being typed in it and is [tab]'s from now on. */
+    private fun BrowserUiState.withAddressBarFor(tab: BrowserTab?): BrowserUiState = copy(
+        addressBarInput = addressTextFor(tab),
+        addressBarStarts = addressBarStarts + 1,
+        addressBarTabId = tab?.id
+    )
+
+    /**
+     * Makes [change], which a page or an extension asked for. An address being typed meanwhile goes on
+     * whatever tab is in front after it: only the user's going to another one ends it
+     * ([BrowserUiState.isAddressForTabBefore]). Otherwise a page could have the rest of it typed
+     * into itself.
+     */
+    fun leavingTypingAlone(change: () -> Unit) {
+        val wasForTabInFront = _uiState.value.run { addressBarTabId == activeTabId }
+        change()
+        if (wasForTabInFront) _uiState.update { it.copy(addressBarTabId = it.activeTabId) }
     }
 
     fun submitAddressBar() {
         val state = _uiState.value
-        if (state.addressBarInput.isBlank()) {
-            // Nothing typed: just leave edit mode and show the current address again.
+        if (state.addressBarInput.isBlank() || state.isAddressForTabBefore) {
+            // Nothing typed (for this tab): just leave edit mode and show the current address again.
             _uiState.update { it.copy(isAddressBarFocused = false, addressBarInput = addressTextFor(it.activeTab)) }
             return
         }
@@ -872,12 +900,13 @@ class BrowserViewModel(
         // that asked for it, or else the tab it replaces on screen.
         val replacedTabId = current.paneTabIds[targetPane]
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
-        applyLayout(
-            // The user asked for an empty one: an address half typed was for the tab before
-            if (url == null) withNewTab.copy(addressBarInput = "", addressBarStarts = current.addressBarStarts + 1) else withNewTab,
-            current.layout.replaceTab(replacedTabId, newTab.id),
-            newTab.id
-        )
+        val layout = current.layout.replaceTab(replacedTabId, newTab.id)
+        when {
+            openedByPage -> leavingTypingAlone { applyLayout(withNewTab, layout, newTab.id) }
+            // At once, not when the window comes to it: the first letters may follow within a frame
+            url == null -> applyLayout(withNewTab.withAddressBarFor(newTab), layout, newTab.id)
+            else -> applyLayout(withNewTab, layout, newTab.id)
+        }
         return newTab.id
     }
 
@@ -2401,7 +2430,7 @@ class BrowserViewModel(
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
         val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) closeTab(tab.id, remember = false)
+        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeTab(tab.id, remember = false) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {

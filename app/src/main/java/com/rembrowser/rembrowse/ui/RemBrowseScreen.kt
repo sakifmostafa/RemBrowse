@@ -729,7 +729,7 @@ fun RemBrowseScreen(
         val focusedView = composeView.rootView.findFocus()
         return when {
             chrome.showTabSwitcher && chrome.isTabSearchFocused -> FocusBeforeCapture.TabSearch
-            state.isAddressBarFocused -> FocusBeforeCapture.AddressBar(state.addressBarInput)
+            state.isAddressBarFocused -> FocusBeforeCapture.AddressBar(state.addressBarInput, state.activeTabId)
             focusedView != null && focusedView !== composeView -> FocusBeforeCapture.View(WeakReference(focusedView))
             chrome.showTabSwitcher -> FocusBeforeCapture.Nothing
             else -> FocusBeforeCapture.Page
@@ -737,10 +737,12 @@ fun RemBrowseScreen(
     }
     fun giveFocusBack(before: FocusBeforeCapture) {
         when (before) {
-            is FocusBeforeCapture.AddressBar -> {
+            is FocusBeforeCapture.AddressBar -> if (before.tabId == browserViewModel.uiState.value.activeTabId) {
                 // Losing the focus put the page's address back in place of what was being typed
                 browserViewModel.onAddressBarChange(before.typed)
                 chrome.refocusAddressBar()
+            } else {
+                chrome.focusContent()
             }
             FocusBeforeCapture.TabSearch -> chrome.focusTabSearch()
             is FocusBeforeCapture.View -> {
@@ -940,6 +942,16 @@ fun RemBrowseScreen(
         } else {
             chrome.tabRailOverlayOpen = !chrome.tabRailOverlayOpen
         }
+    }
+
+    // An address half typed was for the tab it was begun in. When the user goes to another one, with
+    // Ctrl+Tab or by closing that tab, the bar begins anew and the page there gets the keyboard. A
+    // start page leaves it in the bar: an address is what comes next, as in a new tab.
+    val addressIsForTabBefore = browserState.isAddressForTabBefore
+    LaunchedEffect(addressIsForTabBefore) {
+        if (!addressIsForTabBefore) return@LaunchedEffect
+        browserViewModel.restartAddressBar()
+        if (browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
     // Whether the page is what the keyboard goes to when nothing has it. On a narrow window without

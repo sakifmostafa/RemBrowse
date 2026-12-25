@@ -293,6 +293,96 @@ class AddressBarSuggestionsUiTest {
         assertStillTyping("exam", listed = true)
     }
 
+    @Test
+    fun aTabThatAPageCloses_leavesWhatIsBeingTyped() {
+        val (_, second) = launchWithTwoTabs()
+        lateinit var popup: String
+        composeRule.runOnUiThread {
+            popup = browserVm.openNewTab("https://popup.example/", openedByPage = true, openerTabId = second)
+        }
+        type("exam")
+        composeRule.runOnUiThread { engine.sessions.getValue(popup).simulateCloseRequest() }
+        composeRule.waitForIdle()
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        assertStillTyping("exam", listed = true)
+    }
+
+    @Test
+    fun aTabAnExtensionBringsToTheFront_leavesWhatIsBeingTyped() {
+        val (first, _) = launchWithTwoTabs()
+        type("rust")
+        composeRule.runOnUiThread { browserVm.leavingTypingAlone { browserVm.selectTab(first) } }
+        composeRule.waitForIdle()
+        assertStillTyping("rust", listed = true)
+    }
+
+    /** Another tab is in front for a moment on the way there, when the panes are changed. */
+    @Test
+    fun aSplitWithTheSameTabInFront_leavesWhatIsBeingTyped() {
+        val (_, second) = launchWithTwoTabs()
+        type("exam")
+        composeRule.runOnUiThread { browserVm.splitCurrentTab(currentOnLeft = false) }
+        composeRule.waitForIdle()
+        assertEquals(1, browserVm.uiState.value.paneIndexOf(second))
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        assertStillTyping("exam", listed = true)
+    }
+
+    /** The first tab, a page, is in front after [goThere], with an address half typed for the second. */
+    private fun assertThePageHasTheKeyboard(goThere: (second: String) -> Unit) {
+        val (first, second) = launchWithTwoTabs()
+        type("rust")
+        assertStillTyping("rust", listed = true)
+        composeRule.runOnUiThread { goThere(second) }
+        composeRule.waitForIdle()
+        assertEquals(first, browserVm.uiState.value.activeTabId)
+        composeRule.onNodeWithTag("address_suggestions").assertDoesNotExist()
+        field().assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+        assertEquals("https://example.com/", browserVm.uiState.value.addressBarInput)
+    }
+
+    @Test
+    fun anotherTabByKey_takesTheKeyboardFromTheBar() = assertThePageHasTheKeyboard { browserVm.selectAdjacentTab(-1) }
+
+    @Test
+    fun closingTheTab_takesTheKeyboardFromTheBar() = assertThePageHasTheKeyboard { browserVm.closeTab(it) }
+
+    @Test
+    fun closingANewTabAtOnce_givesThePageTheKeyboardBack() {
+        val (_, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread { browserVm.openNewTab() }
+        field().performClick()
+        composeRule.waitForIdle()
+        assertStillTyping("", listed = false)
+        composeRule.runOnUiThread { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+        composeRule.waitForIdle()
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        field().assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+        assertEquals("https://www.rust-lang.org/", browserVm.uiState.value.addressBarInput)
+    }
+
+    /** An address is what comes next there, as in a new tab. */
+    @Test
+    fun aStartPageGoneTo_leavesTheKeyboardInTheBar_whichStartsEmpty() {
+        val (_, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread {
+            browserVm.openNewTab()
+            browserVm.selectTab(second)
+        }
+        type("exam")
+        assertStillTyping("exam", listed = true)
+        composeRule.runOnUiThread { browserVm.selectAdjacentTab(1) }
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.activeTab!!.isNewTabPage)
+        assertStillTyping("", listed = false)
+
+        field().performTextInput("rust")
+        composeRule.waitForIdle()
+        assertStillTyping("rust", listed = true)
+    }
+
     /** Otherwise the bar would go on showing over Settings what was typed for the page before. */
     @Test
     fun settingsFromTheMenu_takeTheKeyboardFromTheBar() {

@@ -486,6 +486,8 @@ data class BrowserUiState(
      * [addressBarInput] says, since that says so a moment late.
      */
     val addressBarStarts: Int = 0,
+    /** The tab an address is being typed for: the one in front when the bar got the keyboard. */
+    val addressBarTabId: String? = null,
     val settings: BrowserSettings = BrowserSettings(),
     /** Page dialogs (alert/confirm/prompt/select/auth) waiting for an answer, oldest first. */
     val pendingPrompts: List<PagePrompt> = emptyList(),
@@ -530,6 +532,13 @@ data class BrowserUiState(
 
     val activeTab: BrowserTab?
         get() = tabs.firstOrNull { it.id == activeTabId }
+
+    /**
+     * Whether the address bar still has the keyboard from before the user went to the tab now in
+     * front. What is typed in it was for the tab before, and must not send this one somewhere.
+     */
+    val isAddressForTabBefore: Boolean
+        get() = isAddressBarFocused && addressBarTabId != activeTabId
 
     /**
      * Whether Back can do something in [tab]: go back in its history, or, for a tab a page
