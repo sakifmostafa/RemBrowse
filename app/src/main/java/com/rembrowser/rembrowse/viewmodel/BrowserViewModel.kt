@@ -1056,6 +1056,8 @@ class BrowserViewModel(
             PageMenuAction.SHARE_LINK,
             PageMenuAction.SAVE_MEDIA,
             PageMenuAction.COPY_LINK,
+            PageMenuAction.COPY_CLEAN_LINK,
+            PageMenuAction.COPY_CLEAN_PAGE_ADDRESS,
             PageMenuAction.COPY_LINK_TEXT,
             PageMenuAction.COPY_IMAGE,
             PageMenuAction.COPY_MEDIA_ADDRESS,
@@ -1887,6 +1889,11 @@ class BrowserViewModel(
             val address = if (!state.isAddressBarFocused && updated.activeTabId == tabId) url else state.addressBarInput
             updated.copy(addressBarInput = address)
         }
+        persistCurrentState()
+    }
+
+    fun setCleanSharedLinks(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(cleanSharedLinks = enabled)) }
         persistCurrentState()
     }
 

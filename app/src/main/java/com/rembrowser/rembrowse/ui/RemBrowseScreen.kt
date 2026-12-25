@@ -149,6 +149,7 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
+import com.rembrowser.rembrowse.util.LinkCleaner
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
@@ -579,8 +580,13 @@ fun RemBrowseScreen(
         browserViewModel.printPage()
     }
     // Null when there is no address another app could open: RemBrowse's own pages, a file
+    // As it is handed to another app: without its tracking parts, unless Settings says otherwise
+    val shareable = { url: String -> if (browserState.settings.cleanSharedLinks) LinkCleaner.clean(url) else url }
     val sharePage: (() -> Unit)? = browserState.activeTab?.takeIf { UrlResolver.isWebUrl(it.url) }?.let { tab ->
-        { onShare(SharedContent.ofAddress(tab.url, tab.title)) }
+        { onShare(SharedContent.ofAddress(shareable(tab.url), tab.title)) }
+    }
+    val copyCleanLink: (() -> Unit)? = browserState.activeTab?.url?.let(LinkCleaner::cleanedOrNull)?.let { address ->
+        { clipboard.setText(AnnotatedString(address)) }
     }
     val otherDevices = syncState?.devices.orEmpty()
     // The page is remembered from when it was asked for: a pane can change under the dialog
@@ -635,6 +641,7 @@ fun RemBrowseScreen(
             onSetOpenNewTabsNextToCurrent = browserViewModel::setOpenNewTabsNextToCurrent,
             onSetDesktopSiteByDefault = browserViewModel::setDesktopSiteByDefault,
             onSetEnhancedPrivacy = browserViewModel::setEnhancedPrivacy,
+            onSetCleanSharedLinks = browserViewModel::setCleanSharedLinks,
             onSetAdBlocker = extensionsViewModel::setAdBlockerEnabled,
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
             onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
@@ -876,6 +883,7 @@ fun RemBrowseScreen(
                         onFindInPage = openFindInPage,
                         onPrint = printPage,
                         onShare = sharePage,
+                        onCopyCleanLink = copyCleanLink,
                         onSendToDevice = sendToDevice,
                         onShowOtherDevices = showOtherDevices,
                         onTakeScreenshot = takeScreenshot,
@@ -986,7 +994,7 @@ fun RemBrowseScreen(
                                                 menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
                                             }
                                             if (action == PageMenuAction.SHARE_LINK) {
-                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(it, menu.linkText)) }
+                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(shareable(it), menu.linkText)) }
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                         }

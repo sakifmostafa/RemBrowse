@@ -6,6 +6,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ### Added
 * **Your own search engines.** Settings → Search adds, edits and removes engines by a name and an address with `%s` where the words go, and any of them can be the one in use.
+* **Clean links.** **Copy clean link** copies a link or the page's address without its tracking parts, and Share removes them too (Settings → Privacy, on by default).
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

@@ -118,9 +118,9 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**.
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
-* **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address**, **Find in page** and **Print…**.
+* **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address** (and **Copy clean link** when the address carries tracking parts), **Find in page** and **Print…**.
 
 The menu opens where you clicked; select a row, or click anywhere else (or press Esc) to close it. Sites with their own right-click menus, such as Google Docs, keep showing theirs. With text selected, a right-click shows the toolbar for the selection (Copy, Select all and so on) instead. In a page's text fields, right-click does nothing; use `Ctrl+C`, `Ctrl+X` and `Ctrl+V` (the address bar has its own right-click menu). On a touchscreen, long-press a link or picture for the same menu; long-pressing text selects it, as in any Android browser.
 
@@ -135,6 +135,10 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 **Swipe to go back and forward.** On the touchpad, swipe two fingers to the right to go back, and to the left to go forward. A round arrow slides in from the side of the page; it fills with your accent colour when letting go will navigate (or flick quickly). Lift early, or move back, and nothing happens. It works only when the page has nothing to scroll that way: a wide table, a carousel or a map keeps the swipe until it reaches its own edge. In a tab a link opened, swiping back closes it and shows the page it came from, as the Back button does. The direction follows your fingers whichever way the touchpad scrolls (Android's **Reverse scrolling** setting); if it still feels backwards, turn on **Settings → Tabs → Swipe the other way**. Turn swipes off in **Settings → Tabs → Swipe with two fingers to go back**. Three-finger swipes belong to Android and can't be used by apps.
 
 ---
+
+### Clean links
+
+Many links carry extra parts that only say where a click came from, such as `utm_source=…` or `fbclid=…`. **Copy clean link**, in the menu of a link, of the page, of the address bar and in **More**, copies the address without them. It appears only when there is something to remove. **Share page…** and **Share link…** remove them too, unless you turn that off in **Settings → Privacy**. Only known tracking parts are taken out; the rest of the address stays exactly as it was, and a signed link (such as a temporary download) is never changed.
 
 ## 4. Tabs
 
@@ -247,6 +251,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Privacy**
   * **Block ads and trackers** — turns the built-in ad blocker (uBlock Origin) on or off. See [Ad blocking](#8-ad-blocking).
   * **Enhanced privacy** — standard tracking protection is always on. This adds blocking of known fingerprinters, cryptominers and email trackers, and clears the cookies and site data that redirect trackers leave: sites a link sent you through on the way to the page you wanted, which you never used yourself. It is off by default; turn it off again if a site stops working.
+  * **Remove tracking parts from shared links** — on by default. See [Clean links](#clean-links).
   * **Clear cookies and site data** — clears the cookies and stored data of every site, which signs you out of all of them. It asks first; **Clear** goes ahead and **Cancel** leaves everything as it was. Your history, bookmarks, saved SSH hosts, extensions and site permissions stay. Open pages aren't reloaded; each one starts afresh the next time it loads. To clear only the site you are on, use **More → Clear cookies and site data for …** (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)).
 * **Site permissions** — what you allowed or blocked for each site. See [Site permissions](#12-site-permissions-and-notifications).
 * **History** — the web pages you have visited, newest first, grouped by day. See [History](#history) below.

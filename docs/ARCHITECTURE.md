@@ -238,6 +238,10 @@ Standard protection (`AntiTracking.DEFAULT`) is always on. The optional enhanced
 
 The built-in engines are the `SearchEngine` enum; the user's own are `CustomSearchEngine`s, and `BrowserSettings.searchUrl` is whichever is chosen. `UrlResolver.searchAddress` puts the words after a built-in engine's address and in place of `%s` in one of the user's own. The list is saved under its own preferences key, and while one of them is chosen the state's `searchEngine` is `CUSTOM`: an older version knows no such name, so it uses Google, and since it rewrites only the state, the engines are still there afterwards.
 
+### Clean links
+
+`LinkCleaner` cuts known tracking parameters out of an address's text, so nothing else is re-encoded or reordered, and leaves signed addresses alone. The list is RemBrowse's own. GeckoView ships Mozilla's lists (`antitracking/StripOnShare.json`, MPL 2.0, and `StripOnShareLGPL.json`, LGPL) inside `omni.ja`, but the app can't ask the engine to apply them, reading them would mean opening the engine's private archive, whose layout can change with any version, and copying them would take on their licences. Extend the list in `LinkCleaner`.
+
 ### Page prompts and load errors
 
 * `GeckoPagePrompts` turns Gecko's prompt requests (`alert`, `confirm`, `prompt`, HTTP authentication, `<select>`, file inputs) into `PagePrompt` models. The view model queues them and the UI shows the oldest one that belongs to a visible tab.

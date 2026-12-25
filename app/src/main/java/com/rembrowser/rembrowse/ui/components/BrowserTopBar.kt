@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
@@ -171,6 +172,8 @@ fun BrowserTopBar(
     onPrint: () -> Unit = {},
     /** Opens the share sheet for the active page; null when its address is of no use to another app. */
     onShare: (() -> Unit)? = null,
+    /** Copies the page's address without its tracking parts; null when it has none. */
+    onCopyCleanLink: (() -> Unit)? = null,
     /** Sends the active page to another of the user's devices; null while there is none, or no page to send. */
     onSendToDevice: (() -> Unit)? = null,
     /** Shows the pages open on the user's other devices; null while there is none. */
@@ -256,6 +259,7 @@ fun BrowserTopBar(
         }
 
         AddressPill(
+            onCopyCleanLink = onCopyCleanLink,
             activeTab = activeTab,
             input = uiState.addressBarInput,
             isFocused = uiState.isAddressBarFocused,
@@ -321,6 +325,7 @@ fun BrowserTopBar(
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
                 onShare = onShare,
+                onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
                 onShowOtherDevices = onShowOtherDevices,
                 onTakeScreenshot = onTakeScreenshot,
@@ -451,7 +456,8 @@ private fun AddressPill(
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
-    onSelectTab: (String) -> Unit = {}
+    onSelectTab: (String) -> Unit = {},
+    onCopyCleanLink: (() -> Unit)?
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -716,6 +722,7 @@ private fun AddressPill(
                     hasSelection = value.selection.length > 0,
                     hasText = value.text.isNotEmpty(),
                     canPaste = clipboard.hasText(),
+                    onCopyCleanLink = onCopyCleanLink,
                     onCut = {
                         clipboard.setText(AnnotatedString(value.selectedText()))
                         edit(value.replaceSelection(""))
@@ -771,6 +778,7 @@ private fun AddressFieldMenu(
     hasSelection: Boolean,
     hasText: Boolean,
     canPaste: Boolean,
+    onCopyCleanLink: (() -> Unit)?,
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
@@ -808,6 +816,13 @@ private fun AddressFieldMenu(
                 onClick = run(onCopy),
                 modifier = Modifier.testTag("address_menu_copy")
             )
+            if (onCopyCleanLink != null) {
+                RemMenuItem(
+                    text = { Text("Copy clean link") },
+                    onClick = run(onCopyCleanLink),
+                    modifier = Modifier.testTag("address_menu_copy_clean_link")
+                )
+            }
             RemMenuItem(
                 text = { Text("Paste") },
                 trailingIcon = { ShortcutHint("Ctrl+V") },
@@ -932,6 +947,7 @@ private fun MoreMenu(
     onFindInPage: () -> Unit,
     onPrint: () -> Unit,
     onShare: (() -> Unit)?,
+    onCopyCleanLink: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
     onTakeScreenshot: () -> Unit,
@@ -1050,6 +1066,14 @@ private fun MoreMenu(
                 enabled = onShare != null,
                 onClick = run { onShare?.invoke() },
                 modifier = Modifier.testTag("menu_share")
+            )
+        }
+        if (onCopyCleanLink != null) {
+            RemMenuItem(
+                text = { Text("Copy clean link") },
+                leadingIcon = { MenuIcon(Icons.Outlined.Link) },
+                onClick = run(onCopyCleanLink),
+                modifier = Modifier.testTag("menu_copy_clean_link")
             )
         }
         if (onSendToDevice != null) {

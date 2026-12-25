@@ -81,6 +81,7 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
         PageMenuAction.OPEN_LINK_IN_NEW_TAB -> "Open link in new tab"
         PageMenuAction.OPEN_LINK_IN_SPLIT -> "Open link in split view"
         PageMenuAction.COPY_LINK -> "Copy link"
+        PageMenuAction.COPY_CLEAN_LINK, PageMenuAction.COPY_CLEAN_PAGE_ADDRESS -> "Copy clean link"
         PageMenuAction.COPY_LINK_TEXT -> "Copy link text"
         PageMenuAction.SHARE_LINK -> "Share link…"
         PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> "Open $media in new tab"

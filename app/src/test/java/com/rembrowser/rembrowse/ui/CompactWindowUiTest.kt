@@ -221,6 +221,22 @@ class CompactWindowUiTest {
     }
 
     @Test
+    fun compactWindow_sharesATrackedPageClean_andOffersACleanCopy() {
+        browserVm.openNewTab("https://one.example/?utm_source=mail&id=2")
+        launch()
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_copy_clean_link").assertExists()
+        composeRule.onNodeWithTag("menu_share").performClick()
+        browserVm.setCleanSharedLinks(false)
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_share").performClick()
+        assertEquals(
+            listOf("https://one.example/?id=2", "https://one.example/?utm_source=mail&id=2"),
+            shared.map { it.text }
+        )
+    }
+
+    @Test
     fun compactWindow_offersNoPageActionsOnTheStartPage() {
         launch()
         composeRule.onNodeWithTag("more_button").performClick()

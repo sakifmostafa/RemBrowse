@@ -148,4 +148,17 @@ class PageContextMenuTest {
         assertNull(PageContextMenu(tabId = "t", mediaUrl = "data:text/html,<b>x</b>", mediaType = PageMediaType.IMAGE).copyableImageUrl)
         assertNull(PageContextMenu(tabId = "t", linkUrl = "https://example.com/").copyableImageUrl)
     }
+
+    @Test
+    fun aCleanCopyIsOfferedOnlyWhenItWouldDiffer() {
+        val link = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a?id=1&fbclid=2")
+        assertEquals(true, PageMenuAction.COPY_CLEAN_LINK in actions(link).flatten())
+        assertEquals("https://example.com/a?id=1", pageMenuCopyText(link, PageMenuAction.COPY_CLEAN_LINK, null))
+
+        val page = PageContextMenu(tabId = "t")
+        assertEquals(false, PageMenuAction.COPY_CLEAN_PAGE_ADDRESS in actions(page).flatten())
+        val tracked = tab.copy(url = "https://example.com/page?utm_source=x")
+        val offered = pageMenuSections(page, tracked, true).flatten().map { it.action }
+        assertEquals(true, PageMenuAction.COPY_CLEAN_PAGE_ADDRESS in offered)
+    }
 }

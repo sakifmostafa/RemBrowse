@@ -176,7 +176,8 @@ class SettingsActions(
     val onSetCustomSearchEngine: (String) -> Unit = {},
     /** Adds (null id) or changes a search engine of the user's own. */
     val onSaveSearchEngine: (id: String?, name: String, address: String) -> Unit = { _, _, _ -> },
-    val onRemoveSearchEngine: (String) -> Unit = {}
+    val onRemoveSearchEngine: (String) -> Unit = {},
+    val onSetCleanSharedLinks: (Boolean) -> Unit = {}
 )
 
 /** The choice of the browser that other apps' links open in, for About. */
@@ -326,6 +327,7 @@ fun SettingsPage(
                             adBlockerError = extensionsState.adBlockerError,
                             onSetAdBlocker = actions.onSetAdBlocker,
                             onSetEnhancedPrivacy = actions.onSetEnhancedPrivacy,
+                            onSetCleanSharedLinks = actions.onSetCleanSharedLinks,
                             onClearAllSiteData = actions.onClearAllSiteData
                         )
                         SettingsSection.SITE_PERMISSIONS -> SitePermissionsSection(
@@ -1000,6 +1002,7 @@ private fun PrivacySection(
     adBlockerError: String?,
     onSetAdBlocker: (Boolean) -> Unit,
     onSetEnhancedPrivacy: (Boolean) -> Unit,
+    onSetCleanSharedLinks: (Boolean) -> Unit,
     onClearAllSiteData: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
@@ -1017,7 +1020,7 @@ private fun PrivacySection(
             testTag = "setting_ad_blocker",
             enabled = !adBlockerBusy,
             isError = adBlockerError != null && !adBlockerBusy,
-            place = RowPlace(0, 2)
+            place = RowPlace(0, 3)
         )
         SwitchRow(
             title = "Enhanced privacy (restricts tracking)",
@@ -1027,7 +1030,15 @@ private fun PrivacySection(
             checked = settings.enhancedPrivacy,
             onCheckedChange = onSetEnhancedPrivacy,
             testTag = "setting_enhanced_privacy",
-            place = RowPlace(1, 2)
+            place = RowPlace(1, 3)
+        )
+        SwitchRow(
+            title = "Remove tracking parts from shared links",
+            description = "Share leaves off the parts of an address that only say where a click came from.",
+            checked = settings.cleanSharedLinks,
+            onCheckedChange = onSetCleanSharedLinks,
+            testTag = "setting_clean_shared_links",
+            place = RowPlace(2, 3)
         )
     }
     // An action, not a setting, so a group of its own under the switches. Every site at once

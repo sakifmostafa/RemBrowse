@@ -190,6 +190,7 @@ class SharedPrefsBrowserStateRepository(
                     put("searchEngine", if (custom != null) CUSTOM_ENGINE_NAME else state.settings.searchEngine.name)
                     custom?.let { put(KEY_CUSTOM_ENGINE, it) }
                     put(KEY_ENHANCED_PRIVACY, state.settings.enhancedPrivacy)
+                    put("cleanSharedLinks", state.settings.cleanSharedLinks)
                     put("restoreTabsOnStartup", state.settings.restoreTabsOnStartup)
                     put("openNewTabsNextToCurrent", state.settings.openNewTabsNextToCurrent)
                     put("desktopSiteByDefault", state.settings.desktopSiteByDefault)
@@ -302,6 +303,7 @@ class SharedPrefsBrowserStateRepository(
                         it.isNotBlank() && settingsObj.optString("searchEngine") == CUSTOM_ENGINE_NAME
                     },
                     enhancedPrivacy = settingsObj.optBoolean(KEY_ENHANCED_PRIVACY, defaults.enhancedPrivacy),
+                    cleanSharedLinks = settingsObj.optBoolean("cleanSharedLinks", defaults.cleanSharedLinks),
                     restoreTabsOnStartup = settingsObj.optBoolean("restoreTabsOnStartup", defaults.restoreTabsOnStartup),
                     openNewTabsNextToCurrent = settingsObj.optBoolean(
                         "openNewTabsNextToCurrent",

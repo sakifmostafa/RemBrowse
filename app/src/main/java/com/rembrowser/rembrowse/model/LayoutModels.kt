@@ -174,6 +174,8 @@ data class BrowserSettings(
      * by redirect trackers. Off by default: the standard level is what keeps every site working.
      */
     val enhancedPrivacy: Boolean = false,
+    /** Links handed to other apps through Share go without their tracking parts (LinkCleaner). */
+    val cleanSharedLinks: Boolean = true,
     /** Reopen the previous tabs at launch. When off, the browser starts on one new tab. */
     val restoreTabsOnStartup: Boolean = true,
     /** Put a new tab right after the current one instead of at the end of the list. */

@@ -1,5 +1,7 @@
 package com.rembrowser.rembrowse.model
 
+import com.rembrowser.rembrowse.util.LinkCleaner
+
 /** The kind of media a context menu was opened on. */
 enum class PageMediaType { NONE, IMAGE, VIDEO, AUDIO }
 
@@ -61,6 +63,9 @@ enum class PageMenuAction {
     OPEN_LINK_IN_NEW_TAB,
     OPEN_LINK_IN_SPLIT,
     COPY_LINK,
+
+    /** The link without its tracking parts; offered only when it has some. */
+    COPY_CLEAN_LINK,
     COPY_LINK_TEXT,
 
     /** Opens Android's share sheet for the link. */
@@ -76,6 +81,9 @@ enum class PageMenuAction {
     RELOAD,
     BOOKMARK,
     COPY_PAGE_ADDRESS,
+
+    /** As [COPY_CLEAN_LINK], for the page's own address. */
+    COPY_CLEAN_PAGE_ADDRESS,
     FIND_IN_PAGE,
     PRINT,
 
@@ -100,6 +108,7 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
             if (canSplit) add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_SPLIT))
         }
         if (menu.copyableLinkUrl != null) add(PageMenuEntry(PageMenuAction.COPY_LINK))
+        if (menu.copyableLinkUrl?.let(LinkCleaner::cleanedOrNull) != null) add(PageMenuEntry(PageMenuAction.COPY_CLEAN_LINK))
         if (menu.linkUrl != null && !menu.linkText.isNullOrBlank()) add(PageMenuEntry(PageMenuAction.COPY_LINK_TEXT))
         if (menu.openableLinkUrl != null) add(PageMenuEntry(PageMenuAction.SHARE_LINK))
     }
@@ -122,9 +131,11 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
             )
         )
         add(
-            listOf(
+            listOfNotNull(
                 PageMenuEntry(PageMenuAction.BOOKMARK),
                 PageMenuEntry(PageMenuAction.COPY_PAGE_ADDRESS),
+                PageMenuEntry(PageMenuAction.COPY_CLEAN_PAGE_ADDRESS)
+                    .takeIf { tab?.url?.let(LinkCleaner::cleanedOrNull) != null },
                 PageMenuEntry(PageMenuAction.FIND_IN_PAGE),
                 PageMenuEntry(PageMenuAction.PRINT),
                 PageMenuEntry(PageMenuAction.SCREENSHOT)
@@ -136,6 +147,8 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
 /** What a copy [action] of [menu] puts on the clipboard; null for the other actions. */
 fun pageMenuCopyText(menu: PageContextMenu, action: PageMenuAction, pageUrl: String?): String? = when (action) {
     PageMenuAction.COPY_LINK -> menu.copyableLinkUrl
+    PageMenuAction.COPY_CLEAN_LINK -> menu.copyableLinkUrl?.let(LinkCleaner::clean)
+    PageMenuAction.COPY_CLEAN_PAGE_ADDRESS -> pageUrl?.let(LinkCleaner::clean)
     PageMenuAction.COPY_LINK_TEXT -> menu.linkText
     PageMenuAction.COPY_MEDIA_ADDRESS -> menu.copyableMediaUrl
     PageMenuAction.COPY_PAGE_ADDRESS -> pageUrl
