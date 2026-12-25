@@ -620,14 +620,21 @@ internal class WorkspacePlaces(private var shown: String) {
     /**
      * Where the list goes on from when another workspace than before is shown now, else null: its
      * first line in sight, and how far that is scrolled. Called before the new lines are laid out,
-     * when that is still the old one's [index], scrolled by [offset]. What a [search] found is the
-     * same for all of them but its order: it is shown from the top, and has no place to come back to.
+     * when that is still the old one's [index], scrolled by [offset]. One not shown yet begins at
+     * [start]. What a [search] found is the same for all of them but its order: it is shown from the
+     * top, and has no place to come back to.
      */
-    fun goOnFrom(workspaceId: String, index: Int, offset: Int, search: Boolean = false): IntArray? {
+    fun goOnFrom(
+        workspaceId: String,
+        index: Int,
+        offset: Int,
+        search: Boolean = false,
+        start: IntArray = intArrayOf(0, 0)
+    ): IntArray? {
         if (workspaceId == shown) return null
         if (!search) left[shown] = intArrayOf(index, offset)
         shown = workspaceId
-        return left[workspaceId]?.takeUnless { search } ?: intArrayOf(0, 0)
+        return if (search) intArrayOf(0, 0) else left[workspaceId] ?: start
     }
 }
 

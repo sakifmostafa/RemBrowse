@@ -51,6 +51,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -1048,6 +1049,43 @@ class WorkspacesUiTest {
         browserVm.goToWorkspace("1")
         composeRule.waitForIdle()
         assertEquals(at, bounds("switcher_tab_a9"))
+    }
+
+    /** However many come before it, and with some of those in sight. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_theSwitcherOpensAtTheTabInFront_inEachWorkspace_andAgainAfterASearch() {
+        fun many(name: String, inFront: Int) = (1..40).joinToString(" ") { "$name$it" + if (it == inFront) "!" else "" }
+        launch(">${many("a", 21)} | ${many("c", 31)}")
+        openSwitcher()
+        for (id in listOf("a19", "a21", "a23")) card(id).assertIsDisplayed()
+        card("a1").assertDoesNotExist()
+
+        find("page")
+        card("a1").assertIsDisplayed()
+        node("switcher_search").performTextClearance()
+        composeRule.waitForIdle()
+        card("a21").assertIsDisplayed()
+
+        browserVm.goToWorkspace("2")
+        composeRule.waitForIdle()
+        card("c31").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_withFewTabs_theSwitcherShowsThemAllFromTheTop() {
+        launch(">a! b c")
+        openSwitcher()
+        val at = bounds("switcher_tab_a")
+        composeRule.runOnUiThread {
+            chrome.showTabSwitcher = false
+            browserVm.selectTab("c")
+        }
+        composeRule.waitForIdle()
+        openSwitcher()
+        assertEquals(at, bounds("switcher_tab_a"))
+        card("c").assertIsDisplayed()
     }
 
     /** What a search found is one list for all of them: it starts at its top, and isn't where the tabs go on from. */

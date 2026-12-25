@@ -62,6 +62,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -93,7 +94,8 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
  * the rail, with what stands in no group apart from it; a search shows every tab it finds, those
  * of collapsed groups too, each with its group's chip. It shows the workspace in front, with a
  * button for the others when there are any; a search finds the tabs of all of them, and says of
- * those elsewhere in which one they are.
+ * those elsewhere in which one they are. It opens with the tab in front in sight, however many come
+ * before it, and what a search finds is shown from the top.
  */
 @Composable
 fun TabSwitcher(
@@ -147,14 +149,23 @@ fun TabSwitcher(
             switcherCells(TabGroups.rows(content, uiState.paneTabIds))
         }
     }
-    val gridState = rememberLazyGridState()
+    // The tab in front stands a third down the window: some of those before it are in sight, too
+    val aThirdDown = -LocalWindowInfo.current.containerSize.height / 3
+    val activeCell = if (searching) -1 else cells.indexOfFirst { it.key == uiState.activeTabId }
+    val start = if (activeCell < 0) intArrayOf(0, 0) else intArrayOf(activeCell, aThirdDown)
+    val gridState = rememberLazyGridState(start[0], start[1])
+    val searchedFor = remember { arrayOf(query) }
     val place = remember(uiState.workspaceId) { SwitcherPlace(gridState, content.tabs) }
     val places = remember { WorkspacePlaces(uiState.workspaceId) }
     val fade = Modifier.workspaceFade(uiState.workspaceId)
     val emptyPartMenu = remember { EmptyPartMenuState() }
     SideEffect {
-        places.goOnFrom(uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching)
-            ?.let { (index, offset) -> gridState.requestScrollToItem(index, offset) }
+        val goesOnFrom = places.goOnFrom(
+            uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching, start
+        )
+        val otherSearch = searchedFor[0] != query
+        searchedFor[0] = query
+        (goesOnFrom ?: start.takeIf { otherSearch })?.let { (index, offset) -> gridState.requestScrollToItem(index, offset) }
         place.show(cells, content.tabs)
     }
     val searchFocus = remember { FocusRequester() }
