@@ -202,13 +202,24 @@ class PaneGeckoViewTest {
         assertTrue(view.onKeyUp(a, key(KeyEvent.ACTION_UP, a)))
         assertEquals(4, sent.size)
 
-        // Cut off without a key pressed meanwhile: the keyboard app starting anew tells of it
-        after(600)
-        view.onCreateInputConnection(EditorInfo())
+        // An accent waits in the keyboard app: the letter it belongs to has to go there
         ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
         assertTrue(view.losesWhatKeyboardAppTypes)
+        view.accentWaitsInKeyboardApp()
+        assertFalse(view.losesWhatKeyboardAppTypes)
+
+        // From one text box to the next, neither has the keyboard for a moment. Nothing pressed in it, nothing lost
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        view.onCreateInputConnection(EditorInfo())
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        view.onCreateInputConnection(EditorInfo())
+        assertFalse(view.losesWhatKeyboardAppTypes)
 
         // One that builds characters gets the letters as soon as the text box is back
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        assertTrue(view.losesWhatKeyboardAppTypes)
         val keyboards = context.getSystemService(InputMethodManager::class.java)
         shadowOf(keyboards).setCurrentInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder().setLanguageTag("ja").build())
         assertFalse(view.losesWhatKeyboardAppTypes)

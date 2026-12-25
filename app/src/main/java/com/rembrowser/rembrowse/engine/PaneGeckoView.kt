@@ -177,8 +177,9 @@ class PaneGeckoView(
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        // The keyboard app starts anew, as the text box is cut off and again when it is back
-        if (!noteCutOff() && SystemClock.uptimeMillis() < keyboardAppBackAt) {
+        // The keyboard app starts anew, and does so again once a box that was cut off is back. It isn't
+        // asked here whether one is: each change from one box to the next looks like that for a moment
+        if (SystemClock.uptimeMillis() < keyboardAppBackAt) {
             keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
         }
         val connection = super.onCreateInputConnection(outAttrs)
@@ -240,6 +241,10 @@ class PaneGeckoView(
             if (noteCutOff()) return true
             return SystemClock.uptimeMillis() < keyboardAppBackAt && !keyboardComposesCharacters()
         }
+
+    override fun accentWaitsInKeyboardApp() {
+        keyboardAppBackAt = 0
+    }
 
     private var keyboardAppBackAt = 0L
 

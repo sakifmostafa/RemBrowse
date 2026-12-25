@@ -14,6 +14,9 @@ interface PageKeyTarget {
     val losesWhatKeyboardAppTypes: Boolean
         get() = false
 
+    /** An accent typed with a dead key waits in the keyboard app for its letter, so that one has to go there, too. */
+    fun accentWaitsInKeyboardApp() = Unit
+
     /**
      * What stays the same for this page when its view is made anew, as switching tabs and back
      * does: the engine's session, for PaneGeckoView. Null without a page.
@@ -61,6 +64,7 @@ class PhysicalKeyRouter {
         if (event.repeatCount > 0) return taken[event.keyCode]?.sendKeyPastKeyboardApp(event) ?: false
         val page = focusedPage ?: return false
         if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
+        if (PhysicalTyping.isAccent(event.unicodeChar)) page.accentWaitsInKeyboardApp()
         val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
             page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))
         } else {
