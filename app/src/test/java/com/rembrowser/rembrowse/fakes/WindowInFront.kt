@@ -72,6 +72,13 @@ internal class WindowInFront(
     /** Has [text] in the field with this [tag] in the place of what is in it. */
     fun type(tag: String, text: String) = act(tag) { config[SemanticsActions.SetText].action!!(AnnotatedString(text)) }
 
+    /** Scrolls everything back to its start. */
+    fun scrollBack() {
+        val scrolling = roots.flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }.filter { SemanticsActions.ScrollBy in it.config }
+        composeRule.runOnUiThread { scrolling.forEach { it.config[SemanticsActions.ScrollBy].action!!(0f, -100_000f) } }
+        settle()
+    }
+
     /** Without waiting for the window to be idle, as the rule's own ways to do it would ([settle]). */
     private fun act(tag: String, act: SemanticsNode.() -> Unit) {
         composeRule.runOnUiThread { parts().getValue(tag).act() }

@@ -72,6 +72,7 @@ internal fun AnswersInSight(
     val questionScroll = rememberScrollState()
     val evidenceScroll = rememberScrollState()
     val scroll = rememberScrollState()
+    val inUse = listOfNotNull(questionScroll, evidenceScroll.takeIf { evidence != null }, scroll)
     val questionFocus = remember { FocusRequester() }
     val line = lineToRead()
     val direction = LocalLayoutDirection.current
@@ -106,7 +107,7 @@ internal fun AnswersInSight(
     ) {
         Box(
             Modifier
-                .scrollsByKeys(questionFocus, questionScroll, evidenceScroll, scroll)
+                .scrollsByKeys(questionFocus, *inUse.toTypedArray())
                 .then(sides)
                 .padding(bottom = contentPadding.calculateBottomPadding())
         ) { answers() }
@@ -166,6 +167,8 @@ private fun lineToRead(): Dp = with(LocalDensity.current) { MaterialTheme.typogr
  * Home and End scroll it. The focus goes to nothing in a text, so the keyboard has no other way to
  * the rest of it. If there is something to fill in or to press among it ([text] being the
  * requester of all of it), the up arrow goes there.
+ *
+ * [scrolls] are those in use only: one that scrolls nothing says that it can, and would take the keys.
  */
 @Composable
 internal fun Modifier.scrollsByKeys(text: FocusRequester, vararg scrolls: ScrollState): Modifier {
@@ -194,7 +197,8 @@ internal fun Modifier.scrollsByKeys(text: FocusRequester, vararg scrolls: Scroll
 
 /**
  * Brings this in sight as [news] comes or changes: with the answers in sight wherever the text is
- * scrolled to, what came of pressing one can appear where nobody looks. null is no news.
+ * scrolled to, what came of pressing one can appear where nobody looks. null is no news. What fails
+ * a second time in the same words is, so what can be tried again counts its tries.
  */
 @Composable
 internal fun Modifier.comesInSight(news: Any?): Modifier {

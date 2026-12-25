@@ -14,9 +14,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -27,6 +31,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -176,7 +181,8 @@ class LowWindowsUiTest {
     /**
      * Something shown by [content], once [press] was pressed and [then] done, which brought [news],
      * with buttons called [answers] to answer it. In a window lower than [otherBelow], in dp, it is
-     * another thing. [givesWay] goes where there is no room for all.
+     * another thing. [givesWay] goes where there is no room for all. [again] brings the same [news]
+     * once more.
      */
     private class Shown(
         val name: String,
@@ -184,6 +190,7 @@ class LowWindowsUiTest {
         val press: SemanticsMatcher? = null,
         val then: WindowInFront.() -> Unit = {},
         val news: String? = null,
+        val again: (() -> Unit)? = null,
         val otherBelow: Int = 0,
         val givesWay: Set<String> = emptySet(),
         val content: @Composable () -> Unit
@@ -206,6 +213,33 @@ class LowWindowsUiTest {
 
     @Test
     fun aSmallPhoneSideways_withLargeText() = check("w640dp-h%ddp-xhdpi", 360, percent = 110, fontScale = 2f)
+
+    /** What went wrong can go wrong again in the same words, after the user has scrolled away from them. */
+    @Test
+    fun theSameNewsAgain_comesInSightAgain() {
+        val wrong = mutableListOf<String>()
+        for (shown in everything) {
+            val again = shown.again ?: continue
+            val news = listOf(shown.news!!)
+            // In the first window that is low enough for them to be scrolled away
+            val isInSight = listOf(360, 300, 240, 200).firstNotNullOfOrNull { height ->
+                show(shown, "w640dp-h${height}dp-xhdpi", percent = 100, fontScale = 1f) {
+                    front.scrollBack()
+                    if (front.outOfSight(news).isEmpty()) return@show null
+                    again()
+                    front.settle()
+                    front.outOfSight(news).isEmpty()
+                }
+            }
+            if (isInSight != true) wrong += "${shown.name}: ${if (isInSight == null) "always in sight" else "not in sight again"}"
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    /** As with a key, which needs no button in sight. */
+    private fun pressAgain(button: SemanticsMatcher) {
+        composeRule.onNode(button and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    }
 
     /** For design review: with room for all of it, at the sizes at either end and at 100%, there also on a phone. */
     @Test
@@ -307,6 +341,9 @@ class LowWindowsUiTest {
     private fun offer(what: SaveOffer, username: String = this.username) = overPage {
         PasswordOfferOverlay(LoginOffer(1, "t", harbour, username, what), findBarOpen = false, PagePasswordActions())
     }
+
+    /** How often [offer] couldn't be saved, as the view model counts it. */
+    private var failures by mutableIntStateOf(1)
 
     private fun suggestions(origin: String) = overPage {
         val logins = listOf(username, "bob", "").mapIndexed { i, name -> SavedLogin("$i", origin, name, changedMillis = 0) }
@@ -461,14 +498,15 @@ class LowWindowsUiTest {
         Shown("command palette") { CommandPalette(emptyList(), emptyList(), onNavigate = {}, onSelectTab = {}, onDismiss = {}) },
         Shown("print", givesWay = preview, content = print),
         Shown("print, not saved", press = hasText("Save as PDF") and hasClickAction(), givesWay = preview,
-            news = "Couldn't save the PDF to Downloads. Try again, or use Print… to save it from Android's print options.", content = print),
+            news = "Couldn't save the PDF to Downloads. Try again, or use Print… to save it from Android's print options.",
+            again = { pressAgain(hasText("Save as PDF")) }, content = print),
         Shown("add host", "Save", "Cancel", press = hasTestTag("terminal_add_host"), content = terminal),
         Shown("generate key", "Generate", "Cancel", press = hasTestTag("terminal_generate_key"), content = terminal),
         Shown("import key", "Import", "Cancel", press = hasTestTag("terminal_import_key"), content = terminal),
         Shown("import key, not one", "Import", "Cancel", press = hasTestTag("terminal_import_key"), then = {
             type("import_key", "ssh-ed25519 AAAA")
             press("import_confirm")
-        }, news = notAKey, content = terminal),
+        }, news = notAKey, again = { front.press("import_confirm") }, content = terminal),
         Shown("public key", "Copy", "Done", press = hasTestTag("terminal_key_k"), content = terminal),
         Shown("camera and microphone", "Block", "Allow this time", "Allow",
             content = permission(SitePermissionKind.CAMERA, SitePermissionKind.MICROPHONE, onceToo = true)),
@@ -476,6 +514,10 @@ class LowWindowsUiTest {
             content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true)),
         Shown("save password", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save)),
         Shown("save password, may be a code", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save, username = "")),
+        Shown("save password, not saved", "Never for this site", "Not now", "Save", news = "It couldn't be saved just now. Try again.",
+            again = { failures++ }, content = overPage {
+                PasswordOfferOverlay(LoginOffer(1, "t", harbour, username, SaveOffer.Save, failures = failures), findBarOpen = false, PagePasswordActions())
+            }),
         Shown("update password", "Never for this site", "Not now", "Update",
             content = offer(SaveOffer.Update(SavedLogin("a", harbour, username, 0), sameAs = SavedLogin("b", harbour, "bob", 0)))),
         Shown("password for which account", "Never for this site", "Not now", "Save",
@@ -483,6 +525,11 @@ class LowWindowsUiTest {
         Shown("use a password", "Close (Esc)", news = username, content = suggestions(harbour)),
         Shown("use a password on an insecure page", "Close (Esc)", content = suggestions("http://192.168.1.20")),
         Shown("saved password", "Delete", "Edit", content = passwords { open(it) }),
+        Shown("saved password, copied", "Delete", "Edit", news = "Copied. It leaves the clipboard after a minute.",
+            again = { pressAgain(hasContentDescription("Copy password")) }, content = passwords {
+                open(it)
+                copy()
+            }),
         Shown("edit password", "Save", content = passwords {
             open(it)
             startEditing()
@@ -490,7 +537,7 @@ class LowWindowsUiTest {
         Shown("edit password, name taken", "Save", then = {
             type("password_edit_username", "bob")
             press("password_edit_save")
-        }, news = "Another password for this site has that username already.", content = passwords {
+        }, news = "Another password for this site has that username already.", again = { front.press("password_edit_save") }, content = passwords {
             open(it)
             startEditing()
         }),

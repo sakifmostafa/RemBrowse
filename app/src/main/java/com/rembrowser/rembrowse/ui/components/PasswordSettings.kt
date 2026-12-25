@@ -380,7 +380,7 @@ fun SavedPasswordDialogs(saved: SavedPasswordsViewModel) {
     val state by saved.uiState.collectAsStateWithLifecycle()
     PrivateTyping(true) {
         state.opened?.let { login ->
-            if (state.isEditing) EditLoginDialog(login, state.message, saved) else LoginDialog(login, state, saved)
+            if (state.isEditing) EditLoginDialog(login, state, saved) else LoginDialog(login, state, saved)
         }
         state.importPreview?.let { ImportDialog(it, saved) }
         if (state.needsScreenLock) {
@@ -433,7 +433,7 @@ private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: 
                 CopyButton("Copy password", testTag = "password_copy", onClick = saved::copy)
             }
             login.changedMillis?.let { Quiet(withFullStop("Last changed ${lastCheckedText(it)}")) }
-            Message(state.message, testTag = "password_dialog_message", modifier = Modifier.comesInSight(state.message))
+            Message(state.message, testTag = "password_dialog_message", modifier = Modifier.comesInSight(state.news))
         }) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, end = 12.dp)) {
                 TextButton(
@@ -490,7 +490,7 @@ private fun CopyButton(label: String, testTag: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun EditLoginDialog(login: SavedLogin, message: String?, saved: SavedPasswordsViewModel) {
+private fun EditLoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: SavedPasswordsViewModel) {
     var username by remember(login.id) { mutableStateOf(login.username) }
     var password by remember(login.id) { mutableStateOf("") }
     var showsPassword by remember { mutableStateOf(false) }
@@ -535,7 +535,7 @@ private fun EditLoginDialog(login: SavedLogin, message: String?, saved: SavedPas
                 keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth().notForAutofill().testTag("password_edit_password")
             )
-            Message(message, testTag = "password_edit_message", modifier = Modifier.comesInSight(message), isError = true)
+            Message(state.message, testTag = "password_edit_message", modifier = Modifier.comesInSight(state.news), isError = true)
         }) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
                 PrimaryDialogButton(
@@ -635,6 +635,9 @@ private val ConfirmMaxWidth = 400.dp
 private fun Quiet(text: String) {
     Text(text = text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
+
+/** The message as news: the same words again are, too. */
+private val SavedPasswordsUiState.news: Any? get() = message?.let { it to said }
 
 /** What came of something. In place while there is nothing to say, so that a screen reader hears it change. */
 @Composable

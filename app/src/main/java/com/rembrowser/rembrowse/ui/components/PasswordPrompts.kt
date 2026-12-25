@@ -461,7 +461,7 @@ private fun OfferText(offer: LoginOffer, modifier: Modifier) {
                 tint = colors.error,
                 text = "It couldn't be saved just now. Try again.",
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 8.dp).comesInSight(true)
+                modifier = Modifier.padding(top = 8.dp).comesInSight(offer.failures)
             )
         }
     }

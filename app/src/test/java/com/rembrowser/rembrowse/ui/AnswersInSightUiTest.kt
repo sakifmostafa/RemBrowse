@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -118,6 +120,48 @@ class AnswersInSightUiTest {
         press(Key.MoveHome, on = "ok")
         assertEquals(0f, scrolled("text").first, 0f)
         composeRule.onNodeWithTag("ok").assertIsFocused()
+    }
+
+    /** Too low for a text above the buttons: both scroll as one, and the keys have to lead back as well. */
+    @Test
+    fun aQuestionThatScrollsWithItsAnswers_goesBothWaysWithTheKeys() {
+        show { LowQuestion(80.dp, evidence = null) }
+        composeRule.onNodeWithTag("ok").requestFocus()
+        for (down in listOf(Key.DirectionDown, Key.PageDown, Key.MoveEnd)) {
+            press(Key.MoveHome, on = "ok")
+            assertEquals(0f, textTop(), 0.5f)
+            press(down, on = "ok")
+            assertTrue("$down", textTop() < 0f)
+        }
+        composeRule.onNodeWithTag("ok").assertIsDisplayed()
+    }
+
+    /** As a server's key does in a pane that gets wider: it goes from above the answers to beside them. */
+    @Test
+    fun theKeys_forgetWhatIsNoLongerAboveTheAnswers() {
+        var room by mutableStateOf(140.dp)
+        var hasKey by mutableStateOf(true)
+        show { LowQuestion(room, evidence = if (hasKey) ({ Box(Modifier.size(200.dp, 80.dp).testTag("key")) }) else null) }
+        composeRule.onNodeWithTag("ok").requestFocus()
+        composeRule.onNodeWithTag("key").assertIsNotDisplayed()
+        composeRule.runOnUiThread {
+            hasKey = false
+            room = 80.dp
+        }
+        composeRule.waitForIdle()
+        press(Key.MoveHome, on = "ok")
+        assertEquals(0f, textTop(), 0.5f)
+        press(Key.DirectionDown, on = "ok")
+        assertTrue(textTop() < 0f)
+    }
+
+    private fun textTop() = composeRule.onNodeWithTag("text").getUnclippedBoundsInRoot().top.value
+
+    @Composable
+    private fun LowQuestion(room: Dp, evidence: (@Composable () -> Unit)?) = Box(Modifier.height(room)) {
+        AnswersInSight(question = { Text(long, Modifier.testTag("text")) }, evidence = evidence) {
+            PrimaryDialogButton("OK", modifier = Modifier.testTag("ok")) {}
+        }
     }
 
     @Test

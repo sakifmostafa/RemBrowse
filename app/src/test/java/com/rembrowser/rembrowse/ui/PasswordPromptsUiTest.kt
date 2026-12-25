@@ -87,8 +87,8 @@ class PasswordPromptsUiTest {
     private fun suggestions(names: List<String> = this.names, origin: String = shop, marked: Int = -1) =
         LoginSuggestions(LoginField("a", origin), logins(names, origin), marked)
 
-    private fun offer(what: SaveOffer = SaveOffer.Save, username: String = "alice", id: Int = 1, hasFailed: Boolean = false) =
-        LoginOffer(id, "a", shop, username, what, hasFailed = hasFailed)
+    private fun offer(what: SaveOffer = SaveOffer.Save, username: String = "alice", id: Int = 1, failures: Int = 0) =
+        LoginOffer(id, "a", shop, username, what, failures = failures)
 
     /** What was chosen or answered, in order. */
     private val done = mutableListOf<String>()
@@ -281,7 +281,7 @@ class PasswordPromptsUiTest {
         asked = offer(id = 5).copy(origin = "http://192.168.1.20:8080")
         shows("http://192.168.1.20:8080")
 
-        asked = offer(id = 6, hasFailed = true)
+        asked = offer(id = 6, failures = 1)
         shows("It couldn't be saved just now. Try again.", "Save")
 
         asked = offer(id = 7).copy(isBeforeNumber = true)

@@ -58,6 +58,8 @@ data class SavedPasswordsUiState(
     val needsScreenLock: Boolean = false,
     /** What came of the last thing asked for. */
     val message: String? = null,
+    /** How often something was said, since the same [message] can come again. */
+    val said: Int = 0,
     /** The list is on screen, and must not be in the picture Android keeps for Recents. */
     val isOnScreen: Boolean = false
 )
@@ -223,7 +225,7 @@ class SavedPasswordsViewModel(
         if (maxOf(username.length, password.length) > LoginWithPassword.MAX_LENGTH) return@withOpened say("That's too long.")
         when (val edit = stored { edit(login.id, username, password.ifEmpty { null }) }) {
             is PasswordAccess.Done -> when (edit.value) {
-                LoginEdit.SAVED -> _uiState.update { it.copy(isEditing = false, message = "Changes saved.") }
+                LoginEdit.SAVED -> _uiState.update { it.copy(isEditing = false, message = "Changes saved.", said = it.said + 1) }
                 LoginEdit.TAKEN -> say("Another password for this site has that username already.")
                 LoginEdit.GONE -> close()
             }
@@ -333,7 +335,7 @@ class SavedPasswordsViewModel(
         scope.launch { if (stored { startAgain() } is PasswordAccess.Done) read() else say(NOT_SAVED) }
     }
 
-    fun say(message: String?) = _uiState.update { it.copy(message = message) }
+    fun say(message: String?) = _uiState.update { it.copy(message = message, said = it.said + 1) }
 
     private companion object {
         const val UNLOCKED_MILLIS = 60_000L

@@ -49,9 +49,11 @@ data class LoginOffer(
     val isShortNumber: Boolean = false,
     /** The user has entered a number since, which is taken for a code: this isn't about that. */
     val isBeforeNumber: Boolean = false,
-    /** Saving it didn't work; it can be tried again. */
-    val hasFailed: Boolean = false
+    /** How often saving it didn't work; it can be tried again. */
+    val failures: Int = 0
 ) {
+    val hasFailed: Boolean get() = failures > 0
+
     override fun toString() = "LoginOffer"
 }
 
@@ -319,7 +321,7 @@ class PasswordsViewModel(
                 other != null -> ask(offer.tabId, signIn, other)
                 else -> {
                     answeredId = null
-                    _uiState.update { it.copy(offers = it.offers + (offer.tabId to offer.copy(hasFailed = true))) }
+                    _uiState.update { it.copy(offers = it.offers + (offer.tabId to offer.copy(failures = offer.failures + 1))) }
                 }
             }
         }

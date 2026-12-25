@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -626,6 +627,7 @@ private fun ImportKeyDialog(
     var privateKey by remember { mutableStateOf("") }
     var passphrase by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var failures by remember { mutableIntStateOf(0) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import a private key") },
@@ -666,7 +668,7 @@ private fun ImportKeyDialog(
                         text = it,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.comesInSight(it)
+                        modifier = Modifier.comesInSight(failures)
                     )
                 }
             }
@@ -675,7 +677,10 @@ private fun ImportKeyDialog(
             PrimaryDialogButton("Import", enabled = privateKey.isNotBlank(), modifier = Modifier.testTag("import_confirm")) {
                 onImport(name.ifBlank { "Imported key" }, privateKey, passphrase.ifEmpty { null }).fold(
                     onSuccess = onImported,
-                    onFailure = { error = it.message ?: "The key couldn't be imported." }
+                    onFailure = {
+                        error = it.message ?: "The key couldn't be imported."
+                        failures++
+                    }
                 )
             }
         },

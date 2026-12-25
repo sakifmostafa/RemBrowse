@@ -21,6 +21,7 @@ import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.terminal.HostKeyCheck
 import com.rembrowser.rembrowse.terminal.TerminalStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -30,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.CountDownLatch
 
 /**
  * What is asked on top of a pane, where the pane is low: by a terminal, by a page's site or by
@@ -105,14 +107,14 @@ class TerminalQuestionsUiTest {
         return InterfaceBrowser(place.percent, connector, terminals, passwords).apply { browser.setLayoutMode(place.layout) }
     }
 
-    /** [host]'s terminal in the active pane, not connected yet. */
-    private fun InterfaceBrowser.openTerminal(): String = browser.openTerminal(TerminalTarget.SavedHost(host.id)).also {
+    /** A terminal for [target] in the active pane, not connected yet. */
+    private fun InterfaceBrowser.openTerminal(target: TerminalTarget = TerminalTarget.SavedHost(host.id)): String = browser.openTerminal(target).also {
         show()
         composeRule.waitForIdle()
     }
 
-    private fun InterfaceBrowser.connect(tab: String, until: (TerminalStatus) -> Boolean) {
-        composeRule.runOnUiThread { terminal.connect(tab, TerminalTarget.SavedHost(host.id)) }
+    private fun InterfaceBrowser.connect(tab: String, target: TerminalTarget = TerminalTarget.SavedHost(host.id), until: (TerminalStatus) -> Boolean) {
+        composeRule.runOnUiThread { terminal.connect(tab, target) }
         waitFor(tab, until)
     }
 
@@ -183,6 +185,40 @@ class TerminalQuestionsUiTest {
 
     @Test
     fun aHostToConnectTo() = check("not connected", "Connect") { openTerminal() }
+
+    private val islands = TerminalTarget.Address("harbour.master", "accounts.members.harbour-office-of-the-northern-islands.example.org")
+
+    @Test
+    fun aServerThatTakesItsTime() {
+        val answers = CountDownLatch(1)
+        try {
+            check("connecting", "Cancel", connector = { FakeSshConnector(answers = answers) }) {
+                connect(openTerminal(islands), islands) { it is TerminalStatus.Connecting }
+            }
+        } finally {
+            answers.countDown()
+        }
+    }
+
+    /** The strip above the terminal has the name as well. */
+    @Test
+    fun connectingToALongName_takesOneLine_allOfItInSightInTheLowestPane() {
+        val answers = CountDownLatch(1)
+        val said = "Connecting to ${islands.display}…"
+        try {
+            for ((place, fontScale) in listOf(lowest to 1f, sideways to 2f)) {
+                val app = browser(place, fontScale = fontScale, connector = FakeSshConnector(answers = answers))
+                app.connect(app.openTerminal(islands), islands) { it is TerminalStatus.Connecting }
+                if (place.keyboard > 0) app.showKeyboard(place.keyboard)
+                assertEquals(place.name, emptyList<String>(), front.outOfSight(listOf(said, "Cancel")))
+                val sizes = front.sizes()
+                assertTrue(place.name, sizes.getValue(said).height < sizes.getValue("Cancel").height * 1.5f)
+                app.close()
+            }
+        } finally {
+            answers.countDown()
+        }
+    }
 
     @Test
     fun aServerThatDoesNotAnswer() = check("not reached", "Edit host", "Try again", connector = {

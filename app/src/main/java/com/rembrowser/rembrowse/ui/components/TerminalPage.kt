@@ -237,7 +237,14 @@ fun TerminalPage(
             is TerminalStatus.Connecting -> TopBanner {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("Connecting to ${current.label}…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(
+                    text = "Connecting to ${current.label}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    // The strip above names the host as well
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 TextButton(onClick = { connection.disconnect() }) { Text("Cancel") }
             }
             is TerminalStatus.ConfirmingHostKey -> HostKeyCard(
@@ -758,25 +765,36 @@ private fun CardText(text: String, monospace: Boolean = false) {
 private fun BoxScope.TopBanner(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
-        modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 560.dp)
-            .claimsPointerIcon(claim, claimant).testTag("terminal_connecting")
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), content = content)
+    BoxWithConstraints(Modifier.align(Alignment.TopCenter)) {
+        val low = maxHeight < LowForABanner
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (low) 2.dp else 12.dp).widthIn(max = 560.dp)
+                .claimsPointerIcon(claim, claimant).testTag("terminal_connecting")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 8.dp, top = if (low) 0.dp else 4.dp, bottom = if (low) 0.dp else 4.dp),
+                content = content
+            )
+        }
     }
 }
+
+/** Above the keyboard of a phone held sideways, a pane has room for a banner and nothing around it. */
+private val LowForABanner = 80.dp
 
 @Composable
 private fun BoxScope.BottomBanner(testTag: String, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
     BoxWithConstraints(Modifier.align(Alignment.BottomCenter)) {
-        // Above the keyboard of a phone held sideways, there is room for the banner and nothing around it
-        val low = maxHeight < 80.dp
+        val low = maxHeight < LowForABanner
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
