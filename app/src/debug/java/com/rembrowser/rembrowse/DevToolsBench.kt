@@ -93,6 +93,8 @@ class DevToolsBench : ContentProvider() {
             "open" -> holder.browser.openNewTab(arg, isPrivate = extras.getBoolean("private"))
             "close-tab" -> holder.browser.closeTab(tab)
             "select-tab" -> holder.browser.selectTab(arg)
+            // As its close button does, where windows have one: the app itself goes on for a while
+            "close-window" -> activity.finishAndRemoveTask()
             "hover" -> mouse(activity, extras, button = 0)
             "click" -> mouse(activity, extras, button = MotionEvent.BUTTON_PRIMARY)
             "right-click" -> mouse(activity, extras, button = MotionEvent.BUTTON_SECONDARY)
@@ -114,14 +116,16 @@ class DevToolsBench : ContentProvider() {
             .put("prompts", JSONArray(holder.browser.uiState.value.pendingPrompts.map { it.toString() }))
             .put("page", placeOf(views.firstOrNull { !it.takesCode }))
             .put("pane", placeOf(views.firstOrNull { it.takesCode }))
+            // Which of the two has the keyboard
+            .put("keyboard", (activity.currentFocus as? PaneGeckoView)?.let { if (it.takesCode) "tools" else "page" } ?: JSONObject.NULL)
             .toString()
     }
 
     /** Where a view is on the screen: left, top, width and height in pixels. */
-    private fun placeOf(view: View?): JSONArray? = view?.let {
+    private fun placeOf(view: View?): Any = view?.let {
         val at = IntArray(2).also(it::getLocationOnScreen)
         JSONArray(listOf(at[0], at[1], it.width, it.height))
-    }
+    } ?: JSONObject.NULL
 
     private fun pageViews(view: View): List<PaneGeckoView> = when {
         view is PaneGeckoView -> listOf(view).filter { it.isShown }

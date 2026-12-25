@@ -97,7 +97,7 @@ class Bench:
         self.emulator.bench("open", address, private=private)
         self.until("the page " + address, lambda: any(
             tab["url"] == address and tab["title"] and tab["id"] == state["active"]
-            for state in [self.state()] for tab in state["tabs"]))
+            for state in [self.state()] for tab in state["tabs"]), 40)
         time.sleep(1)
         return self.tab()
 
@@ -134,6 +134,22 @@ class Bench:
         self.emulator.bench("close", tab=tab)
         self.until("the tools to go", lambda: tab not in self.state()["tools"])
         self.tools("await until('the window to close', () => !toolsWindow());")
+
+    def is_open(self):
+        return self.tab() in self.state()["tools"]
+
+    def ready(self):
+        """Waits for the tools that a key or a menu has opened for the tab in front."""
+        self.until("the tools", lambda: "isReady=true" in self.state()["tools"].get(self.tab(), ""), 30)
+
+    def closed(self):
+        self.until("the tools to close", lambda: not self.is_open())
+        self.tools("await until('the window to close', () => !toolsWindow());")
+
+    def choose(self, *names):
+        """Selects rows and buttons of RemBrowse's own, one after the other, by what they say."""
+        for name in names:
+            self.emulator.tap(*self.until("“%s” in RemBrowse" % name, lambda: self.emulator.find(name)))
 
     def memory(self):
         """
@@ -731,7 +747,8 @@ def what_a_finger_needs(bench):
     bench.show("debugger")
     bench.tap(".sources-list .node", "script.js")
     bench.until("the keyboard to go", lambda: not keyboard())
-    bench.tap(".cm-line", "const sum = a + b")
+    # A word, as the middle of a line may be further right than one sees
+    bench.tap(".cm-line span", "sum")
     time.sleep(2)
     expect(not keyboard(), "The keyboard comes for text that can't be changed")
 
@@ -764,10 +781,7 @@ def inspect_element(bench):
         bench.begin()
         bench.open()
         bench.emulator.right_click(*bench.page_spot(script))
-        time.sleep(1)
-        # RemBrowse's menu for the page, where "Inspect element" is chosen
-        bench.key("ESCAPE")
-        bench.show("inspect")
+        bench.choose("Inspect element")
         selected(bench, text)
     for script, text in PLACES.values():
         # Anew each time: Android's row of buttons for the words selected may lie over the next place
@@ -835,6 +849,392 @@ def pick_an_element(bench):
         bench.stop_picking()
         time.sleep(1)
         tap_reaches_the_page()
+
+
+# In RemBrowse's window
+
+
+# Laid out for the part of the screen it is seen in, whatever is beside it, below it or over it
+SEEN = "const v = visualViewport; return [v.width, v.height].map(length => Math.round(length * v.scale * devicePixelRatio));"
+
+
+def page_fits(bench):
+    bench.until("the page to be laid out for its place", lambda: all(
+        abs(seen - there) <= 4 for seen, there in zip(bench.page(SEEN), bench.state()["page"][2:])))
+
+
+@check
+def opening_and_closing_with_keys(bench):
+    """F12 and Ctrl+Shift+I open and close the tools, and the keyboard goes to them and back to the page."""
+    bench.begin()
+    bench.open()
+    bench.page("document.body.style.height = '300vh'")
+    whole = bench.state()["page"]
+    for keys in (("F12",), ("CTRL_LEFT", "SHIFT_LEFT", "I")):
+        bench.key(*keys)
+        bench.ready()
+        bench.until("the keyboard to be with the tools", lambda: bench.state()["keyboard"] == "tools")
+        page_fits(bench)
+        expect(bench.state()["page"] != whole, "The tools take no room")
+        bench.key(*keys)
+        bench.closed()
+        bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
+        expect(bench.state()["page"] == whole, "The page doesn't get its room back")
+        page_fits(bench)
+        bench.key("SPACE")
+        bench.until("the page to scroll", lambda: bench.page("return scrollY") > 0)
+        bench.page("scrollTo(0, 0)")
+    # What the keys do in the tools is theirs
+    bench.key("F12")
+    bench.ready()
+    bench.show("inspector")
+    bench.key("CTRL_LEFT", "F")
+    bench.until("the search of the inspector", lambda: bench.tools(
+        "return [...documents()].some(document => document.activeElement?.id == 'inspector-searchbox');"))
+    bench.emulator.click(*bench.page_spot("return document.getElementById('box')"))
+    bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
+    bench.key("CTRL_LEFT", "SHIFT_LEFT", "J")
+    bench.see(".jsterm-input-container")
+    bench.until("the keyboard to be with the tools", lambda: bench.state()["keyboard"] == "tools")
+    bench.key("F12")
+    bench.closed()
+
+
+@check
+def opening_from_the_menus(bench):
+    """More, Page tools has them, and "Inspect element" in the page's menu shows what was pressed, wherever that is."""
+    bench.begin()
+    bench.open()
+    bench.choose("More", "Page tools", "Developer tools")
+    bench.ready()
+    bench.choose("More", "Page tools", "Developer tools")
+    bench.closed()
+    for script, text in PLACES.values():
+        bench.emulator.right_click(*bench.page_spot(script))
+        bench.choose("Inspect element")
+        bench.ready()
+        selected(bench, text)
+    bench.tap("#toolbox-close")
+    bench.closed()
+    bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
+    # A finger's long press gives a link's menu
+    bench.emulator.hold(*bench.page_spot("return document.getElementById('link')"))
+    bench.choose("Inspect element")
+    bench.ready()
+    selected(bench, "link")
+
+
+@check
+def picking_with_keys(bench):
+    """Ctrl+Shift+C opens the tools to pick, a click chooses, and Escape ends it from the page and from the tools."""
+    bench.begin()
+    bench.open()
+    pick = "CTRL_LEFT", "SHIFT_LEFT", "C"
+    bench.key(*pick)
+    bench.until("the picker", bench.is_picking, 30)
+    bench.until("the bar over the page", lambda: bench.emulator.find("Cancel"))
+    bench.emulator.click(*bench.page_spot("return document.getElementById('run')"))
+    selected(bench, "Add")
+    bench.until("the picker to end", lambda: not bench.is_picking())
+    bench.until("the keyboard to be with the tools", lambda: bench.state()["keyboard"] == "tools")
+    expect(bench.page("return document.getElementById('sum').textContent") == "nothing yet", "The page got the click, too")
+    for ending in (lambda: bench.key("ESCAPE"), lambda: bench.key(*pick), lambda: bench.choose("Cancel")):
+        bench.key(*pick)
+        bench.until("the picker", bench.is_picking)
+        ending()
+        bench.until("the picker to end", lambda: not bench.is_picking())
+    expect(bench.is_open(), "The tools closed with it")
+
+
+@check
+def the_size_of_the_tools_text(bench):
+    """Ctrl with + and - changes the text of whichever of the two has the keyboard, and of no other."""
+    bench.begin()
+    bench.open()
+    bench.key("F12")
+    bench.ready()
+    of_tools = "return toolsWindow().devicePixelRatio;"
+    before = bench.tools(of_tools), bench.page("return devicePixelRatio")
+    bench.key("CTRL_LEFT", "EQUALS")
+    bench.until("larger tools", lambda: bench.tools(of_tools) > before[0])
+    expect(bench.page("return devicePixelRatio") == before[1], "The page has changed, too")
+    bench.key("CTRL_LEFT", "KEYCODE_0")
+    bench.until("tools as before", lambda: bench.tools(of_tools) == before[0])
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('text')"))
+    bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
+    bench.key("CTRL_LEFT", "EQUALS")
+    bench.until("a larger page", lambda: bench.page("return devicePixelRatio") > before[1])
+    expect(bench.tools(of_tools) == before[0], "The tools have changed, too")
+    bench.key("CTRL_LEFT", "KEYCODE_0")
+
+
+@check
+def the_divider(bench):
+    """It follows a mouse, and a finger beside it too, and the page is laid out for what is left to it."""
+    bench.begin()
+    bench.open()
+    bench.key("F12")
+    bench.ready()
+    for beside in (0, 20):
+        left, top, width, height = bench.state()["pane"]
+        # Between the two, in the middle of the 8dp they are apart
+        x, y = left - bench.emulator.dp(4 + beside), top + height / 2
+        by = bench.emulator.dp(90 if beside else -90)
+        bench.emulator.shell("input swipe %d %d %d %d 700" % (x, y, x + by, y))
+        bench.until("the tools to be moved", lambda: abs(bench.state()["pane"][0] - left - by) < bench.emulator.dp(30))
+        page_fits(bench)
+    size = bench.state()["pane"]
+    bench.key("F12")
+    bench.closed()
+    bench.key("F12")
+    bench.ready()
+    expect(bench.state()["pane"] == size, "They come back at another size:", size, bench.state()["pane"])
+
+
+@check
+def typing_with_the_on_screen_keyboard(bench):
+    """The line typed in stays above the keyboard, and both are laid out for what one sees of them."""
+    bench.emulator.screen("1080x2280", 420)
+    try:
+        bench.begin(anew=True)
+        bench.open()
+        bench.show("console")
+        before = bench.state()
+        bench.focus(".jsterm-input-container")
+        now = bench.state()
+        expect(now["pane"][3] == before["pane"][3], "The tools aren't as high as before", before["pane"], now["pane"])
+        expect(now["page"][3] < before["page"][3], "The page didn't make room")
+        page_fits(bench)
+        inner = bench.tools("return Math.round(toolsWindow().innerHeight * toolsWindow().devicePixelRatio);")
+        expect(abs(inner - now["pane"][3]) <= 4, "The tools are laid out for another height:", inner, now["pane"])
+        bench.type("6*7")
+        bench.key("ENTER")
+        bench.see(".message.result", "42")
+        bench.key("BACK")
+        bench.until("the keyboard to go", lambda: not bench.emulator.shows_keyboard())
+        bench.until("everything to be as before", lambda: bench.state()["pane"] == before["pane"])
+        page_fits(bench)
+        expect(bench.is_open(), "Back closed more than the keyboard")
+    finally:
+        bench.emulator.screen()
+        bench.end()
+
+
+@check
+def on_a_phone(bench):
+    """Below the page; Back closes a menu of theirs, then them; picking gives the page more room."""
+    bench.emulator.screen("1080x2280", 420)
+    try:
+        bench.begin(anew=True)
+        bench.open()
+        bench.emulator.hold(*bench.page_spot("return document.getElementById('link')"))
+        bench.until("the link's menu", lambda: bench.emulator.find("Copy link"))
+        expect(not bench.emulator.find("Inspect element"), "The menu has a row for the tools that aren't open")
+        bench.key("BACK")
+        bench.choose("More", "Page tools", "Developer tools")
+        bench.ready()
+        state = bench.state()
+        expect(state["pane"][1] > state["page"][1] and state["pane"][2] == state["page"][2], "They aren't below the page", state)
+        page_fits(bench)
+
+        bench.show("inspector")
+        bench.hold(".tag-line", "Words to inspect")
+        bench.see(".rembrowse-menu")
+        bench.key("BACK")
+        bench.gone(".rembrowse-menu")
+        bench.emulator.bench("show", "pick")
+        bench.until("the picker", bench.is_picking)
+        bench.until("more room for the page", lambda: bench.state()["page"][3] > state["page"][3] * 1.2)
+        page_fits(bench)
+        bench.key("BACK")
+        bench.until("the picker to end", lambda: not bench.is_picking())
+        bench.until("the page as before", lambda: bench.state()["page"] == state["page"])
+        expect(bench.is_open(), "Back did more than one thing")
+        bench.key("BACK")
+        bench.closed()
+        expect(bench.page("return location.pathname") == "/index.html", "The page has gone back")
+    finally:
+        bench.emulator.screen()
+        bench.end()
+
+
+def will_stop(bench, millis, **options):
+    """A script of the page's own stops at a `debugger` statement after that time."""
+    # The debugger doesn't watch those Marionette runs: they are beside the page's, not among them
+    bench.page("""
+        const script = document.createElement("script");
+        script.textContent = `setTimeout(() => { debugger; }, ${args[0]})`;
+        document.body.append(script);""", millis, **options)
+
+
+def stop(bench):
+    will_stop(bench, 300)
+    bench.see(".why-paused")
+
+
+@check
+def a_stopped_script(bench):
+    """While one is stopped, reload, Back, closing the tools and closing the tab work at once, and nothing calls the page hung."""
+    bench.begin()
+    tab = bench.open()
+
+    def shows(page):
+        return any(t["url"].endswith(page) for t in bench.state()["tabs"] if t["id"] == tab)
+
+    bench.page("location.href = 'plain.html'")
+    bench.until("the second page", lambda: shows("plain.html"))
+    bench.key("F12")
+    bench.ready()
+
+    stop(bench)
+    begun = time.time()
+    bench.key("CTRL_LEFT", "R")
+    bench.gone(".why-paused")
+    bench.until("the page again", lambda: bench.page("return performance.now()") < (time.time() - begun) * 1000 + 500)
+    expect(time.time() - begun < 8, "Reload took", round(time.time() - begun))
+
+    stop(bench)
+    bench.choose("Back")
+    bench.until("the first page", lambda: shows("index.html"), 5)
+    bench.until("its script to run", lambda: bench.page("return document.readyState") == "complete")
+
+    stop(bench)
+    # Longer than the engine lets a script run before it asks (10 s), and Android an app (5 s)
+    bench.emulator.tap(*[bench.state()["page"][i] + 60 for i in (0, 1)])
+    time.sleep(25)
+    state = bench.state()
+    expect(tab in state["tools"] and not state["prompts"] and shows("index.html"), "While it waits:", state)
+    bench.see(".why-paused")
+    bench.key("F12")
+    bench.closed()
+    expect(bench.page("return 6 * 7") == 42, "The page doesn't go on")
+
+    bench.key("F12")
+    bench.ready()
+    stop(bench)
+    bench.key("CTRL_LEFT", "W")
+    bench.until("the tab to close", lambda: tab not in [t["id"] for t in bench.state()["tabs"]], 5)
+    expect(not bench.state()["tools"], "Its tools are still there")
+
+
+@check
+def tools_out_of_sight(bench):
+    """Behind another tab they rest, and a script that stops there is said, with a way to it."""
+    bench.begin()
+    first = bench.open()
+    bench.key("F12")
+    bench.ready()
+    active = "return toolsWindow().browsingContext.isActive;"
+    bench.until("the tools to be awake", lambda: bench.tools(active))
+    will_stop(bench, 6000, address="index.html")
+    bench.open("plain.html")
+    bench.until("the tools to rest", lambda: not bench.tools(active))
+    expect(bench.state()["pane"] is None, "They show beside another page")
+    said = "The debugger has stopped a script in “The page to inspect”."
+    bench.until("the notice", lambda: bench.emulator.find(said))
+    bench.choose("Show")
+    bench.until("the first tab", lambda: bench.tab() == first)
+    bench.until("the tools to be awake", lambda: bench.tools(active))
+    bench.tap(".command-bar-button.resume")
+    bench.gone(".why-paused")
+
+
+@check
+def a_window_that_changes(bench):
+    """Turned, made small and large, dark and light, put away and brought back, the tools go on where they were."""
+    bench.begin()
+    bench.open()
+    bench.key("F12")
+    bench.ready()
+    bench.show("inspector")
+    window = bench.tools("return (Cu.getGlobalForObject(Services).toolsBefore = toolsWindow()) && true;")
+
+    def works():
+        expect(bench.tools("return toolsWindow() === Cu.getGlobalForObject(Services).toolsBefore;") and window, "They began again")
+        bench.until("the tools on the screen", lambda: bench.state()["pane"])
+        bench.tap(".tag-line", "Words to inspect")
+        selected(bench, "Words to inspect")
+        # Another one, as the first may have been chosen before. A row without a button in its middle
+        bench.tap(".tag-line", "A box")
+        selected(bench, "A box")
+        page_fits(bench)
+
+    try:
+        for size, density in (("1080x2280", 420), ("2280x1080", 420), ("1600x2560", 320)):
+            bench.emulator.screen(size, density)
+            time.sleep(2)
+            works()
+    finally:
+        bench.emulator.screen()
+        time.sleep(2)
+    works()
+    for night in ("yes", "no"):
+        bench.emulator.shell("cmd uimode night " + night)
+        look = "dark" if night == "yes" else "light"
+        bench.until("the %s look" % look, lambda: bench.tools(
+            "return toolsWindow().document.documentElement.classList.contains(`theme-${args[0]}`);", look))
+        works()
+    bench.key("HOME")
+    time.sleep(3)
+    bench.emulator.start()
+    works()
+    bench.tools("delete Cu.getGlobalForObject(Services).toolsBefore;")
+
+
+@check
+def a_window_that_is_closed(bench):
+    """When the window is closed and the app goes on, no tools come back, none stay behind, and new ones open."""
+    bench.begin()
+    bench.open()
+    bench.key("F12")
+    bench.ready()
+    process = bench.emulator.process()
+    bench.emulator.bench("close-window")
+    time.sleep(3)
+    bench.emulator.start()
+    time.sleep(3)
+    expect(bench.emulator.process() == process, "Android has ended the app, too: try again")
+    bench.end()
+    bench.engine = Engine(bench.emulator)
+    expect(not bench.state()["tools"] and bench.state()["pane"] is None, "They have come back", bench.state())
+    bench.until("the old tools to go", lambda: bench.tools("return !toolsWindow();"))
+    bench.until("the page", lambda: bench.state()["page"])
+    bench.key("F12")
+    bench.ready()
+    bench.show("inspector")
+    bench.see(".tag-line", "Words to inspect")
+
+
+@check
+def a_page_in_fullscreen(bench):
+    """It has the window to itself, and the tools are there again afterwards, as they were."""
+    bench.begin()
+    bench.open()
+    bench.key("F12")
+    bench.ready()
+    bench.show("inspector")
+    before = bench.state()
+    # The engine grants it to a page with the keyboard only, so it takes a click like anybody's
+    bench.page("document.getElementById('box').onclick = () => document.documentElement.requestFullscreen()")
+    bench.emulator.click(*bench.page_spot("return document.getElementById('box')"))
+    bench.until("the page alone", lambda: bench.state()["pane"] is None and bench.state()["page"][2] > before["page"][2])
+    page_fits(bench)
+    bench.key("ESCAPE")
+    bench.until("everything to be as before", lambda: (bench.state()["page"], bench.state()["pane"]) == (before["page"], before["pane"]))
+    bench.see(".tag-line", "Words to inspect")
+    page_fits(bench)
+
+
+@check
+def what_a_keyboard_app_learns(bench):
+    """It is told not to learn from what is typed in the tools of a private tab, and nothing of the kind for others."""
+    for private in (False, True):
+        bench.begin()
+        bench.open(private=private)
+        bench.show("console")
+        bench.focus(".jsterm-input-container")
+        options = int(re.search(r"imeOptions=0x([0-9a-f]+)", bench.emulator.shell("dumpsys input_method"))[1], 16)
+        expect(bool(options & 0x1000000) == private, "Private: %s, but the keyboard app hears" % private, hex(options))
 
 
 # What goes out of the tools, and what may come in
@@ -1291,6 +1691,25 @@ def requests_for_another_tab(bench):
     expect(said == {name: [name not in ("file", "folder")] * 2 + [False] * 2
                     for name in ("picture", "parent", "script", "element", "frame", "file", "folder")},
            "For the page, its frame, another tab's page and that one's frame:", said)
+
+
+@check
+def scripts_without_an_address(bench):
+    """The tools fetch the text of a script that is gone. Without an address, or with an app's, that is refused at once."""
+    bench.begin()
+    bench.open()
+    bench.show("console")
+    bench.engine.chrome("Services.console.reset();")
+    for address in ("", "webpack:///words.js", "tel:5550100"):
+        said = bench.page("""
+            const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs");
+            const { fetch } = require("resource://devtools/shared/DevToolsUtils.js");
+            return fetch(args[0], { window }).then(() => "loaded", () => "refused");""", address, sandbox="system")
+        expect(said == "refused", "For “%s” the answer is" % address, said)
+    time.sleep(1)
+    # Mozilla's own looks for it at file://, which the engine refuses, and the page's console blames the page for that
+    blamed = bench.engine.chrome("return Services.console.getMessageArray().map(String).filter(text => text.includes('may not load'));")
+    expect(not blamed, "The page's console says:", blamed)
 
 
 @check

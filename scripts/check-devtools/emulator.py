@@ -1,6 +1,7 @@
 """What check.py uses: an Android emulator over adb, RemBrowse's engine over its automation port,
 and the pages to inspect. Needs Python 3 and adb, nothing else."""
 
+import html
 import http.server
 import json
 import os
@@ -64,6 +65,21 @@ class Emulator:
         before = [found[1] if found else "reset" for found in self.screen_before]
         self.shell("wm size %s; wm density %s" % (size or before[0], density or before[1]))
 
+    def dp(self, length):
+        """That many dp in pixels."""
+        density = re.findall(r"density: (\d+)", self.shell("wm density"))[-1]
+        return length * int(density) / 160
+
+    def find(self, name):
+        """The middle of what says `name` in RemBrowse's own interface, or is called so; None without one."""
+        path = "/data/local/tmp/check-devtools.xml"
+        shown = self.shell("uiautomator dump {0} >/dev/null 2>&1; cat {0}; rm -f {0}".format(path))
+        for node in re.findall(r"<node [^>]*>", shown):
+            if name in map(html.unescape, re.findall(r' (?:text|content-desc)="([^"]*)"', node)):
+                left, top, right, bottom = map(int, re.findall(r"-?\d+", re.search(r'bounds="([^"]*)"', node)[1]))
+                return (left + right) // 2, (top + bottom) // 2
+        return None
+
     # Input as from a finger, a mouse and a keyboard
 
     def tap(self, x, y):
@@ -95,6 +111,11 @@ class Emulator:
             kind = {bool: "b", int: "i"}.get(type(value), "s")
             command += " --extra %s:%s:%s" % (name, kind, str(value).lower() if kind == "b" else value)
         answer = self.shell(command)
+        for _ in range(5):
+            # On a slow computer RemBrowse can be too busy starting to answer; asking changes nothing
+            if method != "state" or "TimeoutException" not in answer:
+                break
+            answer = self.shell(command)
         found = re.search(r"answer=(.*)}\]\s*$", answer, re.S)
         if not found or not found[1].startswith("{"):
             raise Failed("The bench said: " + answer.strip()[:500])
@@ -223,12 +244,12 @@ class Engine:
         self.command("WebDriver:SwitchToWindow", handle=window, focus=False)
         self.window = window
 
-    def page(self, script, *arguments, address="localhost"):
-        """Runs `script` in the page whose address has `address` in it."""
+    def page(self, script, *arguments, address="localhost", sandbox=None):
+        """Runs `script` in the page whose address has `address` in it; in its "system" sandbox with the engine's own rights."""
         for handle in self.windows("content"):
             self.switch(handle)
             if address in self.command("WebDriver:GetCurrentURL")["value"]:
-                return self.execute(script, arguments, None)
+                return self.execute(script, arguments, sandbox)
         raise Failed("No page with %s is open" % address)
 
     def execute(self, script, arguments, sandbox):

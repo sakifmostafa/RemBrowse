@@ -70,6 +70,7 @@ class ToolsWindow {
     const window = this.window;
     window.addEventListener("unload", this.#onUnload, { once: true });
     this.#app.registerListener(this, [DO]);
+    this.#keepZoom();
     try {
       applyDefaults();
       setTheme(this.#order.dark);
@@ -106,6 +107,22 @@ class ToolsWindow {
       console.error("The developer tools didn't open", this.isPrivate ? "" : e);
       this.#end("failed");
     }
+  }
+
+  /**
+   * Keeps the engine from zooming the window as it zooms a page for a phone's screen: when its size
+   * and the screen's density changed at once, it showed the tools as before, but every press landed
+   * elsewhere.
+   */
+  #keepZoom() {
+    const { document } = this.window;
+    const viewport = document.createElementNS("http://www.w3.org/1999/xhtml", "meta");
+    viewport.setAttribute("name", "viewport");
+    viewport.setAttribute(
+      "content",
+      "width=device-width, minimum-scale=1, maximum-scale=1, user-scalable=no"
+    );
+    document.querySelector("linkset").append(viewport);
   }
 
   /** The `<browser>` of the tab the app chose. */
