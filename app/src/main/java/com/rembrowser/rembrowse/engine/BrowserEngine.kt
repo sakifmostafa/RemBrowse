@@ -187,6 +187,12 @@ interface SessionEventListener {
 
     /** The engine answered request [askId] itself, as DISMISS, because the page or tab that asked went away. */
     fun onPermissionRequestWithdrawn(askId: String) {}
+
+    /** The developer tools for [tabId]'s page didn't open. */
+    fun onDevToolsFailed(tabId: String) {}
+
+    /** [tabId]'s developer tools want to be seen: a script has stopped at a breakpoint, say. */
+    fun onDevToolsAttention(tabId: String) {}
 }
 
 interface BrowserSessionHandle {
@@ -292,6 +298,10 @@ interface BrowserEngine {
 
     /** Changes the look of every article open in the reader. */
     fun setReaderStyle(style: ReaderStyle) {}
+
+    /** The developer tools for the pages of this engine's tabs; null when it has none. */
+    val devTools: DevTools?
+        get() = null
 
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {

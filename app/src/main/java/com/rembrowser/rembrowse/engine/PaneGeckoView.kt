@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.engine
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PointF
+import android.text.InputType
 import android.view.MotionEvent
 import android.text.Selection
 import android.view.inputmethod.BaseInputConnection
@@ -116,8 +117,16 @@ class PaneGeckoView(
     @Volatile
     private var pageInput: ComposingAwareInputConnection? = null
 
+    /**
+     * Whether what is typed here is code, as in the developer tools. Keyboard apps then neither
+     * suggest nor correct, and type letter by letter: a word still being composed comes without
+     * key events, and fields there complete names on those.
+     */
+    var takesCode = false
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val connection = super.onCreateInputConnection(outAttrs)
+        if (takesCode) outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
         val wrapped = connection?.let(::ComposingAwareInputConnection)
         pageInput = wrapped
         return wrapped
@@ -390,3 +399,11 @@ private fun touchpadNaturalScrolling(context: Context): Boolean =
     runCatching {
         android.provider.Settings.System.getInt(context.contentResolver, "touchpad_natural_scrolling", 1) != 0
     }.getOrDefault(true)
+
+/** A text field's [type] with the look of a visible password, which every keyboard app types as it is. */
+internal fun inputTypeForCode(type: Int): Int {
+    if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return type
+    val lines = type and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE)
+    return InputType.TYPE_CLASS_TEXT or lines or
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+}

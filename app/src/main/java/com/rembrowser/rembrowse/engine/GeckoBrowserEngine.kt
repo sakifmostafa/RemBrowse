@@ -490,7 +490,9 @@ class GeckoBrowserEngine(
 
     private val privateDataSweep = PrivateDataSweep(
         after = mainHandler::callLater,
-        isPrivateSessionOpen = { sessions.values.any { it.session.settings.usePrivateMode } },
+        isPrivateSessionOpen = {
+            sessions.values.any { it.session.settings.usePrivateMode } || devTools.isPrivateWindowOpen
+        },
         openBlank = { onOpen ->
             val settings = GeckoSessionSettings.Builder().usePrivateMode(true).build()
             GeckoSession(settings).run {
@@ -510,6 +512,17 @@ class GeckoBrowserEngine(
     override val ownVideoTab: Flow<String?> = videoWindow.player.map { it?.tabId }
 
     override fun closeOwnVideo() = videoWindow.close()
+
+    override val devTools: GeckoDevTools = GeckoDevTools(
+        windows = GeckoDevToolsWindows(runtime) { tabId, listener ->
+            GeckoPagePrompts(tabId, listener, appContext, uploads, TabPage(), onStayed = {}, onNotSentAgain = {})
+        },
+        after = mainHandler::callLater,
+        pageOf = { tabId ->
+            sessions[tabId]?.takeIf { it.session.isOpen }?.let { GeckoDevTools.InspectedPage(it.session, it.listener) }
+        },
+        onPrivateWindowClosed = { privateDataSweep.sessionClosed() }
+    )
 
     private var currentListener: SessionEventListener? = null
 
@@ -674,6 +687,16 @@ class GeckoBrowserEngine(
                 pageTranslator.onLocationChange(tabId, url)
             }
 
+            // The developer tools' page has the system's rights and is no page to visit
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                if (!GeckoDevTools.isToolsAddress(request.uri)) return null
+                handle.page.stayed()?.let(handle::reportStayed)
+                return GeckoResult.deny()
+            }
+
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 handle.page.canGoBack = canGoBack
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoBack = canGoBack))
@@ -826,6 +849,7 @@ class GeckoBrowserEngine(
                 pageTranslator.onPageGone(tabId)
                 handle.media.onPageGone()
                 videoWindow.onSourceClosed(geckoSession)
+                devTools.onPageGone(tabId)
                 listener.onRecordingChanged(tabId, false)
                 listener.onCaptureDevicesChanged(tabId, emptySet(), null)
                 if (isFullScreen) {
@@ -1095,6 +1119,7 @@ class GeckoBrowserEngine(
         val handle = sessions.remove(tabId) ?: return
         runOnMain {
             videoWindow.onSourceClosed(handle.session)
+            devTools.onPageGone(tabId)
             val owner = sessionOwners.remove(handle.session)
             if (owner != null && owner.session === handle.session) {
                 owner.releaseSession()
