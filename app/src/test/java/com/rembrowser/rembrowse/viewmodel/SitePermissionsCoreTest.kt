@@ -759,6 +759,15 @@ class SitePermissionsCoreTest {
     }
 
     @Test
+    fun aBackslashEndsTheHost_asItDoesInTheEngine() {
+        assertEquals("https://a.example", SiteOrigins.originOf("https://a.example\\@b.example/"))
+        assertEquals("https://a.example:8443", SiteOrigins.originOf("https://a.example:8443\\b.example"))
+        assertEquals("a.example", SiteOrigins.displayHost("https://a.example\\b.example"))
+        // In what comes after the host it changes nothing
+        assertEquals("https://a.example", SiteOrigins.originOf("https://a.example/x\\y@b.example"))
+    }
+
+    @Test
     fun allowOnceIsOfferedForCameraMicrophoneLocationAndTheLocalNetworkOnly() {
         val offered = SitePermissionKind.entries.filter { it.offersAllowOnce }.toSet()
         assertEquals(setOf(CAMERA, MICROPHONE, LOCATION, LOCAL_NETWORK, LOCAL_DEVICE), offered)

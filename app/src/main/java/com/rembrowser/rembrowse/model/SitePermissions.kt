@@ -103,8 +103,12 @@ data class SitePermissionEntry(
  * not end up with two sets of decisions, nor two sites with one.
  */
 object SiteOrigins {
+    /**
+     * A backslash ends the host as a slash does: to the engine the two are the same in an address, so
+     * the site of `https://a.example\@b.example/` is a.example.
+     */
     private val webAddress = Regex(
-        "^(https?)://(?:[^@/?#]*@)?(\\[[^\\]/?#]*\\]|[^:/?#@]*)(?::(\\d*))?(?:[/?#].*)?$",
+        "^(https?)://(?:[^@/\\\\?#]*@)?(\\[[^\\]/\\\\?#]*\\]|[^:/\\\\?#@]*)(?::(\\d*))?(?:[/\\\\?#].*)?$",
         RegexOption.IGNORE_CASE
     )
 
