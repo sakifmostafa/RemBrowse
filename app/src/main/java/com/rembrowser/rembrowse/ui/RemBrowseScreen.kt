@@ -963,9 +963,10 @@ fun RemBrowseScreen(
 
     // An address half typed was for the tab it was begun in. When the user goes to another one, with
     // Ctrl+Tab or by closing that tab, the bar begins anew and the page there gets the keyboard. A
-    // start page leaves it in the bar: an address is what comes next, as in a new tab.
+    // start page leaves it in the bar: an address is what comes next, as in a new tab. Asked for each
+    // tab: with Ctrl+Tab held down it is so again before anyone here has seen that it no longer was.
     val addressIsForTabBefore = browserState.isAddressForTabBefore
-    LaunchedEffect(addressIsForTabBefore) {
+    LaunchedEffect(addressIsForTabBefore, browserState.activeTabId) {
         if (!addressIsForTabBefore) return@LaunchedEffect
         browserViewModel.restartAddressBar()
         if (browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()

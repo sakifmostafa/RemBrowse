@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
@@ -48,6 +50,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /** The suggestions the top address bar offers as text is typed into it. */
 @OptIn(ExperimentalTestApi::class)
@@ -361,6 +364,67 @@ class AddressBarSuggestionsUiTest {
         field().assertIsNotFocused()
         composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
         assertEquals("https://www.rust-lang.org/", browserVm.uiState.value.addressBarInput)
+    }
+
+    /** The next frame and no more: what comes before it and what comes after are a frame apart. */
+    private fun frame() {
+        composeRule.runOnUiThread { Snapshot.sendApplyNotifications() }
+        composeRule.mainClock.advanceTimeByFrame()
+        ShadowLooper.idleMainLooper()
+    }
+
+    /** Ctrl+Tab held down goes over the start page so fast that the bar still begins anew there. */
+    @Test
+    fun aPage_takesTheKeyboardFromTheBar_howeverSoonAfterAStartPageItComes() {
+        val (first, second) = launchWithTwoTabs()
+        lateinit var startPage: String
+        composeRule.runOnUiThread { startPage = browserVm.openNewTab() }
+        for (framesBetween in 0..3) {
+            composeRule.runOnUiThread { browserVm.selectTab(second) }
+            type("rust")
+            composeRule.mainClock.autoAdvance = false
+            composeRule.runOnUiThread { browserVm.selectTab(startPage) }
+            repeat(framesBetween) { frame() }
+            composeRule.runOnUiThread { browserVm.selectTab(first) }
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertFalse("$framesBetween frames after", browserVm.uiState.value.isAddressBarFocused)
+            field().assertIsNotFocused()
+            composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+            assertEquals("https://example.com/", browserVm.uiState.value.addressBarInput)
+        }
+    }
+
+    @Test
+    fun theFirstLettersInANewTab_areNotAddedToWhatWasTypedBefore() {
+        val (_, second) = launchWithTwoTabs()
+        for (framesBetween in 1..3) {
+            composeRule.runOnUiThread { browserVm.selectTab(second) }
+            type("rust")
+            composeRule.mainClock.autoAdvance = false
+            composeRule.runOnUiThread { browserVm.openNewTab() }
+            repeat(framesBetween) { frame() }
+            field().performTextInput("exam")
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertEquals("$framesBetween frames after", "exam", browserVm.uiState.value.addressBarInput)
+            assertStillTyping("exam", listed = true)
+        }
+    }
+
+    /** What a press selects it still selects once the bar has begun anew. */
+    @Test
+    fun aClick_selectsTheWholeAddress_alsoAfterANewTab() {
+        val (_, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread { browserVm.openNewTab() }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { browserVm.selectTab(second) }
+        composeRule.waitForIdle()
+        field().performMouseInput { click() }
+        composeRule.waitForIdle()
+        val address = "https://www.rust-lang.org/"
+        field().assertTextEquals(address)
+        assertEquals(TextRange(0, address.length), field().fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
 
     /** An address is what comes next there, as in a new tab. */

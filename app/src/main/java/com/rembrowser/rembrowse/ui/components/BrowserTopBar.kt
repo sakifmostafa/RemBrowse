@@ -555,6 +555,14 @@ private fun AddressPill(
     // page chooses that.)
     fun unfocused(text: String) = TextFieldValue(text, if (site != null) TextRange(text.length) else TextRange.Zero)
     var value by remember { mutableStateOf(unfocused(shown)) }
+    // A bar that begins anew lets go of the old text here and not in the effect below, a frame later:
+    // the first letter typed in a new tab would be added to it. It stays the same state, which the
+    // presses hold on to.
+    var begun by remember { mutableIntStateOf(starts) }
+    if (begun != starts) {
+        begun = starts
+        value = unfocused(shown)
+    }
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
