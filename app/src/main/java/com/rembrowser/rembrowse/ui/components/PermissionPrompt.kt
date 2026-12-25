@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +88,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -403,6 +405,9 @@ internal class PanePresses {
 /** The presses in the pane around this; null outside of one. */
 internal val LocalPanePresses = staticCompositionLocalOf<PanePresses?> { null }
 
+/** Whether something in the same window lies over the panes and their cards: the tab switcher, or the rail opened over the page. */
+internal val LocalPanesCovered = compositionLocalOf { false }
+
 /** Tells [presses] of each finger, mouse button or pen that goes down here, and takes none of them. */
 internal fun Modifier.tellsOfPresses(presses: PanePresses): Modifier = pointerInput(presses) {
     awaitPointerEventScope {
@@ -414,8 +419,10 @@ internal fun Modifier.tellsOfPresses(presses: PanePresses): Modifier = pointerIn
 
 /**
  * The [ActionGuard] of what is asked about [subject], which waits anew for each. While it is still
- * [appearing] (fading in) the wait doesn't begin. The actions take [guardedBy], and each asks
- * [ActionGuard.takesTap] first.
+ * [appearing] (fading in) the wait doesn't begin, nor while something lies in front of it: another
+ * window, or what [LocalPanesCovered] tells of. A page can put its own list or question there, and
+ * the second tap of a double tap that closes it lands on what was behind. The actions take
+ * [guardedBy], and each asks [ActionGuard.takesTap] first.
  */
 @Composable
 internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing: Boolean = false): ActionGuard {
@@ -423,7 +430,8 @@ internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing:
     val slackPx = with(LocalDensity.current) { ActionsMoveSlack.toPx() }
     val readySpec = RemMotion.fastEffects<Float>()
     val guard = remember(subject) { ActionGuard(scope, reduceMotion, slackPx, readySpec) }
-    LaunchedEffect(guard, appearing) { if (!appearing) guard.onAppeared() }
+    val inSight = !appearing && LocalWindowInfo.current.isWindowFocused && !LocalPanesCovered.current
+    LaunchedEffect(guard, inSight) { if (inSight) guard.onInSight() else guard.onOutOfSight() }
     // Every frame the window draws, the answers are looked for where they are now: a move of
     // something around them (the card sliding below the find bar) is not reported otherwise
     val view = LocalView.current
@@ -472,12 +480,12 @@ internal fun Modifier.guardedBy(guard: ActionGuard): Modifier = this
 
 /**
  * Keeps a request's answers from taking a tap or click aimed at something else (click-jacking):
- * they ignore input until they have been drawn, fully faded in, and left in the same place on
- * screen for [PermissionActionDelayMillis]. Drawn, not composed: a card can be composed some
- * frames before anyone sees it. Any move of more than [ActionsMoveSlack] (the find bar opening
- * above the card, the pane resized, a fullscreen page ending, the answers wrapping differently)
- * starts the wait again, so answers that jump under the pointer cannot be hit at once. Where
- * they are is looked at after layout, on every frame the window draws, and at the tap itself.
+ * they ignore input until they have been drawn, fully faded in, with nothing in front of them, and
+ * left in the same place on screen for [PermissionActionDelayMillis]. Drawn, not composed: a card
+ * can be composed some frames before anyone sees it. Any move of more than [ActionsMoveSlack] (the
+ * find bar opening above the card, the pane resized, a fullscreen page ending, the answers wrapping
+ * differently) starts the wait again, so answers that jump under the pointer cannot be hit at once.
+ * Where they are is looked at after layout, on every frame the window draws, and at the tap itself.
  *
  * So does any press in the pane while they wait ([PanePresses]), on the page beside the card too:
  * a page that has the user tap as fast as they can knows about where the answers come up, and one
@@ -507,7 +515,7 @@ internal class ActionGuard(
     val displayAlpha: Float
         get() = if (armed) alpha.value else minOf(alpha.value, ActionsAlmostReadyAlpha)
 
-    private var appeared = false
+    private var inSight = false
     private var drawn = false
 
     /** The answers' place in the layout, and where they were in the window when the wait began. */
@@ -519,15 +527,25 @@ internal class ActionGuard(
     private val bounds: Rect?
         get() = coordinates?.takeIf { it.isAttached }?.boundsInWindow()
 
-    /** The content's own fade-in (a request following another) is over. */
-    fun onAppeared() {
-        appeared = true
+    /** The content's own fade-in (a request following another) is over, or what lay in front of it has gone. */
+    fun onInSight() {
+        inSight = true
         if (drawn && waitStartedAt == null) restart()
+    }
+
+    /** It fades in still, or something lies in front of it. A press going on by then doesn't answer. */
+    fun onOutOfSight() {
+        inSight = false
+        if (press != null) press = false
+        waitStartedAt = null
+        armed = false
+        wait?.cancel()
+        wait = scope.launch { alpha.snapTo(ActionsWaitingAlpha) }
     }
 
     fun onDrawn() {
         drawn = true
-        if (appeared && waitStartedAt == null) restart() else checkPosition()
+        if (inSight && waitStartedAt == null) restart() else checkPosition()
     }
 
     fun onPlaced(layoutCoordinates: LayoutCoordinates) {
@@ -583,7 +601,7 @@ internal class ActionGuard(
         return takes
     }
 
-    /** The wait from its start, unless it has yet to begin. */
+    /** The wait from its start, unless it can't begin yet. */
     private fun waitAgain() {
         if (waitStartedAt != null) restart()
     }

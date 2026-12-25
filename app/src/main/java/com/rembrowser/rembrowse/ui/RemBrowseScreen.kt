@@ -57,6 +57,8 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -118,6 +120,7 @@ import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
@@ -320,6 +323,10 @@ class BrowserChromeState {
 
     /** The screenshot overlay (Ctrl+Alt+S) and the notice after it. */
     val screenCapture = ScreenCaptureState()
+
+    /** Whether something in the window itself lies over the panes: the tab switcher, the rail opened over the page, the screenshot overlay. */
+    internal val isOverPanes: Boolean
+        get() = showTabSwitcher || tabRailOverlayOpen || screenCapture.isSelecting
 
     /** A tab or a group being dragged from the rail. */
     val tabDrag = TabDragState()
@@ -919,8 +926,7 @@ fun RemBrowseScreen(
 
     // Whether the page is what the keyboard goes to when nothing has it. On a narrow window without
     // a page that is the address bar, its first control.
-    fun pageIsNext() = !chrome.showTabSwitcher && !chrome.tabRailOverlayOpen && !chrome.screenCapture.isSelecting &&
-        (railShown || browserState.activeTab?.isWebPage == true)
+    fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isWebPage == true)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1227,24 +1233,26 @@ fun RemBrowseScreen(
                                 if (pictureInPicture) return@TiledBrowserGrid
                                 // A click on the screenshot overlay over this pane takes all of it
                                 CaptureRegionMarker(chrome.screenCapture, CaptureRegions.pane(tab.id))
-                                // The oldest question of this pane's tab, under the find bar if both are open
-                                PermissionPromptOverlay(
-                                    request = permissionRequests.firstOrNull { it.tabId == tab.id },
-                                    findBarOpen = findInPage?.tabId == tab.id,
-                                    onAnswer = browserViewModel::answerPermission,
-                                    onReturnFocus = chrome::focusContent
-                                )
-                                // In the same place, so it waits for the page's questions
-                                PasswordOfferOverlay(
-                                    offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
-                                    findBarOpen = findInPage?.tabId == tab.id,
-                                    actions = passwordActions,
-                                    onReturnFocus = chrome::focusContent
-                                )
-                                PasswordSuggestionsOverlay(
-                                    suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
-                                    actions = passwordActions
-                                )
+                                CompositionLocalProvider(LocalPanesCovered provides chrome.isOverPanes) {
+                                    // The oldest question of this pane's tab, under the find bar if both are open
+                                    PermissionPromptOverlay(
+                                        request = permissionRequests.firstOrNull { it.tabId == tab.id },
+                                        findBarOpen = findInPage?.tabId == tab.id,
+                                        onAnswer = browserViewModel::answerPermission,
+                                        onReturnFocus = chrome::focusContent
+                                    )
+                                    // In the same place, so it waits for the page's questions
+                                    PasswordOfferOverlay(
+                                        offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
+                                        findBarOpen = findInPage?.tabId == tab.id,
+                                        actions = passwordActions,
+                                        onReturnFocus = chrome::focusContent
+                                    )
+                                    PasswordSuggestionsOverlay(
+                                        suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
+                                        actions = passwordActions
+                                    )
+                                }
                                 ReaderControlsOverlay(
                                     tab = tab,
                                     style = browserState.settings.reader,
