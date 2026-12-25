@@ -27,6 +27,7 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.util.ErrorPages
+import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
@@ -43,6 +44,7 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.UUID
 import java.util.WeakHashMap
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "GeckoBrowserEngine"
@@ -443,6 +445,9 @@ class GeckoBrowserEngine(
     var onFocusedSessionChanged: ((GeckoSession) -> Unit)? = null
 
     private val sessions = ConcurrentHashMap<String, GeckoSessionHandle>()
+
+    /** The tabs and local servers sent on to http without asking (see onLoadError). */
+    private val openedWithoutHttps = ConcurrentHashMap.newKeySet<String>()
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
 
     private var currentListener: SessionEventListener? = null
@@ -614,10 +619,15 @@ class GeckoBrowserEngine(
                 error: WebRequestError
             ): GeckoResult<String>? {
                 handle.page.failed()
+                val failed = uri.orEmpty()
+                if (error.code == WebRequestError.ERROR_HTTPS_ONLY) {
+                    // Once per tab and server, so that a page which fails again is shown, not looped
+                    val host = runCatching { URL(failed).host }.getOrDefault("")
+                    val openAtOnce = PrivateAddress.isPrivate(host) && openedWithoutHttps.add("$tabId $host")
+                    return GeckoResult.fromValue(ErrorPages.buildHttpsOnlyDataUrl(failed, openAtOnce))
+                }
                 val (title, message) = describeLoadError(error)
-                return GeckoResult.fromValue(
-                    ErrorPages.buildDataUrl(failedUrl = uri.orEmpty(), title = title, message = message)
-                )
+                return GeckoResult.fromValue(ErrorPages.buildDataUrl(failedUrl = failed, title = title, message = message))
             }
         }
 
@@ -969,6 +979,15 @@ class GeckoBrowserEngine(
     override fun closeAll() {
         val allIds = sessions.keys.toList()
         allIds.forEach { closeSession(it) }
+    }
+
+    override fun setHttpsOnly(enabled: Boolean) {
+        runOnMain {
+            runCatching {
+                runtime.settings.allowInsecureConnections =
+                    if (enabled) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
+            }.onFailure { Log.w(TAG, "Could not change the secure connections setting", it) }
+        }
     }
 
     override fun setEnhancedPrivacy(enabled: Boolean) {

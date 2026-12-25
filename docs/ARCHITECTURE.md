@@ -242,6 +242,10 @@ The built-in engines are the `SearchEngine` enum; the user's own are `CustomSear
 
 `LinkCleaner` cuts known tracking parameters out of an address's text, so nothing else is re-encoded or reordered, and leaves signed addresses alone. The list is RemBrowse's own. GeckoView ships Mozilla's lists (`antitracking/StripOnShare.json`, MPL 2.0, and `StripOnShareLGPL.json`, LGPL) inside `omni.ja`, but the app can't ask the engine to apply them, reading them would mean opening the engine's private archive, whose layout can change with any version, and copying them would take on their licences. Extend the list in `LinkCleaner`.
 
+### Secure connections only
+
+`GeckoRuntimeSettings.allowInsecureConnections` is `HTTPS_ONLY` while the setting is on. Gecko itself never upgrades `localhost`, loopback or private IP addresses (`dom.security.https_only_mode.upgrade_local` is off), but it does upgrade local names such as `nas.local` or `router`. Their error page lets them through by itself, once per tab and server (`PrivateAddress`). The page's **Open anyway** calls `document.reloadWithHttpsOnlyException()`, which on Android any error page may call, `data:` ones included; the exception Gecko adds lasts for the session.
+
 ### Page prompts and load errors
 
 * `GeckoPagePrompts` turns Gecko's prompt requests (`alert`, `confirm`, `prompt`, HTTP authentication, `<select>`, file inputs) into `PagePrompt` models. The view model queues them and the UI shows the oldest one that belongs to a visible tab.

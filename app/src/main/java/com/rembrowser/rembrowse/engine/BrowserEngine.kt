@@ -232,6 +232,12 @@ interface BrowserEngine {
      */
     fun setEnhancedPrivacy(enabled: Boolean) {}
 
+    /**
+     * Only secure connections: a site without https shows a page of RemBrowse's own, from which it
+     * can be let through until the browser closes. Off, http pages load as they always have.
+     */
+    fun setHttpsOnly(enabled: Boolean) {}
+
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {
         onResult(emptyList())

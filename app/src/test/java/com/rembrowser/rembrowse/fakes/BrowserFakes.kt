@@ -332,6 +332,11 @@ data class SitePermissionChange(
 class FakeBrowserEngine : BrowserEngine {
     val sessions = linkedMapOf<String, FakeSessionHandle>()
     var enhancedPrivacy: Boolean? = null
+    var httpsOnly: Boolean? = null
+
+    override fun setHttpsOnly(enabled: Boolean) {
+        httpsOnly = enabled
+    }
 
     override fun setEnhancedPrivacy(enabled: Boolean) {
         enhancedPrivacy = enabled

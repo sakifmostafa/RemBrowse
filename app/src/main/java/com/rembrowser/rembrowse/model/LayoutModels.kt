@@ -176,6 +176,8 @@ data class BrowserSettings(
     val enhancedPrivacy: Boolean = false,
     /** Links handed to other apps through Share go without their tracking parts (LinkCleaner). */
     val cleanSharedLinks: Boolean = true,
+    /** Load sites over https only, asking before one is opened without it. Off by default. */
+    val httpsOnly: Boolean = false,
     /** Reopen the previous tabs at launch. When off, the browser starts on one new tab. */
     val restoreTabsOnStartup: Boolean = true,
     /** Put a new tab right after the current one instead of at the end of the list. */

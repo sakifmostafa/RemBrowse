@@ -9,14 +9,42 @@ import java.util.Base64
 object ErrorPages {
 
     fun buildHtml(failedUrl: String, title: String, message: String): String {
-        val safeTitle = escapeHtml(title)
-        val safeMessage = escapeHtml(message)
-        val safeUrl = escapeHtml(failedUrl)
         val retry = if (UrlResolver.isWebUrl(failedUrl)) {
-            """<a class="retry" href="$safeUrl">Try again</a>"""
+            """<a class="retry" href="${escapeHtml(failedUrl)}">Try again</a>"""
         } else {
             ""
         }
+        return page(failedUrl, title, message, retry)
+    }
+
+    /**
+     * The page for a site with no https while only secure connections are allowed. Open anyway
+     * asks the engine to let this site through until it is closed (`reloadWithHttpsOnlyException`,
+     * which only an error page can call), and Go back leaves.
+     *
+     * @param openAtOnce for a server on the user's own network, which is let through without
+     *   asking: the engine exempts local IP addresses itself, but not local names.
+     */
+    fun buildHttpsOnlyHtml(failedUrl: String, openAtOnce: Boolean): String {
+        val actions = """
+            <button class="retry" autofocus onclick="history.length > 1 ? history.back() : location.replace('about:blank')">Go back</button>
+            <button class="other" onclick="document.reloadWithHttpsOnlyException()">Open anyway</button>
+            <p class="note">Open anyway lasts for this site until RemBrowse restarts.</p>
+        """
+        val atOnce = if (openAtOnce) "<script>document.reloadWithHttpsOnlyException()</script>" else ""
+        return page(
+            failedUrl,
+            "This site has no secure connection",
+            "You asked RemBrowse to use secure connections only. Without one, others on the network " +
+                "can read and change what you send and receive here.",
+            actions + atOnce
+        )
+    }
+
+    private fun page(failedUrl: String, title: String, message: String, actions: String): String {
+        val safeTitle = escapeHtml(title)
+        val safeMessage = escapeHtml(message)
+        val safeUrl = escapeHtml(failedUrl)
         return """
             <!DOCTYPE html>
             <html lang="en">
@@ -39,7 +67,11 @@ object ErrorPages {
                      overflow-wrap: anywhere; }
               .retry { display: inline-block; margin-top: .5rem; padding: .625rem 1.25rem; border-radius: 999px;
                        background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
-              .retry:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+              .retry:focus-visible, .other:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+              button { font: inherit; cursor: pointer; min-height: 2.75rem; margin-right: .5rem; border: 0; }
+              .other { margin-top: .5rem; padding: .625rem 1.25rem; border-radius: 999px; background: transparent;
+                       color: var(--fg); border: 1px solid var(--muted); font-weight: 600; }
+              .note { margin-top: 1rem; font-size: .875rem; }
             </style>
             </head>
             <body>
@@ -47,15 +79,20 @@ object ErrorPages {
               <h1>$safeTitle</h1>
               <p>$safeMessage</p>
               <p class="url">$safeUrl</p>
-              $retry
+              $actions
             </main>
             </body>
             </html>
         """.trimIndent()
     }
 
-    fun buildDataUrl(failedUrl: String, title: String, message: String): String {
-        val html = buildHtml(failedUrl, title, message)
+    fun buildDataUrl(failedUrl: String, title: String, message: String): String =
+        dataUrl(buildHtml(failedUrl, title, message))
+
+    fun buildHttpsOnlyDataUrl(failedUrl: String, openAtOnce: Boolean): String =
+        dataUrl(buildHttpsOnlyHtml(failedUrl, openAtOnce))
+
+    private fun dataUrl(html: String): String {
         val encoded = Base64.getEncoder().encodeToString(html.toByteArray(Charsets.UTF_8))
         return "data:text/html;charset=utf-8;base64,$encoded"
     }

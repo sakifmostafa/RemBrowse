@@ -177,7 +177,8 @@ class SettingsActions(
     /** Adds (null id) or changes a search engine of the user's own. */
     val onSaveSearchEngine: (id: String?, name: String, address: String) -> Unit = { _, _, _ -> },
     val onRemoveSearchEngine: (String) -> Unit = {},
-    val onSetCleanSharedLinks: (Boolean) -> Unit = {}
+    val onSetCleanSharedLinks: (Boolean) -> Unit = {},
+    val onSetHttpsOnly: (Boolean) -> Unit = {}
 )
 
 /** The choice of the browser that other apps' links open in, for About. */
@@ -328,6 +329,7 @@ fun SettingsPage(
                             onSetAdBlocker = actions.onSetAdBlocker,
                             onSetEnhancedPrivacy = actions.onSetEnhancedPrivacy,
                             onSetCleanSharedLinks = actions.onSetCleanSharedLinks,
+                            onSetHttpsOnly = actions.onSetHttpsOnly,
                             onClearAllSiteData = actions.onClearAllSiteData
                         )
                         SettingsSection.SITE_PERMISSIONS -> SitePermissionsSection(
@@ -1003,6 +1005,7 @@ private fun PrivacySection(
     onSetAdBlocker: (Boolean) -> Unit,
     onSetEnhancedPrivacy: (Boolean) -> Unit,
     onSetCleanSharedLinks: (Boolean) -> Unit,
+    onSetHttpsOnly: (Boolean) -> Unit,
     onClearAllSiteData: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
@@ -1020,7 +1023,7 @@ private fun PrivacySection(
             testTag = "setting_ad_blocker",
             enabled = !adBlockerBusy,
             isError = adBlockerError != null && !adBlockerBusy,
-            place = RowPlace(0, 3)
+            place = RowPlace(0, 4)
         )
         SwitchRow(
             title = "Enhanced privacy (restricts tracking)",
@@ -1030,7 +1033,7 @@ private fun PrivacySection(
             checked = settings.enhancedPrivacy,
             onCheckedChange = onSetEnhancedPrivacy,
             testTag = "setting_enhanced_privacy",
-            place = RowPlace(1, 3)
+            place = RowPlace(1, 4)
         )
         SwitchRow(
             title = "Remove tracking parts from shared links",
@@ -1038,7 +1041,16 @@ private fun PrivacySection(
             checked = settings.cleanSharedLinks,
             onCheckedChange = onSetCleanSharedLinks,
             testTag = "setting_clean_shared_links",
-            place = RowPlace(2, 3)
+            place = RowPlace(2, 4)
+        )
+        SwitchRow(
+            title = "Use secure connections only",
+            description = "Asks before opening a site that has no https. Servers on your own network " +
+                "keep working.",
+            checked = settings.httpsOnly,
+            onCheckedChange = onSetHttpsOnly,
+            testTag = "setting_https_only",
+            place = RowPlace(3, 4)
         )
     }
     // An action, not a setting, so a group of its own under the switches. Every site at once

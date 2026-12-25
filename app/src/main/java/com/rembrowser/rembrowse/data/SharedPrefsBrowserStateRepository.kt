@@ -191,6 +191,7 @@ class SharedPrefsBrowserStateRepository(
                     custom?.let { put(KEY_CUSTOM_ENGINE, it) }
                     put(KEY_ENHANCED_PRIVACY, state.settings.enhancedPrivacy)
                     put("cleanSharedLinks", state.settings.cleanSharedLinks)
+                    put("httpsOnly", state.settings.httpsOnly)
                     put("restoreTabsOnStartup", state.settings.restoreTabsOnStartup)
                     put("openNewTabsNextToCurrent", state.settings.openNewTabsNextToCurrent)
                     put("desktopSiteByDefault", state.settings.desktopSiteByDefault)
@@ -304,6 +305,7 @@ class SharedPrefsBrowserStateRepository(
                     },
                     enhancedPrivacy = settingsObj.optBoolean(KEY_ENHANCED_PRIVACY, defaults.enhancedPrivacy),
                     cleanSharedLinks = settingsObj.optBoolean("cleanSharedLinks", defaults.cleanSharedLinks),
+                    httpsOnly = settingsObj.optBoolean("httpsOnly", defaults.httpsOnly),
                     restoreTabsOnStartup = settingsObj.optBoolean("restoreTabsOnStartup", defaults.restoreTabsOnStartup),
                     openNewTabsNextToCurrent = settingsObj.optBoolean(
                         "openNewTabsNextToCurrent",

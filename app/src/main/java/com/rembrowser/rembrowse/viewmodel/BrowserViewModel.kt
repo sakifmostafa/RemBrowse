@@ -476,6 +476,7 @@ class BrowserViewModel(
         val activeTab = initialTabs.firstOrNull { it.id == paneTabIds[activePane] }
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
+        engine.setHttpsOnly(persisted.settings.httpsOnly)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),
@@ -1894,6 +1895,12 @@ class BrowserViewModel(
 
     fun setCleanSharedLinks(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(cleanSharedLinks = enabled)) }
+        persistCurrentState()
+    }
+
+    fun setHttpsOnly(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(httpsOnly = enabled)) }
+        engine.setHttpsOnly(enabled)
         persistCurrentState()
     }
 

@@ -642,6 +642,7 @@ fun RemBrowseScreen(
             onSetDesktopSiteByDefault = browserViewModel::setDesktopSiteByDefault,
             onSetEnhancedPrivacy = browserViewModel::setEnhancedPrivacy,
             onSetCleanSharedLinks = browserViewModel::setCleanSharedLinks,
+            onSetHttpsOnly = browserViewModel::setHttpsOnly,
             onSetAdBlocker = extensionsViewModel::setAdBlockerEnabled,
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
             onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
