@@ -845,6 +845,7 @@ fun RemDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
+    if (expanded) LocalOpenMenus.current?.NoteOne()
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -864,10 +865,30 @@ fun RemDropdownMenu(
 }
 
 /**
+ * Counts the open menus of what provides it as [LocalOpenMenus]. A menu is a window of its own: the
+ * pointer that goes to it leaves what is under it, and nobody says when the menu is gone.
+ */
+@Stable
+internal class OpenMenus {
+    private var count by mutableIntStateOf(0)
+    val areOpen: Boolean get() = count > 0
+
+    /** Counts one for as long as it is in the composition. */
+    @Composable
+    fun NoteOne() = DisposableEffect(this) {
+        count++
+        onDispose { count-- }
+    }
+}
+
+internal val LocalOpenMenus = staticCompositionLocalOf<OpenMenus?> { null }
+
+/**
  * Keeps a held Enter with what it was pressed on. A row uses none of the key's repeats, and an Enter
  * nobody used moves the focus inside what has it (Compose's AndroidComposeView.onKeyEvent): from a
  * tab to its close button, which the next repeat pressed and letting go clicked. For the outermost
- * container, which hears of a key only when the page, terminal or field with the focus left it.
+ * container, which hears of a key only when the page, terminal or field with the focus left it: the
+ * window's, and that of every dialog with buttons in its rows, as a dialog is a window of its own.
  */
 internal fun Modifier.keepsHeldKeyInPlace(): Modifier = onKeyEvent { it.isHeldPress() }
 
@@ -1340,6 +1361,7 @@ fun RemDialog(
         TouchpadAsMouseInDialog()
         Surface(
             modifier = modifier
+                .keepsHeldKeyInPlace()
                 .padding(16.dp)
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()

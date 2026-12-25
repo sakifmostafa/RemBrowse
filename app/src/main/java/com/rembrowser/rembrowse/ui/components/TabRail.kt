@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -122,7 +121,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -512,8 +510,10 @@ fun TabRail(
     val shownRows = remember { ShownRows(rows, uiState.tabs) }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val keptRoom = remember(listState, density) { KeptRoom(listState, density, scope) }
+    val glide by rememberUpdatedState(if (reduceMotion) null else RemMotion.defaultSpatial<Float>())
+    val keptRoom = remember(listState, density) { KeptRoom(listState, density, scope) { glide } }
     LaunchedEffect(keptRoom) { keptRoom.shrinkWhenScrolled() }
+    LaunchedEffect(uiState.activeTabId, uiState.tabs.size) { keptRoom.onSomethingElse() }
     SideEffect {
         when (val cause = shownRows.show(rows, uiState.tabs, uiState.activeTabId)) {
             // Around a drop the list stays as it is; by itself it would follow its first line in
@@ -527,12 +527,6 @@ fun TabRail(
             is RowsChange.Step, null -> Unit
         }
     }
-    val glide = RemMotion.defaultSpatial<Float>()
-    // The pointer went, and not onto a menu of the rail's, which is a window of its own
-    val windowInfo = LocalWindowInfo.current
-    val onPointerGone by rememberUpdatedState({
-        if (windowInfo.isWindowFocused) keptRoom.giveBack(if (reduceMotion) null else glide)
-    })
 
     // The keyboard's place among them: the line that has the focus (a heading, or a tab's row or its
     // close button), kept while that line goes, so the focus goes on to the one that takes its
@@ -727,10 +721,11 @@ fun TabRail(
                 }
                 .focusGroup()
                 // Only looks, before anything on the rail sees the events, and takes nothing
-                .pointerInput(Unit) {
+                .pointerInput(keptRoom) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
+                            keptRoom.onPointer(event, size.width)
                             val change = event.changes.firstOrNull() ?: continue
                             when (event.type) {
                                 PointerEventType.Press -> {
@@ -739,15 +734,13 @@ fun TabRail(
                                 }
                                 PointerEventType.Enter, PointerEventType.Move ->
                                     if (change.type == PointerType.Mouse && !change.pressed) touchUsed = false
-                                // Out to the page; at the window's edge, or while the wheel turns,
-                                // one may come with the pointer still here
-                                PointerEventType.Exit -> if (change.position.x !in 0f..size.width.toFloat()) onPointerGone()
                             }
                         }
                     }
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
+                        keptRoom.onKeyDown(event)
                         shiftTabbed[0] = event.key == Key.Tab && event.isShiftPressed
                         shiftTabbedFrom[0] = focusedRow[0]
                     }
@@ -796,9 +789,9 @@ fun TabRail(
                     .onSizeChanged { room = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                LazyColumn(
+                RailLines(
                     state = listState,
-                    contentPadding = keptRoom,
+                    room = keptRoom,
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
@@ -806,9 +799,7 @@ fun TabRail(
                         .railDropLine(dragState, looseColor = colors.primary) { groupId ->
                             tabGroupTones(latestGroupedTabs.group(groupId)?.colorKey, colors).line
                         }
-                        .testTag("tab_rail_list"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(RailRowGap)
+                        .testTag("tab_rail_list")
                 ) {
                     if (switcherInList) {
                         item(key = "tab-switcher") { tabSwitcherButton() }
