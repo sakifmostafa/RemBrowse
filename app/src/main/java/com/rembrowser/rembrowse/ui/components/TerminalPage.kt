@@ -40,7 +40,6 @@ import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.BasicTextField
@@ -74,7 +73,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -105,6 +103,7 @@ import com.rembrowser.rembrowse.terminal.HostKeyCheck
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.terminal.TerminalStatus
 import com.rembrowser.rembrowse.terminal.TerminalTheme
+import com.rembrowser.rembrowse.ui.theme.screenDensity
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import kotlin.math.roundToInt
 
@@ -173,8 +172,8 @@ fun TerminalPage(
             onOpenSettings = onOpenSettings
         )
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        val density = LocalDensity.current
-        val fontSizePx = with(density) { settings.fontSizeSp.sp.toPx() }
+        // The terminal's text has a size setting of its own, which the interface's leaves as it says
+        val fontSizePx = with(screenDensity()) { settings.fontSizeSp.sp.toPx() }
         var menuAt by remember { mutableStateOf<Offset?>(null) }
 
         AndroidView(

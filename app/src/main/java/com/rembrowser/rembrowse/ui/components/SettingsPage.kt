@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -166,6 +165,7 @@ class SettingsActions(
     val onSetKeepPlayingInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
+    val onSetInterfaceSize: (Int) -> Unit = {},
     val onSetPageZoom: (Int) -> Unit = {},
     /** Every site goes back to the zoom for all sites. */
     val onForgetSiteZoom: () -> Unit = {},
@@ -305,10 +305,11 @@ fun SettingsPage(
                     )
                 }
             } else {
+                val scroll = rememberHeldScroll()
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
+                        .then(scroll.page)
                         .widthIn(max = ContentMaxWidth)
                         .padding(horizontal = 24.dp, vertical = 20.dp)
                 ) {
@@ -323,6 +324,8 @@ fun SettingsPage(
                             onSetAccent = actions.onSetAccent,
                             onSetSystemColors = actions.onSetSystemColors,
                             onSetPageRendering = actions.onSetPageRendering,
+                            onSetInterfaceSize = actions.onSetInterfaceSize,
+                            interfaceSizeModifier = scroll.hold,
                             onSetPageZoom = actions.onSetPageZoom,
                             onForgetSiteZoom = actions.onForgetSiteZoom
                         )
@@ -366,8 +369,9 @@ fun SettingsPage(
             }
         }
 
+        SettingsFrame(beside = wide, page = { body(Modifier) }) {
         if (wide) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            Row {
                 Column(
                     modifier = Modifier
                         .width(232.dp)
@@ -395,10 +399,9 @@ fun SettingsPage(
                     }
                 }
                 VerticalHairline()
-                body(Modifier.weight(1f))
             }
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
@@ -423,8 +426,8 @@ fun SettingsPage(
                     }
                 }
                 HorizontalDivider(color = colors.outlineVariant)
-                body(Modifier.weight(1f))
             }
+        }
         }
     }
     }
@@ -785,6 +788,8 @@ private fun AppearanceSection(
     onSetAccent: (AccentColor) -> Unit,
     onSetSystemColors: (Boolean) -> Unit,
     onSetPageRendering: (PageRendering) -> Unit,
+    onSetInterfaceSize: (Int) -> Unit,
+    interfaceSizeModifier: Modifier,
     onSetPageZoom: (Int) -> Unit,
     onForgetSiteZoom: () -> Unit
 ) {
@@ -871,6 +876,17 @@ private fun AppearanceSection(
             }
         }
     }
+    Spacer(modifier = Modifier.height(24.dp))
+
+    GroupTitle("Interface size")
+    Text(
+        text = "How large RemBrowse's toolbar, tabs, menus and settings are shown. Web pages stay as " +
+            "they are; for them there is Page zoom.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+    )
+    InterfaceSizeChoice(chosen = settings.interfaceSize, onChange = onSetInterfaceSize, modifier = interfaceSizeModifier)
     Spacer(modifier = Modifier.height(24.dp))
 
     GroupTitle("Page zoom")

@@ -32,6 +32,7 @@ import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
+import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
 import com.rembrowser.rembrowse.model.PageContextMenu
@@ -1951,6 +1952,13 @@ class BrowserViewModel(
 
     fun dismissReaderFailure() {
         _readerFailure.value = null
+    }
+
+    /** How large RemBrowse's own interface is; MainActivity shows it ([InterfaceSize]). Pages keep their size. */
+    fun setInterfaceSize(percent: Int) {
+        val step = InterfaceSize.stepOrNull(percent) ?: return
+        _uiState.update { it.copy(settings = it.settings.copy(interfaceSize = step)) }
+        persistCurrentState()
     }
 
     /** The zoom for every site without one of its own. A site already at it stops having its own. */

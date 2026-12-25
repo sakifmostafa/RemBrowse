@@ -107,6 +107,7 @@ import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.ui.theme.interfaceDpPerScreenDp
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -924,6 +925,9 @@ fun ExtensionPopupDialog(
     val pageHeight = popup.contentHeight?.dp?.coerceIn(PopupMinPageHeight, PopupMaxPageHeight)
         ?: PopupDefaultPageHeight
     val atDefaultSize = width == PopupDefaultWidth && pageHeight == PopupDefaultPageHeight
+    // Those are sizes of a page, in the screen's own dp: the interface's size leaves it the room
+    // it asked for, and changes the frame around it only
+    val pageDp = interfaceDpPerScreenDp()
     val shown = rememberPopupShown(popup, atDefaultSize)
     val shownNotice by rememberUpdatedState(onShown)
     LaunchedEffect(popup.sessionId, shown) {
@@ -984,7 +988,7 @@ fun ExtensionPopupDialog(
                 modifier = Modifier
                     .padding(PopupShadowMargin)
                     .onPlaced { bounds.popup = it }
-                    .width(width)
+                    .width(width * pageDp)
                     .graphicsLayer { this.alpha = alpha }
                     .testTag("extension_popup"),
                 shape = MaterialTheme.shapes.large,
@@ -1022,7 +1026,7 @@ fun ExtensionPopupDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .height(pageHeight)
+                            .height(pageHeight * pageDp)
                             .testTag("extension_popup_page")
                     ) {
                         popupContent(Modifier.fillMaxSize())

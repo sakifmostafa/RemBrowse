@@ -619,7 +619,14 @@ class MainActivity : ComponentActivity() {
         val fullscreenFlow = holder.browser.uiState.map { it.fullscreenTabId != null }.distinctUntilChanged()
         val inPrivateFlow = holder.browser.uiState.map { it.activeTab?.isPrivate == true }.distinctUntilChanged()
 
-        val content = ComposeView(this).apply {
+        // The interface's size is that of the context its view is made with, which the windows it
+        // opens (menus, dialogs, tooltips) then have as well
+        val interfaceScale = InterfaceScale(this, initialSettings.interfaceSize)
+        lifecycleScope.launch {
+            settingsFlow.map { it.interfaceSize }.distinctUntilChanged().collect(interfaceScale::choose)
+        }
+
+        val content = ComposeView(interfaceScale.context).apply {
             setContent {
                 val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
                 // The activity handles uiMode changes itself, so the device switching between
@@ -800,7 +807,7 @@ class MainActivity : ComponentActivity() {
         }
         // The window's content sits in a layout that reads the browser's shortcuts before the
         // keyboard app (input method) sees them: see BrowserKeys.windowContent
-        setContentView(keys.windowContent(content) { currentFocus })
+        setContentView(keys.windowContent(interfaceScale.host(content)) { currentFocus })
     }
 
     /**

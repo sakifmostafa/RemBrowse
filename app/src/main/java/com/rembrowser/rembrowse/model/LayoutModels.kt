@@ -238,6 +238,8 @@ data class BrowserSettings(
      * Empty until one is saved.
      */
     val customHomePageUrl: String = "",
+    /** How large RemBrowse's own interface is, in percent: one of [InterfaceSize.STEPS]. */
+    val interfaceSize: Int = InterfaceSize.STANDARD,
     /** How large web pages are laid out, in percent: one of [PageZoom.LEVELS]. */
     val pageZoom: Int = PageZoom.STANDARD,
     /**

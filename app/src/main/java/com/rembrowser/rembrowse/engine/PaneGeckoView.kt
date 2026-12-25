@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import org.mozilla.geckoview.GeckoView
 import com.rembrowser.rembrowse.util.PageKeyTarget
+import com.rembrowser.rembrowse.util.unscaled
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -32,6 +33,9 @@ import com.rembrowser.rembrowse.util.PageKeyTarget
  * for goes back or forward ([swipeNavigation]), with an arrow drawn by [swipeFeedback]. Hover
  * moves made up during a two-finger scroll are kept from the page ([TouchpadGestureHoverGuard]).
  * On a touchscreen, a page pulled down from its top is loaded again ([PullToReload]).
+ *
+ * It keeps the screen's own density whatever the interface's size, so that distances swiped and
+ * scrolled are the same, GeckoView's among them: hence [unscaled], and [getContext] below.
  */
 @SuppressLint("ViewConstructor") // Only ever created in code
 class PaneGeckoView(
@@ -39,18 +43,18 @@ class PaneGeckoView(
     private val chromeHasPointer: () -> Boolean = { false },
     swipeFeedback: SwipeFeedback? = null,
     pullFeedback: PullFeedback? = null
-) : GeckoView(context), PageKeyTarget {
+) : GeckoView(context.unscaled), PageKeyTarget {
 
     private val touchpad = TouchpadInputFilter(
         TouchpadInputFilter.scrollSlopPx(
             dpi = resources.displayMetrics.let { maxOf(it.densityDpi.toFloat(), it.xdpi, it.ydpi) },
-            touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
+            touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop
         )
     )
 
     private val swipe = TouchpadSwipeNavigator(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         sendDown = ::sendDownForResult,
         feedback = swipeFeedback,
         haptic = ::tickAtThreshold,
@@ -59,7 +63,7 @@ class PaneGeckoView(
 
     private val pull = PullToReload(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         longPressMs = ViewConfiguration.getLongPressTimeout().toLong(),
         sendDown = ::sendDownForResult,
         feedback = pullFeedback,

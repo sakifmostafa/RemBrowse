@@ -8,7 +8,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -161,8 +160,15 @@ fun TiledBrowserGrid(
         // pages would reflow and lose their place. From fullscreen on, not only from there: the
         // window may shrink before the app hears why.
         val keptSize = remember { arrayOfNulls<DpSize>(1) }
+        val keptDensity = remember { floatArrayOf(density.density) }
         val area = keptSize[0]?.takeIf { pictureInPicture || fullscreen }
-            ?: DpSize(totalWidth, totalHeight).also { keptSize[0] = it }
+            ?: DpSize(totalWidth, totalHeight).also {
+                keptSize[0] = it
+                keptDensity[0] = density.density
+            }
+        // And they keep it in pixels when the interface's size changes meanwhile: a small window
+        // that a page makes fill the screen may only then have room for the size chosen
+        val keptDp = keptDensity[0] / density.density
         val geometry = remember(uiState.layout, area) {
             uiState.layout.geometry(area.width.value, area.height.value, gap.value)
         }
@@ -210,10 +216,10 @@ fun TiledBrowserGrid(
                         Modifier.zIndex(1f).size(totalWidth, totalHeight)
                     } else {
                         Modifier
-                            .offset(x = rect.left.dp, y = rect.top.dp)
+                            .offset(x = rect.left.dp * keptDp, y = rect.top.dp * keptDp)
                             // Not cut to a window that has become smaller
                             .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .size(width = rect.width.dp, height = rect.height.dp)
+                            .size(width = rect.width.dp * keptDp, height = rect.height.dp * keptDp)
                     }
                 )
             }
