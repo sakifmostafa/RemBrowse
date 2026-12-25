@@ -17,6 +17,8 @@ import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BookmarkShelf
+import com.rembrowser.rembrowse.model.CustomSearchEngine
+import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ClearableSite
@@ -1063,7 +1065,7 @@ class BrowserViewModel(
 
     /** Another app shared [text]: the address in it, or a search for it, opens in a new tab. */
     fun openShared(text: String) {
-        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchEngine.queryUrl) ?: return
+        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl) ?: return
         openNewTab(url)
     }
 
@@ -1747,7 +1749,52 @@ class BrowserViewModel(
     }
 
     fun setSearchEngine(engine: SearchEngine) {
-        _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine)) }
+        _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine, customSearchEngineId = null)) }
+        persistCurrentState()
+    }
+
+    /** Uses one of the user's own search engines. */
+    fun setCustomSearchEngine(engineId: String) {
+        _uiState.update { state ->
+            if (state.settings.customSearchEngines.none { it.id == engineId }) return@update state
+            state.copy(settings = state.settings.copy(customSearchEngineId = engineId))
+        }
+        persistCurrentState()
+    }
+
+    /**
+     * Adds a search engine of the user's own, or changes the one with [engineId]. Returns false,
+     * saving nothing, when the name or address won't do ([CustomSearchEngines]).
+     */
+    fun saveSearchEngine(engineId: String?, name: String, address: String): Boolean {
+        if (CustomSearchEngines.nameProblem(name) != null) return false
+        if (CustomSearchEngines.addressProblem(address) != null) return false
+        val engines = _uiState.value.settings.customSearchEngines
+        if (engineId == null && engines.size >= CustomSearchEngines.MAX_ENGINES) return false
+        val engine = CustomSearchEngine(
+            id = engineId ?: idGenerator(),
+            name = name.trim().take(CustomSearchEngines.MAX_NAME),
+            template = CustomSearchEngines.address(address)
+        )
+        val changed = if (engineId == null) engines + engine else engines.map { if (it.id == engineId) engine else it }
+        _uiState.update { it.copy(settings = it.settings.copy(customSearchEngines = changed)) }
+        persistCurrentState()
+        return true
+    }
+
+    /** Removes one of the user's own engines. If it was in use, searches go to the default again. */
+    fun removeSearchEngine(engineId: String) {
+        _uiState.update { state ->
+            val settings = state.settings
+            val wasChosen = settings.customSearchEngineId == engineId
+            state.copy(
+                settings = settings.copy(
+                    customSearchEngines = settings.customSearchEngines.filterNot { it.id == engineId },
+                    customSearchEngineId = settings.customSearchEngineId.takeUnless { wasChosen },
+                    searchEngine = if (wasChosen) SearchEngine.DEFAULT else settings.searchEngine
+                )
+            )
+        }
         persistCurrentState()
     }
 
@@ -2126,7 +2173,7 @@ class BrowserViewModel(
 
     /** Typed text to an address, using the search engine chosen in Settings. */
     private fun resolve(input: String): String =
-        UrlResolver.resolveInput(input, _uiState.value.settings.searchEngine.queryUrl)
+        UrlResolver.resolveInput(input, _uiState.value.settings.searchUrl)
 
     private fun ensureSessionCreated(tab: BrowserTab): BrowserSessionHandle =
         engine.getSession(tab.id) ?: engine.createSession(

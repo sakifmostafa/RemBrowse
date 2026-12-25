@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Your own search engines.** Settings → Search adds, edits and removes engines by a name and an address with `%s` where the words go, and any of them can be the one in use.
+
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security

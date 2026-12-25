@@ -648,7 +648,10 @@ fun RemBrowseScreen(
             onSetShowHomeButton = browserViewModel::setShowHomeButton,
             onSetHomePage = browserViewModel::setHomePage,
             onSaveCustomHomePage = browserViewModel::setCustomHomePage,
-            onClearAllSiteData = browserViewModel::clearAllSiteData
+            onClearAllSiteData = browserViewModel::clearAllSiteData,
+            onSetCustomSearchEngine = browserViewModel::setCustomSearchEngine,
+            onSaveSearchEngine = { id, name, address -> browserViewModel.saveSearchEngine(id, name, address) },
+            onRemoveSearchEngine = browserViewModel::removeSearchEngine
         )
     }
     val openDownload = { id: String -> downloadsViewModel.open(id, onOpenDownload) }

@@ -234,6 +234,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 
   Open pages switch at once.
 * **Search** — the search engine used when you type words into the address bar or the command palette: Google (the default), DuckDuckGo, Bing, Brave Search or Startpage.
+  * **Your own search engines** — **Add search engine** takes a name and the address of a search with `%s` where your words go: search on the site, copy the address, and put `%s` in place of the words, as in `https://example.com/search?q=%s`. The address must start with `https://`; `http://` works only for a server on your own network. Pick the engine in the list to use it. Its row has buttons to edit and remove it; if you remove the one in use, searches go back to Google.
 * **Tabs**
   * **When RemBrowse starts** — **Continue where you left off** (the default) reopens last time's tabs and layout. **Open a new tab** starts on a single empty tab instead: the previous tabs are closed, including when Android stopped the browser in the background. Bookmarks and settings are kept either way.
   * **Open new tabs** — **At the end of the tab list** (the default) or **Next to the current tab**. A tab that a page opens goes next to that page.

@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.util
 
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SiteOrigins
 import java.net.URI
@@ -31,7 +32,7 @@ object UrlResolver {
 
     /**
      * Turns what was typed into an address: a URL is kept, a bare host gets a scheme, and
-     * anything else becomes a search sent to [searchUrlPrefix].
+     * anything else becomes a search sent to [searchUrlPrefix] (see [searchAddress]).
      */
     fun resolveInput(rawInput: String, searchUrlPrefix: String = DEFAULT_SEARCH_ENGINE_PREFIX): String {
         val trimmed = rawInput.trim()
@@ -50,8 +51,19 @@ object UrlResolver {
             }
         }
 
-        val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
-        return "$searchUrlPrefix$encoded"
+        return searchAddress(searchUrlPrefix, trimmed)
+    }
+
+    /**
+     * The search for [words] with [search]: a built-in engine's address, which the words go after,
+     * or one of the user's own with `%s` where they go. There a space is `%20`, which means a
+     * space in a path too, where `+` would be a plus.
+     */
+    fun searchAddress(search: String, words: String): String {
+        val encoded = URLEncoder.encode(words, StandardCharsets.UTF_8.name())
+        if (CustomSearchEngines.SEARCH_WORDS !in search) return search + encoded
+        // A plus that was typed is %2B by now, so each one left is a space
+        return search.replace(CustomSearchEngines.SEARCH_WORDS, encoded.replace("+", "%20"))
     }
 
     /**
@@ -70,7 +82,7 @@ object UrlResolver {
         }
         val words = trimmed.take(MAX_SHARED_SEARCH)
         return resolveInput(words, searchUrlPrefix).takeIf { isWebUrl(it) && it.substringAfter("://").isNotBlank() }
-            ?: "$searchUrlPrefix${URLEncoder.encode(words, StandardCharsets.UTF_8.name())}"
+            ?: searchAddress(searchUrlPrefix, words)
     }
 
     /** [address] without the full stop or bracket of the sentence it stood in; its own brackets stay. */

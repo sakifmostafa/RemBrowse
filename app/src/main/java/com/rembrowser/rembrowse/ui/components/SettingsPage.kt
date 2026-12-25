@@ -96,6 +96,8 @@ import com.rembrowser.rembrowse.R
 import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BrowserSettings
+import com.rembrowser.rembrowse.model.CustomSearchEngine
+import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.DownloadsUiState
 import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.HistoryEntry
@@ -170,7 +172,11 @@ class SettingsActions(
     /** Saves a typed custom home page; false when it is not a web address, and nothing is saved. */
     val onSaveCustomHomePage: (String) -> Boolean = { false },
     /** Clears every site's cookies and site data; asked for only after the user confirmed it. */
-    val onClearAllSiteData: () -> Unit = {}
+    val onClearAllSiteData: () -> Unit = {},
+    val onSetCustomSearchEngine: (String) -> Unit = {},
+    /** Adds (null id) or changes a search engine of the user's own. */
+    val onSaveSearchEngine: (id: String?, name: String, address: String) -> Unit = { _, _, _ -> },
+    val onRemoveSearchEngine: (String) -> Unit = {}
 )
 
 /** The choice of the browser that other apps' links open in, for About. */
@@ -303,10 +309,7 @@ fun SettingsPage(
                             onSetSystemColors = actions.onSetSystemColors,
                             onSetPageRendering = actions.onSetPageRendering
                         )
-                        SettingsSection.SEARCH -> SearchSection(
-                            selected = settings.searchEngine,
-                            onSelect = actions.onSetSearchEngine
-                        )
+                        SettingsSection.SEARCH -> SearchSection(settings = settings, actions = actions)
                         SettingsSection.TABS -> TabsSection(settings = settings, actions = actions)
                         SettingsSection.DOWNLOADS -> DownloadsSection(
                             askBeforeDownloading = settings.askBeforeDownloading,
@@ -426,8 +429,13 @@ private fun SectionHeader(title: String, subtitle: String?) {
 }
 
 @Composable
-private fun SearchSection(selected: SearchEngine, onSelect: (SearchEngine) -> Unit) {
+internal fun SearchSection(settings: BrowserSettings, actions: SettingsActions) {
     val colors = MaterialTheme.colorScheme
+    val own = settings.customSearchEngines
+    val chosenOwn = settings.customSearchEngine
+    val count = SearchEngine.entries.size + own.size
+    // The engine being changed, or an empty one being added
+    var editing by remember { mutableStateOf<CustomSearchEngine?>(null) }
     GroupTitle("Search engine")
     Text(
         text = "Used when you type words, rather than an address, into the address bar or the command palette.",
@@ -440,12 +448,36 @@ private fun SearchSection(selected: SearchEngine, onSelect: (SearchEngine) -> Un
             RadioRow(
                 title = engine.label,
                 description = null,
-                selected = engine == selected,
-                onClick = { onSelect(engine) },
+                selected = chosenOwn == null && engine == settings.searchEngine,
+                onClick = { actions.onSetSearchEngine(engine) },
                 testTag = "search_engine_${engine.name.lowercase()}",
-                place = RowPlace(index, SearchEngine.entries.size)
+                place = RowPlace(index, count)
             )
         }
+        own.forEachIndexed { index, engine ->
+            CustomSearchEngineRow(
+                engine = engine,
+                selected = engine.id == chosenOwn?.id,
+                onSelect = { actions.onSetCustomSearchEngine(engine.id) },
+                onEdit = { editing = engine },
+                onRemove = { actions.onRemoveSearchEngine(engine.id) },
+                place = RowPlace(SearchEngine.entries.size + index, count)
+            )
+        }
+    }
+    if (own.size < CustomSearchEngines.MAX_ENGINES) {
+        Spacer(modifier = Modifier.height(12.dp))
+        AddSearchEngineButton(onClick = { editing = CustomSearchEngine("", "", "") })
+    }
+    editing?.let { engine ->
+        SearchEngineDialog(
+            engine = engine,
+            onSave = { name, address ->
+                actions.onSaveSearchEngine(engine.id.ifEmpty { null }, name, address)
+                editing = null
+            },
+            onDismiss = { editing = null }
+        )
     }
 }
 
@@ -655,7 +687,9 @@ internal fun RadioRow(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    place: RowPlace = RowPlace.Alone
+    place: RowPlace = RowPlace.Alone,
+    /** Buttons of the row's own, after its words. */
+    trailing: (@Composable () -> Unit)? = null
 ) {
     SegmentedListItem(
         selected = selected,
@@ -664,6 +698,7 @@ internal fun RadioRow(
         modifier = Modifier.testTag(testTag),
         leadingContent = { RadioButton(selected = selected, onClick = null) },
         supportingContent = description?.let { { Text(it) } },
+        trailingContent = trailing,
         colors = settingsRowColors()
     ) {
         Text(title)
