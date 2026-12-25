@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Eight preferences:
+ * Nine preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
@@ -19,6 +19,10 @@ import java.io.File
  * **No statistics are sent** ([TELEMETRY_UPLOAD_PREF] off), on every device. The engine counts
  * things for Mozilla, translations and their languages among them. Without a value the preference
  * counts as off already; set here, that doesn't hang on the engine's default.
+ *
+ * **Paused media keeps its controls** ([MEDIA_CONTROL_TIMER_PREF] off), on every device. The engine
+ * counts media that has been paused for a minute as over, and the notification would lose its Play
+ * button then. `MediaPlayback` takes the controls away itself, after five minutes.
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -100,6 +104,9 @@ internal object EngineConfig {
      */
     const val REQUIRE_INTERACTION_PREF = "browser.navigation.requireUserInteraction"
 
+    /** Whether the engine drops media from its controls once it has been paused for a minute (see above). */
+    const val MEDIA_CONTROL_TIMER_PREF = "media.mediacontrol.stopcontrol.timer"
+
     /** Gecko on Android suspends every background tab outright (on by default; see above). */
     const val SUSPEND_INACTIVE_PREF = "dom.suspend_inactive.enabled"
 
@@ -146,6 +153,7 @@ internal object EngineConfig {
     ): Map<String, Any> = buildMap {
         if (!offerTranslations) put(TRANSLATIONS_PREF, false)
         put(TELEMETRY_UPLOAD_PREF, false)
+        put(MEDIA_CONTROL_TIMER_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)
