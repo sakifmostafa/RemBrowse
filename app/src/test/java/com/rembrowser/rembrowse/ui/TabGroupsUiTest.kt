@@ -2,6 +2,8 @@ package com.rembrowser.rembrowse.ui
 
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -28,6 +31,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -72,6 +76,7 @@ import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TabSlot
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
+import com.rembrowser.rembrowse.ui.components.ROOM_KEPT_MILLIS
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
@@ -358,7 +363,7 @@ class TabGroupsUiTest {
         // The pointer leaves for the page
         clickAt(at.center)
         mouse { moveTo(Offset(800f, 400f)) }
-        assertEquals("The heading is the last line, at the end of the list", bounds("tab_rail_list").bottom, bounds("rail_group_w").bottom, 5f)
+        assertRoomIsGone("At once")
         assertTrue(inSight("tab_bar_item_t30"))
     }
 
@@ -392,7 +397,154 @@ class TabGroupsUiTest {
         assertFalse(inSight("rail_group_w"))
         node("tab_rail_list").performMouseInput { repeat(40) { scroll(3f) } }
         composeRule.waitForIdle()
-        assertEquals("Back at the end there is no room below", bounds("tab_rail_list").bottom, bounds("rail_group_w").bottom, 5f)
+        assertRoomIsGone("Back at the end there is no room below")
+    }
+
+    /** Forty tabs, the last ten of them the group w, and the list at its end. Where the heading is then. */
+    private fun launchAtTheEndOfALongList(): Rect {
+        launch((1..40).joinToString(" ") { if (it > 30) "w:t$it" else "t$it" }, panes = listOf("t1"))
+        return toTheEndOfTheList()
+    }
+
+    private fun toTheEndOfTheList(): Rect {
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t40"))
+        composeRule.waitForIdle()
+        return bounds("rail_group_w")
+    }
+
+    /** The folded group's heading, the last line there is, is at the end of the list. */
+    private fun assertRoomIsGone(message: String) {
+        assertEquals(message, bounds("tab_rail_list").bottom, bounds("rail_group_w").bottom, 5f)
+    }
+
+    private fun after(millis: Long) {
+        composeRule.mainClock.advanceTimeBy(millis)
+        composeRule.waitForIdle()
+    }
+
+    private fun tap(tag: String) {
+        node(tag).performTouchInput { click(center) }
+        composeRule.waitForIdle()
+    }
+
+    private fun press(tag: String, key: Key) {
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        node(tag).requestFocus()
+        node(tag).performKeyInput { pressKey(key) }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun aHeadingPressedWithoutAMouse_staysWhereItIs_forASecondPress_andNoLonger() {
+        launchAtTheEndOfALongList()
+        val ways = mapOf(
+            "a finger" to { tap("rail_group_w") },
+            "Enter" to { press("rail_group_w", Key.Enter) },
+            "a screen reader" to {
+                heading("w").performSemanticsAction(SemanticsActions.OnClick)
+                composeRule.waitForIdle()
+            }
+        )
+        for ((way, press) in ways) {
+            val at = toTheEndOfTheList()
+            press()
+            assertState(heading("w"), "Collapsed")
+            after(300)
+            assertEquals(way, at, bounds("rail_group_w"))
+            press()
+            assertState(heading("w"), "Expanded")
+            assertEquals("$way, a second time", at, bounds("rail_group_w"))
+
+            press()
+            after(ROOM_KEPT_MILLIS)
+            assertRoomIsGone(way)
+            press()
+            assertState(heading("w"), "Expanded")
+        }
+    }
+
+    @Test
+    fun theRoomOfAGroupFoldedWithoutAMouse_goesWithTheNextThingDone() {
+        launchAtTheEndOfALongList()
+        val next = mapOf(
+            "another tab chosen" to { tap("tab_bar_item_t30") },
+            "another key" to { press("rail_group_w", Key.DirectionUp) },
+            "a tab closed" to { composeRule.runOnUiThread { browserVm.closeTab("t2") } }
+        )
+        for ((what, something) in next) {
+            val at = toTheEndOfTheList()
+            tap("rail_group_w")
+            assertEquals(at, bounds("rail_group_w"))
+            something()
+            composeRule.waitForIdle()
+            assertRoomIsGone(what)
+            tap("rail_group_w")
+            assertState(heading("w"), "Expanded")
+        }
+    }
+
+    @Test
+    fun theRoomOfAFoldedGroup_isKeptWhileTheMouseRestsOnTheRail_andGoesWhenItLeftByTheWindowsEdge() {
+        val at = launchAtTheEndOfALongList()
+        clickAt(at.center)
+        after(60_000)
+        assertEquals("The mouse still rests there", at, bounds("rail_group_w"))
+
+        val leaveByTheTop = { mouse { moveTo(Offset(24f, 2f)); exit(Offset(24f, 0f)) } }
+        leaveByTheTop()
+        after(300)
+        assertEquals("It may be back at once", at, bounds("rail_group_w"))
+        mouse { enter(Offset(24f, 2f)); moveTo(Offset(24f, 60f)) }
+        after(60_000)
+        assertEquals("And here it is", at, bounds("rail_group_w"))
+
+        leaveByTheTop()
+        after(ROOM_KEPT_MILLIS)
+        assertRoomIsGone("The mouse stayed away")
+    }
+
+    @Test
+    fun theRoomOfAFoldedGroup_isKeptWhileALinesMenuIsOpen_andGoesAfterThat() {
+        launchAtTheEndOfALongList()
+        for ((line, row) in listOf("rail_group_w" to "group_menu_rename", "tab_bar_item_t30" to "tab_bar_close_t30")) {
+            val at = toTheEndOfTheList()
+            clickAt(at.center)
+            node(line).rightClick()
+            // The mouse goes to the menu, which is a window of its own
+            mouse { exit(at.center) }
+            after(60_000)
+            node(row).assertIsDisplayed()
+            assertEquals("The menu of $line stays with its line", at, bounds("rail_group_w"))
+
+            keyToTheWindowInFront(KeyEvent.ACTION_DOWN, code = KeyEvent.KEYCODE_ESCAPE)
+            keyToTheWindowInFront(KeyEvent.ACTION_UP, code = KeyEvent.KEYCODE_ESCAPE)
+            node(row).assertDoesNotExist()
+            after(ROOM_KEPT_MILLIS)
+            assertRoomIsGone("After the menu of $line")
+            clickAt(bounds("rail_group_w").center)
+            assertState(heading("w"), "Expanded")
+        }
+    }
+
+    @Test
+    fun theNewTabButton_onlyMovesUp_whenTheRoomGoesFromAListThatNoLongerFillsTheRail() {
+        launch("t1 t2 t3 t4 t5 " + (6..15).joinToString(" ") { "w:t$it" }, panes = listOf("t1"))
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t15"))
+        clickAt(bounds("rail_group_w").center)
+        composeRule.runOnUiThread { listOf("t2", "t3", "t4", "t5").forEach(browserVm::closeTab) }
+        composeRule.waitForIdle()
+        val tops = mutableListOf(bounds("new_tab_button").top)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNode(isRoot() and hasAnyDescendant(hasTestTag("browser_pane_0"))).performMouseInput { moveTo(Offset(820f, 420f)) }
+        repeat(90) {
+            composeRule.mainClock.advanceTimeByFrame()
+            tops += bounds("new_tab_button").top
+        }
+        composeRule.mainClock.autoAdvance = true
+        assertEquals("Up, and never down", tops.sortedDescending(), tops)
+        assertRoomIsGone("All the way")
+        assertTrue("$tops", tops.last() < tops.first() - 100)
     }
 
     @Test
@@ -435,12 +587,15 @@ class TabGroupsUiTest {
         assertEquals("oks", state.tabGroups.single().name)
     }
 
+    /** Not a tooltip's window. */
+    private fun View.takesKeys() = (layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+
     /** A key as Android sends it: to the window in front, which an open menu is. */
-    private fun keyToTheWindowInFront(action: Int, repeat: Int = 0) {
+    private fun keyToTheWindowInFront(action: Int, repeat: Int = 0, code: Int = KeyEvent.KEYCODE_ENTER) {
         composeRule.runOnUiThread {
             val now = SystemClock.uptimeMillis()
-            WindowInspector.getGlobalWindowViews().last()
-                .dispatchKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_ENTER, repeat))
+            WindowInspector.getGlobalWindowViews().last { it.takesKeys() }
+                .dispatchKeyEvent(KeyEvent(now, now, action, code, repeat))
         }
         composeRule.waitForIdle()
     }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -43,6 +46,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -61,9 +67,13 @@ import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 
 /** What a line of the rail or the switcher is known by: a tab's id, or a heading's key ([groupRowKey]). */
@@ -129,21 +139,73 @@ internal fun RailDropTarget(
     }
 }
 
+/** How long the room of a folded group stays after a finger or a key: enough to see it and press again. */
+internal const val ROOM_KEPT_MILLIS = 1_500L
+
 /**
  * Room kept free under the last line of the rail's list. A list that is scrolled and gets shorter
  * pulls its lines down to fill the rail: with a group folded near its end that takes the heading
  * just clicked along, and a second click in the same place would open a tab. So the group's lines
- * leave their room behind, until the pointer leaves the rail ([giveBack]) or the list is scrolled
- * away from it ([shrinkWhenScrolled]).
+ * leave their room behind for as long as that click is likely: while the mouse rests on the rail,
+ * and otherwise for [ROOM_KEPT_MILLIS] or until something else is done.
+ *
+ * It is on its way out from the start ([keepUnder]), and only held up by what is sure to end
+ * ([keptFor]). Waiting for a sign to give it back would leave it behind: a finger and a key never
+ * say that they are done, nor does a mouse that leaves by the window's edge or for a menu.
  */
 @Stable
 internal class KeptRoom(
     private val list: LazyListState,
     private val density: Density,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /** How the lines come down into it; without one, at once. */
+    private val glide: () -> AnimationSpec<Float>?
 ) : PaddingValues {
     private var height by mutableFloatStateOf(0f)
     private var givingBack: Job? = null
+
+    private var mouseRests by mutableStateOf(false)
+    private var isPressed by mutableStateOf(false)
+    private var isOver by mutableStateOf(false)
+
+    /** The menus open over the list. Their lines may not move, or they would move along. */
+    val menus = OpenMenus()
+
+    /** How much longer it stays if nothing more happens; null for as long as it is needed. */
+    private val keptFor: Long?
+        get() = when {
+            mouseRests || isPressed || menus.areOpen || list.isScrollInProgress -> null
+            isOver -> 0L
+            else -> ROOM_KEPT_MILLIS
+        }
+
+    /** What a pointer does on the rail, which is [width] wide. */
+    fun onPointer(event: PointerEvent, width: Int) {
+        val change = event.changes.firstOrNull() ?: return
+        isPressed = event.changes.any { it.pressed }
+        when (event.type) {
+            PointerEventType.Press -> mouseRests = !isFingerPress(change.type, event.buttons)
+            // Unpressed, so it hovers, which no finger does
+            PointerEventType.Enter, PointerEventType.Move, PointerEventType.Scroll -> if (!change.pressed) mouseRests = true
+            PointerEventType.Exit -> {
+                mouseRests = false
+                // Out to the page. By the window's edge, for a menu and while the wheel turns, it
+                // may be back at once
+                if (change.position.x !in 0f..width.toFloat()) isOver = true
+            }
+        }
+    }
+
+    /** A key went down in the rail: the mouse isn't what is used now, wherever it rests. */
+    fun onKeyDown(event: KeyEvent) {
+        mouseRests = false
+        if (!event.isPress()) isOver = true
+    }
+
+    /** Another tab was chosen, opened or closed. The mouse may still go on where it is. */
+    fun onSomethingElse() {
+        isOver = true
+    }
 
     /** How much of it the list shows. */
     private fun inSight(): Float {
@@ -164,15 +226,18 @@ internal class KeptRoom(
         givingBack?.cancel()
         // At its start the list stays where it is, however short it gets
         height = room.coerceIn(0f, if (list.canScrollBackward) Float.MAX_VALUE else height)
+        isOver = false
+        givingBack = if (height > 0f) scope.launch { giveBack() } else null
     }
 
-    /** The lines come down into it, gliding by [spec], or at once without one. */
-    fun giveBack(spec: AnimationSpec<Float>?) {
-        if (height == 0f) return
-        givingBack?.cancel()
-        givingBack = scope.launch {
-            // A spring goes a little past its end
-            animate(inSight(), 0f, animationSpec = spec ?: snap()) { value, _ -> height = value.coerceAtLeast(0f) }
+    /** Once it is no longer needed, the lines come down into it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun giveBack() {
+        snapshotFlow { keptFor }.mapLatest { if (it == null) awaitCancellation() else delay(it) }.first()
+        // Only ever less of it: under a list that no longer fills the rail there is more in sight
+        // than was kept, and a spring goes a little past its end
+        animate(minOf(height, inSight()), 0f, animationSpec = glide() ?: snap()) { value, _ ->
+            height = value.coerceIn(0f, height)
         }
     }
 
@@ -191,6 +256,21 @@ internal class KeptRoom(
     override fun calculateTopPadding(): Dp = 0.dp
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = 0.dp
     override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+}
+
+/** The list of the rail's lines, over the [room] kept under them. */
+@Composable
+internal fun RailLines(state: LazyListState, room: KeptRoom, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    CompositionLocalProvider(LocalOpenMenus provides room.menus) {
+        LazyColumn(
+            state = state,
+            contentPadding = room,
+            modifier = modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(RailRowGap),
+            content = content
+        )
+    }
 }
 
 /**

@@ -81,8 +81,8 @@ import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.hasPrivateTabs
 import com.rembrowser.rembrowse.model.panesOf
 import com.rembrowser.rembrowse.model.reluctanceToShow
+import com.rembrowser.rembrowse.model.reopening
 import com.rembrowser.rembrowse.model.tabsOf
-import com.rembrowser.rembrowse.model.without
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
@@ -509,6 +509,9 @@ class BrowserViewModel(
 
     /** True once a newer browser has taken over what is saved; see [handOver]. */
     private var handedOver = false
+
+    /** True while several tabs are being closed, which are saved together; see [savingOnce]. */
+    private var savesHeld = false
 
     /** What this browser saved last. */
     private var lastPersisted: PersistedBrowserState? = null
@@ -948,10 +951,10 @@ class BrowserViewModel(
      * was nothing to reopen.
      */
     fun reopenClosedTab(closedTabId: String? = null): String? {
-        val closed = _closedTabs.value.firstOrNull { closedTabId == null || it.id == closedTabId } ?: return null
+        val chosen = _closedTabs.value.firstOrNull { closedTabId == null || it.id == closedTabId } ?: return null
+        val closed = _closedTabs.value.reopening(chosen).tab
         // As it was last: it may have been renamed after this tab closed, and closed since
         val group = closed.group?.let { known -> _closedTabs.value.firstNotNullOf { tab -> tab.group?.takeIf { it.id == known.id } } }
-        updateClosedTabs { tabs -> tabs.without(closed) }
         val home = Workspaces.homeOf(_uiState.value, closed)
         val tab = createTabModel(closed.url, closed.desktopMode, workspaceId = home ?: _uiState.value.workspaceId)
             .copy(title = closed.title)
@@ -965,6 +968,9 @@ class BrowserViewModel(
         val index = if (home == null) Int.MAX_VALUE else closed.index
         val withTab = current.changingTabs(tab.workspaceId) { TabGroups.reopen(it, tab, index, group, closed.groupIndex) }
         applyLayout(withTab, layout, tab.id)
+        // Saved as open first, as closing puts it on the list first: if the app dies between the
+        // two, the tab is in both places and not in neither
+        updateClosedTabs { tabs -> tabs.reopening(chosen).others }
         val holdsGroup = replaced?.groupId?.let { withTab.groupedTabs.tabsIn(it).size == 1 } == true
         if (replaced != null && replaced.isUntouchedStartPage && !holdsGroup) closeTab(replaced.id)
         if (tab.isTerminal) TerminalUrls.parse(tab.url)?.let { onTerminalReopened?.invoke(tab.id, it) }
@@ -983,10 +989,21 @@ class BrowserViewModel(
         val current = _uiState.value
         val workspaceId = current.tabs.firstOrNull { it.id == tabId }?.workspaceId ?: return
         val visible = current.panesOf(workspaceId)?.layout?.tabIds.orEmpty()
-        current.tabsOf(workspaceId)
-            .map { it.id }
-            .filter { it != tabId && it !in visible }
-            .forEach { closeTab(it) }
+        val others = current.tabsOf(workspaceId).map { it.id }.filter { it != tabId && it !in visible }
+        savingOnce { others.forEach { closeTab(it) } }
+    }
+
+    /** Closes several tabs with [close] and saves what comes of it once, in the same order as for a single one. */
+    private fun savingOnce(close: () -> Unit) {
+        val closedBefore = _closedTabs.value
+        savesHeld = true
+        try {
+            close()
+        } finally {
+            savesHeld = false
+        }
+        if (_closedTabs.value != closedBefore) saveClosedTabs()
+        persistCurrentState()
     }
 
     fun assignTabToPane(paneIndex: Int, tabId: String) {
@@ -1923,9 +1940,8 @@ class BrowserViewModel(
      * them back first.
      */
     fun closeTabGroup(groupId: String) {
-        _uiState.value.groupedTabs.tabsIn(groupId)
-            .sortedBy { it.id in onScreenBeside(it.id) }
-            .forEach { closeTab(it.id) }
+        val tabs = _uiState.value.groupedTabs.tabsIn(groupId).sortedBy { it.id in onScreenBeside(it.id) }
+        savingOnce { tabs.forEach { closeTab(it.id) } }
     }
 
     /**
@@ -2043,10 +2059,12 @@ class BrowserViewModel(
         val remaining = Workspaces.delete(current, workspaceId)
         if (remaining == current) return
         val closed = current.tabsOf(workspaceId)
-        closed.asReversed().forEach(::rememberClosedTab)
-        closed.forEach { letGoOf(it.id) }
         val closedIds = closed.mapTo(HashSet()) { it.id }
-        applyLayout(remaining.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId in closedIds }))
+        savingOnce {
+            closed.asReversed().forEach(::rememberClosedTab)
+            closed.forEach { letGoOf(it.id) }
+            applyLayout(remaining.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId in closedIds }))
+        }
         if (closed.any { it.isPrivate }) forgetPrivateTabs()
     }
 
@@ -2317,8 +2335,12 @@ class BrowserViewModel(
         val updated = change(_closedTabs.value)
         if (updated == _closedTabs.value) return
         _closedTabs.value = updated
-        if (handedOver) return
-        closedTabStore.save(updated.filter { it.isSaved })
+        saveClosedTabs()
+    }
+
+    private fun saveClosedTabs() {
+        if (handedOver || savesHeld) return
+        closedTabStore.save(_closedTabs.value.filter { it.isSaved })
         // The process may be killed at any time while the window is hidden
         if (!windowShown) closedTabStore.flush()
     }
@@ -2934,7 +2956,7 @@ class BrowserViewModel(
 
     /** Saves the state without its private tabs, unless what is saved of it is the same as last time. */
     private fun persistCurrentState() {
-        if (handedOver) return
+        if (handedOver || savesHeld) return
         val state = _uiState.value.withoutPrivateTabs()
         val persisted = PersistedBrowserState(
             // For a version that only knows the first fixed layouts: the nearest one

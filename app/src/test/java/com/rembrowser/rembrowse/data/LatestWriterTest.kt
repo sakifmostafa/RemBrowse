@@ -9,7 +9,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** Only the newest value is written, and never after a newer one. */
+/** Only the newest value is written, and never after a newer one; those of writers that share a queue one after the other. */
 class LatestWriterTest {
 
     private val tasks = mutableListOf<Runnable>()
@@ -102,5 +102,38 @@ class LatestWriterTest {
         first.join(10_000)
         second.join(10_000)
         assertEquals(listOf("one", "three"), written)
+    }
+
+    private val queue = WriteQueue { tasks.add(it) }
+    private val first = LatestWriter<String>(queue) { written.add("first $it") }
+    private val second = LatestWriter<String>(queue) { written.add("second $it") }
+
+    @Test
+    fun aNewerValue_doesNotTakeTheTurnOfAnOlderOne_pastThatOfAnotherWriter() {
+        first.submit("1")
+        second.submit("1")
+        tasks.removeAt(0).run()
+        // On its own, the second writer would write its 2 in the place of its 1
+        first.submit("2")
+        second.submit("2")
+        while (tasks.isNotEmpty()) tasks.removeAt(0).run()
+        assertEquals(listOf("first 1", "second 1", "first 2", "second 2"), written)
+    }
+
+    @Test
+    fun ofValuesSubmittedInARow_onlyTheNewestIsWritten_inASharedQueueToo() {
+        first.submit("1")
+        first.submit("2")
+        second.submit("1")
+        second.submit("2")
+        first.submit("3")
+        assertEquals(3, tasks.size)
+        tasks[0].run()
+        assertEquals("One write a turn", listOf("first 2"), written)
+
+        second.flush()
+        assertEquals("What was submitted before the call", listOf("first 2", "second 2", "first 3"), written)
+        tasks.forEach { it.run() }
+        assertEquals(3, written.size)
     }
 }
