@@ -142,6 +142,19 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("browser_pane_0").assertIsNotFocused()
     }
 
+    /** The page and its tab are closed with a key: Android's choice is left alone, as at a start. */
+    @Test
+    fun theStartPageAfterAPage_leavesTheKeyboardToTheAddressBar() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+
+        composeRule.runOnIdle { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+
+        assertTrue(browserVm.uiState.value.activeTab!!.isNewTabPage)
+        composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
+    }
+
     @Test
     fun compactWindow_keepsExtensionButtonsInTheMoreMenu() {
         extensionManager.installedExtensions.value = listOf(

@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -41,6 +42,7 @@ import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.VideoNotice
+import com.rembrowser.rembrowse.ui.components.ContentFocus
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -219,8 +221,7 @@ class TabMediaUiTest {
                     onCommitSplit = {},
                     onResetSplit = {},
                     onReloadPane = {},
-                    contentFocusRequested = false,
-                    onContentFocusHandled = {},
+                    contentFocus = remember { ContentFocus() },
                     onFocusWebContent = {},
                     internalPage = { tab, modifier -> Box(modifier.fillMaxSize().onSizeChanged { sizes[tab.id] = it }) },
                     paneViewport = { tab, modifier -> Box(modifier.fillMaxSize().onSizeChanged { sizes[tab.id] = it }) },

@@ -36,6 +36,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -1279,5 +1280,137 @@ class WideTabRailUiTest {
         node("tab_rail").performMouseInput { click(Offset(1f, bottom - 2f)) }
 
         node("omnibox_input").assertIsFocused().assertTextContains("half typed")
+    }
+
+    private fun activePage(): View = pageViews.getValue(browserVm.uiState.value.activeTabId!!)
+
+    /** With a keyboard in use, as it is the one that closed or chose the tab. */
+    private fun launchWithKeyboardOnThePage() {
+        launch(withPageViews = true)
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
+    }
+
+    /**
+     * The page that had the keyboard is gone. Android's own choice would be the rail's first button
+     * once more, so that Space opened the tab switcher after every Ctrl+Tab and Ctrl+W.
+     */
+    @Test
+    fun anotherPage_hasTheKeyboardThatWasWithTheOneBefore() {
+        launchWithKeyboardOnThePage()
+        val changes = listOf<Pair<String, () -> Unit>>(
+            "the next tab" to { browserVm.selectAdjacentTab(1) },
+            "the tab before" to { browserVm.selectAdjacentTab(-1) },
+            "a closed tab" to { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) },
+            "a reopened tab" to { browserVm.reopenClosedTab() },
+            "a page from outside" to { browserVm.openNewTab("https://outside.example/") },
+            "a split" to { browserVm.splitCurrentTab(currentOnLeft = true) },
+            "a closed pane" to { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+        )
+        changes.forEach { (what, change) ->
+            composeRule.runOnIdle { change() }
+            composeRule.runOnIdle { assertTrue("After $what", activePage().isFocused) }
+        }
+    }
+
+    @Test
+    fun aTabWithoutAPage_hasTheKeyboardItself_andItsPageLater() {
+        launchWithKeyboardOnThePage()
+
+        composeRule.runOnIdle { browserVm.goHome() }
+        node("browser_pane_0").assertIsFocused()
+
+        composeRule.runOnIdle { browserVm.navigatePane(0, "https://later.example/") }
+        composeRule.runOnIdle { assertTrue("The page opened from the start page", activePage().isFocused) }
+
+        composeRule.runOnIdle { browserVm.openSettings() }
+        node("browser_pane_0").assertIsFocused()
+    }
+
+    /** By a press on it, or with a key; the page of the pane before is still there and had it. */
+    @Test
+    fun thePaneInFront_hasTheKeyboard() {
+        launchWithKeyboardOnThePage()
+        composeRule.runOnIdle { browserVm.splitCurrentTab(currentOnLeft = true) }
+        val panes = browserVm.uiState.value.paneTabIds
+        assertEquals(2, panes.size)
+
+        listOf(0, 1, 0).forEach { pane ->
+            composeRule.runOnIdle { browserVm.focusPane(pane) }
+            composeRule.runOnIdle { assertTrue("Pane $pane", pageViews.getValue(panes[pane]).isFocused) }
+        }
+
+        composeRule.runOnIdle { browserVm.focusPane(1) }
+        composeRule.runOnIdle { browserVm.goHome() }
+        composeRule.runOnIdle { browserVm.focusPane(0) }
+        composeRule.runOnIdle { assertTrue(pageViews.getValue(panes[0]).isFocused) }
+        // The start page has nothing that would take it by itself
+        node("browser_pane_1").performMouseInput { click() }
+        node("browser_pane_1").assertIsFocused()
+        composeRule.runOnIdle { assertFalse(pageViews.getValue(panes[0]).isFocused) }
+    }
+
+    @Test
+    fun anotherTabWhileAnAddressIsTyped_leavesTheAddressBarTheKeyboard() {
+        launchWithKeyboardOnThePage()
+        node("omnibox_input").requestFocus()
+
+        composeRule.runOnIdle { browserVm.selectAdjacentTab(1) }
+        node("omnibox_input").assertIsFocused()
+
+        composeRule.runOnIdle { browserVm.splitCurrentTab(currentOnLeft = true) }
+        composeRule.runOnIdle { browserVm.focusPane(1 - browserVm.uiState.value.activePaneIndex) }
+        node("omnibox_input").assertIsFocused()
+    }
+
+    @Test
+    fun aNewTab_leavesTheKeyboardWithItsAddressBar() {
+        launchWithKeyboardOnThePage()
+
+        // As Ctrl+T does
+        composeRule.runOnIdle {
+            browserVm.openNewTab()
+            chrome.focusAddressBar()
+        }
+
+        node("omnibox_input").assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(500)
+        node("omnibox_input").assertIsFocused()
+    }
+
+    @Test
+    fun aBarOverThePageThatGoes_leavesThePageTheKeyboard() {
+        launchWithKeyboardOnThePage()
+        composeRule.runOnIdle { browserVm.openFindInPage() }
+        node("find_input").assertIsFocused()
+
+        composeRule.runOnIdle { browserVm.closeFindInPage() }
+
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
+    }
+
+    /** Or the keyboard could never leave the page and what's in its pane. */
+    @Test
+    fun theTabKey_goesOnFromTheLastControlToTheFirstOfTheWindow() {
+        launch()
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        node("browser_pane_0").requestFocus().assertIsFocused()
+
+        node("browser_pane_0").performKeyInput { pressKey(Key.Tab) }
+
+        node("tab_rail_toggle").assertIsFocused()
+    }
+
+    @Test
+    fun theTabSwitcherInFront_keepsTheKeyboardFromThePageUnderIt() {
+        launchWithKeyboardOnThePage()
+        composeRule.runOnIdle { chrome.showTabSwitcher = true }
+        val row = composeRule.onNode(hasTestTag("switcher_tab_chat"), useUnmergedTree = true)
+        row.requestFocus()
+
+        composeRule.runOnIdle { browserVm.closeTab("chat") }
+
+        composeRule.runOnIdle { assertFalse(activePage().isFocused) }
+        node("browser_pane_0").assertIsNotFocused()
     }
 }

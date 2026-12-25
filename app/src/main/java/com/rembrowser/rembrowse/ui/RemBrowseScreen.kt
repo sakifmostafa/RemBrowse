@@ -76,6 +76,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
@@ -157,6 +158,7 @@ import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.CaptureRegionLifetime
 import com.rembrowser.rembrowse.ui.components.CaptureRegionMarker
 import com.rembrowser.rembrowse.ui.components.CaptureRegions
+import com.rembrowser.rembrowse.ui.components.ContentFocus
 import com.rembrowser.rembrowse.ui.components.FocusBeforeCapture
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
@@ -310,8 +312,8 @@ class BrowserChromeState {
     internal var addressFocusRequests by mutableIntStateOf(0)
         private set
 
-    /** Set while keyboard focus is waiting to be handed to the page in the focused pane. */
-    internal var pendingContentFocus by mutableStateOf(false)
+    /** The keyboard's way to the page in the focused pane. */
+    internal val contentFocus = ContentFocus()
 
     /** True while the tab switcher's search field has keyboard focus. */
     var isTabSearchFocused by mutableStateOf(false)
@@ -325,13 +327,13 @@ class BrowserChromeState {
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
         showTabSwitcher = false
-        pendingContentFocus = false
+        contentFocus.requested = false
         addressFocusRequests++
     }
 
     /** Gives the address bar the keyboard back, leaving the tab switcher as it is. */
     fun refocusAddressBar() {
-        pendingContentFocus = false
+        contentFocus.requested = false
         addressFocusRequests++
     }
 
@@ -349,7 +351,7 @@ class BrowserChromeState {
      * somewhere deliberate instead of on whichever button happens to be first in the window.
      */
     fun focusContent() {
-        pendingContentFocus = true
+        contentFocus.requested = true
     }
 
     /**
@@ -915,10 +917,24 @@ fun RemBrowseScreen(
         }
     }
 
+    // Whether the page is what the keyboard goes to when nothing has it. On a narrow window without
+    // a page that is the address bar, its first control.
+    fun pageIsNext() = !chrome.showTabSwitcher && !chrome.tabRailOverlayOpen && !chrome.screenCapture.isSelecting &&
+        (railShown || browserState.activeTab?.isWebPage == true)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .keepsHeldKeyInPlace()
+            .focusProperties {
+                // What had the keyboard is gone, and Android is about to give it to the first
+                // control there is, a button of the rail: see ContentFocus.fallBack. (The Tab key
+                // comes in with another direction, and whatever asks for the focus itself with Enter.)
+                onEnter = {
+                    if (requestedFocusDirection == FocusDirection.Down && pageIsNext()) chrome.contentFocus.fallBack()
+                }
+            }
+            .focusGroup()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
             .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(contentInsets()))
@@ -1151,8 +1167,7 @@ fun RemBrowseScreen(
                             onResetSplit = browserViewModel::resetSplit,
                             dragState = tabDrag,
                             onReloadPane = browserViewModel::reloadOrStop,
-                            contentFocusRequested = chrome.pendingContentFocus,
-                            onContentFocusHandled = { chrome.pendingContentFocus = false },
+                            contentFocus = chrome.contentFocus,
                             onFocusWebContent = onFocusWebContent,
                             internalPage = { tab, pageModifier ->
                                 if (tab.isTerminal && terminalViewModel != null) {
