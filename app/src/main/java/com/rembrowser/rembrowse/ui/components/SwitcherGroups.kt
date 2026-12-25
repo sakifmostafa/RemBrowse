@@ -5,6 +5,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -157,20 +158,26 @@ internal fun SwitcherGroupHeading(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             TabGroupChip(group, size = 32.dp)
-            Text(
-                text = groupTitle(group, row.isPrivate),
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            // The number of tabs goes below a name that has no room beside it
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f, fill = false)
-            )
-            Text(
-                text = tabCountLabel(row.tabCount),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSurfaceVariant,
-                maxLines = 1
-            )
+            ) {
+                Text(
+                    text = groupTitle(group, row.isPrivate),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = tabCountLabel(row.tabCount),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
             Icon(
                 imageVector = Icons.Outlined.ExpandMore,
                 contentDescription = null,

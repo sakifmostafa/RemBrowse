@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -44,6 +45,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -85,8 +87,8 @@ class PasswordPromptsUiTest {
     private fun suggestions(names: List<String> = this.names, origin: String = shop, marked: Int = -1) =
         LoginSuggestions(LoginField("a", origin), logins(names, origin), marked)
 
-    private fun offer(what: SaveOffer = SaveOffer.Save, username: String = "alice", id: Int = 1, hasFailed: Boolean = false) =
-        LoginOffer(id, "a", shop, username, what, hasFailed = hasFailed)
+    private fun offer(what: SaveOffer = SaveOffer.Save, username: String = "alice", id: Int = 1, failures: Int = 0) =
+        LoginOffer(id, "a", shop, username, what, failures = failures)
 
     /** What was chosen or answered, in order. */
     private val done = mutableListOf<String>()
@@ -235,6 +237,29 @@ class PasswordPromptsUiTest {
         composeRule.onNodeWithTag("password_suggestion_2").performScrollTo().assertIsDisplayed()
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aboveTheKeyboardOfAPhoneHeldSideways_thereIsALoginToChoose() {
+        composeRule.mainClock.autoAdvance = false
+        suggested = suggestions()
+        show(DpSize(580.dp, 90.dp))
+        runFrames(300)
+        composeRule.onNodeWithTag("password_suggestions_title").assertIsDisplayed().assertContentDescriptionEquals("Use a saved password")
+        composeRule.onNodeWithTag("password_suggestions_close").assertIsDisplayed()
+        val first = composeRule.onNodeWithTag("password_suggestion_0").getUnclippedBoundsInRoot()
+        assertTrue("$first", first.height >= 48.dp && first.bottom <= 90.dp)
+        tap("password_suggestion_0")
+        assertTrue("It waits here, too", done.isEmpty())
+        runFrames(PermissionActionDelayMillis + 500)
+        tap("password_suggestion_0")
+        assertEquals(listOf("choose alice"), done)
+
+        suggested = suggestions(marked = 2)
+        runFrames(500)
+        composeRule.onNodeWithTag("password_suggestion_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("password_suggestions_title").assertContentDescriptionEquals("No username, 3 of 3. Enter to use it.")
+    }
+
     // The offer to save
 
     @Test
@@ -256,7 +281,7 @@ class PasswordPromptsUiTest {
         asked = offer(id = 5).copy(origin = "http://192.168.1.20:8080")
         shows("http://192.168.1.20:8080")
 
-        asked = offer(id = 6, hasFailed = true)
+        asked = offer(id = 6, failures = 1)
         shows("It couldn't be saved just now. Try again.", "Save")
 
         asked = offer(id = 7).copy(isBeforeNumber = true)
@@ -424,6 +449,30 @@ class PasswordPromptsUiTest {
             assertTrue("$answer ends at ${button.bottom}", button.bottom <= 410.dp && button.right <= 350.dp)
         }
         composeRule.onNodeWithTag("password_offer_account_12").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun whereTheAnswersScrollAlong_theyWaitAnewOnceInSight_andThenStayThere() {
+        composeRule.mainClock.autoAdvance = false
+        asked = offer()
+        show(DpSize(580.dp, 90.dp))
+        waitUntilReady()
+        val answer = composeRule.onNodeWithTag("password_offer_save")
+        answer.assertIsNotDisplayed()
+        // A finger brings them in sight, bit by bit
+        fun inSight() = answer.fetchSemanticsNode().let { it.boundsInRoot.height >= it.size.height - 1 }
+        repeat(8) {
+            if (inSight()) return@repeat
+            composeRule.onNodeWithTag("password_offer").performTouchInput { swipeUp() }
+            runFrames(300)
+        }
+        assertTrue(inSight())
+        tap("password_offer_save")
+        assertTrue("The tap was on its way as the answer came under it", done.isEmpty())
+        runFrames(PermissionActionDelayMillis + 300)
+        tap("password_offer_save")
+        assertEquals(listOf("save 1 in the place of null"), done)
     }
 
     @Test

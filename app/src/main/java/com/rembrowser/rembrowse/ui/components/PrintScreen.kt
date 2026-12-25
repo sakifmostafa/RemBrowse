@@ -23,7 +23,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -64,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -176,7 +176,8 @@ private class PrintForm(
     val details: PrintDetails,
     val fileName: String,
     val onFileNameChange: (String) -> Unit,
-    val saveFailed: Boolean,
+    /** How often saving failed under this name. */
+    val failedSaves: Int,
     val saveFocus: FocusRequester,
     /** Enter was taken in the name field and closed the screen: its release must not reach the page. */
     val onEnterTaken: () -> Unit,
@@ -218,7 +219,7 @@ internal fun PrintScreen(
     }
 
     var fileName by remember(preview.serial) { mutableStateOf(editableFileName(preview.documentName)) }
-    var saveFailed by remember(preview.serial) { mutableStateOf(false) }
+    var failedSaves by remember(preview.serial) { mutableIntStateOf(0) }
     var finished by remember(preview.serial) { mutableStateOf(false) }
     val saveFocus = remember { FocusRequester() }
 
@@ -226,7 +227,7 @@ internal fun PrintScreen(
         save = save@{
             if (finished) return@save false
             val saved = onSaveAsPdf(fileNameToSave(fileName, preview.documentName))
-            if (saved) finished = true else saveFailed = true
+            if (saved) finished = true else failedSaves++
             saved
         },
         print = {
@@ -247,9 +248,9 @@ internal fun PrintScreen(
         fileName = fileName,
         onFileNameChange = {
             fileName = it
-            saveFailed = false
+            failedSaves = 0
         },
-        saveFailed = saveFailed,
+        failedSaves = failedSaves,
         saveFocus = saveFocus,
         onEnterTaken = onEnterTaken,
         actions = actions
@@ -345,25 +346,26 @@ private fun SideBySideLayout(
                 .fillMaxHeight()
         )
         VerticalHairline()
-        Column(
+        // With large text in a low window, the actions and an error above them can need all of it
+        StaysInSight(
+            above = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PanelHeader(onClose = form.actions.cancel)
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        DocumentCard(form)
+                        Spacer(modifier = Modifier.height(20.dp))
+                        FileNameField(form)
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            },
+            enoughAbove = enoughToRead(),
+            scroll = rememberScrollState(),
             modifier = Modifier
                 .width(panelWidth)
                 .fillMaxHeight()
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                PanelHeader(onClose = form.actions.cancel)
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    DocumentCard(form)
-                    Spacer(modifier = Modifier.height(20.dp))
-                    FileNameField(form)
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-            }
             Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp)) {
                 SaveError(form)
                 SaveTile(form, Modifier.fillMaxWidth())
@@ -541,11 +543,12 @@ private fun FileNameField(form: PrintForm) {
 /** Saving to Downloads didn't work: said next to the button, with what to do instead. */
 @Composable
 private fun SaveError(form: PrintForm) {
-    if (!form.saveFailed) return
+    if (form.failedSaves == 0) return
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .comesInSight(form.failedSaves)
             .padding(bottom = 12.dp)
             .background(colors.errorContainer, MaterialTheme.shapes.small)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -702,6 +705,7 @@ private fun PreviewUnavailable() {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
+            .verticalScroll(rememberScrollState())
             .padding(24.dp)
             .widthIn(max = 360.dp)
             .testTag("print_preview_unavailable"),

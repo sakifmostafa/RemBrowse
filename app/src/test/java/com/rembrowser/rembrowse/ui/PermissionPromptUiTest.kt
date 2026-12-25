@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -748,6 +750,36 @@ class PermissionPromptUiTest {
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNodeWithTag("permission_prompt").assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun whereTheAnswersScrollAlong_theyWaitAnewOnceInSight_andThenStayThere() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            RemBrowseTheme {
+                // What the keyboard leaves of a page on a phone held sideways
+                Box(Modifier.size(580.dp, 90.dp)) {
+                    PermissionPromptOverlay(request(), findBarOpen = false, onAnswer = { id, answer -> answers += id to answer })
+                }
+            }
+        }
+        runFrames(PermissionActionDelayMillis + 700)
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        allow.assertIsNotDisplayed()
+        // A finger brings them in sight, bit by bit
+        fun inSight() = allow.fetchSemanticsNode().let { it.boundsInRoot.height >= it.size.height - 1 }
+        repeat(8) {
+            if (inSight()) return@repeat
+            composeRule.onNodeWithTag("permission_prompt").performTouchInput { swipeUp() }
+            runFrames(300)
+        }
+        assertTrue(inSight())
+        allow.performClick()
+        assertTrue("The tap was on its way as the answer came under it", answers.isEmpty())
+        runFrames(PermissionActionDelayMillis + 300)
+        allow.performClick()
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
     }
 
     // --- in the whole screen ---

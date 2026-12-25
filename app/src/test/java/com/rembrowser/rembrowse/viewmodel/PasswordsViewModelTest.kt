@@ -563,6 +563,10 @@ class PasswordsViewModelTest {
         runCurrent()
         assertTrue(model.offer()!!.hasFailed)
         assertNull(model.state.notice)
+        // Counted, so that the card can say it again
+        model.save(model.offer()!!)
+        runCurrent()
+        assertEquals(2, model.offer()!!.failures)
         key.failure = null
         model.save(model.offer()!!)
         runCurrent()

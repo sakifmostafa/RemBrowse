@@ -27,14 +27,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -162,14 +163,14 @@ fun BoxScope.PermissionPromptOverlay(
     if (request != null) shown = request
     val reduceMotion = rememberReduceMotion()
 
-    PaneCardOverlay(visible = request != null, findBarOpen = findBarOpen, reduceMotion = reduceMotion) { cardModifier, _ ->
+    PaneCardOverlay(visible = request != null, findBarOpen = findBarOpen, reduceMotion = reduceMotion) { cardModifier, room ->
         shown?.let { current ->
             PermissionPromptCard(
                 request = current,
                 onAnswer = onAnswer,
                 onReturnFocus = onReturnFocus,
                 reduceMotion = reduceMotion,
-                modifier = cardModifier
+                modifier = cardModifier.heightIn(max = room)
             )
         }
     }
@@ -305,7 +306,7 @@ private fun PromptContent(
     val guard = rememberActionGuard(request.id, reduceMotion, appearing)
     val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesTap()) onAnswer(given) }
 
-    Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp)) {
+    AnswersInSight(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp), question = {
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier
@@ -357,6 +358,7 @@ private fun PromptContent(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
+    }) {
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()

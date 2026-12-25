@@ -1054,7 +1054,9 @@ fun <T> ConnectedChoiceGroup(
     onSelect: (T) -> Unit,
     label: (T) -> String,
     testTag: (T) -> String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: (T) -> Boolean = { true },
+    optionModifier: (T) -> Modifier = { Modifier }
 ) {
     @Composable
     fun choice(index: Int, option: T, connected: Boolean) {
@@ -1064,7 +1066,7 @@ fun <T> ConnectedChoiceGroup(
         } else {
             null
         }
-        val buttonModifier = Modifier
+        val buttonModifier = optionModifier(option)
             .semantics { role = Role.RadioButton }
             .testTag(testTag(option))
         val text: @Composable RowScope.() -> Unit = { Text(text = label(option), maxLines = 1) }
@@ -1073,6 +1075,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -1086,6 +1089,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 content = text
             )

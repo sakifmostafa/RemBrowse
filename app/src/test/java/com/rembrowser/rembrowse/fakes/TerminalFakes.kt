@@ -10,6 +10,7 @@ import com.rembrowser.rembrowse.terminal.SshPrompts
 import com.rembrowser.rembrowse.terminal.SshShell
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 
 /**
  * An SSH server in a box: it asks what [script] says (a server key to confirm, a password), and
@@ -22,7 +23,9 @@ class FakeSshConnector(
     /** Fails every connection with this message, as an unreachable server would. */
     var failure: String? = null,
     /** When set, the shell ends (onClosed with this reason, null = exited) before connect returns. */
-    var endBeforeReturning: EarlyEnd? = null
+    var endBeforeReturning: EarlyEnd? = null,
+    /** When set, the server says nothing before this has come down. */
+    var answers: CountDownLatch? = null
 ) : SshConnector {
     /** How a shell ends before its connection was handed back. */
     class EarlyEnd(val reason: String?)
@@ -38,6 +41,7 @@ class FakeSshConnector(
         onClosed: (String?) -> Unit
     ): SshShell {
         requests += request
+        answers?.await()
         failure?.let { throw SshConnectException(it) }
         hostKey?.let { key ->
             val known = hostKeys.knownKey(request.hostname, request.port)

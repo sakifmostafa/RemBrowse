@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -121,7 +120,9 @@ import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.BoxWithConstraints
 import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
+import com.rembrowser.rembrowse.ui.components.interfaceSizeCommands
 import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
@@ -195,6 +196,7 @@ import com.rembrowser.rembrowse.ui.components.TerminalPage
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
 import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
+import com.rembrowser.rembrowse.ui.components.windowNarrowerSideDp
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -880,6 +882,7 @@ fun RemBrowseScreen(
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
+            onSetInterfaceSize = browserViewModel::setInterfaceSize,
             onSetPageZoom = browserViewModel::setDefaultPageZoom,
             onForgetSiteZoom = browserViewModel::forgetSiteZoom,
             onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
@@ -1543,6 +1546,7 @@ fun RemBrowseScreen(
     // The dialogs below have windows of their own, which would cover the small one
     if (pictureInPicture) return
 
+    val narrowerSide = windowNarrowerSideDp()
     // The commands of the palette (Ctrl+K) and Go to address (Ctrl+G), and the saved SSH hosts
     // both connect to: built here only, when one of them is open
     fun paletteCommands(): List<PaletteCommand> {
@@ -1686,7 +1690,8 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        ) + tabGroupCommands(browserState, tabGroupActions)
+        ) + tabGroupCommands(browserState, tabGroupActions) +
+            interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -1985,7 +1990,7 @@ private fun contentInsets(): WindowInsets =
     WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
-private fun View.hideSoftKeyboard() {
+internal fun View.hideSoftKeyboard() {
     val window = context.findActivity()?.window ?: return
     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
 }
