@@ -314,8 +314,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             engine = engine,
             installed = extensionManager.installedExtensions,
             scope = viewModelScope,
-            closeTab = browser::closeTab,
-            selectTab = browser::selectTab
+            closeTab = { browser.leavingTypingAlone { browser.closeTab(it) } },
+            selectTab = { browser.leavingTypingAlone { browser.selectTab(it) } }
         )
         extensions = ExtensionsViewModel(
             extensionManager = extensionManager,

@@ -1406,17 +1406,37 @@ class WideTabRailUiTest {
         composeRule.runOnIdle { assertFalse(pageViews.getValue(panes[0]).isFocused) }
     }
 
+    /** What is typed in the address bar is for the tab in front: Enter would send this one there. */
     @Test
-    fun anotherTabWhileAnAddressIsTyped_leavesTheAddressBarTheKeyboard() {
+    fun anotherTabWhileAnAddressIsTyped_givesItsPageTheKeyboard() {
         launchWithKeyboardOnThePage()
         node("omnibox_input").requestFocus()
 
         composeRule.runOnIdle { browserVm.selectAdjacentTab(1) }
-        node("omnibox_input").assertIsFocused()
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
 
         composeRule.runOnIdle { browserVm.splitCurrentTab(currentOnLeft = true) }
+        node("omnibox_input").requestFocus()
         composeRule.runOnIdle { browserVm.focusPane(1 - browserVm.uiState.value.activePaneIndex) }
-        node("omnibox_input").assertIsFocused()
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
+    }
+
+    /** The rail opened over the page gives the keyboard back when it closes, but not to the wrong tab. */
+    @Test
+    @Config(qualifiers = "w800dp-h600dp-land-mdpi")
+    fun narrowWindow_openedWhileTypingAnAddress_forgetsIt_whenAnotherTabIsShownMeanwhile() {
+        launch()
+        addressBar.performClick()
+        addressBar.performTextReplacement("gith")
+        toggle()
+        assertTrue(chrome.tabRailOverlayOpen)
+
+        composeRule.runOnIdle { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+        composeRule.runOnIdle { chrome.closeTabRailOverlay() }
+        composeRule.waitForIdle()
+
+        addressBar.assertIsNotFocused()
+        assertEquals(browserVm.uiState.value.activeTab!!.url, browserVm.uiState.value.addressBarInput)
     }
 
     @Test
