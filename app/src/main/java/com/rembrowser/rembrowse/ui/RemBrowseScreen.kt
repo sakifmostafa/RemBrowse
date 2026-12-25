@@ -698,7 +698,7 @@ fun RemBrowseScreen(
                 if (readingListEntry != null) {
                     readingListViewModel?.remove(readingListEntry.id)
                 } else {
-                    readingListViewModel?.add(tab.url, tab.title)
+                    readingListViewModel?.add(tab.url, browserViewModel.titleToKeep(tab))
                 }
             }
         }
@@ -706,7 +706,7 @@ fun RemBrowseScreen(
     // The page is remembered from when it was asked for: a pane can change under the dialog
     val sendToDevice: (() -> Unit)? = browserState.activeTab
         ?.takeIf { otherDevices.isNotEmpty() && UrlResolver.isWebUrl(it.url) }
-        ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, tab.title) } }
+        ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, browserViewModel.titleToKeep(tab)) } }
     var homeScreenResult by remember { mutableStateOf<HomeScreenResult?>(null) }
     // Another launcher may be in use by the time the user is back
     var launcherTakesPages by remember { mutableStateOf(false) }

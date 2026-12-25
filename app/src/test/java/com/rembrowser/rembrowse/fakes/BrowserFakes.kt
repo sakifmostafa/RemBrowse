@@ -200,12 +200,12 @@ class FakeSessionHandle(
 
     /** The page at [url] couldn't be loaded, and one that says so came in its place. */
     fun simulateErrorPage(url: String, title: String = "You're offline") {
-        simulatePageLoad(url, title)
-        isOnErrorPage = true
+        simulatePageLoad(url, title, isErrorPage = true)
     }
 
-    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true) {
+    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true, isErrorPage: Boolean = false) {
         committedUrl = url
+        isOnErrorPage = isErrorPage
         listener.onSessionUpdated(
             tabId,
             SessionNavigationUpdate(

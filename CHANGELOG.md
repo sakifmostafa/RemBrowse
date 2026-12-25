@@ -25,6 +25,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **The mouse in a split.** When the mouse went over quickly from one page to the other, that page could stop hearing it: the wheel didn't scroll it, nothing reacted under the pointer, and the first click on it was lost. The same happened with a terminal beside a page.
 * **Reopened from the recent apps** after Back closed it, RemBrowse no longer opens the link once more that had started it.
 * **More sites have their icon.** Pages with a character such as `|` or `{` in their address, and sites with a name like bücher.de, had none, and showed an H for "https" as their letter.
+* **A page that couldn't be loaded** no longer comes into the history, nor changes the title of one already there to "You're offline". Added to the bookmarks or the reading list, or sent to another device, it goes by its site's name.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

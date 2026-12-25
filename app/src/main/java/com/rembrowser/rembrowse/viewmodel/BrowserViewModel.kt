@@ -1261,17 +1261,20 @@ class BrowserViewModel(
         return tabId
     }
 
-    /**
-     * The page in [tabId] for the Home screen, or null when there is none to put there. Its site
-     * stands in for the tab's title where that isn't this page's own: it is still the last page's
-     * while an address typed is loading, and an error page's when it couldn't be loaded.
-     */
+    /** The page in [tabId] for the Home screen, named after its site where [titleToKeep] is blank; null when there is none to put there. */
     fun pageForHomeScreen(tabId: String): HomeScreenPage? {
         val state = _uiState.value
         val tab = state.tabs.firstOrNull { it.id == tabId } ?: return null
-        val isTitled = engine.getSession(tabId)?.isTitled(tab.url) ?: true
-        return HomeScreenPage.of(if (isTitled) tab else tab.copy(title = ""), state.settings.cleanSharedLinks)
+        return HomeScreenPage.of(tab.copy(title = titleToKeep(tab)), state.settings.cleanSharedLinks)
     }
+
+    /**
+     * The title of [tab] for what keeps its page or sends it on: blank where it isn't this page's
+     * own. It is still the last page's while an address typed is loading, and an error page's when
+     * that couldn't be loaded.
+     */
+    fun titleToKeep(tab: BrowserTab): String =
+        if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
 
     private fun showTabOr(url: String, isWanted: (BrowserTab) -> Boolean): String {
         val state = _uiState.value
@@ -1616,7 +1619,7 @@ class BrowserViewModel(
             listOf(
                 BookmarkItem(
                     id = idGenerator(),
-                    title = activeTab.displayTitle,
+                    title = activeTab.copy(title = titleToKeep(activeTab)).displayTitle,
                     url = activeTab.url
                 )
             ) + current.bookmarks
@@ -2077,12 +2080,13 @@ class BrowserViewModel(
     /**
      * A tab showed a page ([shownUrl]) or learned its title. Only ordinary web pages are kept:
      * the start page, the settings page, extension pages and other internal addresses are not, and
-     * nothing from a private tab is.
+     * nothing from a private tab is. A page that couldn't be loaded wasn't visited: one visited
+     * before stays listed as it was, not as "You're offline".
      */
     private fun recordHistory(tabId: String, shownUrl: String?, title: String?) {
         if (!_uiState.value.settings.keepHistory) return
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
-        if (tab.isPrivate) return
+        if (tab.isPrivate || engine.getSession(tabId)?.isOnErrorPage == true) return
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
             val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
