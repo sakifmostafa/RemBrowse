@@ -8,17 +8,29 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface DevTools {
 
-    /** The tabs whose tools are open, by id, and what those are doing. */
+    /** The tabs whose tools are open, by id, and what those are doing. Those that failed stay until they are closed. */
     val open: StateFlow<Map<String, DevToolsState>>
 
     /**
-     * Opens the tools for [tabId]'s page to do [task]; the ones already open do it at once. False when
-     * there is no page to look into: the tab sleeps, or has only RemBrowse's own in it.
+     * Whether [tabId] shows a page from the web, or has its first one on the way: the tools look into
+     * no other. By what the engine has in the tab, not by the address the app shows for it.
+     */
+    fun canInspect(tabId: String): Boolean
+
+    /**
+     * Opens the tools for [tabId]'s page to do [task]; the ones already open do it at once. A page
+     * that was put to sleep is loaded for them. False, with nothing done, where [canInspect] is.
      */
     fun show(tabId: String, task: DevToolsTask = DevToolsTask.Show()): Boolean
 
     /** Gives a click or tap on the page back to the page, after [DevToolsTask.PickElement]. */
     fun stopPicking(tabId: String)
+
+    /** Closes the menu or panel that is open in [tabId]'s tools. [onAnswer] hears, maybe later, whether there was one. */
+    fun closePopup(tabId: String, onAnswer: (hadOne: Boolean) -> Unit)
+
+    /** The tabs whose tools somebody can see. Those of the others go on, but draw nothing and rest. */
+    fun setSeen(tabIds: Set<String>)
 
     /** Shows the tools in the dark or the light look, those that are open too. */
     fun setDark(dark: Boolean)
@@ -33,7 +45,9 @@ data class DevToolsState(
     /** The next click or tap on the page chooses an element or a colour, and doesn't reach the page. */
     val isPicking: Boolean = false,
     /** The page isn't one from the web, so the tools have nothing to show until the tab is on one again. */
-    val isPageOutOfReach: Boolean = false
+    val isPageOutOfReach: Boolean = false,
+    /** The tools didn't open. [DevTools.show] tries again. */
+    val hasFailed: Boolean = false
 )
 
 /** What to open the tools for. */

@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.engine
 
 import android.text.InputType
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.model.DownloadRequest
 import java.io.IOException
@@ -11,13 +12,16 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.gecko.GeckoAppShell
 import org.mozilla.gecko.util.GeckoBundle
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
 import org.robolectric.annotation.Config
 
 /** The developer tools of the tabs: what opens and closes them, and what of their messages counts. */
@@ -33,11 +37,14 @@ class GeckoDevToolsTest {
         override val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(page.session.settings.usePrivateMode).build())
         val told = mutableListOf<Any>()
         var onLeft: (() -> Unit)? = null
+        var onPopup: ((hadOne: Boolean) -> Unit)? = null
         var closed = 0
 
         override fun perform(task: DevToolsTask) { told += task }
         override fun stopPicking() { told += "stop picking" }
         override fun setDark(dark: Boolean) { told += if (dark) "dark" else "light" }
+        override fun setAwake(awake: Boolean) { told += if (awake) "awake" else "at rest" }
+        override fun closePopup(onAnswer: (hadOne: Boolean) -> Unit) { onPopup = onAnswer }
         override fun leave(onDone: () -> Unit) { onLeft = onDone }
         override fun close() { closed++ }
     }
@@ -50,13 +57,14 @@ class GeckoDevToolsTest {
         override fun onPromptDismissed(promptId: String) = Unit
         override fun onDownloadRequested(request: DownloadRequest) { downloads += request }
         override fun onOpenLinkRequested(tabId: String, url: String, inForeground: Boolean) { events += "$tabId opens $url" }
-        override fun onDevToolsFailed(tabId: String) { events += "$tabId failed" }
         override fun onDevToolsAttention(tabId: String) { events += "$tabId wants to be seen" }
     }
 
     private val windows = mutableListOf<FakeWindow>()
     private val timers = mutableListOf<Pair<Long, () -> Unit>>()
     private var privateWindowsClosed = 0
+    private val outOfReach = mutableSetOf<String>()
+    private val inspected = mutableListOf<Pair<String, Boolean>>()
     private val pages = mutableMapOf(
         "a" to GeckoSession(),
         "b" to GeckoSession(),
@@ -71,9 +79,17 @@ class GeckoDevToolsTest {
             { timers -= timer }
         },
         pageOf = { tabId -> pages[tabId]?.let { GeckoDevTools.InspectedPage(it, listener) } },
+        isFromTheWeb = { tabId -> tabId in pages && tabId !in outOfReach },
+        onInspected = { tabId, isInspected -> inspected += tabId to isInspected },
         nameOf = { page -> pages.entries.firstOrNull { it.value === page }?.let { "window of ${it.key}" } },
         onPrivateWindowClosed = { privateWindowsClosed++ }
-    )
+    ).apply { setSeen(pages.keys.toSet()) }
+
+    /** GeckoView looks for the system's accessibility settings as it gets its first session. */
+    private fun view(): GeckoView {
+        GeckoAppShell.setApplicationContext(ApplicationProvider.getApplicationContext())
+        return GeckoView(ApplicationProvider.getApplicationContext())
+    }
 
     private fun ready(tabId: String = "a", task: DevToolsTask = DevToolsTask.Show()): FakeWindow {
         tools.show(tabId, task)
@@ -118,9 +134,102 @@ class GeckoDevToolsTest {
 
     @Test
     fun aTabWithoutAPage_hasNoTools() {
-        assertFalse("whoever asked can wake the tab first", tools.show("start page"))
+        assertFalse(tools.canInspect("start page"))
+        assertFalse(tools.show("start page"))
         assertEquals(emptyList<Any>(), windows)
         assertEquals(emptyMap<String, DevToolsState>(), tools.open.value)
+    }
+
+    @Test
+    fun onAPageOfTheEnginesOwn_theyDontOpen_butThoseOpenGoOn() {
+        assertTrue(tools.canInspect("a"))
+        outOfReach += "a"
+        assertFalse(tools.canInspect("a"))
+        assertFalse(tools.show("a"))
+        assertEquals(emptyList<Any>(), windows)
+
+        outOfReach -= "a"
+        val window = ready()
+        outOfReach += "a"
+        assertTrue("they wait for the next page from the web", tools.show("a", DevToolsTask.Show(DevTool.CONSOLE)))
+        assertEquals(listOf<Any>(DevToolsTask.Show(DevTool.CONSOLE)), window.told)
+    }
+
+    @Test
+    fun theTabIsSpared_forAsLongAsItsToolsAreOpen() {
+        ready()
+        assertEquals(listOf("a" to true), inspected)
+        tools.close("a")
+        assertEquals(listOf("a" to true, "a" to false), inspected)
+        tools.show("b")
+        windows.last().says.onEnded(failed = true)
+        assertEquals(listOf("b" to true, "b" to false), inspected.drop(2))
+    }
+
+    @Test
+    fun aView_showsTheTools_whicheverOfTheTwoIsThereFirst() {
+        val view = view()
+        tools.attach("a", view)
+        assertNull(view.session)
+        tools.show("a")
+        assertSame(windows.single().session, view.session)
+        tools.attach("a", view)
+        assertSame("as often as the screen says so", windows.single().session, view.session)
+
+        val next = view()
+        tools.attach("a", next)
+        assertNull("a session has one view", view.session)
+        assertSame(windows.single().session, next.session)
+        tools.detach(view)
+        assertSame("the one that went had been replaced", windows.single().session, next.session)
+        tools.detach(next)
+        assertNull(next.session)
+        assertEquals("they stay open", setOf("a"), tools.open.value.keys)
+    }
+
+    @Test
+    fun toolsThatClose_leaveTheirViewAtOnce_andNewOnesComeIntoIt() {
+        val view = view()
+        tools.attach("a", view)
+        ready()
+        tools.close("a")
+        assertNull("nobody presses anything in it any more", view.session)
+        ready()
+        assertSame(windows.last().session, view.session)
+        windows.last().says.onEnded(failed = true)
+        assertNull(view.session)
+    }
+
+    @Test
+    fun toolsNobodySees_rest_onceTheyAreReady() {
+        tools.setSeen(setOf("b"))
+        tools.show("a")
+        val window = windows.single()
+        window.says.onOrderAsked()
+        tools.setSeen(emptySet())
+        assertEquals("they wait for what they have drawn", emptyList<Any>(), window.told)
+        window.says.onReady()
+        assertEquals(listOf<Any>("at rest"), window.told)
+        tools.setSeen(setOf("a", "b"))
+        tools.setSeen(setOf("a"))
+        assertEquals("told only of a change", listOf<Any>("at rest", "awake"), window.told)
+        tools.setSeen(setOf("b"))
+        assertEquals(listOf<Any>("at rest", "awake", "at rest"), window.told)
+    }
+
+    @Test
+    fun aPopup_isClosedByTheToolsThemselves_whichSayWhetherThereWasOne() {
+        val answers = mutableListOf<Boolean>()
+        tools.closePopup("a") { answers += it }
+        assertEquals("without tools", listOf(false), answers)
+        tools.show("a")
+        tools.closePopup("a") { answers += it }
+        assertEquals("nothing is open in what still loads", listOf(false, false), answers)
+        windows.single().says.onReady()
+        tools.closePopup("a") { answers += it }
+        assertEquals(2, answers.size)
+        windows.single().onPopup!!(true)
+        assertEquals(listOf(false, false, true), answers)
     }
 
     @Test
@@ -211,14 +320,36 @@ class GeckoDevToolsTest {
         val (millis, giveUp) = timers.single()
         assertEquals(GeckoDevTools.OPENING_MILLIS, millis)
         giveUp()
-        assertEquals(listOf("a failed"), events)
-        assertEquals(emptyMap<String, DevToolsState>(), tools.open.value)
+        val failed = DevToolsState(hasFailed = true)
+        assertEquals(mapOf("a" to failed), tools.open.value)
+        assertNull(tools.sessionOf("a"))
         assertEquals(1, windows.single().closed)
 
         tools.show("b")
         windows.last().says.onEnded(failed = true)
-        assertEquals(listOf("a failed", "b failed"), events)
+        assertEquals(mapOf("a" to failed, "b" to failed), tools.open.value)
         assertEquals("the wait is over", emptyList<Any>(), timers)
+    }
+
+    @Test
+    fun toolsThatFailed_areThereUntilTheyAreClosed_orOpenAfterAll() {
+        tools.show("a")
+        windows.last().says.onEnded(failed = true)
+        tools.show("a", DevToolsTask.PickElement)
+        assertEquals(2, windows.size)
+        assertEquals(mapOf("a" to DevToolsState()), tools.open.value)
+        assertEquals(DevToolsTask.PickElement, windows.last().says.onOrderAsked()!!.task)
+        windows.last().says.onReady()
+        assertEquals(mapOf("a" to DevToolsState(isReady = true)), tools.open.value)
+
+        tools.show("b")
+        windows.last().says.onEnded(failed = true)
+        tools.close("b")
+        assertEquals(setOf("a"), tools.open.value.keys)
+        tools.show("b")
+        windows.last().says.onEnded(failed = true)
+        tools.onPageGone("b")
+        assertEquals("nor do they outlive their page", setOf("a"), tools.open.value.keys)
     }
 
     @Test
@@ -261,7 +392,7 @@ class GeckoDevToolsTest {
         window.says.onEnded(failed = true)
         assertEquals(1, window.closed)
         assertEquals(emptyList<Any>(), timers)
-        assertEquals("nobody waits for them", emptyList<String>(), events)
+        assertEquals("nobody waits for them", emptyMap<String, DevToolsState>(), tools.open.value)
     }
 
     @Test

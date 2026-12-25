@@ -1309,8 +1309,9 @@ class BrowserViewModel(
             }
             PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
             // Copying happens in the UI, which has the clipboard; so do sharing, saving, the
-            // screenshot overlay and the reading list
+            // screenshot overlay, the developer tools and the reading list
             PageMenuAction.SCREENSHOT,
+            PageMenuAction.INSPECT_ELEMENT,
             PageMenuAction.SHARE_LINK,
             PageMenuAction.READ_LINK_LATER,
             PageMenuAction.SAVE_MEDIA,
@@ -2989,6 +2990,9 @@ class BrowserViewModel(
             session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
+        // In fullscreen, and in a small window, the page is there without its developer tools
+        val pageIsAlone = _uiState.value.fullscreenTabId != null || pictureInPictureTabId != null
+        engine.devTools?.setSeen(if (windowShown && !pageIsAlone) visibleIds else emptySet())
     }
 
     /** Saves the state without its private tabs, unless what is saved of it is the same as last time. */

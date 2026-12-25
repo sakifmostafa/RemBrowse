@@ -17,6 +17,7 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.SessionChannel
 import org.mozilla.geckoview.engineWindowName
 import org.mozilla.geckoview.openNamed
@@ -37,8 +38,12 @@ class GeckoDevTools internal constructor(
     private val windows: DevToolsWindows,
     /** Calls back later, unless what it returns is called before. */
     private val after: (millis: Long, block: () -> Unit) -> (() -> Unit),
-    /** The page of a tab and who hears of it, or null while it has none. */
+    /** The page of a tab and who hears of it, loaded for this if it was put to sleep, or null when it has none. */
     private val pageOf: (tabId: String) -> InspectedPage?,
+    /** Whether a tab shows a page from the web, or is about to. */
+    private val isFromTheWeb: (tabId: String) -> Boolean = { true },
+    /** The tools of a tab have opened or closed. */
+    private val onInspected: (tabId: String, isInspected: Boolean) -> Unit = { _, _ -> },
     /** What the engine calls the window of a page, or null when it has none any more. */
     private val nameOf: (page: GeckoSession) -> String? = { it.engineWindowName },
     /** The tools of a private tab are gone, and with them their private session. */
@@ -55,6 +60,10 @@ class GeckoDevTools internal constructor(
     /** Those closed for the user, whose page is still letting go. */
     private val leaving = mutableSetOf<Tools>()
 
+    /** The view made for the tools of each tab that shows some. */
+    private val views = mutableMapOf<String, GeckoView>()
+
+    private var seen = emptySet<String>()
     private var isDark = false
 
     /** Whether a private session of the tools is still there: private browsing hasn't ended before it is gone. */
@@ -64,12 +73,32 @@ class GeckoDevTools internal constructor(
     /** The session to show for [tabId]'s tools, while they are open. */
     fun sessionOf(tabId: String): GeckoSession? = tools[tabId]?.window?.session
 
+    /** Shows [tabId]'s tools in [view], those open now and any opened later, until it is [detach]ed. */
+    fun attach(tabId: String, view: GeckoView) {
+        views.put(tabId, view)?.takeIf { it !== view }?.releaseSession()
+        showIn(view, sessionOf(tabId))
+    }
+
+    /** Takes the tools out of [view], which goes. They stay open. */
+    fun detach(view: GeckoView) {
+        views.values.remove(view)
+        showIn(view, null)
+    }
+
+    private fun showIn(view: GeckoView, session: GeckoSession?) {
+        if (view.session === session) return
+        view.releaseSession()
+        session?.let(view::setSession)
+    }
+
+    override fun canInspect(tabId: String): Boolean = isFromTheWeb(tabId)
+
     override fun show(tabId: String, task: DevToolsTask): Boolean {
         val open = tools[tabId]
         if (open != null) {
             open.take(task)
         } else {
-            val page = pageOf(tabId) ?: return false
+            val page = (if (canInspect(tabId)) pageOf(tabId) else null) ?: return false
             Tools(tabId, page, task).also { tools[tabId] = it }.start()
         }
         return true
@@ -77,6 +106,17 @@ class GeckoDevTools internal constructor(
 
     override fun stopPicking(tabId: String) {
         tools[tabId]?.stopPicking()
+    }
+
+    override fun closePopup(tabId: String, onAnswer: (hadOne: Boolean) -> Unit) {
+        val open = tools[tabId]
+        if (open != null) open.closePopup(onAnswer) else onAnswer(false)
+    }
+
+    override fun setSeen(tabIds: Set<String>) {
+        if (seen == tabIds) return
+        seen = tabIds
+        tools.values.forEach { it.showWhetherSeen() }
     }
 
     override fun setDark(dark: Boolean) {
@@ -87,6 +127,8 @@ class GeckoDevTools internal constructor(
 
     override fun close(tabId: String) {
         tools[tabId]?.leave()
+        // Of those that failed only this is left
+        _open.value -= tabId
     }
 
     /** [tabId]'s page is gone, with its tab or its process: the tools have nothing left to inspect. */
@@ -105,6 +147,9 @@ class GeckoDevTools internal constructor(
         private var state = DevToolsState()
         private var isDarkShown = false
 
+        /** A window of the engine's starts out active. */
+        private var isAwake = true
+
         /** A task that came while the tools were still loading, after they had asked for theirs. */
         private var next: DevToolsTask? = null
         private var hasOrder = false
@@ -115,6 +160,8 @@ class GeckoDevTools internal constructor(
         fun start() {
             giveUpLater()
             window = windows.open(tabId, page, this)
+            views[tabId]?.let { showIn(it, window.session) }
+            onInspected(tabId, true)
             // Not before: whoever hears of it may ask for the session at once
             report(state)
         }
@@ -139,8 +186,20 @@ class GeckoDevTools internal constructor(
             }
         }
 
+        /** Those still opening stay awake: they wait for what they have drawn, and at rest they draw nothing. */
+        fun showWhetherSeen() {
+            val awake = !state.isReady || tabId in seen
+            if (isAwake == awake) return
+            isAwake = awake
+            window.setAwake(awake)
+        }
+
         fun stopPicking() {
             if (state.isPicking) window.stopPicking()
+        }
+
+        fun closePopup(onAnswer: (hadOne: Boolean) -> Unit) {
+            if (state.isReady) window.closePopup(onAnswer) else onAnswer(false)
         }
 
         /** Off the screen at once; the session closes when the tools have let go of the page. */
@@ -158,6 +217,9 @@ class GeckoDevTools internal constructor(
         private fun forget() {
             callOff()
             tools -= tabId
+            onInspected(tabId, false)
+            // Their window may still be there for a moment, but nobody is to press anything in it
+            views[tabId]?.let { showIn(it, null) }
             _open.value -= tabId
             files.values.forEach { it.breakOff() }
             files.clear()
@@ -190,6 +252,7 @@ class GeckoDevTools internal constructor(
             callOff()
             report(state.copy(isReady = true))
             showTheme()
+            showWhetherSeen()
             next?.let(window::perform)
             next = null
         }
@@ -198,7 +261,7 @@ class GeckoDevTools internal constructor(
             val wasOpen = tools[tabId] === this
             if (wasOpen) forget()
             close()
-            if (wasOpen && failed) page.listener.onDevToolsFailed(tabId)
+            if (wasOpen && failed) _open.value += tabId to DevToolsState(hasFailed = true)
         }
 
         override fun onPageChanged(isFromTheWeb: Boolean) {
@@ -286,6 +349,10 @@ internal interface DevToolsWindow {
     fun perform(task: DevToolsTask)
     fun stopPicking()
     fun setDark(dark: Boolean)
+
+    /** Whether they draw, and their timers run as usual. */
+    fun setAwake(awake: Boolean)
+    fun closePopup(onAnswer: (hadOne: Boolean) -> Unit)
 
     /** Has the tools let go of the page, which takes a moment. */
     fun leave(onDone: () -> Unit)
@@ -400,24 +467,30 @@ internal class GeckoDevToolsWindows(
 
         override fun setDark(dark: Boolean) = tell("theme", "dark" to dark)
 
-        override fun leave(onDone: () -> Unit) = tell("close", onDone = onDone)
+        override fun setAwake(awake: Boolean) {
+            if (session.isOpen) session.setActive(awake)
+        }
+
+        override fun closePopup(onAnswer: (hadOne: Boolean) -> Unit) = tell("close-popup", onDone = onAnswer)
+
+        override fun leave(onDone: () -> Unit) = tell("close") { onDone() }
 
         override fun close() {
             if (session.isOpen) session.close()
         }
 
-        private fun tell(what: String, vararg details: Pair<String, Any>, onDone: () -> Unit = {}) {
+        private fun tell(what: String, vararg details: Pair<String, Any>, onDone: (answer: Boolean) -> Unit = {}) {
             val message = GeckoBundle()
             message.putString("what", what)
             for ((name, value) in details) {
                 if (value is Boolean) message.putBoolean(name, value) else message.putString(name, value.toString())
             }
             channel.ask(DO, message).accept(
-                { onDone() },
+                { answer -> onDone(answer == true) },
                 { error ->
                     // The engine's reason may name the page
                     Log.w(TAG, "The developer tools didn't do \"$what\"", error.takeUnless { session.settings.usePrivateMode })
-                    onDone()
+                    onDone(false)
                 }
             )
         }

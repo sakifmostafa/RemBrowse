@@ -44,6 +44,24 @@ class KeyboardShortcutSheetTest {
     }
 
     @Test
+    fun inTheDeveloperTools_theSheetListsTheKeysThatStayTheBrowsers() {
+        val groups = keyboardShortcutGroups(inDevTools = true)
+        assertEquals(
+            listOf("Tabs", "Navigation", "Page", "Developer tools", "RemBrowse", "While taking a screenshot"),
+            groups.map { it.label.toString() }
+        )
+        val rows = groups.dropLast(1).flatMap { it.items }.associateBy { it.label.toString() }
+        assertEquals(
+            setOf(
+                "New tab", "New private tab", "New terminal", "Close tab", "Reopen closed tab", "Next tab", "Previous tab",
+                "Address bar", "Reload", "Take screenshot", "Developer tools", "Command palette", "Settings"
+            ),
+            rows.keys
+        )
+        assertEquals(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON, rows.getValue("Developer tools").modifiers)
+    }
+
+    @Test
     fun inATerminal_theSheetListsTheKeysThatReachTheBrowser() {
         val groups = keyboardShortcutGroups(inTerminal = true)
         assertEquals(

@@ -653,7 +653,7 @@ def a_narrow_window(bench):
     try:
         time.sleep(2)
         bench.open()
-        bench.emulator.bench("pane", "all")
+        bench.emulator.bench("share", "1")
         bench.show("inspector")
         bench.hold(".tag-line", "Words to inspect")
         bench.see(".rembrowse-menu")
@@ -685,7 +685,7 @@ def a_narrow_window(bench):
         bench.tap(".webconsole-filterbar-secondary button", "Requests")
         bench.see(".webconsole-filterbar-secondary button[aria-pressed=true]", "Requests")
     finally:
-        bench.emulator.bench("pane", "right")
+        bench.emulator.bench("share", "0.5")
         bench.emulator.screen()
         time.sleep(2)
 

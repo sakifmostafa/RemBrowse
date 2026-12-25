@@ -110,6 +110,7 @@ class OpenMenu {
     this.#window = window;
     this.#doc = window.document;
     openMenus.set(window, this);
+    toolsOf(window).popups.set(this, () => this.close());
 
     this.#layer = this.#create("div", "rembrowse-menu-layer");
     this.#doc.documentElement.append(this.#layer);
@@ -155,6 +156,7 @@ class OpenMenu {
     this.#window.clearTimeout(this.#timer);
     this.#abort.abort();
     this.#layer.remove();
+    toolsOf(this.#window).popups.delete(this);
     if (openMenus.get(this.#window) === this) {
       openMenus.delete(this.#window);
     }

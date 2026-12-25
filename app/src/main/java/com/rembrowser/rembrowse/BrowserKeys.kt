@@ -12,6 +12,7 @@ import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -39,7 +40,9 @@ internal class BrowserKeys(
     /** The zoom keys in a terminal tab, whose text they resize. */
     private val onZoomTerminal: (ZoomChange) -> Unit = {},
     /** The saved passwords suggested for the page; null leaves their keys out. */
-    private val passwords: PasswordsViewModel? = null
+    private val passwords: PasswordsViewModel? = null,
+    /** The page's developer tools; null leaves their keys without effect. */
+    private val devTools: DevToolsCommands? = null
 ) {
     // An Enter press that submitted a text field must not also deliver its repeats and its release
     // to whatever receives focus next (the page, or a button).
@@ -99,6 +102,9 @@ internal class BrowserKeys(
 
     /** A terminal has the keyboard: the shortcuts, Esc and the shortcut sheet all ask this. */
     fun terminalHasKeyboard(focus: View?): Boolean = focus is TerminalScreenView
+
+    /** The page's developer tools have it, which have most keys for themselves ([KeyboardShortcuts.resolve]). */
+    fun devToolsHaveKeyboard(focus: View?): Boolean = (focus as? PaneGeckoView)?.takesCode == true
 
     /**
      * The activity's dispatchKeyEvent, before the views get [event]: true when it was taken here.
@@ -198,7 +204,7 @@ internal class BrowserKeys(
      */
     private fun interceptKeyForSuggestions(event: KeyEvent, focus: View?): Boolean {
         if (passwords == null || event.action != KeyEvent.ACTION_DOWN || event.keyCode !in SUGGESTION_KEYS) return false
-        if (focus !is PageKeyTarget || !event.hasNoModifiers()) return false
+        if (focus !is PageKeyTarget || devToolsHaveKeyboard(focus) || !event.hasNoModifiers()) return false
         val suggestedIn = passwords.uiState.value.suggestions?.field?.tabId
         if (suggestedIn != browser.uiState.value.activeTabId) return false
         // A held key has to ask, too: it keeps the wait from ending
@@ -238,14 +244,14 @@ internal class BrowserKeys(
             findBarOpen = browser.findInPage.value != null,
             noModifiers = event.hasNoModifiers(),
             repeatCount = event.repeatCount,
-            inTerminal = terminalHasKeyboard(focus),
+            inTerminal = terminalHasKeyboard(focus) || devToolsHaveKeyboard(focus),
             escapeTakenInFront = browserState.isAddressBarFocused || chrome.isTabSearchFocused ||
                 chrome.showTabSwitcher || browserState.fullscreenTabId != null
         )
         if (!closes) return false
         escapeTakenForFindBar = event.keyCode
         browser.closeFindInPage()
-        chrome.focusContent()
+        chrome.focusPage()
         return true
     }
 
@@ -351,7 +357,8 @@ internal class BrowserKeys(
         alt = event.isAltPressed,
         meta = event.isMetaPressed,
         repeatCount = event.repeatCount,
-        inTerminal = terminalHasKeyboard(focus)
+        inTerminal = terminalHasKeyboard(focus),
+        inDevTools = devToolsHaveKeyboard(focus)
     )
 
     private fun performShortcut(shortcut: BrowserShortcut, focus: View?) {
@@ -433,6 +440,7 @@ internal class BrowserKeys(
                 chrome.showTabSwitcher = false
                 browser.toggleReader()
             }
+            BrowserShortcut.DEV_TOOLS -> devTools?.toggle()
         }
     }
 

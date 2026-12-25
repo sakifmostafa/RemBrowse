@@ -25,10 +25,60 @@ diff --git a/chrome/devtools/content/styleeditor/index.xhtml b/chrome/devtools/c
    <script src="chrome://global/content/editMenuOverlay.js" />
    <script src="chrome://devtools/content/styleeditor/index.js" />
  
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -1331,12 +1331,9 @@ class Toolbox extends EventEmitter {
+       });
+     }
+ 
+-    // Add zoom-related shortcuts.
+-    if (this.hostType != Toolbox.HostType.PAGE) {
+-      // When the toolbox is rendered in a tab (ie host type is PAGE), the
+-      // zoom should be handled by the default browser shortcuts.
+-      ZoomKeys.register(this.win, this.shortcuts);
+-    }
++    // Add zoom-related shortcuts. RemBrowse leaves these keys to the tools while they have the
++    // keyboard: its own zoom is that of the page beside them.
++    ZoomKeys.register(this.win, this.shortcuts);
+   }
+ 
+   /**
 diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
 --- a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
 +++ b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
-@@ -948,7 +948,10 @@ class HTMLTooltip extends EventEmitter {
+@@ -29,6 +29,13 @@ loader.lazyRequireGetter(
+   "resource://devtools/shared/DevToolsUtils.js"
+ );
+ 
++loader.lazyRequireGetter(
++  this,
++  "toolsOf",
++  "resource://devtools/client/rembrowse/tools-window.js",
++  true
++);
++
+ const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+ const XHTML_NS = "http://www.w3.org/1999/xhtml";
+ 
+@@ -530,6 +537,8 @@ class HTMLTooltip extends EventEmitter {
+ 
+     this.container.classList.add("tooltip-visible");
+     anchor.classList.add("tooltip-anchor");
++    this._popups = toolsOf(this.doc.defaultView).popups;
++    this._popups.set(this, () => this.hide());
+ 
+     // Keep a pointer on the focused element to refocus it when hiding the tooltip.
+     this._focusedElement = anchor.ownerDocument.activeElement;
+@@ -837,6 +846,7 @@ class HTMLTooltip extends EventEmitter {
+     }
+ 
+     this.container.classList.remove("tooltip-visible", "tooltip-shown");
++    this._popups?.delete(this);
+     if (this.useXulWrapper) {
+       await this._hideXulWrapper();
+     }
+@@ -948,7 +958,10 @@ class HTMLTooltip extends EventEmitter {
        return true;
      }
  
@@ -40,7 +90,7 @@ diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTML
        // Ignore events from menupopup elements which will not be children of the
        // tooltip container even if their owner element is in the tooltip.
        // See Bug 1811002.
-@@ -1022,7 +1025,8 @@ class HTMLTooltip extends EventEmitter {
+@@ -1022,7 +1035,8 @@ class HTMLTooltip extends EventEmitter {
    }
  
    _isXULPopupAvailable() {

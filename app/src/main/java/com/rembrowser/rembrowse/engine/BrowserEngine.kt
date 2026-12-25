@@ -188,9 +188,6 @@ interface SessionEventListener {
     /** The engine answered request [askId] itself, as DISMISS, because the page or tab that asked went away. */
     fun onPermissionRequestWithdrawn(askId: String) {}
 
-    /** The developer tools for [tabId]'s page didn't open. */
-    fun onDevToolsFailed(tabId: String) {}
-
     /** [tabId]'s developer tools want to be seen: a script has stopped at a breakpoint, say. */
     fun onDevToolsAttention(tabId: String) {}
 }

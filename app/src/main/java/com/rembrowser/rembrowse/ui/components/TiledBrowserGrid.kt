@@ -94,6 +94,7 @@ import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PaneDropTarget
+import com.rembrowser.rembrowse.model.PaneTyping
 import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import kotlin.math.abs
@@ -125,13 +126,30 @@ class ContentFocus {
     /** Whether nothing in the window has the keyboard. */
     internal var isNowhere by mutableStateOf(false)
 
-    internal fun request() {
+    /** The tabs where it was with the page's developer tools last, not with the page. */
+    private val inDevTools = mutableSetOf<String>()
+
+    internal fun isInDevTools(tabId: String): Boolean = tabId in inDevTools
+
+    /** What gets it when the pane showing [tabId] does: the page's developer tools, or else the page. */
+    internal fun prefer(tabId: String, devTools: Boolean) {
+        if (devTools) inDevTools += tabId else inDevTools -= tabId
+        if (devTools) isForPage = false
+    }
+
+    /** What was asked for is the page itself, also where its developer tools had the keyboard last. */
+    internal var isForPage = false
+        private set
+
+    internal fun request(forPage: Boolean = false) {
+        if (forPage) isForPage = true
         requests++
     }
 
     /** What was asked for is done, or something else is to have the keyboard after all. */
     internal fun settle() {
         settled = requests
+        isForPage = false
     }
 
     /**
@@ -165,6 +183,17 @@ private class FocusInPane {
 
     /** Whether it is with what the pane shows, not with the pane itself or a bar or card over it. */
     var page = false
+
+    /** Whether it is with the page's developer tools. */
+    var devTools = false
+
+    /** Which of the two keeps its height when the on-screen keyboard comes up. */
+    var typing by mutableStateOf(PaneTyping.NEITHER)
+        private set
+
+    fun noteTyping() {
+        typing = if (devTools) PaneTyping.DEV_TOOLS else if (page) PaneTyping.PAGE else PaneTyping.NEITHER
+    }
 
     /** Whether a press here has brought the pane to the front just now. */
     var isPressed = false
@@ -202,6 +231,8 @@ fun TiledBrowserGrid(
     dragState: TabDragState? = null,
     /** The window has shrunk to a video, and shows nothing of the panes. */
     pictureInPicture: Boolean = false,
+    /** The developer tools open in some of the tabs; null for a browser without any. */
+    devTools: PaneDevTools? = null,
     /** Drawn over each visible pane's page, such as the find bar of the page being searched. */
     paneOverlay: @Composable BoxScope.(tab: BrowserTab) -> Unit = {}
 ) {
@@ -277,6 +308,7 @@ fun TiledBrowserGrid(
             key(placement.tabId) {
                 val fillsWindow = placement.tabId == fullscreenTabId
                 val rect = placement.rect
+                val size = DpSize(rect.width.dp * keptDp, rect.height.dp * keptDp)
                 BrowserPane(
                     paneIndex = paneIndex,
                     uiState = uiState,
@@ -291,6 +323,11 @@ fun TiledBrowserGrid(
                     internalPage = internalPage,
                     paneViewport = paneViewport,
                     paneOverlay = paneOverlay,
+                    // A fullscreen page, or a video in a small window, is there alone
+                    devTools = devTools?.takeUnless { fullscreen || pictureInPicture },
+                    size = size,
+                    compact = compact,
+                    onHoldCursor = { cursor -> resizeCursor = cursor },
                     modifier = if (fillsWindow) {
                         Modifier.zIndex(1f).size(totalWidth, totalHeight)
                     } else {
@@ -298,7 +335,7 @@ fun TiledBrowserGrid(
                             .offset(x = rect.left.dp * keptDp, y = rect.top.dp * keptDp)
                             // Not cut to a window that has become smaller
                             .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .size(width = rect.width.dp * keptDp, height = rect.height.dp * keptDp)
+                            .size(size)
                     }
                 )
             }
@@ -399,6 +436,11 @@ private fun BrowserPane(
     internalPage: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneOverlay: @Composable BoxScope.(tab: BrowserTab) -> Unit,
+    devTools: PaneDevTools?,
+    /** The pane's, for sharing it out between the page and its developer tools. */
+    size: DpSize,
+    compact: Boolean,
+    onHoldCursor: (PointerIcon?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tab = uiState.tabForPane(paneIndex) ?: return
@@ -411,7 +453,6 @@ private fun BrowserPane(
         label = "paneBorder"
     )
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
-    val latestKeyboardShare by rememberUpdatedState(keyboardShare)
     val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
@@ -425,8 +466,30 @@ private fun BrowserPane(
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
     // corners are painted over it instead, in the colour of the chrome around the pane.
     val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
-    LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden) {
+
+    val toolsState = devTools?.open?.get(tab.id)
+    val toolsContent = toolsState?.let(DevToolsContent::of)
+    val toolsKeyboard = remember { PaneKeyboard() }
+    val takenByKeyboard = if (toolsState == null) 0 else keyboardTakes(keyboardShare)
+    val bounds = if (devTools == null || toolsState == null) {
+        null
+    } else {
+        devToolsBounds(size, devTools.shares, takenByKeyboard, if (takenByKeyboard == 0) PaneTyping.NEITHER else focusNow.typing)
+    }
+    val latestBounds by rememberUpdatedState(bounds)
+    val latestDevTools by rememberUpdatedState(devTools)
+    val toolsDrag = remember { DevToolsDrag({ latestBounds?.place }, { latestDevTools?.actions }) }
+    var isDraggedByFinger by remember { mutableStateOf(false) }
+    // The page loses less to the keyboard than its pane where its tools are the ones to make room
+    val latestKeyboardShare by rememberUpdatedState(
+        if (bounds == null || takenByKeyboard == 0) keyboardShare else keyboardShare * bounds.takenFromPage / takenByKeyboard
+    )
+
+    LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden, toolsContent) {
         if (!isActive || hidden) return@LaunchedEffect
+        // Asked now: they may have been opened, and be meant, before the pane shows them
+        val toTools = !contentFocus.isForPage && contentFocus.isInDevTools(tab.id) &&
+            latestDevTools?.actions?.isOpen(tab.id) == true
         // A pane that comes to the front takes the keyboard along if it was in another one, and by a
         // press from anywhere: an address half typed was for the other one, too. (A page's or a
         // terminal's view, or a field here, has taken it itself by now.)
@@ -434,10 +497,15 @@ private fun BrowserPane(
         focusNow.isPressed = false
         // What the pane shows keeps it, if it is there already: to lose it and get it back closes a
         // page's open list and ends a terminal's selection
-        if ((contentFocus.isRequested && !focusNow.page) || comesAlong) paneFocus.requestFocus()
+        val isThere = if (toTools) focusNow.devTools else focusNow.page
+        if ((contentFocus.isRequested && !isThere) || comesAlong) paneFocus.requestFocus()
         // Also when the pane was left with it, and when it had no page yet to give it to
         if (focusNow.self) {
-            if (showsWebContent) onFocusWebContent(tab.id) else keyboard.taker?.invoke()
+            when {
+                toTools -> toolsKeyboard.taker?.invoke()
+                showsWebContent -> onFocusWebContent(tab.id)
+                else -> keyboard.taker?.invoke()
+            }
         }
         contentFocus.settle()
     }
@@ -468,6 +536,18 @@ private fun BrowserPane(
                 }
             )
             .tellsOfPresses(presses)
+            .then(
+                if (bounds == null) {
+                    Modifier
+                } else {
+                    Modifier.fingersTakeDivider(
+                        isBeside = bounds.place.isBeside,
+                        middle = { latestBounds?.middle ?: Dp.Infinity },
+                        drag = toolsDrag,
+                        onHeldChange = { isDraggedByFinger = it }
+                    )
+                }
+            )
             .pointerInput(paneIndex, isActive, hidden) {
                 if (!isActive && !hidden) {
                     // Observe the gesture's start without consuming it, so the page still receives it
@@ -484,44 +564,77 @@ private fun BrowserPane(
             }
             .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier.testTag("browser_pane_$paneIndex"))
     ) {
-        val whole = Modifier.onFocusChanged { focusNow.page = it.hasFocus }.fillMaxSize()
-        when {
-            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = whole)
-            tab.isNewTabPage -> NewTabPage(modifier = whole)
-            // RemBrowse's own pages (Settings) are native too; no web view is created for them
-            tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
-                internalPage(tab, whole)
+        // The page's part of the pane, which is all of it without tools. It is one box either way: the
+        // page's view is only moved and resized as they come and go.
+        Box(modifier = bounds?.page ?: Modifier.fillMaxSize()) {
+            val whole = Modifier
+                .onFocusChanged {
+                    focusNow.page = it.hasFocus
+                    focusNow.noteTyping()
+                    if (it.hasFocus) contentFocus.prefer(tab.id, devTools = false)
+                }
+                .fillMaxSize()
+            when {
+                tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = whole)
+                tab.isNewTabPage -> NewTabPage(modifier = whole)
+                // RemBrowse's own pages (Settings) are native too; no web view is created for them
+                tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
+                    internalPage(tab, whole)
+                }
+                tab.crashed -> CrashedPane(
+                    onReload = { onReloadPane(paneIndex) },
+                    modifier = whole
+                )
+                // Pages behind the window are stacked by the system, not by this box: one under
+                // a fullscreen page could show through it, so it gives its view up for the while
+                hidden && pageBehindWindow -> Unit
+                else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
+                    paneViewport(tab, whole)
+                }
             }
-            tab.crashed -> CrashedPane(
-                onReload = { onReloadPane(paneIndex) },
-                modifier = whole
-            )
-            // Pages behind the window are stacked by the system, not by this box: one under
-            // a fullscreen page could show through it, so it gives its view up for the while
-            hidden && pageBehindWindow -> Unit
-            else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
-                paneViewport(tab, whole)
+
+            // Over the start page too, when Back or Forward leads from there to a page
+            if (tab.isLoading) {
+                LinearProgressIndicator(
+                    progress = { tab.progress.coerceIn(5, 100) / 100f },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = colors.primary,
+                    trackColor = Color.Transparent,
+                    // A loading line, not a meter: no gap before the (invisible) track and no stop
+                    // dot at its end, which would sit alone at the top right of a square pane
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
             }
+
+            if (!hidden) CompositionLocalProvider(LocalPanePresses provides presses) { paneOverlay(tab) }
         }
 
-        // Over the start page too, when Back or Forward leads from there to a page
-        if (tab.isLoading) {
-            LinearProgressIndicator(
-                progress = { tab.progress.coerceIn(5, 100) / 100f },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = colors.primary,
-                trackColor = Color.Transparent,
-                // A loading line, not a meter: no gap before the (invisible) track and no stop
-                // dot at its end, which would sit alone at the top right of a square pane
-                gapSize = 0.dp,
-                drawStopIndicator = {}
+        if (devTools != null && toolsState != null && bounds != null) {
+            DevToolsDivider(
+                bounds = bounds,
+                actions = devTools.actions,
+                drag = toolsDrag,
+                isHeldByFinger = isDraggedByFinger,
+                onHeldChange = onHoldCursor,
+                onLeave = contentFocus::request
+            )
+            DevToolsPane(
+                tabId = tab.id,
+                state = toolsState,
+                devTools = devTools,
+                compact = compact,
+                keyboard = toolsKeyboard,
+                modifier = bounds.tools.onFocusChanged {
+                    focusNow.devTools = it.hasFocus
+                    focusNow.noteTyping()
+                    if (it.hasFocus) contentFocus.prefer(tab.id, devTools = true)
+                }
             )
         }
-
-        if (!hidden) CompositionLocalProvider(LocalPanePresses provides presses) { paneOverlay(tab) }
     }
 }
 
@@ -599,19 +712,24 @@ private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
  * @param onHeldChange the resize cursor while the divider is pressed, null once it is let go.
  */
 @Composable
-private fun SplitDivider(
+internal fun SplitDivider(
     vertical: Boolean,
     onDragStart: () -> Unit,
     onDragPx: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onReset: () -> Unit,
     onHeldChange: (PointerIcon?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    description: String = "Pane divider. Drag to resize",
+    resetLabel: String = "Reset to an even split",
+    tag: String = if (vertical) "split_divider_vertical" else "split_divider_horizontal",
+    /** Highlighted for another reason than the pointer's: it has the keyboard, or is dragged from beside it. */
+    isMarked: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     var isHeld by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
-    val highlighted = isHeld || isHovered
+    val highlighted = isHeld || isHovered || isMarked
 
     // The gesture below outlives recompositions, so it must always reach the latest lambdas;
     // otherwise a resized window would keep dividing by the old width.
@@ -653,8 +771,8 @@ private fun SplitDivider(
             .onPlaced { coordinates[0] = it }
             .pointerHoverIcon(resizeIcon)
             .semantics {
-                contentDescription = "Pane divider. Drag to resize"
-                onClick(label = "Reset to an even split") {
+                contentDescription = description
+                onClick(label = resetLabel) {
                     latestOnReset()
                     true
                 }
@@ -686,7 +804,7 @@ private fun SplitDivider(
                     }
                 )
             }
-            .testTag(if (vertical) "split_divider_vertical" else "split_divider_horizontal"),
+            .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
         DividerHandle(vertical = vertical, color = handleColor, thick = highlighted)
@@ -796,7 +914,7 @@ internal fun PointerButtons.hasOtherThanPrimary(): Boolean = isSecondaryPressed 
 private const val MouseSlopFraction = 0.125f / 18f
 
 /** How far the divider's grab area reaches over the edge of each neighbouring pane. */
-private val DividerGrabMargin = 6.dp
+internal val DividerGrabMargin = 6.dp
 
 /** A grip: an accent pill with two columns of dots, wider than the gap it sits in. */
 @Composable

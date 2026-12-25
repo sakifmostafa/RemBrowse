@@ -67,6 +67,7 @@ import com.rembrowser.rembrowse.data.OkHttpUpdateSource
 import com.rembrowser.rembrowse.data.PasswordFiles
 import com.rembrowser.rembrowse.data.SharedPrefsAddonUpdatePreferences
 import com.rembrowser.rembrowse.data.SharedPrefsDefaultExtensionStore
+import com.rembrowser.rembrowse.data.SharedPrefsDevToolsSizeStore
 import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsPasswordSettingsStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
@@ -104,6 +105,7 @@ import com.rembrowser.rembrowse.service.MediaPlayback
 import com.rembrowser.rembrowse.service.MediaTab
 import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
 import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
@@ -113,6 +115,7 @@ import com.rembrowser.rembrowse.ui.components.GoneFromPanes
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
 import com.rembrowser.rembrowse.ui.components.LocalKeyboardShare
+import com.rembrowser.rembrowse.ui.components.LocalPaneKeyboard
 import com.rembrowser.rembrowse.ui.components.PrivateTyping
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.WHOLE_PAGE_THUMBNAIL_ASPECT
@@ -120,6 +123,7 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
@@ -223,6 +227,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val translation: TranslationViewModel
     val passwords: PasswordsViewModel
     val savedPasswords: SavedPasswordsViewModel
+    val devTools: DevToolsViewModel
     val readingList = ReadingListViewModel((application as RemBrowseApplication).readingListStore)
 
     /**
@@ -420,6 +425,11 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             clipboard = AndroidPasswordClipboard(application),
             files = PasswordFiles(application.contentResolver),
             scope = viewModelScope
+        )
+        devTools = DevToolsViewModel(
+            tools = engine.devTools,
+            sizes = SharedPrefsDevToolsSizeStore(application),
+            isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application))
         )
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
@@ -677,7 +687,10 @@ class MainActivity : ComponentActivity() {
                 ) { resolveTheme(this@MainActivity, settings, systemIsDark) }
                 val darkTheme = theme.dark
                 LaunchedEffect(settings.themeMode) { applyNightModeToWindow(settings.themeMode) }
-                LaunchedEffect(darkTheme) { applyWindowTheme(darkTheme) }
+                LaunchedEffect(darkTheme) {
+                    applyWindowTheme(darkTheme)
+                    holder.devTools.setDark(darkTheme)
+                }
 
                 // Keep system bar icons legible against the chrome, and let pages that honour
                 // prefers-color-scheme match the browser.
@@ -754,6 +767,10 @@ class MainActivity : ComponentActivity() {
                             passwordsViewModel = holder.passwords,
                             savedPasswordsViewModel = holder.savedPasswords,
                             readingListViewModel = holder.readingList,
+                            devToolsViewModel = holder.devTools,
+                            devToolsViewport = { tabId, modifier ->
+                                DevToolsViewport(tabId, settings.pageRendering, pageBackground, modifier)
+                            },
                             homeScreen = holder.homeScreen,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
@@ -852,6 +869,40 @@ class MainActivity : ComponentActivity() {
         // The window's content sits in a layout that reads the browser's shortcuts before the
         // keyboard app (input method) sees them: see BrowserKeys.windowContent
         setContentView(keys.windowContent(interfaceScale.host(content)) { currentFocus })
+    }
+
+    /** The developer tools open for [tabId]'s page. They are a page as well, the engine's own. */
+    @Composable
+    private fun DevToolsViewport(tabId: String, rendering: PageRendering, background: Int, modifier: Modifier) {
+        val tools = holder.engine.devTools
+        val keyboard = LocalPaneKeyboard.current
+        // Always a texture, which screenshots of the window have in them as it is
+        val textured = if (rendering == PageRendering.LEGACY) rendering else PageRendering.STANDARD
+        key(textured) {
+            val shown = remember { arrayOfNulls<PaneGeckoView>(1) }
+            DisposableEffect(keyboard) {
+                val take: () -> Unit = { shown[0]?.requestFocus() }
+                keyboard?.taker = take
+                onDispose {
+                    if (keyboard?.taker === take) keyboard.taker = null
+                    shown[0]?.let(tools::detach)
+                }
+            }
+            AndroidView(
+                modifier = modifier.keepsHearingMouse(),
+                factory = { ctx ->
+                    PaneGeckoView(ctx, chromePointerIcon::isClaimed).apply {
+                        takesCode = true
+                        usePageRendering(textured)
+                        coverUntilFirstPaint(background)
+                        // As a press does
+                        onAccessibilityClick = { holder.browser.selectTab(tabId) }
+                        shown[0] = this
+                    }
+                },
+                update = { view -> tools.attach(tabId, view) }
+            )
+        }
     }
 
     /**
@@ -1063,7 +1114,12 @@ class MainActivity : ComponentActivity() {
         // With a terminal focused the shell keeps most keys (Ctrl+R, Ctrl+L, Alt+arrows...): the
         // sheet lists the keys that reach the browser there. Asked the same way as the shortcuts
         // themselves, so the sheet shows the keys that work right now.
-        data?.addAll(keyboardShortcutGroups(inTerminal = keys.terminalHasKeyboard(currentFocus)))
+        data?.addAll(
+            keyboardShortcutGroups(
+                inTerminal = keys.terminalHasKeyboard(currentFocus),
+                inDevTools = keys.devToolsHaveKeyboard(currentFocus)
+            )
+        )
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -1079,8 +1135,13 @@ class MainActivity : ComponentActivity() {
      */
     private var browserKeys: BrowserKeys? = null
     private val keys: BrowserKeys
-        get() = browserKeys
-            ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText, holder.passwords).also { browserKeys = it }
+        get() = browserKeys ?: BrowserKeys(
+            browser = holder.browser,
+            chrome = chrome,
+            onZoomTerminal = holder.terminal::zoomText,
+            passwords = holder.passwords,
+            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome)
+        ).also { browserKeys = it }
 
     @VisibleForTesting
     internal fun useKeys(keys: BrowserKeys) {

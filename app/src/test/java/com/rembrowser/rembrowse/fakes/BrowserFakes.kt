@@ -386,6 +386,7 @@ data class SitePermissionChange(
 
 class FakeBrowserEngine : BrowserEngine {
     val sessions = linkedMapOf<String, FakeSessionHandle>()
+    override val devTools = FakeDevTools { tabId -> sessions[tabId] }
     var enhancedPrivacy: Boolean? = null
     var httpsOnly: Boolean? = null
 
@@ -597,6 +598,7 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun closeSession(tabId: String) {
         withdrawPermissionAsks(tabId)
+        devTools.close(tabId)
         sessions.remove(tabId)?.close()
     }
 

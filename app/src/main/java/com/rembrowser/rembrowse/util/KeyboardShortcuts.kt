@@ -55,7 +55,10 @@ enum class BrowserShortcut {
     ZOOM_RESET,
 
     /** The article alone, or its page again (F9, or Ctrl+Alt+R as many laptops have no F keys). */
-    READER_VIEW
+    READER_VIEW,
+
+    /** The page's developer tools, open or closed (F12 and Ctrl+Shift+I, as in every other browser). */
+    DEV_TOOLS
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -164,6 +167,9 @@ object KeyboardShortcuts {
             ShortcutHelp("Bookmark this page", KeyEvent.KEYCODE_D, shortcut = BrowserShortcut.TOGGLE_BOOKMARK),
             ShortcutHelp("Take screenshot", KeyEvent.KEYCODE_S, alt = true, shortcut = BrowserShortcut.SCREENSHOT)
         ),
+        "Developer tools" to listOf(
+            ShortcutHelp("Developer tools", KeyEvent.KEYCODE_I, shift = true, shortcut = BrowserShortcut.DEV_TOOLS)
+        ),
         "Split view" to listOf(
             ShortcutHelp("Split view on or off", KeyEvent.KEYCODE_BACKSLASH, shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW),
             ShortcutHelp("Single pane", KeyEvent.KEYCODE_1, shortcut = BrowserShortcut.LAYOUT_SINGLE),
@@ -186,18 +192,19 @@ object KeyboardShortcuts {
      * still reach the browser (Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+T, Ctrl+Alt+S), takes the
      * Ctrl+Shift version of its Ctrl keys where that is what reaches it (Address bar, Go to
      * address, Command palette, Settings, Split view on or off), and is left out otherwise; a
-     * group left empty is left out too. So the sheet can't list keys that do something else.
+     * group left empty is left out too. So the sheet can't list keys that do something else. With
+     * the developer tools focused ([inDevTools]) it leaves out those that are theirs.
      */
-    fun helpGroups(inTerminal: Boolean): List<Pair<String, List<ShortcutHelp>>> =
+    fun helpGroups(inTerminal: Boolean, inDevTools: Boolean = false): List<Pair<String, List<ShortcutHelp>>> =
         HELP_GROUPS
-            .map { (title, rows) -> title to rows.mapNotNull { it.asWorkingIn(inTerminal) } }
+            .map { (title, rows) -> title to rows.mapNotNull { it.asWorkingIn(inTerminal, inDevTools) } }
             .filter { (_, rows) -> rows.isNotEmpty() }
 
     /** This row with the keys that press its shortcut ([helpGroups]), or null if none do. */
-    private fun ShortcutHelp.asWorkingIn(inTerminal: Boolean): ShortcutHelp? {
+    private fun ShortcutHelp.asWorkingIn(inTerminal: Boolean, inDevTools: Boolean): ShortcutHelp? {
         val ctrlShift = if (inTerminal && ctrl && !shift && !alt) copy(shift = true) else null
         return listOfNotNull(this, ctrlShift).firstOrNull { help ->
-            resolve(help.keyCode, help.ctrl, help.shift, help.alt, inTerminal = inTerminal) == shortcut
+            resolve(help.keyCode, help.ctrl, help.shift, help.alt, inTerminal = inTerminal, inDevTools = inDevTools) == shortcut
         }
     }
 
@@ -271,11 +278,38 @@ object KeyboardShortcuts {
         BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
         BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.GO_TO_ADDRESS, BrowserShortcut.FIND_IN_PAGE,
         BrowserShortcut.FIND_NEXT, BrowserShortcut.FIND_PREVIOUS, BrowserShortcut.PRINT,
-        BrowserShortcut.SCREENSHOT -> true
+        BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS -> true
         else -> false
     }
 
+    /**
+     * What the browser keeps for itself while the page's developer tools have the keyboard: tabs,
+     * the address bar, the palette, Settings, and what is about the page beside them. Every other
+     * key is theirs, as Ctrl+F, Ctrl+P, Ctrl+S and the zoom keys are.
+     */
+    private val KEPT_IN_DEV_TOOLS = setOf(
+        BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.CLOSE_TAB,
+        BrowserShortcut.REOPEN_CLOSED_TAB, BrowserShortcut.NEXT_TAB, BrowserShortcut.PREVIOUS_TAB,
+        BrowserShortcut.FOCUS_ADDRESS_BAR, BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.OPEN_SETTINGS,
+        BrowserShortcut.RELOAD, BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS
+    )
+
     fun resolve(
+        keyCode: Int,
+        ctrl: Boolean,
+        shift: Boolean = false,
+        alt: Boolean = false,
+        meta: Boolean = false,
+        repeatCount: Int = 0,
+        inTerminal: Boolean = false,
+        /** The page's developer tools have the keyboard: see [KEPT_IN_DEV_TOOLS]. */
+        inDevTools: Boolean = false
+    ): BrowserShortcut? =
+        resolveInPage(keyCode, ctrl, shift, alt, meta, repeatCount, inTerminal)
+            // A mouse's Forward button is about the page, wherever the keyboard is
+            ?.takeIf { !inDevTools || it in KEPT_IN_DEV_TOOLS || keyCode == KeyEvent.KEYCODE_FORWARD }
+
+    private fun resolveInPage(
         keyCode: Int,
         ctrl: Boolean,
         shift: Boolean = false,
@@ -308,6 +342,7 @@ object KeyboardShortcuts {
             return BrowserShortcut.RELOAD
         }
 
+        if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F12) return BrowserShortcut.DEV_TOOLS
         if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F9) return BrowserShortcut.READER_VIEW
         if (ctrl && alt && !shift && keyCode == KeyEvent.KEYCODE_R) return BrowserShortcut.READER_VIEW
 
@@ -340,6 +375,7 @@ object KeyboardShortcuts {
         // A new terminal, as in terminal apps: the same keys inside a terminal and out
         if (keyCode == KeyEvent.KEYCODE_T && shift) return BrowserShortcut.NEW_TERMINAL
         if (keyCode == KeyEvent.KEYCODE_N && shift) return BrowserShortcut.NEW_PRIVATE_TAB
+        if (keyCode == KeyEvent.KEYCODE_I && shift) return BrowserShortcut.DEV_TOOLS
         // Other Ctrl+Shift+<key> combinations belong to the page or the system, not to us.
         if (shift) return null
 

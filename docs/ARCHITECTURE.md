@@ -449,7 +449,7 @@ What it relies on in the engine (162), and what happens when it never comes:
 
 | Event | For | Without it |
 |---|---|---|
-| "ready" from the tools (`tools-window.js`) | `isReady`; tasks wait for it | After 30 s they count as failed, close, and `onDevToolsFailed` says so |
+| "ready" from the tools (`tools-window.js`) | `isReady`; tasks wait for it | After 30 s they count as failed and close; `DevToolsState.hasFailed` says so until they are tried again or put away |
 | The answer to "close" | Closing the session once the page is let go of | It closes after 3 s anyway, or 30 s if the tools were still opening |
 | "contextmenu" in the page (`actors/ContentDelegateChild.sys.mjs`, `handleEvent`) | Remembers the pressed element for "Inspect element" | The tools open with the page's body |
 | The window's name, which is the session's id (`GeckoSession.open`) | Extensions don't take the tools for a tab | An extension sees one tab more, and can load the tools again, not what is in them |

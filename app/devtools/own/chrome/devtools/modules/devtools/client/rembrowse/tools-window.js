@@ -59,6 +59,8 @@ class ToolsWindow {
     this.isPrivate = window.browsingContext.usePrivateBrowsing;
     /** Whether a finger pressed last, which stays on nothing: what shows under a mouse has to go by itself. */
     this.byFinger = false;
+    /** The menus and panels open over the tools, in that order, with what closes each. */
+    this.popups = new Map();
     /** Where the panels keep what they note for the next time: the console's history, breakpoints. */
     this.storage = this.isPrivate ? new MemoryStorage() : asyncStorage;
   }
@@ -178,7 +180,7 @@ class ToolsWindow {
   /** What the app asks for, over the dispatcher. */
   onEvent(event, data, callback) {
     this.#do(data).then(
-      () => callback?.onSuccess(true),
+      answer => callback?.onSuccess(answer !== false),
       error => callback?.onError(String(error))
     );
   }
@@ -186,11 +188,16 @@ class ToolsWindow {
   async #do({ what, tool, dark }) {
     if (what == "theme") {
       setTheme(dark);
-      return;
+      return true;
     }
     if (what == "close") {
       await this.#close();
-      return;
+      return true;
+    }
+    if (what == "close-popup") {
+      const [close] = [...this.popups.values()].slice(-1);
+      close?.();
+      return !!close;
     }
     const toolbox = await this.#toolbox.promise;
     switch (what) {
@@ -211,6 +218,7 @@ class ToolsWindow {
       default:
         throw new Error(`Unknown: ${what}`);
     }
+    return true;
   }
 
   /** The app closes this window at the answer, so it waits until the tools have let go of all. */
@@ -277,6 +285,7 @@ class ToolsWindow {
       // Its window went first
     }
     this.#page = this.#input = null;
+    this.popups.clear();
     if (inUse === this) {
       inUse = null;
     }

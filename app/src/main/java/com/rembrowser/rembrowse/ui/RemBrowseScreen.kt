@@ -98,6 +98,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.HomeScreenResult
@@ -133,6 +134,9 @@ import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
+import com.rembrowser.rembrowse.ui.components.DevToolsMenuEntry
+import com.rembrowser.rembrowse.ui.components.DevToolsNoticeBar
+import com.rembrowser.rembrowse.ui.components.PaneDevTools
 import com.rembrowser.rembrowse.ui.components.DownloadNoticeBar
 import com.rembrowser.rembrowse.ui.components.FindInPageActions
 import com.rembrowser.rembrowse.ui.components.FindInPageOverlay
@@ -210,6 +214,7 @@ import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
 import com.rembrowser.rembrowse.util.LinkCleaner
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
@@ -372,12 +377,18 @@ class BrowserChromeState {
     }
 
     /**
-     * Hands keyboard focus to the page in the focused pane. Used whenever a text field is done
-     * (Enter or Esc in the address bar, closing the tab switcher) so focus always lands
-     * somewhere deliberate instead of on whichever button happens to be first in the window.
+     * Hands keyboard focus to the page in the focused pane, or to its developer tools if they had it
+     * last. Used whenever a text field is done (Enter or Esc in the address bar, closing the tab
+     * switcher) so focus always lands somewhere deliberate instead of on whichever button happens to
+     * be first in the window.
      */
     fun focusContent() {
         contentFocus.request()
+    }
+
+    /** As [focusContent], but to the page in any case: an address was sent, or a search in it is over. */
+    fun focusPage() {
+        contentFocus.request(forPage = true)
     }
 
     /**
@@ -442,6 +453,10 @@ fun RemBrowseScreen(
     savedPasswordsViewModel: SavedPasswordsViewModel? = null,
     /** Pages saved to read later; null leaves them out. */
     readingListViewModel: ReadingListViewModel? = null,
+    /** The developer tools of the pages; null leaves them out. */
+    devToolsViewModel: DevToolsViewModel? = null,
+    /** The developer tools open for a tab. */
+    devToolsViewport: @Composable (tabId: String, modifier: Modifier) -> Unit = { _, _ -> },
     /** Pages on the Home screen; null leaves them out. */
     homeScreen: HomeScreenShortcuts? = null,
     /**
@@ -515,6 +530,21 @@ fun RemBrowseScreen(
     val pageBackOn = !chrome.showTabSwitcher && browserState.canNavigateBack(browserState.activeTab)
     BackHandler(enabled = pageBackOn) {
         browserViewModel.goBack(pageFirst = true)
+    }
+    val devTools = remember(browserViewModel, devToolsViewModel, chrome) {
+        devToolsViewModel?.let { DevToolsCommands(browserViewModel, it, chrome) }
+    }
+    val devToolsOpen = devToolsViewModel?.open?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val devToolsShares = devToolsViewModel?.shares?.collectAsStateWithLifecycle()?.value ?: DevToolsShares()
+    val devToolsNotice = devToolsViewModel?.notice?.collectAsStateWithLifecycle()?.value
+    val paneDevTools = remember(devTools, devToolsOpen, devToolsShares, devToolsViewport) {
+        devTools?.let { PaneDevTools(devToolsOpen, devToolsShares, it, devToolsViewport) }
+    }
+    // Before the page's: a menu open in them closes first. Then, where a finger is all there is to work
+    // them, the tools do; with a mouse Back is the page's, as in every browser.
+    val devToolsBackOn = !chrome.showTabSwitcher && browserState.activeTabId in devToolsOpen
+    BackHandler(enabled = devToolsBackOn) {
+        devTools?.goBack(closesThem = !backAtRootStays) { if (pageBackOn) browserViewModel.goBack(pageFirst = true) }
     }
     val closeTabSwitcher = {
         chrome.showTabSwitcher = false
@@ -708,7 +738,7 @@ fun RemBrowseScreen(
             onClose = {
                 browserViewModel.closeFindInPage()
                 // Back to the page that was being searched
-                chrome.focusContent()
+                chrome.focusPage()
             }
         )
     }
@@ -1161,6 +1191,7 @@ fun RemBrowseScreen(
                         onSubmitAddressBar = {
                             chrome.showTabSwitcher = false
                             browserViewModel.submitAddressBar()
+                            chrome.focusPage()
                         },
                         onLeaveAddressBar = chrome::focusContent,
                         onBack = { browserViewModel.goBack() },
@@ -1210,10 +1241,18 @@ fun RemBrowseScreen(
                         onToggleReader = browserViewModel::toggleReader,
                         inReadingList = readingListEntry != null,
                         onToggleReadingList = toggleReadingList,
+                        devTools = devTools?.let { tools ->
+                            DevToolsMenuEntry(
+                                isOpen = browserState.activeTabId in devToolsOpen,
+                                canInspect = { browserState.activeTabId?.let { devToolsViewModel?.canInspect(it) } == true },
+                                onToggle = tools::toggle
+                            )
+                        },
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
                             browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                            chrome.focusPage()
                             closeTabSwitcher()
                         },
                         onSelectTab = { tabId ->
@@ -1234,6 +1273,7 @@ fun RemBrowseScreen(
                             dragState = tabDrag,
                             onReloadPane = browserViewModel::reloadOrStop,
                             contentFocus = chrome.contentFocus,
+                            devTools = paneDevTools,
                             onFocusWebContent = onFocusWebContent,
                             internalPage = { tab, pageModifier ->
                                 if (tab.isTerminal && terminalViewModel != null) {
@@ -1347,11 +1387,15 @@ fun RemBrowseScreen(
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                             if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
+                                            if (action == PageMenuAction.INSPECT_ELEMENT) devTools?.inspectPressedElement(menu.tabId)
                                         }
                                         browserViewModel.onPageMenuAction(action)
                                     },
                                     onDismiss = browserViewModel::dismissPageMenu,
-                                    canShrinkVideo = onShrinkVideo != null
+                                    canShrinkVideo = onShrinkVideo != null,
+                                    canInspect = {
+                                        devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.canInspect(tab.id)
+                                    }
                                 )
                             }
                         )
@@ -1439,6 +1483,7 @@ fun RemBrowseScreen(
                     }
                 )
                 VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
+                DevToolsNoticeBar(notice = devToolsNotice, onDismiss = { devToolsViewModel?.dismissNotice() })
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
                 ReaderFailureBar(failure = readerFailure, onDismiss = browserViewModel::dismissReaderFailure)
@@ -1558,7 +1603,7 @@ fun RemBrowseScreen(
     // other handler's enabled condition is in anotherBackHandlerOn: a new handler belongs there too.
     KeyboardFirstBackHandler(
         keyboardUp = keyboardUp,
-        anotherBackHandlerOn = backAtRootStays || pageBackOn || chrome.showTabSwitcher || fullscreen ||
+        anotherBackHandlerOn = backAtRootStays || pageBackOn || devToolsBackOn || chrome.showTabSwitcher || fullscreen ||
             findBarBackOn || terminalTouchSelectionOn || chrome.tabRailOverlayOpen || screenCapture.isSelecting
     )
 
@@ -1727,6 +1772,7 @@ fun RemBrowseScreen(
             otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                chrome.focusPage()
                 closeTabSwitcher()
             },
             onSelectTab = { tabId ->
@@ -1753,6 +1799,7 @@ fun RemBrowseScreen(
             otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                chrome.focusPage()
                 closeTabSwitcher()
             },
             onNavigateInNewTab = { input ->

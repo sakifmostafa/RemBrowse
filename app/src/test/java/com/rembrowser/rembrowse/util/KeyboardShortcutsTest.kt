@@ -409,7 +409,10 @@ class KeyboardShortcutsTest {
                 KeyboardShortcuts.resolve(help.keyCode, help.ctrl, help.shift, help.alt, meta = false, repeatCount = 0)
             )
         }
-        assertEquals(listOf("Tabs", "Navigation", "Page", "Split view", "RemBrowse"), KeyboardShortcuts.HELP_GROUPS.map { it.first })
+        assertEquals(
+            listOf("Tabs", "Navigation", "Page", "Developer tools", "Split view", "RemBrowse"),
+            KeyboardShortcuts.HELP_GROUPS.map { it.first }
+        )
         assertEquals("Each row is listed once", all.size, all.map { it.label }.toSet().size)
         assertEquals("Each command is listed once", all.size, all.map { it.shortcut }.toSet().size)
     }
@@ -478,8 +481,8 @@ class KeyboardShortcutsTest {
             listOf(
                 // Ctrl+Shift+N is a terminal's New tab, and Alt+Shift+T the shell's
                 "New private tab", "Reopen closed tab",
-                "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Reader view", "Bookmark this page", "Single pane", "Side by side",
-                "Stacked", "Grid", "One left, two right", "History", "Downloads"
+                "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Reader view", "Bookmark this page",
+                "Developer tools", "Single pane", "Side by side", "Stacked", "Grid", "One left, two right", "History", "Downloads"
             ),
             leftOut.map { it.label }
         )
@@ -492,6 +495,46 @@ class KeyboardShortcutsTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun theDeveloperTools_haveTheKeysOfEveryBrowser_exceptInATerminal() {
+        fun inspect(inTerminal: Boolean = false, inDevTools: Boolean = false, repeatCount: Int = 0) = listOf(
+            KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F12, ctrl = false, repeatCount = repeatCount, inTerminal = inTerminal, inDevTools = inDevTools),
+            KeyboardShortcuts.resolve(
+                KeyEvent.KEYCODE_I, ctrl = true, shift = true, repeatCount = repeatCount, inTerminal = inTerminal, inDevTools = inDevTools
+            )
+        )
+        assertEquals(listOf(BrowserShortcut.DEV_TOOLS, BrowserShortcut.DEV_TOOLS), inspect())
+        assertEquals("They close them, too", listOf(BrowserShortcut.DEV_TOOLS, BrowserShortcut.DEV_TOOLS), inspect(inDevTools = true))
+        assertEquals("Held, they open them once", listOf(null, null), inspect(repeatCount = 1))
+        assertEquals(listOf(null, null), inspect(inTerminal = true))
+        assertNull("Italics are the page's", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_I, ctrl = true))
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F12, ctrl = false, shift = true))
+    }
+
+    @Test
+    fun withTheKeyboardInTheDeveloperTools_theBrowserKeepsOnlyWhatItNeeds() {
+        fun key(code: Int, ctrl: Boolean = true, shift: Boolean = false, alt: Boolean = false) =
+            KeyboardShortcuts.resolve(code, ctrl, shift, alt, inDevTools = true)
+        assertEquals(BrowserShortcut.NEW_TAB, key(KeyEvent.KEYCODE_T))
+        assertEquals(BrowserShortcut.CLOSE_TAB, key(KeyEvent.KEYCODE_W))
+        assertEquals(BrowserShortcut.NEXT_TAB, key(KeyEvent.KEYCODE_TAB))
+        assertEquals(BrowserShortcut.PREVIOUS_TAB, key(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals(BrowserShortcut.FOCUS_ADDRESS_BAR, key(KeyEvent.KEYCODE_L))
+        assertEquals(BrowserShortcut.COMMAND_PALETTE, key(KeyEvent.KEYCODE_K))
+        assertEquals(BrowserShortcut.OPEN_SETTINGS, key(KeyEvent.KEYCODE_COMMA))
+        assertEquals(BrowserShortcut.RELOAD, key(KeyEvent.KEYCODE_R))
+        assertEquals(BrowserShortcut.RELOAD, key(KeyEvent.KEYCODE_F5, ctrl = false))
+        assertEquals("A mouse's button is about the page", BrowserShortcut.FORWARD, key(KeyEvent.KEYCODE_FORWARD, ctrl = false))
+        listOf(
+            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_D,
+            KeyEvent.KEYCODE_H, KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_0,
+            KeyEvent.KEYCODE_BACKSLASH
+        ).forEach { assertNull("Ctrl+${KeyEvent.keyCodeToString(it)}", key(it)) }
+        listOf(KeyEvent.KEYCODE_F3, KeyEvent.KEYCODE_F8, KeyEvent.KEYCODE_F9, KeyEvent.KEYCODE_F10, KeyEvent.KEYCODE_F11, KeyEvent.KEYCODE_ESCAPE)
+            .forEach { assertNull(KeyEvent.keyCodeToString(it), key(it, ctrl = false)) }
+        assertNull("Alt+Left steps through what was looked at", key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true))
     }
 
     @Test

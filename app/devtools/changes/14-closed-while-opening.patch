@@ -32,7 +32,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
    #errorCount;
    #hostType;
    #inspectorExtensionSidebars;
-@@ -2878,6 +2880,11 @@ class Toolbox extends EventEmitter {
+@@ -2875,6 +2877,11 @@ class Toolbox extends EventEmitter {
        this.emit(id + "-init", iframe);
  
        const onLoad = async () => {
@@ -44,7 +44,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
          // Try to set the dir attribute as early as possible.
          this.setIframeDocumentDir(iframe);
  
-@@ -2916,6 +2923,12 @@ class Toolbox extends EventEmitter {
+@@ -2913,6 +2920,12 @@ class Toolbox extends EventEmitter {
  
          // Wait till the panel is fully ready and fire 'ready' events.
          Promise.resolve(built).then(panel => {
@@ -57,7 +57,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
            this.#toolPanels.set(id, panel);
  
            // Make sure to decorate panel object with event API also in case
-@@ -2952,7 +2965,12 @@ class Toolbox extends EventEmitter {
+@@ -2949,7 +2962,12 @@ class Toolbox extends EventEmitter {
        // if the (xul chrome) iframe is loaded in a content docshell.
        if (iframe.contentWindow) {
          const loadingUrl = definition.url || "about:blank";
@@ -71,7 +71,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
        } else {
          const callback = () => {
            iframe.removeEventListener("DOMContentLoaded", callback);
-@@ -4374,6 +4392,7 @@ class Toolbox extends EventEmitter {
+@@ -4371,6 +4389,7 @@ class Toolbox extends EventEmitter {
  
    async #destroyToolbox() {
      this.emit("destroy");
@@ -79,7 +79,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
  
      // This flag will be checked by Fronts in order to decide if they should
      // skip their destroy.
-@@ -4436,7 +4455,17 @@ class Toolbox extends EventEmitter {
+@@ -4433,7 +4452,17 @@ class Toolbox extends EventEmitter {
      }
      this.destroyHarAutomation();
  
@@ -98,7 +98,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
        try {
          gDevTools.emit(id + "-destroy", this, panel);
          this.emit(id + "-destroy", panel);
-@@ -4543,7 +4572,10 @@ class Toolbox extends EventEmitter {
+@@ -4540,7 +4569,10 @@ class Toolbox extends EventEmitter {
              }
  
              if (this.#sourceMapURLService) {
@@ -110,7 +110,7 @@ diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chro
                this.#sourceMapURLService.destroy();
                this.#sourceMapURLService = null;
              }
-@@ -4570,6 +4602,11 @@ class Toolbox extends EventEmitter {
+@@ -4567,6 +4599,11 @@ class Toolbox extends EventEmitter {
              // some fronts unresponsive and block the cleanup.
              return this.commands.destroy();
            }, console.error)

@@ -368,11 +368,27 @@ class GeckoSessionHandle(
 
     override fun setKeepsPlaying(keeps: Boolean) {
         runOnMain {
-            if (keepsPlaying == keeps) return@runOnMain
             keepsPlaying = keeps
-            val priority = if (keeps) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
-            if (session.isOpen) session.setPriorityHint(priority)
+            showWhetherSpared()
         }
+    }
+
+    /** Whether its developer tools are open. They would close with the page's process. */
+    internal var isInspected = false
+        set(value) {
+            field = value
+            showWhetherSpared()
+        }
+
+    private var isSpared = false
+
+    /** Asks Android to end another process first when memory runs short. */
+    private fun showWhetherSpared() {
+        val spared = keepsPlaying || isInspected
+        if (isSpared == spared) return
+        isSpared = spared
+        val priority = if (spared) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+        if (session.isOpen) session.setPriorityHint(priority)
     }
 
     override fun performMedia(command: MediaCommand) {
@@ -568,8 +584,14 @@ class GeckoBrowserEngine(
         },
         after = mainHandler::callLater,
         pageOf = { tabId ->
-            sessions[tabId]?.takeIf { it.session.isOpen }?.let { GeckoDevTools.InspectedPage(it.session, it.listener) }
+            sessions[tabId]
+                // Its process has ended, and it would come back only once the tab is seen
+                ?.also { if (it.page.isGone) it.reload() }
+                ?.takeIf { it.session.isOpen }
+                ?.let { GeckoDevTools.InspectedPage(it.session, it.listener) }
         },
+        isFromTheWeb = { tabId -> sessions[tabId]?.page?.isFromTheWeb == true },
+        onInspected = { tabId, isInspected -> sessions[tabId]?.isInspected = isInspected },
         onPrivateWindowClosed = { privateDataSweep.sessionClosed() }
     )
 
