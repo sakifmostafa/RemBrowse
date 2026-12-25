@@ -211,7 +211,7 @@ class SharedPrefsTerminalStore(context: Context) : TerminalStore {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { i -> runCatching { parse(array.getJSONObject(i)) }.getOrNull() }
         }.getOrElse {
-            Log.w(TAG, "Could not read the saved $key", it)
+            logUnreadable(TAG, "saved $key", it)
             emptyList()
         }
     }

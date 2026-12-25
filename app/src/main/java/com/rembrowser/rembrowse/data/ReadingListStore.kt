@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListEntry
@@ -47,7 +46,7 @@ class SharedPrefsReadingListStore(
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring an unreadable reading list", e)
+            logUnreadable(TAG, "a reading list", e)
             emptyList()
         }
     }

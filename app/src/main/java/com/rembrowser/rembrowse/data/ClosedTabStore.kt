@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.TabGroup
@@ -47,7 +46,7 @@ class SharedPrefsClosedTabStore(
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable closed tabs", e)
+            logUnreadable(TAG, "a list of closed tabs", e)
             emptyList()
         }
     }
