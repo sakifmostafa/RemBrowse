@@ -10,11 +10,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,9 +102,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -136,8 +147,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
 import coil3.memory.MemoryCache
@@ -700,17 +713,7 @@ fun Modifier.touchLongPress(label: String, onLongPress: () -> Unit): Modifier {
                 val onScreen = down.type == PointerType.Touch || down.type == PointerType.Stylus
                 // A touchpad's right click can arrive as a finger with a button down
                 if (!onScreen || currentEvent.buttons.areAnyPressed) return@awaitEachGesture
-                // Null when the time ran out with the finger still down and still
-                val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                        if (!change.pressed || change.isConsumed || moved || event.changes.size > 1) break
-                    }
-                    true
-                }
-                if (endedEarly != null) return@awaitEachGesture
+                if (!restsAfter(down, PointerEventPass.Initial)) return@awaitEachGesture
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 latest()
                 // Until the finger lifts, nothing underneath takes it as a tap or a scroll
@@ -720,6 +723,24 @@ fun Modifier.touchLongPress(label: String, onLongPress: () -> Unit): Modifier {
                 } while (event.changes.any { it.pressed })
             }
         }
+}
+
+/**
+ * Waits for the long-press time, and says whether the finger that went [down] was there all along:
+ * still, alone, and with nothing taking its moves before [pass].
+ */
+internal suspend fun AwaitPointerEventScope.restsAfter(down: PointerInputChange, pass: PointerEventPass): Boolean {
+    // Null when the time ran out with the finger still down and still
+    val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+        while (true) {
+            val event = awaitPointerEvent(pass)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+            if (!change.pressed || change.isConsumed || moved || event.changes.size > 1) break
+        }
+        true
+    }
+    return endedEarly == null
 }
 
 /**
@@ -834,16 +855,23 @@ fun RemDropdownMenu(
     /** Not focusable for a menu that acts on a text field, which must keep its focus meanwhile. */
     properties: PopupProperties = PopupProperties(focusable = true),
     anchor: MenuAnchor? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
+    if (expanded) {
+        LocalOpenMenus.current?.NoteOne()
+        NotesItsGoing()
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier
+            .ignoresHeldKey()
             .widthIn(min = 220.dp)
             .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow) else Modifier),
         offset = offset,
+        scrollState = scrollState,
         properties = properties,
         shape = MaterialTheme.shapes.medium,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -853,6 +881,74 @@ fun RemDropdownMenu(
         content = content
     )
 }
+
+/**
+ * Counts the open menus of what provides it as [LocalOpenMenus]. A menu is a window of its own: the
+ * pointer that goes to it leaves what is under it, and nobody says when the menu is gone.
+ */
+@Stable
+internal class OpenMenus {
+    private var count by mutableIntStateOf(0)
+    val areOpen: Boolean get() = count > 0
+
+    /** Counts one for as long as it is in the composition. */
+    @Composable
+    fun NoteOne() = DisposableEffect(this) {
+        count++
+        onDispose { count-- }
+    }
+}
+
+internal val LocalOpenMenus = staticCompositionLocalOf<OpenMenus?> { null }
+
+/**
+ * Keeps a held Enter with what it was pressed on. A row uses none of the key's repeats, and an Enter
+ * nobody used moves the focus inside what has it (Compose's AndroidComposeView.onKeyEvent): from a
+ * tab to its close button, which the next repeat pressed and letting go clicked. For the outermost
+ * container, which hears of a key only when the page, terminal or field with the focus left it: the
+ * window's, and that of every dialog with buttons in its rows, as a dialog is a window of its own.
+ */
+internal fun Modifier.keepsHeldKeyInPlace(): Modifier = onKeyEvent { it.isHeldPress() }
+
+/**
+ * Keeps the key that opened a menu, still held, from choosing in it. Holding Enter on a tab opens
+ * its menu; the menu is a window of its own, takes the focus, and gets the key's repeats and its
+ * release. Compose's clickables take the first repeat they see for a press, so letting go chose the
+ * first row: Close tab.
+ */
+private fun Modifier.ignoresHeldKey(): Modifier = onPreviewKeyEvent { it.isHeldPress() }
+
+/**
+ * Keeps a key pressed before this window opened, and still held, from pressing anything in it. The
+ * palette runs a command as Enter goes down, and what the command asks is a window of its own: it
+ * takes the focus and gets the key's repeats and its release, so holding Enter answered the
+ * question too. A key pressed in here goes on as ever, as Space does in a name. For the outermost
+ * of what a dialog shows.
+ */
+@Composable
+internal fun Modifier.ignoresKeyPressedBefore(): Modifier {
+    val pressedHere = remember { mutableSetOf<Key>() }
+    return onPreviewKeyEvent { event ->
+        when {
+            event.isHeldPress() -> event.key !in pressedHere
+            event.isPress() -> {
+                pressedHere += event.key
+                false
+            }
+            // Buttons ignore a release without its press. Not so Save as PDF, which waits for that alone
+            event.type == KeyEventType.KeyUp && event.key in PressingKeys -> !pressedHere.remove(event.key)
+            else -> false
+        }
+    }
+}
+
+/** A repeat of a held key that presses what has the focus. */
+private fun KeyEvent.isHeldPress(): Boolean = isPress() && nativeKeyEvent.repeatCount > 0
+
+/** A key goes down, or is held down, that presses what has the focus. */
+internal fun KeyEvent.isPress(): Boolean = type == KeyEventType.KeyDown && key in PressingKeys
+
+private val PressingKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter)
 
 /**
  * A menu row's padding: Material 3 Expressive's, 12dp above and below the text, at the usual font
@@ -943,10 +1039,11 @@ fun RemSelectableMenuItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true
 ) {
+    val hasEnd = selected || trailingIcon != null
     SelectableDropdownMenuItem(
         selected = selected,
         onClick = onClick,
-        text = text,
+        text = if (hasEnd) ({ Box(Modifier.leavingRoom(MenuTickRoom)) { text() } }) else text,
         shapes = MenuDefaults.itemShapes(),
         modifier = modifier,
         leadingIcon = leadingIcon,
@@ -971,7 +1068,20 @@ private fun selectableMenuItemColors() = MenuDefaults.selectableItemColors(
 /** The tick at the end of a chosen menu row, in the row's content colour. */
 @Composable
 private fun MenuTick() {
-    Icon(imageVector = Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+    Icon(imageVector = Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp).testTag("menu_tick"))
+}
+
+/** What Material counts for the tick when it sizes a menu: a slot of 20dp and 8dp before it. */
+private val MenuTickRoom = 28.dp
+
+/**
+ * Leaves [room] of the width there is to what follows. Material's selectable menu item measures
+ * its text first and gives the tick what remains: nothing beside a long name, or a text that fills
+ * the row.
+ */
+private fun Modifier.leavingRoom(room: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.offset(horizontal = -room.roundToPx()))
+    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }
 
 /**
@@ -997,7 +1107,9 @@ fun <T> ConnectedChoiceGroup(
     onSelect: (T) -> Unit,
     label: (T) -> String,
     testTag: (T) -> String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: (T) -> Boolean = { true },
+    optionModifier: (T) -> Modifier = { Modifier }
 ) {
     @Composable
     fun choice(index: Int, option: T, connected: Boolean) {
@@ -1007,7 +1119,7 @@ fun <T> ConnectedChoiceGroup(
         } else {
             null
         }
-        val buttonModifier = Modifier
+        val buttonModifier = optionModifier(option)
             .semantics { role = Role.RadioButton }
             .testTag(testTag(option))
         val text: @Composable RowScope.() -> Unit = { Text(text = label(option), maxLines = 1) }
@@ -1016,6 +1128,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -1029,6 +1142,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 content = text
             )
@@ -1201,6 +1315,7 @@ internal fun NoticeSnackbar(
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    NotesItsGoing()
     // The accent is meant for the normal surfaces; on the inverse one the ring takes the inverse accent
     CompositionLocalProvider(
         LocalFocusRingColor provides colors.inversePrimary,
@@ -1292,16 +1407,23 @@ fun RemDialog(
     maxWidth: Dp = 560.dp,
     maxHeight: Dp = 640.dp,
     testTag: String? = null,
+    /** Android then keeps the dialog out of screenshots and recordings. */
+    isSecret: Boolean = false,
     headerActions: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = if (isSecret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
+        )
     ) {
         TouchpadAsMouseInDialog()
         Surface(
             modifier = modifier
+                .ignoresKeyPressedBefore()
+                .keepsHeldKeyInPlace()
                 .padding(16.dp)
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()
@@ -1323,7 +1445,8 @@ fun RemDialog(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
+                        // A second line for large text on a phone
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)

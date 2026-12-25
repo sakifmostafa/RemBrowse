@@ -247,11 +247,11 @@ class BackNavigationUiTest {
             engine.sessions.getValue(tab).simulateFullScreen(true)
         }
         composeRule.waitForIdle()
+        assertFalse("The page has the whole window: what was open over it goes", chrome.showTabSwitcher)
 
         pressBack()
         assertEquals(1, engine.sessions.getValue(tab).exitFullScreenCount)
         assertNull(browserVm.uiState.value.fullscreenTabId)
-        assertTrue("The switcher is back, still open", chrome.showTabSwitcher)
         assertNotNull(browserVm.findInPage.value)
         assertEquals(0, goBackCount(tab))
     }
@@ -842,22 +842,21 @@ class BackNavigationUiTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun inASplit_theTouchSelectionGoesBeforeThePageBesideItGoesBack() {
+    fun inASplit_theTouchSelectionGoesAsThePageBesideItComesToTheFront_andBackIsThatPages() {
         val page = launchOnAPageWithHistory(terminalVm)
         composeRule.runOnUiThread { browserVm.setLayoutMode(LayoutMode.SPLIT_1X2) }
         composeRule.waitForIdle()
         val (terminal) = openConnectedTerminal(inPane = 1)
         val view = terminalView(terminal)
         longPress(view, TerminalScreenView.Cell(1, 0))
-        // The page beside it has the focus, and somewhere to go back to
+        assertTrue(view.touchSelection.isActive)
+        // The page beside it has somewhere to go back to
         composeRule.runOnUiThread { browserVm.focusPane(0) }
         composeRule.waitForIdle()
         assertEquals(page, browserVm.uiState.value.activeTabId)
-        assertTrue(view.touchSelection.isActive)
+        assertFalse("The keyboard goes along to that pane, and the selection with it", view.touchSelection.isActive)
+        assertNull(view.selection)
 
-        pressBack()
-        assertFalse(view.touchSelection.isActive)
-        assertEquals("The page waits its turn", 0, goBackCount(page))
         pressBack()
         assertEquals(1, goBackCount(page))
         assertEquals(terminal, browserVm.uiState.value.paneTabIds[1])

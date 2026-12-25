@@ -286,7 +286,7 @@ androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
-    // Every build ships GeckoView with the proxy.settings patch and the window of Firefox's
+    // Every build ships GeckoView with two of its scripts patched, and with the window of Firefox's
     // developer tools (see PatchGeckoOmniJa)
     onVariants { variant ->
         val patch = tasks.register<PatchGeckoOmniJa>("patch${variant.name.replaceFirstChar(Char::uppercase)}GeckoOmniJa") {
@@ -468,27 +468,29 @@ abstract class UnpackFirefoxTools : DefaultTask() {
 }
 
 /**
- * Makes two changes to GeckoView's `omni.ja`, the archive with the engine's own scripts and pages.
+ * Makes two kinds of changes to GeckoView's `omni.ja`, the archive with the engine's own scripts and
+ * pages. Every other entry is copied unchanged, in the same order and with the same compression
+ * method; new ones come after them.
  *
  * It adds the window of Firefox's developer tools, which GeckoView leaves out: which files, and what
  * RemBrowse changes in them and in the engine's half of the tools, is in app/devtools (see the
  * README there, and buildSrc's DevToolsClient, which puts it together).
  *
- * And it lets extensions use the WebExtensions `proxy.settings` API, which GeckoView refuses on Android.
+ * And it changes two of the scripts (see [PATCHES]):
  *
- * Firefox's code for the API (`toolkit/components/extensions/parent/ext-proxy.js`) throws
- * "proxy.settings is not supported on android." before doing anything on Android (Mozilla bug
- * 1725981). VPN extensions such as Proton VPN use the API to take control of the proxy
- * setting, then route each request through `proxy.onRequest`, which Android does support; the
- * refusal stops them from connecting at all. This rewrites that one script inside GeckoView's
- * `omni.ja` so its two Android-only refusals are skipped, and gives a preference that only
- * desktop Firefox defines a default where the script reads it (see [PATCHES]).
- *
- * Every other entry of the archive is copied unchanged, in the same order and with the same
- * compression method; new ones come after them.
+ * - [PROXY_SCRIPT] lets extensions use the WebExtensions `proxy.settings` API, which GeckoView
+ *   refuses on Android. Firefox's code for it throws "proxy.settings is not supported on
+ *   android." before doing anything there (Mozilla bug 1725981). VPN extensions such as Proton
+ *   VPN use the API to take control of the proxy setting, then route each request through
+ *   `proxy.onRequest`, which Android does support; the refusal stops them from connecting at
+ *   all. Its two Android-only refusals are skipped, and a preference that only desktop Firefox
+ *   defines gets a default where the script reads it.
+ * - [NAVIGATION_SCRIPT] says of each address it reports whether the page there is one that only
+ *   says that it couldn't be loaded, and whether it is a new page at all. The engine knows, and
+ *   GeckoView tells the app neither (see ArrivedPageListener).
  *
  * The task checks its own result and fails the build if the code it expects is not found
- * exactly once, so a GeckoView update that changes the script is noticed instead of shipping
+ * exactly once, so a GeckoView update that changes a script is noticed instead of shipping
  * unpatched.
  */
 abstract class PatchGeckoOmniJa : DefaultTask() {
@@ -559,9 +561,10 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
             ),
             otherBuild.get()
         )
-        check(PROXY_SCRIPT !in tools.changed) { "app/devtools changes $PROXY_SCRIPT, which is patched here" }
-        val proxyScript = patchProxyScript(read(PROXY_SCRIPT).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
-        return tools.changed + (PROXY_SCRIPT to proxyScript) to tools.added
+        val twice = PATCHES.keys intersect tools.changed.keys
+        check(twice.isEmpty()) { "app/devtools changes $twice, which is patched here" }
+        val scripts = PATCHES.keys.associateWith { patchScript(it, read(it).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8) }
+        return tools.changed + scripts to tools.added
     }
 
     private fun rewriteOmniJa(source: File, target: File, changed: Map<String, ByteArray>, added: Map<String, ByteArray>) {
@@ -625,9 +628,9 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
                     val new = after.getInputStream(after.getEntry(name)).use { it.readBytes() }
                     check(expected.contentEquals(new)) { "Patched $OMNI_JA changed $name" }
                 }
-                val proxyScript = after.getInputStream(after.getEntry(PROXY_SCRIPT)).use { it.readBytes() }.toString(Charsets.UTF_8)
-                check(PATCHES.all { (from, to) -> from !in proxyScript && to in proxyScript }) {
-                    "Patched $PROXY_SCRIPT still refuses proxy.settings on Android"
+                for ((name, patches) in PATCHES) {
+                    val script = after.getInputStream(after.getEntry(name)).use { it.readBytes() }.toString(Charsets.UTF_8)
+                    check(patches.all { (from, to) -> from !in script && to in script }) { "$name was not patched" }
                 }
             }
         }
@@ -636,32 +639,67 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
     companion object {
         const val OMNI_JA = "omni.ja"
         const val PROXY_SCRIPT = "chrome/toolkit/content/extensions/parent/ext-proxy.js"
+        const val NAVIGATION_SCRIPT = "modules/GeckoViewNavigation.sys.mjs"
         const val PATCH_MARKER = "RemBrowse: proxy.settings is allowed on Android"
 
-        /** What is replaced in ext-proxy.js (the same in Firefox 161 and 162); each is expected exactly once. */
-        val PATCHES = listOf(
-            // The refusal in validate(), which get(), set(), clear() and onChange all run
-            "if (AppConstants.platform == \"android\") {" to "if (false /* $PATCH_MARKER */) {",
-            // The refusal in set()
-            "if (AppConstants.platform === \"android\") {" to "if (false /* $PATCH_MARKER */) {",
-            // get() reads a preference that only desktop Firefox defines. On Android the read
-            // throws, so get() fails and an extension that checks its control after set()
-            // (Proton VPN does) gives up. Its desktop default is false.
-            "getBoolPref(\n                  \"network.proxy.share_proxy_settings\"\n                )" to
-                "getBoolPref(\n                  \"network.proxy.share_proxy_settings\",\n" +
-                "                  false /* RemBrowse: defined only on desktop */\n                )",
-            // set() asks the enterprise policy service, which Android builds do not include, so
-            // Services.policies is null there and the call throws. Gecko's own code guards it
-            // the same way (Services.policies && ...).
-            "if (!Services.policies.isAllowed(\"changeProxySettings\")) {" to
-                "if (Services.policies && !Services.policies.isAllowed(\"changeProxySettings\")) {"
+        /**
+         * What is replaced in each script, as Firefox 162 has them; every text is expected there
+         * exactly once.
+         */
+        val PATCHES: Map<String, List<Pair<String, String>>> = mapOf(
+            PROXY_SCRIPT to listOf(
+                // The refusal in validate(), which get(), set(), clear() and onChange all run
+                "if (AppConstants.platform == \"android\") {" to "if (false /* $PATCH_MARKER */) {",
+                // The refusal in set()
+                "if (AppConstants.platform === \"android\") {" to "if (false /* $PATCH_MARKER */) {",
+                // get() reads a preference that only desktop Firefox defines. On Android the read
+                // throws, so get() fails and an extension that checks its control after set()
+                // (Proton VPN does) gives up. Its desktop default is false.
+                "getBoolPref(\n                  \"network.proxy.share_proxy_settings\"\n                )" to
+                    "getBoolPref(\n                  \"network.proxy.share_proxy_settings\",\n" +
+                    "                  false /* RemBrowse: defined only on desktop */\n                )",
+                // set() asks the enterprise policy service, which Android builds do not include, so
+                // Services.policies is null there and the call throws. Gecko's own code guards it
+                // the same way (Services.policies && ...).
+                "if (!Services.policies.isAllowed(\"changeProxySettings\")) {" to
+                    "if (Services.policies && !Services.policies.isAllowed(\"changeProxySettings\")) {"
+            ),
+            NAVIGATION_SCRIPT to listOf(
+                // The engine marks an error page as one only while it is new. Its window tells it
+                // from then on, also after it was kept for Back and Forward.
+                "  onLocationChange(aWebProgress, aRequest, aLocationURI) {" to """
+                    |  // RemBrowse: what is at an address, which the address itself doesn't say. A page that only
+                    |  // says that it couldn't be loaded has the address that failed, and once the engine has kept
+                    |  // it for Back or Forward nothing it reports tells that page from any other.
+                    |  _arrivedPage(aFlags) {
+                    |    if (aFlags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT) {
+                    |      return "same";
+                    |    }
+                    |    this._errorPages ??= new WeakSet();
+                    |    const page = this.browser.browsingContext?.currentWindowGlobal;
+                    |    if (aFlags & Ci.nsIWebProgressListener.LOCATION_CHANGE_ERROR_PAGE) {
+                    |      if (page) {
+                    |        this._errorPages.add(page);
+                    |      }
+                    |      return "new-error";
+                    |    }
+                    |    return page && this._errorPages.has(page) ? "kept-error" : "new";
+                    |  }
+                    |
+                    |  onLocationChange(aWebProgress, aRequest, aLocationURI, aFlags) {
+                """.trimMargin(),
+                "      isTopLevel: aWebProgress.isTopLevel,\n      permissions,\n" to
+                    "      isTopLevel: aWebProgress.isTopLevel,\n" +
+                    "      arrivedPage: aWebProgress.isTopLevel ? this._arrivedPage(aFlags) : null,\n" +
+                    "      permissions,\n"
+            )
         )
 
-        fun patchProxyScript(script: String): String = PATCHES.fold(script) { text, (from, to) ->
+        fun patchScript(name: String, script: String): String = PATCHES.getValue(name).fold(script) { text, (from, to) ->
             val found = text.split(from).size - 1
             check(found == 1) {
-                "Expected `$from` once in $PROXY_SCRIPT but found it $found times. " +
-                    "GeckoView's proxy code changed: review the patch in app/build.gradle.kts."
+                "Expected `$from` once in $name but found it $found times. " +
+                    "GeckoView's code changed: review the patch in app/build.gradle.kts."
             }
             text.replace(from, to)
         }

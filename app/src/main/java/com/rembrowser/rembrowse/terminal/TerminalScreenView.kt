@@ -24,6 +24,7 @@ import com.rembrowser.rembrowse.R
 import com.rembrowser.rembrowse.model.TerminalCursorStyle
 import com.rembrowser.rembrowse.model.TerminalFont
 import com.rembrowser.rembrowse.model.TerminalThemePreset
+import com.rembrowser.rembrowse.util.unscaled
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.WcWidth
@@ -52,9 +53,12 @@ import kotlin.math.roundToInt
  * - **Touchscreen** (and stylus): drag to scroll, tap to type (opens the on-screen keyboard),
  *   long-press to select, with handles and the floating Copy, Paste and Select all toolbar
  *   ([TouchSelection]). An on-screen keyboard's own Select all, Copy and Paste buttons work too.
+ *
+ * It keeps the screen's own density: the interface's size leaves the terminal's text and its
+ * margins alone, which have a size of their own in Settings.
  */
 @SuppressLint("ViewConstructor")
-class TerminalScreenView(context: Context) : View(context) {
+class TerminalScreenView(context: Context) : View(context.unscaled) {
 
     /** The terminal shown. Setting it starts at the bottom of its screen, with nothing selected. */
     var connection: TerminalConnection? = null

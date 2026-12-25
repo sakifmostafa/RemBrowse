@@ -12,7 +12,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.BrowserKeys
 import com.rembrowser.rembrowse.data.InMemorySecretStore
@@ -25,6 +32,7 @@ import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
 import com.rembrowser.rembrowse.fakes.FakeSshConnector
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
@@ -42,6 +50,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,7 +76,8 @@ class TerminalKeysUiTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val browserVm = BrowserViewModel(FakeBrowserEngine(), FakeBrowserStateRepository())
+    private val engine = FakeBrowserEngine()
+    private val browserVm = BrowserViewModel(engine, FakeBrowserStateRepository())
     private val extVm = ExtensionsViewModel(FakeExtensionManager(), FakeAmoApiClient(), uiScope)
     private val downloadsVm = DownloadsViewModel(
         storage = FakeDownloadStorage(),
@@ -145,7 +155,7 @@ class TerminalKeysUiTest {
 
     /** A terminal tab connected to a saved host, its screen with the keyboard; returns its shell. */
     private fun connectedTerminal(): FakeSshConnector.FakeShell {
-        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "sakif"), password = "secret")
+        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = "secret")
         composeRule.runOnUiThread {
             val target = TerminalTarget.SavedHost(host.id)
             val tab = browserVm.openTerminal(target)
@@ -217,5 +227,177 @@ class TerminalKeysUiTest {
         val opened = browserVm.uiState.value.activeTab!!
         assertTrue("A new terminal, shown", opened.isTerminal && opened.id != terminalTab)
         assertEquals("Nothing more typed", "\u001b\u0003\u000c", shell.typed())
+    }
+
+    /** The tab switcher over the terminal, with the keyboard in its search field, closed with Esc. */
+    private fun openAndCloseTheTabSwitcher() {
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { chrome.focusTabSearch() }
+        composeRule.waitForIdle()
+        assertFalse("The search field has the keyboard", focus() is TerminalScreenView)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertFalse("Closed", chrome.showTabSwitcher)
+    }
+
+    @Test
+    fun afterTheTabSwitcher_whatIsTypedIsTheShellsAgain() {
+        launch()
+        val shell = connectedTerminal()
+        openAndCloseTheTabSwitcher()
+        press(KeyEvent.KEYCODE_L)
+        press(KeyEvent.KEYCODE_S)
+        waitFor { shell.typed().length >= 2 }
+        assertEquals("ls", shell.typed())
+    }
+
+    @Test
+    fun afterTheTabSwitcher_enterStillReconnects() {
+        launch()
+        connectedTerminal().end("Connection lost")
+        val terminal = terminalVm.session(browserVm.uiState.value.activeTabId!!)
+        waitFor { terminal.status.value is TerminalStatus.Disconnected }
+        openAndCloseTheTabSwitcher()
+        press(KeyEvent.KEYCODE_ENTER)
+        waitFor { terminal.status.value is TerminalStatus.Connected }
+        assertEquals("Connected anew", 2, connector.shells.size)
+    }
+
+    private fun onScreen(change: () -> Unit) {
+        composeRule.runOnUiThread { change() }
+        composeRule.waitForIdle()
+    }
+
+    /** A page in the pane at the right, whose tab it returns; the one at the left is in front. */
+    private fun aPageAtTheRight(): String {
+        onScreen {
+            browserVm.navigatePane(0, "https://page.example/")
+            browserVm.splitCurrentTab(currentOnLeft = false)
+            browserVm.focusPane(0)
+        }
+        return browserVm.uiState.value.paneTabIds[1]
+    }
+
+    /** It can do so seconds after it was clicked, when a password is being typed into the terminal. */
+    @Test
+    fun aPageBesideTheTerminal_opensAndClosesATab_withoutTakingTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        val shell = connectedTerminal()
+
+        press(KeyEvent.KEYCODE_A)
+        onScreen { engine.sessions.getValue(page).simulateNewTab("https://popup.example/") }
+        val popup = browserVm.uiState.value.paneTabIds[1]
+        assertNotEquals(page, popup)
+        press(KeyEvent.KEYCODE_B)
+        onScreen { engine.sessions.getValue(popup).simulateCloseRequest() }
+        assertEquals(page, browserVm.uiState.value.paneTabIds[1])
+        press(KeyEvent.KEYCODE_C)
+
+        waitFor { shell.typed().length >= 3 }
+        assertEquals("abc", shell.typed())
+    }
+
+    @Test
+    fun goingToTheTerminalFromAFullscreenPageBesideIt_showsItAndGivesItTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+        onScreen { browserVm.focusPane(1) }
+        onScreen { engine.sessions.getValue(page).simulateFullScreen(true) }
+        assertEquals(page, browserVm.uiState.value.fullscreenTabId)
+
+        onScreen { browserVm.selectTab(terminal) }
+        composeRule.onNodeWithTag("browser_pane_0").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_L)
+
+        waitFor { shell.typed().isNotEmpty() }
+        assertEquals("l", shell.typed())
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun aPasswordAskedForInThePaneBehind_takesTheKeyboard_onceThatPaneIsInFront() {
+        launch()
+        aPageAtTheRight()
+        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = null)
+        onScreen {
+            val target = TerminalTarget.SavedHost(host.id)
+            val tab = browserVm.openTerminal(target)
+            browserVm.focusPane(1)
+            terminalVm.connect(tab, target)
+        }
+        waitFor { composeRule.onAllNodesWithTag("terminal_password_field").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_password_field").assertIsNotFocused()
+
+        onScreen { browserVm.focusPane(0) }
+        composeRule.onNodeWithTag("terminal_password_field").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun aNewTerminalsField_hasTheKeyboard_afterTheTabSwitcherToo_butNotInThePaneBehind() {
+        launch()
+        press(KeyEvent.KEYCODE_T, ctrlShift)
+        val field = composeRule.onNodeWithTag("terminal_quick_connect")
+        field.assertIsFocused()
+        openAndCloseTheTabSwitcher()
+        field.assertIsFocused()
+        onScreen { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+
+        aPageAtTheRight()
+        onScreen {
+            browserVm.openTerminal(TerminalTarget.Picker)
+            browserVm.focusPane(1)
+        }
+        field.assertIsNotFocused()
+        onScreen { browserVm.focusPane(0) }
+        field.assertIsFocused()
+    }
+
+    /** Side by side shows a tab that was out of sight: the page in front keeps the keyboard. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun aNewTerminalThatComesIntoThePaneBehind_leavesTheKeyboardWhereItIs() {
+        launch()
+        onScreen { browserVm.navigatePane(0, "https://page.example/") }
+        val page = browserVm.uiState.value.activeTabId!!
+        press(KeyEvent.KEYCODE_T, ctrlShift)
+        onScreen { browserVm.selectTab(page) }
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+
+        onScreen { browserVm.setLayoutMode(LayoutMode.SPLIT_1X2) }
+
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+    }
+
+    /** With a finger alone, that would bring up the on-screen keyboard each time. */
+    @Test
+    fun withoutAPhysicalKeyboard_aNewTerminalsField_isLeftAloneAfterTheTabSwitcher() {
+        launch()
+        press(KeyEvent.KEYCODE_T, ctrlShift)
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsFocused()
+
+        openAndCloseTheTabSwitcher()
+
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+    }
+
+    /** From the menu, while an address is typed: the new tab's field is what comes next, on a phone too. */
+    @Test
+    fun aNewTerminalWhileAnAddressIsTyped_hasTheKeyboardInItsField() {
+        launch()
+        onScreen { browserVm.navigatePane(0, "https://page.example/") }
+        composeRule.onNodeWithTag("omnibox_input").requestFocus()
+        composeRule.onNodeWithTag("omnibox_input").performTextReplacement("half typed")
+
+        onScreen { browserVm.openTerminal(TerminalTarget.Picker) }
+
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsFocused()
+        assertFalse(browserVm.uiState.value.isAddressBarFocused)
     }
 }

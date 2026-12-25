@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
@@ -73,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -139,6 +141,8 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.otherWorkspaceNames
+import com.rembrowser.rembrowse.model.tabsOf
 import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -191,6 +195,8 @@ fun BrowserTopBar(
     onCopyCleanLink: (() -> Unit)? = null,
     /** Sends the active page to another of the user's devices; null while there is none, or no page to send. */
     onSendToDevice: (() -> Unit)? = null,
+    /** Puts the active page on the Home screen; null for one that can't go there, or where the launcher takes none. */
+    onAddToHomeScreen: (() -> Unit)? = null,
     /** Shows the pages open on the user's other devices; null while there is none. */
     onShowOtherDevices: (() -> Unit)? = null,
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
@@ -239,7 +245,9 @@ fun BrowserTopBar(
     /** Why the active page can't be translated, shown under More's greyed Translate page; null when it can. */
     translateUnavailable: String? = null,
     /** Opens Translate page; null leaves translation out. */
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    /** Tells of presses elsewhere in the window, which close the address bar's suggestions. */
+    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -303,6 +311,7 @@ fun BrowserTopBar(
             activeTab = activeTab,
             input = uiState.addressBarInput,
             isFocused = uiState.isAddressBarFocused,
+            starts = uiState.addressBarStarts,
             focusRequester = addressBarFocusRequester,
             onChange = onAddressBarChange,
             onFocusChange = onAddressBarFocusChange,
@@ -311,6 +320,7 @@ fun BrowserTopBar(
             displayOverride = addressDisplay,
             height = if (compact) RemDimens.CompactControlSize else RemDimens.ControlSize,
             tabs = uiState.tabs,
+            otherWorkspaces = remember(uiState.workspaces, uiState.workspaceId) { uiState.otherWorkspaceNames },
             history = history,
             compact = compact,
             onNavigateTo = onNavigateTo,
@@ -318,6 +328,7 @@ fun BrowserTopBar(
             translateButton = if (offersTranslation) translateButton else TranslateButton.HIDDEN,
             onTranslate = onTranslate ?: {},
             endRoom = if (showReader) ReaderButtonRoom else 0.dp,
+            windowPresses = addressBarPresses,
             modifier = Modifier.fillMaxWidth()
         )
             if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
@@ -325,7 +336,7 @@ fun BrowserTopBar(
 
         val bookmarked = uiState.isActiveTabBookmarked
         if (compact) {
-            TabCountButton(count = uiState.tabs.size, onClick = onOpenTabSwitcher)
+            TabCountButton(count = uiState.tabsOf().size, onClick = onOpenTabSwitcher)
         } else {
             RemIconButton(
                 icon = if (bookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -378,6 +389,7 @@ fun BrowserTopBar(
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
+                onAddToHomeScreen = onAddToHomeScreen,
                 onShowOtherDevices = onShowOtherDevices,
                 onTakeScreenshot = onTakeScreenshot,
                 onOpenExtensions = onOpenExtensions,
@@ -497,6 +509,8 @@ private fun AddressPill(
     activeTab: BrowserTab?,
     input: String,
     isFocused: Boolean,
+    /** Another number each time the bar is to begin anew: see [BrowserUiState.addressBarStarts]. */
+    starts: Int,
     focusRequester: FocusRequester,
     onChange: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit,
@@ -506,6 +520,8 @@ private fun AddressPill(
     displayOverride: String? = null,
     height: Dp = RemDimens.ControlSize,
     tabs: List<BrowserTab> = emptyList(),
+    /** As [buildPaletteResults] takes them. */
+    otherWorkspaces: Map<String, String> = emptyMap(),
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
@@ -513,6 +529,7 @@ private fun AddressPill(
     translateButton: TranslateButton = TranslateButton.HIDDEN,
     onTranslate: () -> Unit = {},
     onCopyCleanLink: (() -> Unit)?,
+    windowPresses: AddressBarPresses,
     /** Kept free at the end, for a button lying there. */
     endRoom: Dp = 0.dp
 ) {
@@ -541,11 +558,12 @@ private fun AddressPill(
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
-    // Suggestions are offered once the text has been changed since focus arrived, until Esc or
-    // the field losing focus closes them (typing again brings them back). Null: no row highlighted.
-    var edited by remember { mutableStateOf(false) }
-    var suggestionsClosed by remember { mutableStateOf(false) }
-    var highlighted by remember { mutableStateOf<Int?>(null) }
+    // Suggestions are offered once the text has been changed since focus arrived, until Esc, a press
+    // elsewhere or the field losing focus closes them (typing again brings them back). Null: no row
+    // highlighted. A bar that begins anew forgets all three.
+    var edited by remember(starts) { mutableStateOf(false) }
+    var suggestionsClosed by remember(starts) { mutableStateOf(false) }
+    var highlighted by remember(starts) { mutableStateOf<Int?>(null) }
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
@@ -560,7 +578,7 @@ private fun AddressPill(
             highlighted = null
         }
     }
-    LaunchedEffect(shown) {
+    LaunchedEffect(shown, starts) {
         // While the text is being edited the field's own is the right one. What comes back is what
         // was typed, a moment late, and taking it would undo the letters typed since.
         if (value.text != shown && !(isFocused && edited)) {
@@ -609,14 +627,22 @@ private fun AddressPill(
     // The rows keep the latest callbacks without being rebuilt each time the callers' lambdas are
     val navigateTo by rememberUpdatedState(onNavigateTo)
     val selectTab by rememberUpdatedState(onSelectTab)
-    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, activeTab?.id, history, rowLimit) {
+    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, otherWorkspaces, activeTab?.id, history, rowLimit) {
         if (!isFocused || !edited || suggestionsClosed) {
             emptyList()
         } else {
-            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit)
+            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit, otherWorkspaces)
         }
     }
     val showSuggestions = suggestions.isNotEmpty() && menuAt == null
+    fun closeSuggestions() {
+        suggestionsClosed = true
+        highlighted = null
+    }
+    DisposableEffect(windowPresses, starts, suggestions.isNotEmpty()) {
+        if (suggestions.isNotEmpty()) windowPresses.onElsewhere = ::closeSuggestions
+        onDispose { windowPresses.onElsewhere = null }
+    }
     // The highlight stays on the same row when the rows change under it (a page finishing
     // loading adds to the history); it is dropped when that row is gone
     var highlightedRowId by remember { mutableStateOf<String?>(null) }
@@ -652,6 +678,7 @@ private fun AddressPill(
                 }
             }
             .testTag("address_pill")
+            .ownsPresses(windowPresses)
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
@@ -766,8 +793,7 @@ private fun AddressPill(
                             }
                             // The first Esc closes the suggestions, keeping what was typed
                             showSuggestions && event.key == Key.Escape -> {
-                                suggestionsClosed = true
-                                highlighted = null
+                                closeSuggestions()
                                 true
                             }
                             event.key == Key.Escape -> {
@@ -833,10 +859,7 @@ private fun AddressPill(
                 width = addressSuggestionsWidth(barWidth, windowSize.width),
                 anchorInset = AddressPillPadding,
                 onRun = ::runSuggestion,
-                onDismiss = {
-                    suggestionsClosed = true
-                    highlighted = null
-                }
+                onDismiss = ::closeSuggestions
             )
         }
     }
@@ -1040,6 +1063,7 @@ private fun MoreMenu(
     onShare: (() -> Unit)?,
     onCopyCleanLink: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
+    onAddToHomeScreen: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
     onTakeScreenshot: () -> Unit,
     onOpenExtensions: () -> Unit,
@@ -1140,6 +1164,14 @@ private fun MoreMenu(
                     leadingIcon = { MenuIcon(Icons.Outlined.Devices) },
                     onClick = run(onSendToDevice),
                     modifier = Modifier.testTag("menu_send_to_device")
+                )
+            }
+            if (onAddToHomeScreen != null) {
+                RemMenuItem(
+                    text = { Text("Add to Home screen…") },
+                    leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.AddToHomeScreen) },
+                    onClick = run(onAddToHomeScreen),
+                    modifier = Modifier.testTag("menu_home_screen")
                 )
             }
             divider()

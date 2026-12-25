@@ -44,6 +44,8 @@ class PageTranslatorTest {
     private val told = mutableListOf<PageLanguage?>()
     private var off = 0
     private var moved = 0
+    private val renamed = mutableListOf<String>()
+    private val ended = mutableListOf<String>()
     private val session = GeckoSession()
     private val translator = GeckoPageTranslator(commands).apply {
         onPageChanged = { _, page -> told += page }
@@ -51,6 +53,8 @@ class PageTranslatorTest {
             off++
             if (hasMoved) moved++
         }
+        onAddressChanged = { renamed += it }
+        onSessionEnded = { ended += it }
         watch("a", session)
     }
     private val deEn = LanguagePair("de", "en")
@@ -97,8 +101,35 @@ class PageTranslatorTest {
         translator.onLocationChange("a", TWO)
         assertEquals(listOf(PageLanguage(), null), told)
 
+        assertTrue("Only the session's end is one", ended.isEmpty())
         translator.forget("a")
         assertNull(session.translationsSessionDelegate)
+        assertEquals(listOf("a"), ended)
+    }
+
+    @Test
+    fun aTranslatedPageThatGivesItselfAnotherAddress_isReported() {
+        arrive(ONE)
+        translator.onState("a", german)
+        translator.onLocationChange("a", "$ONE/2")
+        assertTrue("Not translated yet", renamed.isEmpty())
+
+        translate(deEn)
+        translator.onState("a", done())
+        translator.onLocationChange("a", "$ONE/2#part")
+        assertTrue("The same but for the hash", renamed.isEmpty())
+        // The engine says the same again just before it
+        translator.onState("a", done())
+        translator.onLocationChange("a", "$ONE/3")
+        assertEquals(listOf("a"), renamed)
+
+        arrive(TWO, german)
+        assertEquals("A page that has loaded is another one", listOf("a"), renamed)
+        // All of it from the engine's cache: it never says that anything has changed
+        translate(deEn)
+        translator.onState("a", done().copy(hasVisibleChange = false))
+        translator.onLocationChange("a", "$TWO/2")
+        assertEquals(listOf("a", "a"), renamed)
     }
 
     @Test

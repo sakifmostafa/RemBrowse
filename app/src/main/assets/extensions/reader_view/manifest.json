@@ -2,13 +2,13 @@
   "manifest_version": 2,
   "name": "RemBrowse reader view",
   "description": "Part of RemBrowse: tells RemBrowse which pages are articles, and shows the article alone, in the page's own place, when RemBrowse asks for it.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "reader-view@rembrowse"
     }
   },
-  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "permissions": ["http://*/*", "https://*/*", "nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
   "background": {
     "scripts": ["background.js"]
   },

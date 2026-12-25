@@ -485,7 +485,7 @@ class SshEndToEndTest {
     }
 
     private companion object {
-        const val USER = "sakif"
+        const val USER = "maria"
         const val PASSWORD = "secret"
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import com.rembrowser.rembrowse.engine.TouchpadInputFilter
+import com.rembrowser.rembrowse.util.unscaled
 
 /**
  * Call from a dialog's content: the dialog's window gets the touchpad as a mouse, as the main
@@ -22,13 +23,15 @@ fun TouchpadAsMouseInDialog() {
         val window = (view.parent as? DialogWindowProvider)?.window
         val original = window?.callback
         if (window != null && original != null && original !is TouchpadWindowCallback) {
-            val metrics = view.resources.displayMetrics
+            // The touchpad's distances, not the interface's: the same whatever its size
+            val context = view.context.unscaled
+            val metrics = context.resources.displayMetrics
             window.callback = TouchpadWindowCallback(
                 original,
                 TouchpadInputFilter(
                     TouchpadInputFilter.scrollSlopPx(
                         dpi = maxOf(metrics.densityDpi.toFloat(), metrics.xdpi, metrics.ydpi),
-                        touchSlopPx = ViewConfiguration.get(view.context).scaledTouchSlop
+                        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
                     ),
                     // As the main window's: a classified scroll scrolls the dialog's lists from its first move
                     passesClassifiedGestures = true

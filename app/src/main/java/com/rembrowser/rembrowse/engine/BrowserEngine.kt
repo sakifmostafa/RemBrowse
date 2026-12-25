@@ -199,6 +199,14 @@ interface BrowserSessionHandle {
     val tabId: String
     fun loadUrl(url: String)
     fun reload()
+
+    /** Whether all there is of the page at the tab's address is that it couldn't be loaded. */
+    val isOnErrorPage: Boolean
+        get() = false
+
+    /** Whether the title reported last is that of the page at [url]. It isn't while that page is still to come. */
+    fun isTitled(url: String): Boolean = true
+
     fun stop()
     fun goBack()
     fun goForward()

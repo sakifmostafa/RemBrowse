@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.ui.components
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,16 +12,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -40,7 +45,6 @@ import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.BasicTextField
@@ -59,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +79,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,6 +96,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.PopupProperties
@@ -105,6 +113,8 @@ import com.rembrowser.rembrowse.terminal.HostKeyCheck
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.terminal.TerminalStatus
 import com.rembrowser.rembrowse.terminal.TerminalTheme
+import com.rembrowser.rembrowse.ui.hideSoftKeyboard
+import com.rembrowser.rembrowse.ui.theme.screenDensity
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import kotlin.math.roundToInt
 
@@ -115,13 +125,15 @@ private val TerminalForeground get() = Color(TerminalTheme.FOREGROUND)
  * A terminal tab: a new one offers the saved hosts and a field for any `user@host`; once a server
  * is chosen it shows the terminal, with what the connection needs from the user on top of it.
  *
- * @param isActive the tab's pane has focus: a connected terminal then takes the keyboard.
+ * @param isInFront the tab is in the pane in front: a new one's field then takes the keyboard.
+ * @param isActive so it is, and no address is being typed: a connected terminal takes it, or its question.
  * @param onChooseTarget a server was chosen in a new terminal: the tab's address follows.
  */
 @Composable
 fun TerminalPage(
     tab: BrowserTab,
     terminal: TerminalViewModel,
+    isInFront: Boolean,
     isActive: Boolean,
     onChooseTarget: (TerminalTarget) -> Unit,
     onOpenSettings: () -> Unit,
@@ -145,6 +157,7 @@ fun TerminalPage(
     if (target == TerminalTarget.Picker && status == TerminalStatus.Idle) {
         Box(modifier = modifier.testTag("terminal_page")) {
             HostPicker(
+                isInFront = isInFront,
                 hosts = state.hosts,
                 onConnect = { chosen ->
                     onChooseTarget(chosen)
@@ -173,8 +186,8 @@ fun TerminalPage(
             onOpenSettings = onOpenSettings
         )
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        val density = LocalDensity.current
-        val fontSizePx = with(density) { settings.fontSizeSp.sp.toPx() }
+        // The terminal's text has a size setting of its own, which the interface's leaves as it says
+        val fontSizePx = with(screenDensity()) { settings.fontSizeSp.sp.toPx() }
         var menuAt by remember { mutableStateOf<Offset?>(null) }
 
         AndroidView(
@@ -203,43 +216,60 @@ fun TerminalPage(
         LaunchedEffect(status is TerminalStatus.Connected, isActive, screen) {
             if (status is TerminalStatus.Connected && isActive) screen?.requestFocus()
         }
+        // Also whenever the pane is given it, once the tab switcher has closed, say: to type on, or
+        // for the Enter that reconnects
+        val paneKeyboard = LocalPaneKeyboard.current
+        val hearsKeys = status is TerminalStatus.Connected || status is TerminalStatus.Disconnected
+        DisposableEffect(paneKeyboard, hearsKeys) {
+            if (hearsKeys) paneKeyboard?.taker = { screen?.requestFocus() }
+            onDispose { paneKeyboard?.taker = null }
+        }
 
         val savedHost = (target as? TerminalTarget.SavedHost)?.let { terminal.hostById(it.hostId) }
         val label = savedHost?.displayName ?: (target as? TerminalTarget.Address)?.display ?: "Terminal"
         when (val current = status) {
-            TerminalStatus.Idle -> CenterCard {
-                CardBadge(Icons.Outlined.Terminal)
+            TerminalStatus.Idle -> CenterCard(
+                icon = Icons.Outlined.Terminal,
+                answers = {
+                    PrimaryDialogButton("Connect", modifier = Modifier.testTag("terminal_connect")) {
+                        terminal.connect(tab.id, target)
+                    }
+                }
+            ) {
                 CardTitle(label)
                 savedHost?.let { CardText(it.address, monospace = true) }
-                Spacer(Modifier.height(16.dp))
-                PrimaryDialogButton("Connect", modifier = Modifier.testTag("terminal_connect")) {
-                    terminal.connect(tab.id, target)
-                }
             }
             is TerminalStatus.Connecting -> TopBanner {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("Connecting to ${current.label}…", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "Connecting to ${current.label}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    // The strip above names the host as well
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 TextButton(onClick = { connection.disconnect() }) { Text("Cancel") }
             }
             is TerminalStatus.ConfirmingHostKey -> HostKeyCard(
                 check = current.check,
+                isActive = isActive,
                 onAnswer = connection::answerHostKey
             )
             is TerminalStatus.NeedsPassword -> PasswordCard(
+                isActive = isActive,
                 status = current,
                 username = savedHost?.username ?: (target as? TerminalTarget.Address)?.username,
                 onAnswer = connection::answerPassword
             )
             is TerminalStatus.Connected -> Unit
             is TerminalStatus.Disconnected -> if (current.failedToConnect) {
-                CenterCard(testTag = "terminal_failed") {
-                    CardBadge(Icons.Outlined.ErrorOutline, error = true)
-                    CardTitle("Couldn't connect to ${current.label}")
-                    current.reason?.let { CardText(it) }
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CenterCard(
+                    icon = Icons.Outlined.ErrorOutline,
+                    error = true,
+                    testTag = "terminal_failed",
+                    answers = {
                         if (savedHost != null || target is TerminalTarget.SavedHost) {
                             RemOutlinedButton(onClick = onOpenSettings) { Text("Edit host") }
                         }
@@ -247,18 +277,21 @@ fun TerminalPage(
                             terminal.connect(tab.id, target)
                         }
                     }
+                ) {
+                    CardTitle("Couldn't connect to ${current.label}")
+                    current.reason?.let { CardText(it) }
                 }
             } else {
                 BottomBanner(testTag = "terminal_disconnected") {
                     Text(
                         text = current.reason?.let { "Disconnected: $it" } ?: "Disconnected",
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
+                        // On a phone, a line of its own above the others
+                        modifier = Modifier.weight(1f).widthIn(min = 200.dp),
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text("Enter to reconnect", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(8.dp))
                     PrimaryDialogButton("Reconnect", modifier = Modifier.testTag("terminal_reconnect")) {
                         terminal.connect(tab.id, target)
                     }
@@ -287,14 +320,35 @@ fun TerminalPage(
     }
 }
 
+/**
+ * With a physical keyboard the field of [focus] has it whenever the pane is given it, after the tab
+ * switcher, say. (Without one, that would bring up the on-screen keyboard unasked.)
+ */
+@Composable
+private fun TakesPaneKeyboard(focus: FocusRequester) {
+    val paneKeyboard = LocalPaneKeyboard.current
+    if (paneKeyboard == null || LocalConfiguration.current.keyboard != Configuration.KEYBOARD_QWERTY) return
+    DisposableEffect(paneKeyboard, focus) {
+        val take: () -> Unit = { runCatching { focus.requestFocus() } }
+        paneKeyboard.taker = take
+        onDispose { if (paneKeyboard.taker === take) paneKeyboard.taker = null }
+    }
+}
+
 /** A new terminal: the saved hosts, and a field for any server. */
 @Composable
-private fun HostPicker(hosts: List<SshHost>, onConnect: (TerminalTarget) -> Unit, onOpenSettings: () -> Unit) {
+private fun HostPicker(
+    isInFront: Boolean,
+    hosts: List<SshHost>,
+    onConnect: (TerminalTarget) -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     var address by remember { mutableStateOf("") }
     val parsed = TerminalUrls.parseAddress(address)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (isInFront) runCatching { focus.requestFocus() } }
+    TakesPaneKeyboard(focus)
 
     Surface(color = colors.surfaceContainerLowest, contentColor = colors.onSurface, modifier = Modifier.fillMaxSize()) {
         Box(contentAlignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -476,11 +530,28 @@ private fun EmptyHosts(onOpenSettings: () -> Unit) {
 
 /** A new server, or one whose key changed: the user decides. */
 @Composable
-private fun BoxScope.HostKeyCard(check: HostKeyCheck, onAnswer: (Boolean) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    CenterCard(testTag = if (check.changed) "terminal_host_key_changed" else "terminal_host_key_new") {
+private fun BoxScope.HostKeyCard(check: HostKeyCheck, isActive: Boolean, onAnswer: (Boolean) -> Unit) {
+    val view = LocalView.current
+    // There is nothing to type, and sideways on a phone the on-screen keyboard leaves no room to see
+    // a fingerprint with both answers. It goes once, so that the address bar can have it back
+    LaunchedEffect(isActive) { if (isActive) view.hideSoftKeyboard() }
+    val name = if (check.changed) "Now" else check.keyType
+    CenterCard(
+        icon = if (check.changed) Icons.Outlined.GppMaybe else Icons.Outlined.VerifiedUser,
+        error = check.changed,
+        testTag = if (check.changed) "terminal_host_key_changed" else "terminal_host_key_new",
+        // A fingerprint in one line, unless the text is large
+        widest = 536.dp,
+        evidence = { low -> Fingerprint(name.takeUnless { low }, check.fingerprint) },
+        answers = {
+            RemOutlinedButton(onClick = { onAnswer(false) }, modifier = Modifier.testTag("host_key_cancel")) { Text("Cancel") }
+            PrimaryDialogButton(
+                if (check.changed) "Connect anyway" else "Trust and connect",
+                modifier = Modifier.testTag("host_key_accept")
+            ) { onAnswer(true) }
+        }
+    ) { low ->
         if (check.changed) {
-            CardBadge(Icons.Outlined.GppMaybe, error = true)
             CardTitle("The server's identity has changed")
             CardText(
                 "${check.hostname}:${check.port} now shows a different key from the one you accepted before. " +
@@ -488,54 +559,75 @@ private fun BoxScope.HostKeyCard(check: HostKeyCheck, onAnswer: (Boolean) -> Uni
                     "Only continue if you know why it changed."
             )
             check.previousFingerprint?.let { Fingerprint("Before", it) }
-            Fingerprint("Now", check.fingerprint)
         } else {
-            CardBadge(Icons.Outlined.VerifiedUser)
             CardTitle("First connection to ${check.hostname}")
             CardText("Check that this is the server's key before you go on. On the server, ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub prints its fingerprints.")
-            Fingerprint(check.keyType, check.fingerprint)
         }
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RemOutlinedButton(onClick = { onAnswer(false) }, modifier = Modifier.testTag("host_key_cancel")) { Text("Cancel") }
-            PrimaryDialogButton(
-                if (check.changed) "Connect anyway" else "Trust and connect",
-                modifier = Modifier.testTag("host_key_accept")
-            ) { onAnswer(true) }
-        }
+        if (low) FingerprintName(name)
     }
 }
 
+/** A key's [fingerprint], under its [name] unless that ends the text above it, as in a low pane. */
 @Composable
-private fun Fingerprint(label: String, fingerprint: String) {
-    val colors = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+private fun Fingerprint(name: String?, fingerprint: String) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        name?.let { FingerprintName(it) }
         Surface(
             shape = MaterialTheme.shapes.small,
             color = TerminalBackground,
             contentColor = TerminalForeground,
-            border = BorderStroke(1.dp, colors.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
         ) {
             Text(
                 fingerprint,
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = TerminalMono,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp).testTag("host_key_fingerprint")
+                modifier = Modifier
+                    // As high as a button, which it may stand beside
+                    .heightIn(min = 40.dp)
+                    .wrapContentHeight()
+                    .padding(horizontal = 12.dp, vertical = if (name != null) 10.dp else 4.dp)
+                    .testTag("host_key_fingerprint")
             )
         }
     }
 }
 
 @Composable
-private fun BoxScope.PasswordCard(status: TerminalStatus.NeedsPassword, username: String?, onAnswer: (String?, Boolean) -> Unit) {
+private fun FingerprintName(name: String) {
+    Text(
+        name,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 12.dp)
+    )
+}
+
+@Composable
+private fun BoxScope.PasswordCard(
+    isActive: Boolean,
+    status: TerminalStatus.NeedsPassword,
+    username: String?,
+    onAnswer: (String?, Boolean) -> Unit
+) {
     var password by remember(status) { mutableStateOf("") }
     var remember by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(status) { runCatching { focus.requestFocus() } }
-    CenterCard(testTag = "terminal_password") {
-        CardBadge(Icons.Outlined.Lock)
+    CenterCard(
+        icon = Icons.Outlined.Lock,
+        testTag = "terminal_password",
+        answers = {
+            RemOutlinedButton(onClick = { onAnswer(null, false) }) { Text("Cancel") }
+            PrimaryDialogButton("Connect", enabled = password.isNotEmpty(), modifier = Modifier.testTag("terminal_password_go")) {
+                onAnswer(password, remember)
+            }
+        }
+    ) {
+        // In here, as the card makes its content only once it knows its room. The card can come up at
+        // any time: what is being typed elsewhere is not for it
+        LaunchedEffect(status) { if (isActive) runCatching { focus.requestFocus() } }
+        TakesPaneKeyboard(focus)
         CardTitle(username?.let { "Password for $it" } ?: "Password")
         CardText(if (status.retry) "That didn't work. Try again." else status.label, monospace = !status.retry)
         Spacer(Modifier.height(12.dp))
@@ -569,13 +661,6 @@ private fun BoxScope.PasswordCard(status: TerminalStatus.NeedsPassword, username
                 Checkbox(checked = remember, onCheckedChange = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Remember on this device", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RemOutlinedButton(onClick = { onAnswer(null, false) }) { Text("Cancel") }
-            PrimaryDialogButton("Connect", enabled = password.isNotEmpty(), modifier = Modifier.testTag("terminal_password_go")) {
-                onAnswer(password, remember)
             }
         }
     }
@@ -634,33 +719,64 @@ private fun BoxScope.TerminalMenu(
 
 // --- Cards and banners over the terminal ---
 
+/**
+ * A card in the middle of the pane, with [answers] that stay in sight, and [evidence] with them
+ * ([AnswersInSight]). A pane can be low for its text: in a split, in an enlarged interface, on a
+ * phone. What the card says then gets the room of [icon], which only decorates it. With evidence to
+ * show, it also gets the space around it in the lowest panes, [content] and [evidence] are told to
+ * do with less, and if such a pane is wide, as the upper half of a laptop's window is, the evidence
+ * goes beside the answers.
+ */
 @Composable
-private fun BoxScope.CenterCard(testTag: String? = null, content: @Composable () -> Unit) {
+private fun BoxScope.CenterCard(
+    icon: ImageVector,
+    answers: @Composable () -> Unit,
+    testTag: String? = null,
+    error: Boolean = false,
+    widest: Dp = 480.dp,
+    evidence: (@Composable (low: Boolean) -> Unit)? = null,
+    content: @Composable (low: Boolean) -> Unit
+) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 8.dp,
-        modifier = Modifier
-            .align(Alignment.Center)
-            .padding(24.dp)
-            .widthIn(max = 480.dp)
-            .claimsPointerIcon(claim, claimant)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-    ) {
-        Column(modifier = Modifier.padding(24.dp)) {
-            content()
+    BoxWithConstraints(Modifier.align(Alignment.Center)) {
+        val textSize = LocalDensity.current.fontScale
+        val showIcon = maxHeight >= 480.dp * textSize
+        val low = evidence != null && maxHeight < 250.dp * textSize
+        val beside = evidence?.takeIf { low && maxWidth >= 760.dp * textSize }
+        val sides = (min(maxWidth, maxHeight) * 0.05f).coerceAtMost(24.dp)
+        val ends = if (low) 4.dp else sides
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .padding(horizontal = sides, vertical = ends)
+                .widthIn(max = if (beside != null) 840.dp else widest)
+                .claimsPointerIcon(claim, claimant)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+        ) {
+            AnswersInSight(contentPadding = PaddingValues(horizontal = sides, vertical = ends), question = {
+                if (showIcon) {
+                    Badge(icon, size = 44.dp, error = error)
+                    Spacer(Modifier.height(16.dp))
+                }
+                content(low)
+            }, evidence = evidence?.takeIf { beside == null }?.let { shown -> { shown(low) } }) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.padding(top = if (beside != null) 0.dp else min(ends, 16.dp))
+                ) {
+                    // Level with the buttons, which keep 4dp under them free for a finger
+                    beside?.let { shown -> Box(Modifier.weight(1f).widthIn(min = 440.dp * textSize).padding(bottom = 4.dp)) { shown(low) } }
+                    answers()
+                }
+            }
         }
     }
-}
-
-/** An icon on a tinted square, as the host cards and Settings show them. */
-@Composable
-private fun CardBadge(icon: ImageVector, error: Boolean = false) {
-    Badge(icon, size = 44.dp, error = error)
-    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
@@ -683,32 +799,55 @@ private fun CardText(text: String, monospace: Boolean = false) {
 private fun BoxScope.TopBanner(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
-        modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 560.dp)
-            .claimsPointerIcon(claim, claimant).testTag("terminal_connecting")
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), content = content)
+    BoxWithConstraints(Modifier.align(Alignment.TopCenter)) {
+        val low = maxHeight < LowForABanner
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (low) 2.dp else 12.dp).widthIn(max = 560.dp)
+                .claimsPointerIcon(claim, claimant).testTag("terminal_connecting")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 8.dp, top = if (low) 0.dp else 4.dp, bottom = if (low) 0.dp else 4.dp),
+                content = content
+            )
+        }
     }
 }
+
+/** Above the keyboard of a phone held sideways, a pane has room for a banner and nothing around it. */
+private val LowForABanner = 80.dp
 
 @Composable
 private fun BoxScope.BottomBanner(testTag: String, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = TerminalForeground,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
-        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).widthIn(max = 640.dp).fillMaxWidth()
-            .claimsPointerIcon(claim, claimant).testTag(testTag)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), content = content)
+    BoxWithConstraints(Modifier.align(Alignment.BottomCenter)) {
+        val low = maxHeight < LowForABanner
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = TerminalForeground,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (low) 2.dp else 12.dp).widthIn(max = 640.dp).fillMaxWidth()
+                .claimsPointerIcon(claim, claimant).testTag(testTag)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    // A pane too low for all of it shows the end first, where the button is
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                    .padding(start = 16.dp, end = 8.dp, top = if (low) 2.dp else 6.dp, bottom = if (low) 2.dp else 6.dp),
+                content = content
+            )
+        }
     }
 }
 

@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -38,6 +37,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -141,6 +140,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.SEARCH -> Icons.Outlined.Search
         SettingsSection.TABS -> Icons.Outlined.Tab
         SettingsSection.PRIVACY -> Icons.Outlined.Shield
+        SettingsSection.PASSWORDS -> Icons.Outlined.Key
         SettingsSection.SITE_PERMISSIONS -> Icons.Outlined.Tune
         SettingsSection.HISTORY -> Icons.Outlined.History
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
@@ -166,6 +166,7 @@ class SettingsActions(
     val onSetKeepPlayingInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
+    val onSetInterfaceSize: (Int) -> Unit = {},
     val onSetPageZoom: (Int) -> Unit = {},
     /** Every site goes back to the zoom for all sites. */
     val onForgetSiteZoom: () -> Unit = {},
@@ -241,7 +242,9 @@ fun SettingsPage(
     translationActions: TranslationActions = TranslationActions(),
     /** The remembered site permission decisions, for Site permissions. */
     sitePermissions: List<SitePermissionEntry> = emptyList(),
-    sitePermissionActions: SitePermissionActions = SitePermissionActions()
+    sitePermissionActions: SitePermissionActions = SitePermissionActions(),
+    /** The whole of Passwords; null leaves the section empty. */
+    passwords: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -305,10 +308,11 @@ fun SettingsPage(
                     )
                 }
             } else {
+                val scroll = rememberHeldScroll()
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
+                        .then(scroll.page)
                         .widthIn(max = ContentMaxWidth)
                         .padding(horizontal = 24.dp, vertical = 20.dp)
                 ) {
@@ -323,6 +327,8 @@ fun SettingsPage(
                             onSetAccent = actions.onSetAccent,
                             onSetSystemColors = actions.onSetSystemColors,
                             onSetPageRendering = actions.onSetPageRendering,
+                            onSetInterfaceSize = actions.onSetInterfaceSize,
+                            interfaceSizeModifier = scroll.hold,
                             onSetPageZoom = actions.onSetPageZoom,
                             onForgetSiteZoom = actions.onForgetSiteZoom
                         )
@@ -347,6 +353,7 @@ fun SettingsPage(
                             onSetHttpsOnly = actions.onSetHttpsOnly,
                             onClearAllSiteData = actions.onClearAllSiteData
                         )
+                        SettingsSection.PASSWORDS -> passwords?.invoke()
                         SettingsSection.SITE_PERMISSIONS -> SitePermissionsSection(
                             entries = sitePermissions,
                             actions = sitePermissionActions
@@ -366,8 +373,9 @@ fun SettingsPage(
             }
         }
 
+        SettingsFrame(beside = wide, page = { body(Modifier) }) {
         if (wide) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            Row {
                 Column(
                     modifier = Modifier
                         .width(232.dp)
@@ -395,10 +403,9 @@ fun SettingsPage(
                     }
                 }
                 VerticalHairline()
-                body(Modifier.weight(1f))
             }
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
@@ -423,8 +430,8 @@ fun SettingsPage(
                     }
                 }
                 HorizontalDivider(color = colors.outlineVariant)
-                body(Modifier.weight(1f))
             }
+        }
         }
     }
     }
@@ -785,6 +792,8 @@ private fun AppearanceSection(
     onSetAccent: (AccentColor) -> Unit,
     onSetSystemColors: (Boolean) -> Unit,
     onSetPageRendering: (PageRendering) -> Unit,
+    onSetInterfaceSize: (Int) -> Unit,
+    interfaceSizeModifier: Modifier,
     onSetPageZoom: (Int) -> Unit,
     onForgetSiteZoom: () -> Unit
 ) {
@@ -871,6 +880,17 @@ private fun AppearanceSection(
             }
         }
     }
+    Spacer(modifier = Modifier.height(24.dp))
+
+    GroupTitle("Interface size")
+    Text(
+        text = "How large RemBrowse's toolbar, tabs, menus and settings are shown. Web pages stay as " +
+            "they are; for them there is Page zoom.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+    )
+    InterfaceSizeChoice(chosen = settings.interfaceSize, onChange = onSetInterfaceSize, modifier = interfaceSizeModifier)
     Spacer(modifier = Modifier.height(24.dp))
 
     GroupTitle("Page zoom")
@@ -1140,7 +1160,7 @@ internal fun ClearAllSiteDataDialog(onConfirm: () -> Unit, onDismiss: () -> Unit
         text = {
             Text(
                 text = "This signs you out of sites and removes what they saved on this device. " +
-                    "Your history, bookmarks, saved SSH hosts and extensions stay as they are.",
+                    "Your history, bookmarks, saved passwords, SSH hosts and extensions stay as they are.",
                 color = colors.onSurfaceVariant
             )
         },

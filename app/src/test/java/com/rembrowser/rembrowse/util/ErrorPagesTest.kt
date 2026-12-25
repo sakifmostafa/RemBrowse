@@ -16,7 +16,19 @@ class ErrorPagesTest {
 
         assertTrue(html.contains("<h1>Site not found</h1>"))
         assertTrue(html.contains("Check the address."))
-        assertTrue(html.contains("""<a class="retry" href="https://example.com/page">Try again</a>"""))
+        assertTrue(html.contains("""<a class="retry" href="https://example.com/page""""))
+        assertTrue(html.contains(""">Try again</a>"""))
+    }
+
+    /**
+     * The page has the address that failed. A link there with a # in it only looks for that place in
+     * the page itself, so nothing was tried again.
+     */
+    @Test
+    fun buildHtml_triesAgainByLoadingThePageAgain_notByFollowingItsLink() {
+        val html = ErrorPages.buildHtml("https://example.com/page#part", "Site not found", "Check the address.")
+
+        assertTrue(html.contains("""href="https://example.com/page#part" onclick="location.reload(); return false">Try again</a>"""))
     }
 
     @Test

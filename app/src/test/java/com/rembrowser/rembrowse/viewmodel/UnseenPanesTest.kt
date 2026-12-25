@@ -36,6 +36,7 @@ class UnseenPanesTest {
         val (left, right) = viewModel.uiState.value.paneTabIds
         assertTrue(active(left) && active(right))
 
+        viewModel.focusPane(0)
         engine.sessions.getValue(left).simulateFullScreen(true)
         assertTrue("The fullscreen page keeps running", active(left))
         assertFalse("The pane under it is paused", active(right))
@@ -44,6 +45,7 @@ class UnseenPanesTest {
         assertTrue(active(left) && active(right))
 
         // Leaving through Back resumes them too
+        viewModel.focusPane(1)
         engine.sessions.getValue(right).simulateFullScreen(true)
         assertFalse(active(left))
         viewModel.exitFullscreen()
@@ -93,6 +95,7 @@ class UnseenPanesTest {
         viewModel.setKeepPagesRunningInBackground(true)
         viewModel.splitCurrentTab(currentOnLeft = true)
         val (left, right) = viewModel.uiState.value.paneTabIds
+        viewModel.focusPane(0)
         engine.sessions.getValue(left).simulateFullScreen(true)
         viewModel.setWindowShown(false)
         assertTrue(active(left))

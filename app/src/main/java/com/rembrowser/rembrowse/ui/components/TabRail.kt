@@ -24,7 +24,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -66,11 +64,15 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -114,6 +116,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
@@ -135,9 +139,14 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.DropZone
-import com.rembrowser.rembrowse.model.PaneDropTarget
+import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.PageAddress
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroups
+import com.rembrowser.rembrowse.model.TabRow
+import com.rembrowser.rembrowse.model.WorkspaceRow
+import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 import kotlinx.coroutines.delay
@@ -148,7 +157,10 @@ import kotlinx.coroutines.flow.first
  * How far a tile sits in from the rail's edges, so a 40dp tile is in the middle of the 56dp
  * rail. An expanded rail's tiles keep the same edge, so their icons stay where they were.
  */
-private val RailTileInset = 8.dp
+internal val RailTileInset = 8.dp
+
+/** Between two lines of the rail's list. */
+internal val RailRowGap = 2.dp
 
 /**
  * How far the pinned sites' shelf sits in from the rail's edges, and its pins from the shelf's:
@@ -262,7 +274,7 @@ internal const val RailScrimAlpha = 0.32f
  */
 internal const val DarkRailScrimAlpha = 0.5f
 
-private fun ColorScheme.isDark(): Boolean = background.luminance() < 0.5f
+internal fun ColorScheme.isDark(): Boolean = background.luminance() < 0.5f
 
 /** How much the page behind the rail drawn over it is dimmed in [scheme]. */
 internal fun railScrimAlpha(scheme: ColorScheme): Float = if (scheme.isDark()) DarkRailScrimAlpha else RailScrimAlpha
@@ -328,19 +340,19 @@ private val RailTileHeight = 48.dp
 private val RailSlot = RailTileHeight + 2.dp
 
 /**
- * Whether the tab switcher button scrolls with the list on a rail [railHeight] tall: on a short
- * window (below Material's medium height, 480dp: a phone held sideways, or with the keyboard up)
- * it does, so the list keeps the room it had before the rail had a header. Elsewhere it stays put
- * under the header.
+ * Whether the tab switcher button (and the workspace's above it) scrolls with the list on a rail
+ * [railHeight] tall: on a short window (below Material's medium height, 480dp: a phone held
+ * sideways, or with the keyboard up) it does, so the list keeps the room it had before the rail had
+ * a header. Elsewhere it stays put under the header.
  */
 private fun switcherScrolls(railHeight: Dp): Boolean = railHeight < RemDimens.MediumHeight
 
 /**
  * Above the list: the header, level with the toolbar, with the button that expands and collapses
- * the rail, and the tab switcher button under it unless it scrolls with the list.
+ * the rail, and the [topButtons] under it unless they scroll with the list.
  */
-private fun railTopArea(railHeight: Dp): Dp =
-    RemDimens.ToolbarHeight + if (switcherScrolls(railHeight)) 0.dp else RailSlot
+private fun railTopArea(railHeight: Dp, topButtons: Int): Dp =
+    RemDimens.ToolbarHeight + if (switcherScrolls(railHeight)) 0.dp else RailSlot * topButtons
 
 /** The extension section's divider (13dp) and its bottom margin (6dp). */
 private val RailExtensionsChrome = 19.dp
@@ -354,8 +366,12 @@ private val MinTabArea = RailSlot * 2 + 13.dp + 48.dp
  * or with the keyboard up) that can be a single button listing every extension, which keeps
  * them all reachable.
  */
-internal fun railExtensionSlots(railHeight: Dp): Int {
-    val room = railHeight - railTopArea(railHeight) - MinTabArea - RailExtensionsChrome
+internal fun railExtensionSlots(
+    railHeight: Dp,
+    /** Under the header: the tab switcher's button, and with a second workspace theirs. */
+    topButtons: Int = 1
+): Int {
+    val room = railHeight - railTopArea(railHeight, topButtons) - MinTabArea - RailExtensionsChrome
     return (room / RailSlot).toInt().coerceIn(1, MAX_RAIL_EXTENSIONS)
 }
 
@@ -379,7 +395,11 @@ internal fun railExtensionSlots(railHeight: Dp): Int {
  * @param openPopupExtensionId the extension whose popup is open, marked like a selected tab.
  * @param extensionButtons where the extension buttons note themselves, so a click on one reaches
  *   it under an open popup's window.
- * @param dragState when given, tab tiles can be dragged onto the panes; [onDropTab] gets the drop.
+ * @param dragState when given, tab tiles can be dragged onto the panes, where [onDropTab] gets the
+ *   drop, and tabs and groups to another place on the rail, where [groupActions] does.
+ * @param groupActions what the groups' headings and menus do; see [RailGroupHeading].
+ * @param workspaces all of them, for their button and menus ([uiState] has only the tabs of the one
+ *   in front); [workspaceActions] does what is chosen there.
  * @param onOpenBookmark a pinned site was clicked: show its open tab, or open it.
  * @param onOpenBookmarkInNewTab "Open in new tab" from a pinned site's menu.
  * @param onRenameFolder, onSetFolderIcon, onDeleteFolder a folder's menu on the shelf: Rename,
@@ -418,7 +438,10 @@ fun TabRail(
     /** "Reopen closed tab" in a tab's menu; null while there is none to reopen. */
     onReopenClosedTab: (() -> Unit)? = null,
     /** Opens the bookmarks list, at the folder [folderId] if one is given: what the shelf leaves out. */
-    onShowBookmarks: (folderId: String?) -> Unit = {}
+    onShowBookmarks: (folderId: String?) -> Unit = {},
+    groupActions: TabGroupActions = TabGroupActions.None,
+    workspaces: List<WorkspaceRow> = emptyList(),
+    workspaceActions: WorkspaceActions = WorkspaceActions.None
 ) {
     val pinned = remember(uiState.bookmarks, uiState.bookmarkFolders) {
         BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
@@ -486,24 +509,77 @@ fun TabRail(
     val shiftTabbed = remember { booleanArrayOf(false) }
     val shiftTabbedFrom = remember { arrayOfNulls<String>(1) }
 
-    // The keyboard's place among the tabs: the tab whose row (or its close button) has the focus,
-    // kept while that tab closes, so the focus goes on to the row that takes its place, or the one
-    // before it, or the menu button, rather than nowhere
+    // The list's lines: the groups' headings, and the tabs but for those hidden in a collapsed group
+    val groupedTabs = uiState.groupedTabs
+    val rows = remember(uiState.tabs, uiState.tabGroups, uiState.paneTabIds) {
+        TabGroups.rows(groupedTabs, uiState.paneTabIds)
+    }
+    val latestGroupedTabs by rememberUpdatedState(groupedTabs)
+    val latestWorkspaces by rememberUpdatedState(workspaces)
+    val shownRows = remember(uiState.workspaceId) { ShownRows(rows, uiState.tabs) }
+    val places = remember { WorkspacePlaces(uiState.workspaceId) }
+    val rowFade = Modifier.workspaceFade(uiState.workspaceId)
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val glide by rememberUpdatedState(if (reduceMotion) null else RemMotion.defaultSpatial<Float>())
+    val keptRoom = remember(listState, density) { KeptRoom(listState, density, scope) { glide } }
+    LaunchedEffect(keptRoom) { keptRoom.shrinkWhenScrolled() }
+    LaunchedEffect(uiState.activeTabId, uiState.tabs.size) { keptRoom.onSomethingElse() }
+    SideEffect {
+        places.goOnFrom(uiState.workspaceId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)?.let { (index, offset) ->
+            keptRoom.drop()
+            listState.requestScrollToItem(index, offset)
+        }
+        when (val cause = shownRows.show(rows, uiState.tabs, uiState.activeTabId)) {
+            // Around a drop the list stays as it is; by itself it would follow its first line in
+            // sight to wherever that was moved
+            RowsChange.Drop -> listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            is RowsChange.Fold -> keptRoom.keepUnder(
+                key = cause.key,
+                linesBelow = rows.lastIndex - rows.indexOfFirst { it.key == cause.key },
+                pitch = RailSlot
+            )
+            is RowsChange.Step, null -> Unit
+        }
+    }
+
+    // The keyboard's place among them: the line that has the focus (a heading, or a tab's row or its
+    // close button), kept while that line goes, so the focus goes on to the one that takes its
+    // place, or the one before it, or the menu button, rather than nowhere. From a tab folded away
+    // with its group it goes to the group's heading.
     val rowFocus = remember { HashMap<String, FocusRequester>() }
     val focusedRow = remember { arrayOfNulls<String>(1) }
-    val tabIds = uiState.tabs.map { it.id }
-    val openTabIds by rememberUpdatedState(tabIds)
-    val shownTabIds = remember { arrayOf(tabIds) }
-    LaunchedEffect(tabIds) {
-        val before = shownTabIds[0]
-        shownTabIds[0] = tabIds
-        val closed = focusedRow[0]?.takeIf { it !in tabIds } ?: return@LaunchedEffect
+    val rowKeys = rows.map { it.key }
+    val shownRowKeys by rememberUpdatedState(rowKeys)
+    val rowKeysBefore = remember { arrayOf(rowKeys) }
+    LaunchedEffect(rowKeys) {
+        val before = rowKeysBefore[0]
+        rowKeysBefore[0] = rowKeys
+        val gone = focusedRow[0]?.takeIf { it !in rowKeys } ?: return@LaunchedEffect
         focusedRow[0] = null
-        val at = before.indexOf(closed)
-        val moved = listOfNotNull(tabIds.getOrNull(at), tabIds.getOrNull(at - 1)).any { id ->
-            rowFocus[id]?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+        val at = before.indexOf(gone)
+        val heading = groupedTabs.tab(gone)?.groupId?.let(::groupRowKey)
+        val moved = listOfNotNull(heading, rowKeys.getOrNull(at), rowKeys.getOrNull(at - 1)).any { key ->
+            rowFocus[key]?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
         }
         if (!moved) runCatching { toggleFocus.requestFocus() }
+    }
+    val rowModifier: @Composable (String) -> Modifier = { key ->
+        val focus = remember { FocusRequester() }
+        DisposableEffect(key) {
+            rowFocus[key] = focus
+            onDispose { if (rowFocus[key] === focus) rowFocus.remove(key) }
+        }
+        Modifier
+            .focusRequester(focus)
+            .onFocusChanged {
+                if (it.hasFocus) {
+                    focusedRow[0] = key
+                } else if (focusedRow[0] == key && key in shownRowKeys) {
+                    // Left for somewhere else; a line going keeps its place
+                    focusedRow[0] = null
+                }
+            }
     }
 
     // The same for the shelf: a pin removed while it has the focus (its menu's Remove bookmark,
@@ -524,7 +600,7 @@ fun TabRail(
         focusedPin[0] = null
         val at = before.indexOf(removed)
         val places = nearestShelfPlaces(pinIds, at).mapNotNull { pinFocus[it] } +
-            listOfNotNull(tabIds.firstOrNull()?.let { rowFocus[it] }) + toggleFocus
+            listOfNotNull(rowKeys.firstOrNull()?.let { rowFocus[it] }) + toggleFocus
         places.firstOrNull { runCatching { it.requestFocus() }.getOrDefault(false) }
     }
     val pinModifier: @Composable (String) -> Modifier = { id ->
@@ -545,25 +621,56 @@ fun TabRail(
             }
     }
 
+    // What is dragged along the rail: where it would go, and the list scrolling under it
+    val placement = remember { RailPlacement() }
+    // The group a tab let go now would be in, whose heading is lit
+    val dropGroupId by remember(dragState) { derivedStateOf { dragState?.railTarget?.slot?.groupId } }
+    if (dragState != null) {
+        RailDropTarget(dragState, placement, listState, rows, groupedTabs, floatingOpen)
+        ScrollDuringDrag(listState) { if (dragState.isOverRail) placement.inList(dragState.position) else null }
+    }
+    val onDropped = { dragged: DraggedItem, drop: TabDrop ->
+        when (drop) {
+            is TabDrop.OnPane -> (dragged as? DraggedItem.Tab)?.let { onDropTab(it.tabId, drop.target.paneIndex, drop.target.zone) }
+            is TabDrop.OnRail -> {
+                shownRows.cause = RowsChange.Drop
+                when (dragged) {
+                    is DraggedItem.Tab -> groupActions.moveTab(dragged.tabId, drop.slot)
+                    is DraggedItem.Group -> groupActions.moveGroup(dragged.groupId, drop.slot.beforeTabId)
+                }
+            }
+        }
+        Unit
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .testTag("tab_rail")
     ) {
-        val extensionSlots = railExtensionSlots(maxHeight)
+        val showWorkspaces = workspaces.size > 1
+        val topButtons = if (showWorkspaces) 2 else 1
+        val extensionSlots = railExtensionSlots(maxHeight, topButtons)
         val switcherInList = switcherScrolls(maxHeight)
-        // Before the tabs in the list: the tab switcher on a short window, then the shelf
-        val itemsBeforeTabs = (if (switcherInList) 1 else 0) + (if (showShelf) 1 else 0)
-        val activeIndex = uiState.tabs.indexOfFirst { it.id == uiState.activeTabId }
-            .let { if (it < 0) it else it + itemsBeforeTabs }
+        // Before the tabs in the list: the top buttons on a short window, then the shelf
+        val itemsBeforeTabs = (if (switcherInList) topButtons else 0) + (if (showShelf) 1 else 0)
+        val activeIndex = rowKeys.indexOf(uiState.activeTabId).let { if (it < 0) it else it + itemsBeforeTabs }
+        // What the list and the New tab button have together
+        var room by remember { mutableIntStateOf(0) }
         KeepActiveTabInView(
             state = listState,
+            workspaceId = uiState.workspaceId,
             activeTabId = uiState.activeTabId,
             activeIndex = activeIndex,
             // Not a folder opening: that is the user looking at the shelf, which stays where it is
             pinnedCount = pinned.size + railFolders.size,
+            room = { room },
             reduceMotion = reduceMotion
         )
+        KeepMovedLineInSight(listState, shownRows, rows, itemsBeforeTabs)
+        val workspaceButton = @Composable {
+            RailWorkspaceButton(workspaces, showTitle = expanded, actions = workspaceActions)
+        }
         val tabSwitcherButton = @Composable {
             RailTile(
                 label = "Tab switcher",
@@ -580,6 +687,7 @@ fun TabRail(
                 RailIcon(Icons.Outlined.Tab)
             }
         }
+        val emptyPartMenu = remember { EmptyPartMenuState() }
         Column(
             modifier = Modifier
                 .fillMaxHeight()
@@ -589,6 +697,7 @@ fun TabRail(
                     val placeable = measurable.measure(constraints.copy(minWidth = px, maxWidth = px))
                     layout(px, placeable.height) { placeable.place(0, 0) }
                 }
+                .onGloballyPositioned { placement.rail = it }
                 .graphicsLayer {
                     // Over the page it casts a shadow while it is wider than the collapsed rail
                     val raised = floating && width.value > RemDimens.RailWidth + 1.dp
@@ -634,10 +743,11 @@ fun TabRail(
                 }
                 .focusGroup()
                 // Only looks, before anything on the rail sees the events, and takes nothing
-                .pointerInput(Unit) {
+                .pointerInput(keptRoom) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
+                            keptRoom.onPointer(event, size.width)
                             val change = event.changes.firstOrNull() ?: continue
                             when (event.type) {
                                 PointerEventType.Press -> {
@@ -652,6 +762,7 @@ fun TabRail(
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
+                        keptRoom.onKeyDown(event)
                         shiftTabbed[0] = event.key == Key.Tab && event.isShiftPressed
                         shiftTabbedFrom[0] = focusedRow[0]
                     }
@@ -661,7 +772,8 @@ fun TabRail(
                     } else {
                         false
                     }
-                },
+                }
+                .emptyPartMenu(emptyPartMenu),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // The header, level with the toolbar: Material's menu button, which keeps its place
@@ -688,7 +800,10 @@ fun TabRail(
                     }
                 }
             }
-            if (!switcherInList) tabSwitcherButton()
+            if (!switcherInList) {
+                if (showWorkspaces) workspaceButton()
+                tabSwitcherButton()
+            }
 
             // Tabs and the new-tab button take the room the extensions leave; the new-tab button
             // follows the last tab until the list has to scroll.
@@ -696,19 +811,24 @@ fun TabRail(
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onSizeChanged { room = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                LazyColumn(
+                RailLines(
                     state = listState,
+                    room = keptRoom,
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .testTag("tab_rail_list"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .onGloballyPositioned { placement.list = it }
+                        .railDropLine(dragState, looseColor = colors.primary) { groupId ->
+                            tabGroupTones(latestGroupedTabs.group(groupId)?.colorKey, colors).line
+                        }
+                        .testTag("tab_rail_list")
                 ) {
                     if (switcherInList) {
+                        if (showWorkspaces) item(key = "workspace") { workspaceButton() }
                         item(key = "tab-switcher") { tabSwitcherButton() }
                     }
                     if (showShelf) {
@@ -743,15 +863,42 @@ fun TabRail(
                             }
                         }
                     }
-                    items(uiState.tabs, key = { it.id }) { tab ->
-                        val paneIndex = uiState.paneIndexOf(tab.id)
-                        val focus = remember { FocusRequester() }
-                        DisposableEffect(tab.id) {
-                            rowFocus[tab.id] = focus
-                            onDispose { if (rowFocus[tab.id] === focus) rowFocus.remove(tab.id) }
+                    items(rows, key = { it.key }, contentType = { it is TabRow.Tab }) { row ->
+                        if (row is TabRow.Heading) {
+                            RailGroupHeading(
+                                row = row,
+                                showTitle = expanded,
+                                lit = dropGroupId == row.group.id,
+                                reduceMotion = reduceMotion,
+                                actions = groupActions,
+                                onSetCollapsed = { collapsed ->
+                                    shownRows.cause = RowsChange.Fold(row.key)
+                                    groupActions.setCollapsed(row.group.id, collapsed)
+                                },
+                                onStep = { delta ->
+                                    shownRows.cause = RowsChange.Step(row.key)
+                                    groupActions.stepGroup(row.group.id, delta)
+                                },
+                                dragState = dragState,
+                                onDrop = { drop -> onDropped(DraggedItem.Group(row.group.id), drop) },
+                                workspaces = { latestWorkspaces },
+                                workspaceActions = workspaceActions,
+                                modifier = rowModifier(row.key),
+                                fade = rowFade
+                            )
+                            return@items
                         }
+                        val (tab, group) = row as TabRow.Tab
+                        val paneIndex = uiState.paneIndexOf(tab.id)
                         RailTabItem(
                             tab = tab,
+                            group = group,
+                            groupedTabs = { latestGroupedTabs },
+                            groupActions = groupActions,
+                            onStep = { delta ->
+                                shownRows.cause = RowsChange.Step(tab.id)
+                                groupActions.stepTab(tab.id, delta)
+                            },
                             isActive = tab.id == uiState.activeTabId,
                             isVisibleInPane = paneIndex >= 0,
                             paneCount = uiState.paneCount,
@@ -766,22 +913,16 @@ fun TabRail(
                             onShowInPane = { pane -> onAssignTabToPane(pane, tab.id) },
                             onClosePane = { onClosePane(paneIndex) },
                             dragState = dragState,
-                            onDrop = { target -> onDropTab(tab.id, target.paneIndex, target.zone) },
+                            onDrop = { drop -> onDropped(DraggedItem.Tab(tab.id), drop) },
                             arrivedByShiftTab = {
                                 val fromElsewhere = shiftTabbed[0] && shiftTabbedFrom[0] != tab.id
                                 shiftTabbed[0] = false
                                 fromElsewhere
                             },
-                            modifier = Modifier
-                                .focusRequester(focus)
-                                .onFocusChanged {
-                                    if (it.hasFocus) {
-                                        focusedRow[0] = tab.id
-                                    } else if (focusedRow[0] == tab.id && tab.id in openTabIds) {
-                                        // Left for somewhere else; a tab closing keeps its place
-                                        focusedRow[0] = null
-                                    }
-                                }
+                            workspaces = { latestWorkspaces },
+                            workspaceActions = workspaceActions,
+                            modifier = rowModifier(tab.id),
+                            fade = rowFade
                         )
                     }
                 }
@@ -818,6 +959,7 @@ fun TabRail(
                 )
             }
         }
+        EmptyPartMenu(emptyPartMenu, onNewTab = onNewTab, onReopenClosedTab = onReopenClosedTab, workspaceActions = workspaceActions)
     }
 }
 
@@ -867,19 +1009,25 @@ fun TabRailScrim(visible: Boolean, onDismiss: () -> Unit, modifier: Modifier = M
 /**
  * Keeps the active tab's tile in view on the rail. When another tab becomes the active one (a
  * click, Ctrl+Tab, a new tab, a tab chosen in the switcher) the list glides to it, or jumps with
- * Android's animations off. When the room the list has changes under it (the window is resized,
+ * Android's animations off, and where another workspace comes in front, whose list was elsewhere.
+ * When the room the list has changes under it (the window is resized,
  * extension buttons come or go, a site is pinned or unpinned), it jumps to it if it was left out
  * of sight: on a phone held sideways, five pinned sites can fill the rail on their own.
  *
  * Scrolling the rail by hand changes none of these, so a list being looked through is never
- * pulled back to the active tab.
+ * pulled back to the active tab. Nor does folding or unfolding a group, or opening a folder on the
+ * shelf: the list may get longer or shorter, but its [room] is the same, and what was clicked stays
+ * under the pointer.
  */
 @Composable
 private fun KeepActiveTabInView(
     state: LazyListState,
+    workspaceId: String,
     activeTabId: String?,
     activeIndex: Int,
     pinnedCount: Int,
+    /** The height there is for the list, however long it is; read where it is watched. */
+    room: () -> Int,
     reduceMotion: Boolean
 ) {
     val spec = RemMotion.defaultSpatial<Float>()
@@ -887,24 +1035,90 @@ private fun KeepActiveTabInView(
     val index by rememberUpdatedState(activeIndex)
     val glide by rememberUpdatedState(if (reduceMotion) null else spec)
     val pins by rememberUpdatedState(pinnedCount)
+    val latestRoom by rememberUpdatedState(room)
     // The first time is the rail being laid out, which shows it in place rather than gliding there
-    var shown by remember { mutableStateOf(false) }
+    val shownIn = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(state, activeTabId) {
         // A new tab is laid out after this starts
         snapshotFlow { state.layoutInfo.visibleItemsInfo.isNotEmpty() && index < state.layoutInfo.totalItemsCount }
             .first { it }
         // Scrolled on the next frame, not in the middle of the layout that was just noticed
         withFrameNanos { }
-        state.revealItem(index, tileHeight, if (shown) glide else null)
-        shown = true
+        state.revealItem(index, tileHeight, glide.takeIf { shownIn[0] == workspaceId })
+        shownIn[0] = workspaceId
     }
     LaunchedEffect(state) {
-        snapshotFlow { state.layoutInfo.viewportSize.height to pins }
+        snapshotFlow { latestRoom() to pins }
             .distinctUntilChanged()
             .collect {
                 withFrameNanos { }
                 state.revealItem(index, tileHeight, null)
             }
+    }
+}
+
+/** What somebody did on the rail that changes the lines of its list. */
+private sealed interface RowsChange {
+    /** Something was let go on it. */
+    data object Drop : RowsChange
+
+    /** A click on the heading [key] folded or unfolded its group. */
+    data class Fold(val key: String) : RowsChange
+
+    /** A screen reader's Move up or Move down of the line [key]. */
+    data class Step(val key: String) : RowsChange
+}
+
+/** The lines of the rail's list as last shown, and what was moved since. */
+private class ShownRows(private var rows: List<TabRow>, private var tabs: List<BrowserTab>) {
+    /** What the next lines come of; null for anything done elsewhere. */
+    var cause: RowsChange? = null
+
+    /**
+     * The line that was moved without dragging it: a tab put into a group or taken out of one, from
+     * a menu or the palette, or a line moved one place, by a screen reader or (the active tab) from
+     * the palette.
+     */
+    private var moved: String? = null
+
+    fun takeMoved(): String? = moved.also { moved = null }
+
+    /** Notes the lines shown now and what was [moved]. What they come of, or null when they are the same as before. */
+    fun show(rowsNow: List<TabRow>, tabsNow: List<BrowserTab>, activeTabId: String?): RowsChange? {
+        if (rowsNow === rows) return null
+        val before = rows.map { it.key }
+        val now = rowsNow.map { it.key }
+        val regrouped = TabGroups.regrouped(tabs, tabsNow)
+        val by = cause
+        rows = rowsNow
+        tabs = tabsNow
+        cause = null
+        // A title or an icon is new, nothing else
+        if (now == before && regrouped == null) return null
+        // Not yet scrolled to, it may still be the one before
+        moved = if (by == RowsChange.Drop) null else regrouped ?: steppedIn(before, now, (by as? RowsChange.Step)?.key, activeTabId) ?: moved
+        return by
+    }
+
+    /** Which line moved a place, when the same ones are in another order: the one [stepped], or the active tab from the palette. */
+    private fun steppedIn(before: List<String>, now: List<String>, stepped: String?, activeTabId: String?): String? {
+        if (now.size != before.size || now.toSet() != before.toSet()) return null
+        // A step from the end of the list led nowhere, and is still noted
+        return listOfNotNull(stepped, activeTabId).firstOrNull { now.indexOf(it) != before.indexOf(it) }
+    }
+}
+
+/** Keeps in sight what was moved without dragging it ([ShownRows.takeMoved]), wherever the list stood. */
+@Composable
+private fun KeepMovedLineInSight(state: LazyListState, shownRows: ShownRows, rows: List<TabRow>, itemsBeforeTabs: Int) {
+    val tileHeight = with(LocalDensity.current) { RailTileHeight.roundToPx() }
+    LaunchedEffect(rows) {
+        // On the next frame, when the list knows where its lines are now
+        withFrameNanos { }
+        val moved = shownRows.takeMoved() ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.key == moved }
+        // Not one that went into a collapsed group, which is out of sight there
+        if (index >= 0) state.revealItem(index + itemsBeforeTabs, tileHeight, null)
     }
 }
 
@@ -1151,7 +1365,7 @@ private fun RailExtensionsOverflow(
 }
 
 /** How a [RailTile] looks when it is neither selected nor highlighted. */
-private enum class RailTileStyle {
+internal enum class RailTileStyle {
     /** A bare button, such as an extension's. */
     Button,
 
@@ -1170,7 +1384,7 @@ private enum class RailTileStyle {
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun RailTile(
+internal fun RailTile(
     label: String,
     /** Filled and marked as the one shown; to screen readers too only when [selectable]. */
     selected: Boolean,
@@ -1386,6 +1600,13 @@ private fun RailTile(
 @Composable
 private fun RailTabItem(
     tab: BrowserTab,
+    /** The group it is in, whose line runs beside it. */
+    group: TabGroup?,
+    /** All tabs and groups, read when its menu offers the groups it can go to. */
+    groupedTabs: () -> GroupedTabs,
+    groupActions: TabGroupActions,
+    /** One place down (1) or up (-1): a screen reader's way to drag it. */
+    onStep: (delta: Int) -> Unit,
     isActive: Boolean,
     isVisibleInPane: Boolean,
     paneCount: Int,
@@ -1400,23 +1621,30 @@ private fun RailTabItem(
     onShowInPane: (Int) -> Unit,
     onClosePane: () -> Unit,
     dragState: TabDragState?,
-    onDrop: (PaneDropTarget) -> Unit,
+    onDrop: (TabDrop) -> Unit,
     arrivedByShiftTab: () -> Boolean,
-    modifier: Modifier = Modifier
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
+    workspaceActions: WorkspaceActions,
+    modifier: Modifier = Modifier,
+    /** On the whole row, the line beside the tile too: how it comes in with another workspace. */
+    fade: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val close by rememberUpdatedState(onClose)
-    val closeAction = remember {
+    val step by rememberUpdatedState(onStep)
+    val accessibilityActions = remember {
         listOf(
             CustomAccessibilityAction("Close tab") {
                 close()
                 true
             }
-        )
+        ) + moveActions { step(it) }
     }
-    Box {
+    Box(modifier = fade.tabGroupLine(group?.let { tabGroupTones(it.colorKey, MaterialTheme.colorScheme).line })) {
         RailTile(
-            label = tabLabel(tab),
+            label = groupedTabLabel(tab, group),
+            tooltip = tabLabel(tab),
             selected = isActive,
             highlighted = isVisibleInPane || dragState?.draggedTabId == tab.id,
             role = Role.Tab,
@@ -1450,14 +1678,14 @@ private fun RailTabItem(
             },
             trailingAlways = touchUsed,
             // The close button, for screen readers, which may not meet it, on the collapsed rail too
-            accessibilityActions = closeAction,
+            accessibilityActions = accessibilityActions,
             arrivedByShiftTab = arrivedByShiftTab,
             modifier = modifier
                 .testTag("tab_bar_item_${tab.id}")
                 .then(
                     if (dragState != null) {
                         Modifier.tabDragSource(
-                            tabId = tab.id,
+                            item = DraggedItem.Tab(tab.id),
                             dragState = dragState,
                             // A long press opened the menu before the finger moved on
                             onDragStart = { showMenu = false },
@@ -1488,6 +1716,26 @@ private fun RailTabItem(
             }
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            val moving = WorkspaceMove.Tab(tab.id)
+            val otherWorkspaces = workspaces().filterNot { it.isCurrent }
+            val workspaceMenu = remember { MenuChoiceState() }
+            if (workspaceMenu.choosing) {
+                WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })
+                return@RemDropdownMenu
+            }
+            val groupMenu = remember { MenuChoiceState() }
+            val groupChoices = TabGroups.choicesFor(groupedTabs(), tab)
+            if (groupMenu.choosing) {
+                TabGroupChoices(
+                    tab = tab,
+                    choices = groupChoices,
+                    tabCount = { groupedTabs().tabsIn(it).size },
+                    menu = groupMenu,
+                    actions = groupActions,
+                    onDismiss = { showMenu = false }
+                )
+                return@RemDropdownMenu
+            }
             if (sound != null) {
                 MuteTabMenuItem(
                     sound = sound,
@@ -1524,6 +1772,9 @@ private fun RailTabItem(
                 },
                 modifier = Modifier.testTag("tab_bar_reopen_${tab.id}")
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            TabGroupMenuItems(tab, groupChoices, groupMenu, groupActions, onDismiss = { showMenu = false })
+            MoveToWorkspaceItem(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })
             if (paneCount > 1) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 for (pane in 0 until paneCount) {

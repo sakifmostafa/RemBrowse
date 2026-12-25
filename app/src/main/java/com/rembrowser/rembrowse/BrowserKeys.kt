@@ -20,27 +20,38 @@ import com.rembrowser.rembrowse.util.PhysicalTyping
 import com.rembrowser.rembrowse.util.ScreenCaptureKey
 import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
  * The window's hardware keys, before the focused view has them: the browser's shortcuts, Esc for
- * the tab rail over the page and for the find bar, the screenshot overlay's keys, and Enter for
- * a focused page. MainActivity hands it every key twice: before the keyboard app (input method)
- * sees it ([beforeIme], from the window's root layout) and from its own dispatchKeyEvent
- * ([dispatch]), with the view that has the focus: [windowContent] and [dispatchKeyEvent] are
- * those two hooks. Kept apart from the activity, which needs the engine, so tests drive the same
- * keys through the screen they compose.
+ * the tab rail (a drag from it, or the rail over the page) and for the find bar, the screenshot
+ * overlay's keys, those that choose a saved password, and Enter for a focused page. MainActivity
+ * hands it every key twice: before the keyboard app (input method) sees it ([beforeIme], from the
+ * window's root layout) and from its own dispatchKeyEvent ([dispatch]), with the view that has the
+ * focus: [windowContent] and [dispatchKeyEvent] are those two hooks. Kept apart from the activity,
+ * which needs the engine, so tests drive the same keys through the screen they compose.
  */
 internal class BrowserKeys(
     private val browser: BrowserViewModel,
     private val chrome: BrowserChromeState,
     /** The zoom keys in a terminal tab, whose text they resize. */
-    private val onZoomTerminal: (ZoomChange) -> Unit = {}
+    private val onZoomTerminal: (ZoomChange) -> Unit = {},
+    /** The saved passwords suggested for the page; null leaves their keys out. */
+    private val passwords: PasswordsViewModel? = null
 ) {
-    // An Enter press that submitted a text field must not also deliver its key release to
-    // whatever receives focus next (the page, or a button).
+    // An Enter press that submitted a text field must not also deliver its repeats and its release
+    // to whatever receives focus next (the page, or a button).
     private var swallowEnterKeyUp = false
+
+    /** The rest of the Enter being pressed is nobody's: a text field, or a popup gone by now, has taken it. */
+    private var isEnterTaken: Boolean
+        get() = swallowEnterKeyUp || chrome.swallowNextEnterUp
+        set(value) {
+            swallowEnterKeyUp = value
+            chrome.swallowNextEnterUp = value
+        }
 
     /**
      * Presses taken by a shortcut or by the screenshot overlay: their repeats and their release
@@ -102,13 +113,14 @@ internal class BrowserKeys(
         if (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 swallowEnterKeyUp = browser.uiState.value.isAddressBarFocused || chrome.isTabSearchFocused
-            } else if (event.action == KeyEvent.ACTION_UP && (swallowEnterKeyUp || chrome.swallowNextEnterUp)) {
-                swallowEnterKeyUp = false
-                chrome.swallowNextEnterUp = false
+            } else if (isEnterTaken) {
+                if (event.action == KeyEvent.ACTION_UP) isEnterTaken = false
                 return true
             }
         }
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
             val shortcut = resolveShortcut(event, focus)
@@ -134,13 +146,27 @@ internal class BrowserKeys(
         // The repeats and release of a shortcut's key, or of a key the screenshot overlay took
         if (takenKeys.takesFollowUp(event.action, event.keyCode, event.repeatCount)) return true
         if (interceptKeyForScreenCapture(event)) return true
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (interceptTypingBeforeIme(event, focus)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val shortcut = resolveShortcut(event, focus) ?: return false
         takenKeys.take(event.keyCode)
         performShortcut(shortcut, focus)
+        return true
+    }
+
+    /**
+     * Esc ends the drag of a tab or a group from the rail and leaves everything where it was:
+     * letting go does nothing then. With the rail open over the page, the next Esc closes that.
+     */
+    private fun interceptEscapeForTabDrag(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_ESCAPE || event.action != KeyEvent.ACTION_DOWN) return false
+        if (chrome.tabDrag.dragged == null || !event.hasNoModifiers()) return false
+        takenKeys.take(event.keyCode)
+        chrome.tabDrag.cancel()
         return true
     }
 
@@ -161,6 +187,30 @@ internal class BrowserKeys(
         if (!closes) return false
         takenKeys.take(event.keyCode)
         chrome.closeTabRailOverlay()
+        return true
+    }
+
+    /**
+     * While the page has the keyboard and saved passwords are suggested for its field, the arrows go
+     * up and down them, Enter chooses the one marked, and Esc puts them away. The focus stays in the
+     * field, so that anything else can be typed over them. A key held down since before is the page's:
+     * nobody is to be led into choosing a password by holding Enter, or by pressing it many times.
+     */
+    private fun interceptKeyForSuggestions(event: KeyEvent, focus: View?): Boolean {
+        if (passwords == null || event.action != KeyEvent.ACTION_DOWN || event.keyCode !in SUGGESTION_KEYS) return false
+        if (focus !is PageKeyTarget || !event.hasNoModifiers()) return false
+        val suggestedIn = passwords.uiState.value.suggestions?.field?.tabId
+        if (suggestedIn != browser.uiState.value.activeTabId) return false
+        // A held key has to ask, too: it keeps the wait from ending
+        if (!passwords.takesKey() || event.repeatCount > 0) return false
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> passwords.mark(1)
+            KeyEvent.KEYCODE_DPAD_UP -> passwords.mark(-1)
+            // With none marked it sends the form, as ever
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (!passwords.chooseMarked()) return false
+            KeyEvent.KEYCODE_ESCAPE -> passwords.closeSuggestions()
+        }
+        takenKeys.take(event.keyCode)
         return true
     }
 
@@ -269,29 +319,30 @@ internal class BrowserKeys(
 
     /**
      * A popup that ran its row on Enter ([BrowserChromeState.swallowNextEnterUp]) waits for that
-     * press's release here. When the row opened a dialog, the release went to the dialog instead;
-     * a fresh press of Enter in this window shows it is not coming, so it is forgotten and this
-     * press's release reaches the page.
+     * press's release here, and so does the address bar. When the row opened a dialog, the release
+     * went to the dialog instead; a fresh press of Enter in this window shows it is not coming, so
+     * it is forgotten and the rest of this press reaches the page.
      */
     private fun forgetMissedEnterRelease(event: KeyEvent) {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && PhysicalTyping.isEnter(event.keyCode)) {
-            chrome.swallowNextEnterUp = false
+            isEnterTaken = false
         }
     }
 
     /**
      * A physical keyboard's Enter goes to the focused web page as the key itself, before the keyboard
      * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]).
-     * The release of an Enter that submitted the address bar or a popup is swallowed, as in
+     * The rest of an Enter that submitted the address bar or a popup is swallowed, as in
      * [dispatch]: focus has moved to the page by then, and it must not see half a key press.
      */
-    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean =
-        keyRouter.route(event, focus as? PaneGeckoView) {
-            val swallow = swallowEnterKeyUp || chrome.swallowNextEnterUp
-            swallowEnterKeyUp = false
-            chrome.swallowNextEnterUp = false
+    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
+        if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
+        return keyRouter.route(event, focus as? PaneGeckoView) {
+            val swallow = isEnterTaken
+            isEnterTaken = false
             swallow
         }
+    }
 
     private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? = KeyboardShortcuts.resolve(
         keyCode = event.keyCode,
@@ -342,18 +393,9 @@ internal class BrowserKeys(
             BrowserShortcut.TOGGLE_BOOKMARK -> browser.toggleBookmarkForActiveTab()
             BrowserShortcut.COMMAND_PALETTE -> chrome.showCommandPalette = true
             BrowserShortcut.GO_TO_ADDRESS -> chrome.toggleGoToAddress()
-            BrowserShortcut.OPEN_SETTINGS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings()
-            }
-            BrowserShortcut.OPEN_DOWNLOADS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.DOWNLOADS)
-            }
-            BrowserShortcut.OPEN_HISTORY -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.HISTORY)
-            }
+            BrowserShortcut.OPEN_SETTINGS -> openSettings(null)
+            BrowserShortcut.OPEN_DOWNLOADS -> openSettings(SettingsSection.DOWNLOADS)
+            BrowserShortcut.OPEN_HISTORY -> openSettings(SettingsSection.HISTORY)
             BrowserShortcut.TOGGLE_SPLIT_VIEW -> if (browser.uiState.value.isSplit) {
                 browser.setLayoutMode(LayoutMode.SINGLE_1X1)
             } else {
@@ -394,10 +436,23 @@ internal class BrowserKeys(
         }
     }
 
+    private fun openSettings(section: SettingsSection?) {
+        chrome.showTabSwitcher = false
+        // An address half typed was for the tab before
+        if (browser.uiState.value.isAddressBarFocused) chrome.focusContent()
+        browser.openSettings(section)
+    }
+
     private fun zoom(change: ZoomChange) {
         if (browser.uiState.value.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change)
     }
 }
+
+/** The keys that saved passwords suggested on a page can take. */
+private val SUGGESTION_KEYS = setOf(
+    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP,
+    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_ESCAPE
+)
 
 /**
  * The root of the window's content. Before a key reaches the keyboard app (input method), Android

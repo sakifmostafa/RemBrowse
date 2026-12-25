@@ -176,6 +176,10 @@ class TranslationViewModel(
         if (!engineOn) translator.setEnabled(false)
         translator.onPageChanged = ::onPageChanged
         translator.onTranslationOff = ::onTranslationOff
+        translator.onAddressChanged = { tabId ->
+            _uiState.value.tabs[tabId]?.page?.shown?.let { remember(pageIn(tabId, it)) }
+        }
+        translator.onSessionEnded = { tabId -> translatedPages.removeAll { it.privateTabId == tabId } }
         translator.checkSupport { supported -> _uiState.update { it.copy(isSupported = supported) } }
     }
 
@@ -188,7 +192,6 @@ class TranslationViewModel(
         if (reported == null) {
             startWaits.remove(tabId)?.cancel()
             engineWaits.remove(tabId)?.cancel()
-            translatedPages.removeAll { it.privateTabId == tabId }
             _uiState.update { state ->
                 state.copy(tabs = state.tabs - tabId, dialog = state.dialog?.takeIf { it.tabId != tabId })
             }
@@ -474,8 +477,6 @@ class TranslationViewModel(
 
     /** Loads the page as it was, which also stops a translation under way. */
     fun showOriginal(tabId: String) {
-        // By the address it has now: that a page has given itself another isn't reported
-        _uiState.value.tabs[tabId]?.page?.shown?.let { remember(pageIn(tabId, it)) }
         settle(tabId)
         closeDialogOf(tabId)
         translator.showOriginal(tabId)

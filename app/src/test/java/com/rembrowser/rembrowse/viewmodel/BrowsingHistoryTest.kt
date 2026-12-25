@@ -69,6 +69,32 @@ class BrowsingHistoryTest {
     }
 
     @Test
+    fun aPageThatCouldNotBeLoaded_wasNotVisited() {
+        tab.simulatePageLoad("https://one.example/", "One")
+        now = 5_000L
+        tab.simulateErrorPage("https://two.example/")
+        tab.simulateErrorPage("https://one.example/")
+        assertEquals("As it was", listOf(HistoryEntry("https://one.example/", "One", 1_000L)), viewModel.history.value)
+
+        tab.simulatePageLoad("https://one.example/", "One")
+        assertEquals("Loaded at last", 5_000L, viewModel.history.value.single().visitedAtMillis)
+    }
+
+    @Test
+    fun aPageThatCouldNotBeLoaded_isKeptUnderItsSitesName() {
+        tab.simulateErrorPage("https://www.one.example/a")
+        viewModel.toggleBookmarkForActiveTab()
+
+        val state = viewModel.uiState.value
+        assertEquals("one.example", state.activeTab!!.displayTitle)
+        assertEquals("", viewModel.titleToKeep(state.activeTab!!))
+        assertEquals("one.example", state.bookmarks.single().title)
+
+        tab.simulatePageLoad("https://www.one.example/b", "One")
+        assertEquals("One", viewModel.titleToKeep(viewModel.uiState.value.activeTab!!))
+    }
+
+    @Test
     fun aPageTheTabNeverLeft_isNotVisitedAgain() {
         tab.simulatePageLoad("https://one.example/", "One")
         now = 5_000L

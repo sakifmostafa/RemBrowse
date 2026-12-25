@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.ui.components
 
 import android.content.res.Configuration
+import android.view.ViewConfiguration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -11,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -87,7 +87,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -104,8 +103,10 @@ import com.rembrowser.rembrowse.model.CaptureGeometry
 import com.rembrowser.rembrowse.model.CaptureRegion
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.ui.theme.screenDensity
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.ScreenCaptureKey
+import com.rembrowser.rembrowse.util.unscaled
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -362,8 +363,8 @@ fun BoxScope.CaptureRegionMarker(state: ScreenCaptureState, key: String, layer: 
  * and gives it back the same way (BrowserChromeState.focusBeforeTabRail).
  */
 sealed interface FocusBeforeCapture {
-    /** The address bar, with what was typed in it: losing the focus put the page's address back. */
-    class AddressBar(val typed: String) : FocusBeforeCapture
+    /** The address bar, with what was typed in it for that tab: losing the focus put the page's address back. */
+    class AddressBar(val typed: String, val tabId: String?) : FocusBeforeCapture
 
     /** The tab switcher's search field. */
     data object TabSearch : FocusBeforeCapture
@@ -427,7 +428,8 @@ fun ScreenCaptureOverlay(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val density = LocalDensity.current
+    // A slip of the hand is as long on the screen in an interface of any size
+    val density = screenDensity()
     val reduceMotion = rememberReduceMotion()
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     val clicks = remember(context) { hasKeyboard || PointerDevices.hasMouseOrTouchpad(context) }
@@ -502,7 +504,7 @@ fun ScreenCaptureOverlay(
             .graphicsLayer { alpha = appear.value }
             .pointerHoverIcon(PointerIcon.Crosshair)
             .pointerInput(state) {
-                val touchSlop = viewConfiguration.touchSlop
+                val touchSlop = ViewConfiguration.get(context.unscaled).scaledTouchSlop.toFloat()
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()

@@ -8,7 +8,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +19,10 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
@@ -30,14 +31,18 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,9 +51,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -92,6 +99,77 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
 import kotlin.math.abs
 import kotlin.math.sign
 
+/** The keyboard's way to "the page", which is whatever the pane in front shows. */
+@Stable
+class ContentFocus {
+    /** The focus of the pane in front, whichever pane that is. */
+    internal val pane = FocusRequester()
+
+    /** How often it was asked for: the pane takes the keyboard from whatever has it, and gives it to its page. */
+    internal var requests by mutableIntStateOf(0)
+        private set
+
+    /** How many of the [requests] are done with, or were taken back. */
+    private var settled = 0
+
+    internal val isRequested: Boolean
+        get() = settled != requests
+
+    /** How often the pane was left with the keyboard: its page gets it, if nothing has asked for it since. */
+    internal var fallBacks by mutableIntStateOf(0)
+        private set
+
+    /** Whether the keyboard is in one of the panes, whichever it is. */
+    internal var inPanes = false
+
+    /** Whether nothing in the window has the keyboard. */
+    internal var isNowhere by mutableStateOf(false)
+
+    internal fun request() {
+        requests++
+    }
+
+    /** What was asked for is done, or something else is to have the keyboard after all. */
+    internal fun settle() {
+        settled = requests
+    }
+
+    /**
+     * For when what had the keyboard is gone and nothing has asked for it: another tab was chosen
+     * with a key, the page's tab was closed, a card over the page was answered.
+     */
+    internal fun fallBack() {
+        if (pane.requestFocus(FocusDirection.Enter)) fallBacks++
+    }
+}
+
+/** What in a pane takes the keyboard when the pane is given it, besides a web page: a terminal's screen or a field of its. */
+internal class PaneKeyboard {
+    var taker: (() -> Unit)? = null
+}
+
+/** The [PaneKeyboard] of the pane around this; null outside of one. */
+internal val LocalPaneKeyboard = staticCompositionLocalOf<PaneKeyboard?> { null }
+
+/**
+ * What part of the height the on-screen keyboard takes from the window comes off the pane around
+ * this, asked when the pane has its new size. In fullscreen that is none: the page has the whole
+ * window, and the keyboard lies over it until it is gone.
+ */
+internal val LocalKeyboardShare = staticCompositionLocalOf<() -> Float> { { 0f } }
+
+/** Whether the keyboard is with a pane itself, and whether it is there or with anything in the pane. */
+private class FocusInPane {
+    var self = false
+    var within = false
+
+    /** Whether it is with what the pane shows, not with the pane itself or a bar or card over it. */
+    var page = false
+
+    /** Whether a press here has brought the pane to the front just now. */
+    var isPressed = false
+}
+
 /**
  * The content area: one to four panes, arranged by the layout tree, with a draggable divider in
  * every split.
@@ -116,8 +194,7 @@ fun TiledBrowserGrid(
     onCommitSplit: () -> Unit,
     onResetSplit: (path: String) -> Unit,
     onReloadPane: (Int) -> Unit,
-    contentFocusRequested: Boolean,
-    onContentFocusHandled: () -> Unit,
+    contentFocus: ContentFocus,
     onFocusWebContent: (tabId: String) -> Unit,
     internalPage: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
@@ -141,6 +218,7 @@ fun TiledBrowserGrid(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onFocusChanged { contentFocus.inPanes = it.hasFocus }
             // Must stay on this box, which does not move. Compose only delivers a pointer move
             // that changed position for some node on its path, measured in the node's own
             // coordinates; a divider that keeps up with the pointer sees none, and without a
@@ -161,8 +239,15 @@ fun TiledBrowserGrid(
         // pages would reflow and lose their place. From fullscreen on, not only from there: the
         // window may shrink before the app hears why.
         val keptSize = remember { arrayOfNulls<DpSize>(1) }
+        val keptDensity = remember { floatArrayOf(density.density) }
         val area = keptSize[0]?.takeIf { pictureInPicture || fullscreen }
-            ?: DpSize(totalWidth, totalHeight).also { keptSize[0] = it }
+            ?: DpSize(totalWidth, totalHeight).also {
+                keptSize[0] = it
+                keptDensity[0] = density.density
+            }
+        // And they keep it in pixels when the interface's size changes meanwhile: a small window
+        // that a page makes fill the screen may only then have room for the size chosen
+        val keptDp = keptDensity[0] / density.density
         val geometry = remember(uiState.layout, area) {
             uiState.layout.geometry(area.width.value, area.height.value, gap.value)
         }
@@ -198,10 +283,10 @@ fun TiledBrowserGrid(
                     framed = framed,
                     isSplit = isSplit && !fullscreen,
                     hidden = fullscreen && !fillsWindow,
+                    keyboardShare = if (fullscreen) 0f else uiState.layout.heightShareOf(placement.tabId),
                     onFocusPane = onFocusPane,
                     onReloadPane = onReloadPane,
-                    contentFocusRequested = contentFocusRequested,
-                    onContentFocusHandled = onContentFocusHandled,
+                    contentFocus = contentFocus,
                     onFocusWebContent = onFocusWebContent,
                     internalPage = internalPage,
                     paneViewport = paneViewport,
@@ -210,10 +295,10 @@ fun TiledBrowserGrid(
                         Modifier.zIndex(1f).size(totalWidth, totalHeight)
                     } else {
                         Modifier
-                            .offset(x = rect.left.dp, y = rect.top.dp)
+                            .offset(x = rect.left.dp * keptDp, y = rect.top.dp * keptDp)
                             // Not cut to a window that has become smaller
                             .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .size(width = rect.width.dp, height = rect.height.dp)
+                            .size(width = rect.width.dp * keptDp, height = rect.height.dp * keptDp)
                     }
                 )
             }
@@ -305,10 +390,11 @@ private fun BrowserPane(
     isSplit: Boolean,
     /** Covered by a fullscreen page: kept alive, but not there for pointer, keyboard or reader. */
     hidden: Boolean,
+    /** See [LocalKeyboardShare]. */
+    keyboardShare: Float,
     onFocusPane: (Int) -> Unit,
     onReloadPane: (Int) -> Unit,
-    contentFocusRequested: Boolean,
-    onContentFocusHandled: () -> Unit,
+    contentFocus: ContentFocus,
     onFocusWebContent: (tabId: String) -> Unit,
     internalPage: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
@@ -325,21 +411,35 @@ private fun BrowserPane(
         label = "paneBorder"
     )
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
+    val latestKeyboardShare by rememberUpdatedState(keyboardShare)
+    val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
-    // (so the text field that had it lets go), then a web page's own view is focused inside it.
-    val paneFocus = remember { FocusRequester() }
+    // (so the text field that had it lets go), then the view of the web page or terminal inside it.
+    val ownFocus = remember { FocusRequester() }
+    val paneFocus = if (isActive && !hidden) contentFocus.pane else ownFocus
+    val focusNow = remember { FocusInPane() }
+    val keyboard = remember { PaneKeyboard() }
     val showsWebContent = tab.isWebPage && !tab.crashed
     // The page is not in the window but behind it, seen through a hole the size of its view
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
     // corners are painted over it instead, in the colour of the chrome around the pane.
     val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
-    LaunchedEffect(contentFocusRequested, isActive, hidden) {
-        if (contentFocusRequested && isActive && !hidden) {
-            runCatching { paneFocus.requestFocus() }
-            if (showsWebContent) onFocusWebContent(tab.id)
-            onContentFocusHandled()
+    LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden) {
+        if (!isActive || hidden) return@LaunchedEffect
+        // A pane that comes to the front takes the keyboard along if it was in another one, and by a
+        // press from anywhere: an address half typed was for the other one, too. (A page's or a
+        // terminal's view, or a field here, has taken it itself by now.)
+        val comesAlong = (contentFocus.inPanes || focusNow.isPressed) && !focusNow.within
+        focusNow.isPressed = false
+        // What the pane shows keeps it, if it is there already: to lose it and get it back closes a
+        // page's open list and ends a terminal's selection
+        if ((contentFocus.isRequested && !focusNow.page) || comesAlong) paneFocus.requestFocus()
+        // Also when the pane was left with it, and when it had no page yet to give it to
+        if (focusNow.self) {
+            if (showsWebContent) onFocusWebContent(tab.id) else keyboard.taker?.invoke()
         }
+        contentFocus.settle()
     }
 
     Box(
@@ -348,6 +448,10 @@ private fun BrowserPane(
             .background(colors.surfaceContainerLowest)
             .focusRequester(paneFocus)
             .focusProperties { canFocus = !hidden }
+            .onFocusChanged {
+                focusNow.self = it.isFocused
+                focusNow.within = it.hasFocus
+            }
             .focusable()
             .then(
                 if (framed) {
@@ -363,6 +467,7 @@ private fun BrowserPane(
                     Modifier
                 }
             )
+            .tellsOfPresses(presses)
             .pointerInput(paneIndex, isActive, hidden) {
                 if (!isActive && !hidden) {
                     // Observe the gesture's start without consuming it, so the page still receives it
@@ -370,6 +475,7 @@ private fun BrowserPane(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (activatesPane(event.type)) {
+                                focusNow.isPressed = true
                                 latestOnFocusPane(paneIndex)
                             }
                         }
@@ -378,19 +484,24 @@ private fun BrowserPane(
             }
             .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier.testTag("browser_pane_$paneIndex"))
     ) {
+        val whole = Modifier.onFocusChanged { focusNow.page = it.hasFocus }.fillMaxSize()
         when {
-            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = Modifier.fillMaxSize())
-            tab.isNewTabPage -> NewTabPage(modifier = Modifier.fillMaxSize())
+            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = whole)
+            tab.isNewTabPage -> NewTabPage(modifier = whole)
             // RemBrowse's own pages (Settings) are native too; no web view is created for them
-            tab.isInternalPage -> internalPage(tab, Modifier.fillMaxSize())
+            tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
+                internalPage(tab, whole)
+            }
             tab.crashed -> CrashedPane(
                 onReload = { onReloadPane(paneIndex) },
-                modifier = Modifier.fillMaxSize()
+                modifier = whole
             )
             // Pages behind the window are stacked by the system, not by this box: one under
             // a fullscreen page could show through it, so it gives its view up for the while
             hidden && pageBehindWindow -> Unit
-            else -> paneViewport(tab, Modifier.fillMaxSize())
+            else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
+                paneViewport(tab, whole)
+            }
         }
 
         // Over the start page too, when Back or Forward leads from there to a page
@@ -410,7 +521,7 @@ private fun BrowserPane(
             )
         }
 
-        if (!hidden) paneOverlay(tab)
+        if (!hidden) CompositionLocalProvider(LocalPanePresses provides presses) { paneOverlay(tab) }
     }
 }
 
@@ -449,7 +560,7 @@ private fun Modifier.cornersPaintedOver(radius: Dp, color: Color): Modifier = dr
 private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

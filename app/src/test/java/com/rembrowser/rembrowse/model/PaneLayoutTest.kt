@@ -32,6 +32,21 @@ class PaneLayoutTest {
     }
 
     @Test
+    fun aPanesShareOfTheHeight_isWhatItLosesOfIt() {
+        assertEquals(1f, Leaf("reddit").heightShareOf("reddit"), 0f)
+        assertEquals(1f, sideBySide.heightShareOf("youtube"), 0f)
+        assertEquals(1f, oneAndTwo.heightShareOf("reddit"), 0f)
+        assertEquals(0.5f, oneAndTwo.heightShareOf("news"), 0f)
+
+        // As a window that loses 300 of its height lays the panes out
+        val stack = Split(COLUMN, 0.7f, Split(ROW, 0.4f, Leaf("a"), Split(COLUMN, 0.25f, Leaf("b"), Leaf("c"))), Leaf("d"))
+        val (whole, less) = listOf(900f, 600f).map { height -> stack.geometry(800f, height, 6f).panes.associate { it.tabId to it.rect.height } }
+        for (tab in listOf("a", "b", "c", "d")) {
+            assertEquals(tab, whole.getValue(tab) - less.getValue(tab), 300f * stack.heightShareOf(tab), 0.01f)
+        }
+    }
+
+    @Test
     fun split_leavesTheLayoutAloneWhenItCannotBeDone() {
         assertSame("The centre is not an edge", sideBySide, sideBySide.split("youtube", "news", DropZone.CENTER))
         assertSame("The target is not on screen", sideBySide, sideBySide.split("gone", "news", DropZone.LEFT))

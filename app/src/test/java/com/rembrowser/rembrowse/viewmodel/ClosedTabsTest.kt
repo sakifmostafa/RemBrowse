@@ -3,10 +3,13 @@ package com.rembrowser.rembrowse.viewmodel
 import com.rembrowser.rembrowse.data.ClosedTabStore
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
 import com.rembrowser.rembrowse.model.TerminalTarget
+import com.rembrowser.rembrowse.model.canBeReopened
+import com.rembrowser.rembrowse.model.holdsPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -78,6 +81,22 @@ class ClosedTabsTest {
         assertEquals(4, state.tabs.size)
     }
 
+    /** RemBrowse ended when a closing was half written: the tab is among the closed ones, and saved as open still. */
+    @Test
+    fun aTabOpenAtTheStart_isNotOfferedAsClosed_norListedTwiceOnceItCloses() {
+        openPages("a", "b", "c")
+        viewModel.closeTab(idOf("c"))
+        val withB = repository.storedState
+        viewModel.closeTab(idOf("b"))
+        repository.storedState = withB
+
+        val next = browser(FakeBrowserEngine())
+        assertEquals(listOf(page("a"), page("b")), next.uiState.value.tabs.map { it.url })
+        assertEquals(listOf(page("c")), next.closedTabs.value.map { it.url })
+        next.closeTab(next.uiState.value.tabs.first { it.url == page("b") }.id)
+        assertEquals(listOf(page("b"), page("c")), next.closedTabs.value.map { it.url })
+    }
+
     @Test
     fun theOnlyTab_reopened_replacesTheStartPageLeftInItsPlace() {
         openPages("a")
@@ -113,6 +132,27 @@ class ClosedTabsTest {
         viewModel.closeTab(viewModel.openNewTab(page("secret"), isPrivate = true))
         viewModel.closeTab(viewModel.openNewTab("data:text/html,hello"))
         assertTrue(viewModel.closedTabs.value.isEmpty())
+    }
+
+    /** What a workspace is deleted without a question for, and what brings one back. */
+    @Test
+    fun whatATabHolds_andWhetherItCanComeBack() {
+        fun check(url: String, holdsPage: Boolean, canBeReopened: Boolean) {
+            val tab = BrowserTab("a", url = url)
+            assertEquals(url, holdsPage, tab.holdsPage)
+            assertEquals(url, canBeReopened, tab.canBeReopened)
+            assertEquals("Private: $url", holdsPage, tab.copy(isPrivate = true).holdsPage)
+            assertFalse("Private: $url", tab.copy(isPrivate = true).canBeReopened)
+        }
+        check(page("a"), holdsPage = true, canBeReopened = true)
+        check("moz-extension://0c8/options.html", holdsPage = true, canBeReopened = true)
+        check("rem://terminal/host/home", holdsPage = true, canBeReopened = true)
+        check("rem://terminal/ssh/me@home.example", holdsPage = true, canBeReopened = true)
+        check("data:text/html,hello", holdsPage = true, canBeReopened = false)
+        check("blob:https://a.example/1", holdsPage = true, canBeReopened = false)
+        listOf(BrowserTab.NEW_TAB_URL, BrowserTab.SETTINGS_URL, "rem://terminal", "rem://terminal/host/", "").forEach {
+            check(it, holdsPage = false, canBeReopened = false)
+        }
     }
 
     @Test
@@ -157,6 +197,8 @@ class ClosedTabsTest {
         assertEquals(listOf(page("a"), page("b")), urls())
         assertEquals(listOf(page("c")), viewModel.closedTabs.value.map { it.url })
         assertNull("already open again", viewModel.reopenClosedTab(b))
+        viewModel.reopenClosedTab()
+        assertEquals("behind the one back before it", listOf(page("a"), page("b"), page("c")), urls())
     }
 
     @Test

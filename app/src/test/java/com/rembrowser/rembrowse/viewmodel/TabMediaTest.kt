@@ -105,16 +105,16 @@ class TabMediaTest {
         val video = viewModel.openNewTab("https://video.example/")
         page(video).simulateFullScreen(true)
 
-        viewModel.showPlayingTab(music)
+        assertEquals(music, viewModel.showTab(music))
         assertEquals(music, viewModel.uiState.value.activeTabId)
         assertNull(viewModel.uiState.value.fullscreenTabId)
         assertEquals(1, page(video).exitFullScreenCount)
 
         // Its own fullscreen stays
         page(music).simulateFullScreen(true)
-        viewModel.showPlayingTab(music)
+        viewModel.showTab(music)
         assertEquals(music, viewModel.uiState.value.fullscreenTabId)
-        viewModel.showPlayingTab("gone")
+        assertNull(viewModel.showTab("gone"))
         assertEquals(music, viewModel.uiState.value.activeTabId)
     }
 

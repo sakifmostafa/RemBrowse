@@ -427,13 +427,14 @@ fun isCompactHeight(height: Dp): Boolean = height < RemDimens.MediumHeight
  * out (the status bar and the navigation bar), where `LocalWindowInfo.containerDpSize` counts
  * the whole window: one or two rows too many, and a compact check that flipped near 600dp. From
  * Android 15 the configuration of an app that targets it counts the bars as well, so the
- * container size is read there.
+ * container size is read there, which knows the screen's own density only: in an interface with
+ * a size of its own it is brought to that one's dp.
  */
 @SuppressLint("ConfigurationScreenWidthHeight") // Read on purpose up to Android 14, see above
 @Composable
 fun screenSizeDp(): DpSize {
     val container = LocalWindowInfo.current.containerDpSize
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) return container
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) return container * interfaceDpPerScreenDp()
     val configuration = LocalConfiguration.current
     return DpSize(configuration.screenWidthDp.dp, configuration.screenHeightDp.dp)
 }

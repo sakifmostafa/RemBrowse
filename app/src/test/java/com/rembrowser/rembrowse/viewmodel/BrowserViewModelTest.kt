@@ -81,6 +81,65 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun aNewTab_dropsAnAddressHalfTyped_butOneAPageOpensDoesNot() {
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        val starts = viewModel.uiState.value.addressBarStarts
+
+        val popup = viewModel.openNewTab("https://popup.example/", openedByPage = true, openerTabId = "tab-1")
+        assertEquals(popup, viewModel.uiState.value.activeTabId)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+        assertEquals(starts, viewModel.uiState.value.addressBarStarts)
+
+        viewModel.openNewTab()
+        assertEquals("", viewModel.uiState.value.addressBarInput)
+        assertTrue(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals(starts + 1, viewModel.uiState.value.addressBarStarts)
+    }
+
+    @Test
+    fun anAddressHalfTyped_isNotSentToATabTheUserWentToSince() {
+        val other = viewModel.openNewTab("https://other.example/")
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+
+        viewModel.selectTab("tab-1")
+        assertTrue(viewModel.uiState.value.isAddressForTabBefore)
+        viewModel.submitAddressBar()
+        assertTrue("Still where it was", viewModel.uiState.value.activeTab!!.isNewTabPage)
+        assertFalse(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals("", viewModel.uiState.value.addressBarInput)
+
+        // Back at the tab it was typed for before the window knew of it: it still is that tab's
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        viewModel.selectTab(other)
+        viewModel.selectTab("tab-1")
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+
+        viewModel.selectTab(other)
+        viewModel.restartAddressBar()
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertTrue(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals("https://other.example/", viewModel.uiState.value.addressBarInput)
+    }
+
+    /** The user went to another tab, and a page changes the one in front before the window knew of that. */
+    @Test
+    fun aTabOpenedByAPage_doesNotBringBackAnAddressTypedForAnotherTab() {
+        val other = viewModel.openNewTab("https://other.example/")
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        viewModel.selectTab("tab-1")
+        viewModel.openNewTab("https://popup.example/", openedByPage = true, openerTabId = "tab-1")
+        assertTrue(viewModel.uiState.value.isAddressForTabBefore)
+        viewModel.selectTab(other)
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+    }
+
+    @Test
     fun init_onlyCreatesEngineSessionsForTabsShownInAPane() {
         repository.storedState = PersistedBrowserState(
             tabs = listOf(
@@ -446,7 +505,7 @@ class BrowserViewModelTest {
         val popup = state.tabForPane(1)!!
         assertEquals("https://popup.example/login", popup.url)
         assertFalse("The popup inherits the opener's mobile mode", popup.desktopMode)
-        assertEquals(1, state.activePaneIndex)
+        assertEquals("The pane in front stays there: what is typed in it is not for the popup", 0, state.activePaneIndex)
         // The engine hands this exact session back to the page, so it must already exist
         assertTrue(engine.sessions.containsKey(popup.id))
         assertTrue(state.tabs.any { it.id == openerId })
@@ -1347,6 +1406,39 @@ class BrowserViewModelTest {
         assertEquals(listOf("tab-1"), viewModel.uiState.value.tabs.map { it.id })
     }
 
+    /** And not the tab that happens to stand beside it in the rail. */
+    @Test
+    fun aTabLeftBehindByADownload_givesItsPlaceBackToThePageWithTheLink() {
+        val page = "tab-1"
+        viewModel.navigatePane(0, "https://example.org/")
+        val news = viewModel.openNewTab("https://news.example/")
+        viewModel.selectTab(page)
+
+        engine.sessions.getValue(page).simulateNewTab("https://example.org/files/report.pdf")
+        val downloadTab = viewModel.uiState.value.activeTab!!
+        viewModel.closeTabLeftBehindByDownload(
+            engine.sessions.getValue(downloadTab.id).simulateDownload("https://example.org/files/report.pdf", "report.pdf")
+        )
+        assertEquals(page, viewModel.uiState.value.activeTabId)
+        assertEquals(listOf(page, news), viewModel.uiState.value.tabs.map { it.id })
+    }
+
+    /** A link that opens a new tab is clicked, an address begun meanwhile, and only then the file comes. */
+    @Test
+    fun aTabLeftBehindByADownload_leavesWhatIsBeingTyped() {
+        engine.sessions.getValue("tab-1").simulateNewTab("https://example.org/files/report.pdf")
+        val downloadTab = viewModel.uiState.value.activeTab!!
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+
+        viewModel.closeTabLeftBehindByDownload(
+            engine.sessions.getValue(downloadTab.id).simulateDownload("https://example.org/files/report.pdf", "report.pdf")
+        )
+        assertEquals("tab-1", viewModel.uiState.value.activeTabId)
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+    }
+
     /** Reddit beside YouTube, with a third tab waiting in the rail. */
     private fun redditBesideYouTube(): Triple<String, String, String> {
         val reddit = "tab-1"
@@ -1620,16 +1712,16 @@ class BrowserViewModelTest {
     }
 
     @Test
-    fun fullscreen_isTrackedForTheVisibleTabThatAskedAndEndsWithThePage() {
+    fun fullscreen_isTrackedForTheTabInFrontThatAskedAndEndsWithThePage() {
         val (reddit, youtube, news) = redditBesideYouTube()
         val layout = viewModel.uiState.value.layout
-        viewModel.focusPane(1)
+        viewModel.focusPane(0)
 
         engine.sessions.getValue(reddit).simulateFullScreen(true)
         var state = viewModel.uiState.value
         assertEquals(reddit, state.fullscreenTabId)
         assertEquals("The layout and focus are left as they were", layout, state.layout)
-        assertEquals(youtube, state.activeTabId)
+        assertEquals(reddit, state.activeTabId)
 
         // Another tab leaving fullscreen is not ours to act on
         engine.sessions.getValue(youtube).simulateFullScreen(false)
@@ -1640,7 +1732,7 @@ class BrowserViewModelTest {
         state = viewModel.uiState.value
         assertNull(state.fullscreenTabId)
         assertEquals(layout, state.layout)
-        assertEquals(youtube, state.activeTabId)
+        assertEquals(reddit, state.activeTabId)
 
         // Back: the browser asks the page to leave
         engine.sessions.getValue(reddit).simulateFullScreen(true)
@@ -1654,6 +1746,31 @@ class BrowserViewModelTest {
         assertNull(viewModel.uiState.value.fullscreenTabId)
         assertEquals(1, engine.sessions.getValue(youtube).exitFullScreenCount)
         assertTrue(viewModel.uiState.value.tabs.any { it.id == news })
+    }
+
+    /** What is typed is for the tab in front: under a page from the pane behind it, it would go on unseen. */
+    @Test
+    fun fullscreen_isRefusedToAPageBehind_andEndsWhenAnotherTabComesToTheFront() {
+        val (reddit, youtube, _) = redditBesideYouTube()
+        val page = engine.sessions.getValue(reddit)
+        val beside = engine.sessions.getValue(youtube)
+        assertEquals(youtube, viewModel.uiState.value.activeTabId)
+
+        page.simulateFullScreen(true)
+        assertNull(viewModel.uiState.value.fullscreenTabId)
+        assertEquals("The page is told", 1, page.exitFullScreenCount)
+        assertTrue(page.visibleState && beside.visibleState)
+
+        viewModel.focusPane(0)
+        page.simulateFullScreen(true)
+        assertEquals(reddit, viewModel.uiState.value.fullscreenTabId)
+        assertFalse(beside.visibleState)
+        // With Ctrl+Tab, say, which changed nothing in sight before
+        viewModel.selectTab(youtube)
+        assertNull(viewModel.uiState.value.fullscreenTabId)
+        assertEquals(2, page.exitFullScreenCount)
+        assertEquals("Both are in their panes again", listOf(reddit, youtube), viewModel.uiState.value.paneTabIds)
+        assertTrue(page.visibleState && beside.visibleState)
     }
 
     @Test
@@ -1682,6 +1799,7 @@ class BrowserViewModelTest {
         assertEquals("The split is still there", 2, viewModel.uiState.value.paneCount)
 
         val redditSession = engine.sessions.getValue(reddit)
+        viewModel.focusPane(0)
         redditSession.simulateFullScreen(true)
         assertEquals(reddit, viewModel.uiState.value.fullscreenTabId)
         assertEquals("The closed tab's pane was refilled from the rail", listOf(reddit, news), viewModel.uiState.value.paneTabIds)
@@ -1691,6 +1809,7 @@ class BrowserViewModelTest {
         assertEquals("The page is told, so it does not stay fullscreen unseen", 1, redditSession.exitFullScreenCount)
 
         val beside = engine.sessions.getValue(viewModel.uiState.value.paneTabIds[0])
+        viewModel.focusPane(1)
         engine.sessions.getValue(news).simulateFullScreen(true)
         assertFalse("Paused under the fullscreen page", beside.visibleState)
         engine.sessions.getValue(news).simulateCrashLoop()
@@ -2005,6 +2124,41 @@ class BrowserViewModelTest {
         assertEquals(1, state.activePaneIndex)
         assertEquals(openerId, state.activeTabId)
         assertTrue(state.tabs.none { it.id == popupId })
+    }
+
+    /** By itself, that is: seconds after a click there, while something is typed in the pane in front. */
+    @Test
+    fun aPopupInAPaneBehind_opensAndCloses_withoutComingToTheFront() {
+        viewModel.setLayoutMode(LayoutMode.SPLIT_1X2)
+        val (inFront, openerId) = viewModel.uiState.value.paneTabIds
+        viewModel.focusPane(0)
+        engine.sessions.getValue(openerId).simulateNewTab("https://accounts.example/signin")
+        val popupId = viewModel.uiState.value.tabForPane(1)!!.id
+        assertNotEquals(openerId, popupId)
+        assertEquals(inFront, viewModel.uiState.value.activeTabId)
+
+        engine.sessions.getValue(popupId).simulateCloseRequest()
+
+        assertEquals("The opener is back in its pane", listOf(inFront, openerId), viewModel.uiState.value.paneTabIds)
+        assertEquals(inFront, viewModel.uiState.value.activeTabId)
+        assertTrue(viewModel.uiState.value.tabs.none { it.id == popupId })
+    }
+
+    /** The page that opened it was put in a third pane meanwhile: that one doesn't come to the front either. */
+    @Test
+    fun aPopupInAPaneBehind_closesBesideItsOpener_withoutBringingItToTheFront() {
+        viewModel.setLayoutMode(LayoutMode.SPLIT_1_2)
+        val (inFront, openerId) = viewModel.uiState.value.paneTabIds
+        engine.sessions.getValue(openerId).simulateNewTab("https://accounts.example/signin")
+        val popupId = viewModel.uiState.value.paneTabIds[1]
+        viewModel.assignTabToPane(2, openerId)
+        viewModel.focusPane(0)
+        assertEquals(listOf(inFront, popupId, openerId), viewModel.uiState.value.paneTabIds)
+
+        engine.sessions.getValue(popupId).simulateCloseRequest()
+
+        assertTrue(viewModel.uiState.value.tabs.none { it.id == popupId })
+        assertEquals(inFront, viewModel.uiState.value.activeTabId)
     }
 
     @Test
@@ -2371,6 +2525,7 @@ class BrowserViewModelTest {
         val (reddit, youtube, _) = redditBesideYouTube()
         engine.sessions.getValue(reddit).simulatePageLoad("https://reddit.com/", "Reddit")
         engine.sessions.getValue(youtube).simulatePageLoad("https://youtube.com/", "YouTube")
+        viewModel.focusPane(0)
         engine.sessions.getValue(reddit).simulateFullScreen(true)
         val underFullscreen = pdfFile("under.pdf")
 

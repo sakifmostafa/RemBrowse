@@ -10,6 +10,8 @@ import com.rembrowser.rembrowse.model.TranslationLanguages
 class FakePageTranslator : PageTranslator {
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
     override var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit = { _, _ -> }
+    override var onAddressChanged: (tabId: String) -> Unit = { }
+    override var onSessionEnded: (tabId: String) -> Unit = { }
 
     var isSupported = true
     var languages: TranslationLanguages? = TranslationLanguages(

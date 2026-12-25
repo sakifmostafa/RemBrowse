@@ -23,6 +23,14 @@ class RailExtensionSlotsTest {
     }
 
     @Test
+    fun theWorkspacesButton_takesItsRoomFromTheExtensions_notFromTheTabs() {
+        assertEquals(MAX_RAIL_EXTENSIONS, railExtensionSlots(800.dp, topButtons = 2))
+        assertEquals(railExtensionSlots(480.dp) - 1, railExtensionSlots(480.dp, topButtons = 2))
+        // Below 480dp both buttons scroll with the tabs, so nothing changes
+        assertEquals(railExtensionSlots(400.dp), railExtensionSlots(400.dp, topButtons = 2))
+    }
+
+    @Test
     fun veryShortRail_keepsOneButtonSoEveryExtensionStaysReachable() {
         // A landscape window with the keyboard up
         assertEquals(1, railExtensionSlots(250.dp))
