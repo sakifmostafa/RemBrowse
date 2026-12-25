@@ -46,9 +46,9 @@ class EngineConfigTest {
         assertEquals(
             "# Written by RemBrowse at every start. Edits are overwritten.\n" +
                 "prefs:\n" +
-                "  browser.translations.enable: false\n" +
+                "  browser.navigation.requireUserInteraction: false\n" +
                 "  browser.viewport.desktopWidth: 320\n",
-            EngineConfig.yaml(mapOf("browser.translations.enable" to false, "browser.viewport.desktopWidth" to 320))
+            EngineConfig.yaml(mapOf("browser.navigation.requireUserInteraction" to false, "browser.viewport.desktopWidth" to 320))
         )
     }
 
@@ -66,15 +66,15 @@ class EngineConfigTest {
         // Read with the real parser, not a stand-in: this is what the engine will see
         val prefs = EngineConfig.readWithEngineParser(file)!!
         assertEquals(
-            mapOf<String, Any?>("browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "browser.viewport.desktopWidth" to 320),
+            mapOf<String, Any?>("browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "browser.viewport.desktopWidth" to 320),
             prefs
         )
         assertTrue("An integer, so it is written as a number preference", prefs["browser.viewport.desktopWidth"] is Int)
-        assertTrue("A boolean, so it is written as a true/false preference", prefs["browser.translations.enable"] is Boolean)
+        assertTrue("A boolean, so it is written as a true/false preference", prefs["browser.navigation.requireUserInteraction"] is Boolean)
     }
 
     @Test
-    fun prepare_onAPhone_turnsTranslationsOffButKeepsTheDesktopLayout() {
+    fun prepare_onAPhone_keepsTheDesktopLayout() {
         File(folder.root, "geckoview-config.yaml").writeText("prefs:\n  x: 1\n")
 
         val path = EngineConfig.prepare(folder.root, smallestScreenWidthDp = 411)
@@ -83,7 +83,7 @@ class EngineConfigTest {
         assertEquals(file.absolutePath, path)
         assertEquals(
             "The old file is replaced, not added to",
-            mapOf<String, Any?>("browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true),
+            mapOf<String, Any?>("browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true),
             EngineConfig.readWithEngineParser(file)
         )
     }
@@ -100,19 +100,19 @@ class EngineConfigTest {
         assertNull(EngineConfig.prepare(folder.root, 800) { null })
         assertNull(
             EngineConfig.prepare(folder.root, 800) {
-                mapOf("browser.translations.enable" to false, "browser.viewport.desktopWidth" to "320")
+                mapOf("browser.viewport.desktopWidth" to "320")
             }
         )
         assertNull(
             EngineConfig.prepare(folder.root, 800) {
-                mapOf("browser.translations.enable" to false, "browser.viewport.desktopWidth" to 980)
+                mapOf("browser.viewport.desktopWidth" to 980)
             }
         )
         assertNull(
             "Every preference must come back, not only one",
             EngineConfig.prepare(folder.root, 800) { mapOf("browser.viewport.desktopWidth" to 320) }
         )
-        assertNull(EngineConfig.prepare(folder.root, 411) { mapOf("browser.translations.enable" to "false") })
+        assertNull(EngineConfig.prepare(folder.root, 411) { mapOf("browser.navigation.requireUserInteraction" to "false") })
         assertFalse(file.exists())
     }
 
@@ -160,12 +160,12 @@ class EngineConfigTest {
             assertFalse(EngineConfig.POINTER_PREF in EngineConfig.prefsFor(width))
         }
         assertEquals(
-            mapOf<String, Any>("browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
+            mapOf<String, Any>("browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
             EngineConfig.prefsFor(411, hasMouseOrTouchpad = true)
         )
         assertEquals(
             mapOf<String, Any>(
-                "browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
+                "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
                 "browser.viewport.desktopWidth" to 320,
                 "ui.primaryPointerCapabilities" to 6
             ),
@@ -182,7 +182,7 @@ class EngineConfigTest {
         val prefs = EngineConfig.readWithEngineParser(file)!!
         assertEquals(
             mapOf<String, Any?>(
-                "browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
+                "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
                 "browser.viewport.desktopWidth" to 320,
                 "ui.primaryPointerCapabilities" to 6
             ),
@@ -195,7 +195,7 @@ class EngineConfigTest {
     fun prepare_withAMouseOnAPhone_hasThePointerPrefWithoutTheDesktopWidth() {
         EngineConfig.prepare(folder.root, smallestScreenWidthDp = 411, hasMouseOrTouchpad = true)
         assertEquals(
-            mapOf<String, Any?>("browser.translations.enable" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
+            mapOf<String, Any?>("browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
             EngineConfig.readWithEngineParser(File(folder.root, "geckoview-config.yaml"))
         )
     }
@@ -212,7 +212,7 @@ class EngineConfigTest {
     fun prepare_refusesAFileMissingThePointerPref() {
         assertNull(
             EngineConfig.prepare(folder.root, 800, hasMouseOrTouchpad = true) {
-                mapOf("browser.translations.enable" to false, "browser.viewport.desktopWidth" to 320)
+                mapOf("browser.viewport.desktopWidth" to 320)
             }
         )
     }

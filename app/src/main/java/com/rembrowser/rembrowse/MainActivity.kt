@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -63,6 +64,7 @@ import com.rembrowser.rembrowse.data.SharedPrefsDefaultExtensionStore
 import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
 import com.rembrowser.rembrowse.data.SharedPrefsTerminalStore
+import com.rembrowser.rembrowse.data.SharedPrefsTranslationStore
 import com.rembrowser.rembrowse.data.SharedPrefsUpdatePreferences
 import com.rembrowser.rembrowse.data.UpdateChannel
 import com.rembrowser.rembrowse.data.versionLabel
@@ -107,8 +109,10 @@ import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
+import com.rembrowser.rembrowse.viewmodel.NetworkKind
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
+import com.rembrowser.rembrowse.viewmodel.TranslationViewModel
 import okhttp3.OkHttpClient
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
 import org.mozilla.geckoview.GeckoView
@@ -167,6 +171,14 @@ private fun hasNetworkConnection(application: Application): Boolean = runCatchin
     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }.getOrDefault(true)
 
+/** What a large download would go over. Asks first when Android can't say. */
+private fun networkKind(application: Application): NetworkKind = when {
+    !hasNetworkConnection(application) -> NetworkKind.OFFLINE
+    runCatching { application.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(true) ->
+        NetworkKind.METERED
+    else -> NetworkKind.UNMETERED
+}
+
 /**
  * Owns the engine sessions and view models for as long as the browser window exists.
  *
@@ -184,6 +196,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val updates: UpdatesViewModel
     val terminal: TerminalViewModel
     val sync: SyncViewModel
+    val translation: TranslationViewModel
 
     /**
      * The upload request the system file picker is open for. Kept here, not in the activity, so
@@ -323,6 +336,13 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             defaultDeviceName = Build.MODEL
         )
         app.openSync = sync
+        translation = TranslationViewModel(
+            translator = engine.pageTranslator,
+            store = SharedPrefsTranslationStore(application),
+            deviceLanguages = LocaleList.getDefault().let { locales -> List(locales.size()) { locales[it].toLanguageTag() } },
+            network = { networkKind(application) },
+            scope = viewModelScope
+        )
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
             browser.uiState
@@ -607,6 +627,7 @@ class MainActivity : ComponentActivity() {
                             },
                             terminalViewModel = holder.terminal,
                             syncViewModel = holder.sync,
+                            translationViewModel = holder.translation,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },

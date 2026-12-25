@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Translate a page, on the device.** When a page is in a language that isn't one of yours, a quiet button appears in the address bar; **Translate page…** is always in the More menu. Choose from and to which language, and the page is translated in place. **Show original** brings it back. The translating is done by the browser engine on your device, and no text of a page is sent anywhere. A language's files, often 20 to 50 MB, are downloaded from Mozilla once: RemBrowse says how much first, and asks on a connection that may cost money. Settings → Translation turns the offer off, lists the downloaded languages with their size, and holds the languages and sites never to offer. For this, the engine now gets its list of languages from Mozilla's servers when you first open a web page.
+
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -113,6 +114,7 @@ import com.rembrowser.rembrowse.SYSTEM_THEME_DESCRIPTION
 import com.rembrowser.rembrowse.ui.theme.tones
 import com.rembrowser.rembrowse.util.ByteSizes
 import com.rembrowser.rembrowse.util.UrlResolver
+import com.rembrowser.rembrowse.viewmodel.TranslationUiState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -140,6 +142,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.HISTORY -> Icons.Outlined.History
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
         SettingsSection.EXTENSIONS -> Icons.Outlined.Extension
+        SettingsSection.TRANSLATION -> Icons.Outlined.Translate
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal
         SettingsSection.SYNC -> Icons.Outlined.Sync
         SettingsSection.ABOUT -> Icons.Outlined.Info
@@ -219,6 +222,9 @@ fun SettingsPage(
     /** The user's other devices, for Sync; null leaves the section empty. */
     sync: SyncUiState? = null,
     syncActions: SyncActions = SyncActions(),
+    /** For Translation; null leaves the section empty. */
+    translation: TranslationUiState? = null,
+    translationActions: TranslationActions = TranslationActions(),
     /** The remembered site permission decisions, for Site permissions. */
     sitePermissions: List<SitePermissionEntry> = emptyList(),
     sitePermissionActions: SitePermissionActions = SitePermissionActions()
@@ -334,6 +340,9 @@ fun SettingsPage(
                             TerminalSettingsSection(state = terminal, actions = terminalActions)
                         }
                         SettingsSection.SYNC -> if (sync != null) SyncSettingsSection(state = sync, actions = syncActions)
+                        SettingsSection.TRANSLATION -> if (translation != null) {
+                            TranslationSettingsSection(state = translation, actions = translationActions)
+                        }
                         SettingsSection.EXTENSIONS, SettingsSection.HISTORY -> Unit
                     }
                 }

@@ -136,6 +136,9 @@ enum class SettingsSection(val path: String, val label: String) {
     HISTORY("history", "History"),
     DOWNLOADS("downloads", "Downloads"),
     EXTENSIONS("extensions", "Extensions"),
+
+    /** Offering to translate pages, the languages on the device, and what never to offer. */
+    TRANSLATION("translation", "Translation"),
     TERMINAL("terminal", "Terminal"),
 
     /** The user's other devices: bookmarks kept the same, and the pages open there. */

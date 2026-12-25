@@ -9,12 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Seven preferences:
- *
- * **Translations off** ([TRANSLATIONS_PREF]), on every device. RemBrowse offers no page
- * translation, but GeckoView turns the machinery on, and it runs a language-detection worker
- * in every web content process: measured on a Googlebook with `about:memory`, about 17 MB per
- * process (its `cld-worker.js`), for nothing.
+ * Six preferences:
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -81,9 +76,6 @@ internal object EngineConfig {
     /** Gecko's pointer capability bits (LookAndFeel.h): fine, and able to hover. */
     const val FINE_POINTER_WITH_HOVER = 2 or 4
 
-    /** Gecko's page translation, which RemBrowse has no use for (see above). */
-    const val TRANSLATIONS_PREF = "browser.translations.enable"
-
     /**
      * Gecko's Back skips history entries it hasn't seen the user interact with (on by default).
      * It notes one interaction per entry from mouse, touch and key events, and on single-page
@@ -132,7 +124,6 @@ internal object EngineConfig {
      * or without a mouse or touchpad connected ([hasMouseOrTouchpad]).
      */
     fun prefsFor(smallestScreenWidthDp: Int, hasMouseOrTouchpad: Boolean = false): Map<String, Any> = buildMap {
-        put(TRANSLATIONS_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)

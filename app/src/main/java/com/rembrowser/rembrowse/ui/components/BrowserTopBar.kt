@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -128,6 +130,7 @@ import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
+import com.rembrowser.rembrowse.viewmodel.TranslateButton
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -204,7 +207,13 @@ fun BrowserTopBar(
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
      */
-    splitRatios: () -> SplitRatios = { uiState.splitRatios }
+    splitRatios: () -> SplitRatios = { uiState.splitRatios },
+    /** The translate button in the address bar, for the active page. */
+    translateButton: TranslateButton = TranslateButton.HIDDEN,
+    /** Why the active page can't be translated, shown under More's greyed Translate page; null when it can. */
+    translateUnavailable: String? = null,
+    /** Opens Translate page; null leaves translation out. */
+    onTranslate: (() -> Unit)? = null
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -271,6 +280,8 @@ fun BrowserTopBar(
             compact = compact,
             onNavigateTo = onNavigateTo,
             onSelectTab = onSelectTab,
+            translateButton = translateButton,
+            onTranslate = onTranslate ?: {},
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
@@ -331,7 +342,9 @@ fun BrowserTopBar(
                 onTriggerExtensionAction = onTriggerExtensionAction,
                 onShowKeyboardShortcuts = onShowKeyboardShortcuts,
                 clearableSite = clearableSite,
-                onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } }
+                onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } },
+                translateUnavailable = translateUnavailable,
+                onTranslate = onTranslate
             )
             if (compact) {
                 SplitMenu(
@@ -451,9 +464,13 @@ private fun AddressPill(
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
-    onSelectTab: (String) -> Unit = {}
+    onSelectTab: (String) -> Unit = {},
+    translateButton: TranslateButton = TranslateButton.HIDDEN,
+    onTranslate: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
+    // Out of the way while an address is typed
+    val showTranslate = translateButton != TranslateButton.HIDDEN && !isFocused
 
     // The replacement, LocalClipboard, is suspend-only; moving to it is a change of its own
     @Suppress("DEPRECATION")
@@ -579,7 +596,7 @@ private fun AddressPill(
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
-            .padding(start = AddressPillPadding, end = AddressPillPadding),
+            .padding(start = AddressPillPadding, end = if (showTranslate) 0.dp else AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
@@ -738,6 +755,8 @@ private fun AddressPill(
                 )
             }
         }
+
+        if (showTranslate) AddressTranslateButton(translateButton, size = height, onClick = onTranslate)
 
         if (showSuggestions) {
             AddressBarSuggestionsPopup(
@@ -943,7 +962,9 @@ private fun MoreMenu(
     onShowKeyboardShortcuts: () -> Unit,
     /** The active page's site, or null when there is none to clear on its own (see [ClearableSite.of]). */
     clearableSite: ClearableSite? = null,
-    onClearSiteData: (ClearableSite) -> Unit = {}
+    onClearSiteData: (ClearableSite) -> Unit = {},
+    translateUnavailable: String? = null,
+    onTranslate: (() -> Unit)? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1043,6 +1064,27 @@ private fun MoreMenu(
             onClick = run(onPrint),
             modifier = Modifier.testTag("menu_print")
         )
+        if (onTranslate != null) {
+            RemMenuItem(
+                text = {
+                    Column {
+                        Text("Translate page…")
+                        if (translateUnavailable != null) {
+                            // Not dimmed with the row: it is there to be read
+                            Text(
+                                text = translateUnavailable,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                leadingIcon = { MenuIcon(Icons.Outlined.Translate) },
+                enabled = translateUnavailable == null,
+                onClick = run(onTranslate),
+                modifier = Modifier.testTag("menu_translate")
+            )
+        }
         if (!compact) {
             RemMenuItem(
                 text = { Text("Share page…") },

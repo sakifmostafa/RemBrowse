@@ -101,6 +101,22 @@ A password field on a web page has an eye button at its end: select it to show w
 
 When a site keeps failing on something it saved, such as a "Verify you are human" check that comes back every time, clear what it stored and start again: **More → Clear cookies and site data for x.com** (the row names the site you are on). It clears that site's cookies, the data its pages stored (local storage, databases, offline files), its sign-ins and what the browser cached for it, then reloads the page, and a short note at the bottom says "Cleared cookies and site data for x.com". It covers the whole site, not just the page's address: on `www.x.com` it clears `x.com` and every address under it, such as `api.x.com`. It also clears what the site stored while embedded in other sites' pages, and what other sites stored while embedded in its pages, such as a bot check's own cookies. A site under a shared address, such as `you.github.io`, is cleared alone, without the other sites under `github.io`. You are signed out of that site. Your history, bookmarks and the site's permissions (camera, notifications and so on) stay. To clear every site at once, use **Settings → Privacy → Clear cookies and site data**. The row isn't offered on the start page, Settings or a terminal, nor on an address that is itself a shared one, such as `vercel.app` opened directly, since that would clear every site under it.
 
+### Translating a page
+
+When a page is in a language that isn't one of your device's languages, a **translate button** appears at the end of the address bar. Nothing opens by itself. Select it, or **More → Translate page…** on any web page:
+
+1. **From** is the language RemBrowse found the page to be in, and **To** is the language you last translated into, or your device's own. Change either if you like.
+2. A line says how much has to be downloaded first. Each language's files are downloaded once, and are often 20 to 50 MB; between two languages other than English, both languages' files are needed. On a connection that may cost money, RemBrowse asks before it downloads.
+3. Select **Translate**. The page changes in place, the part on screen first and the rest as you scroll. You can close the window meanwhile; the button in the address bar is coloured while the page is translated.
+
+**Show original** (or **Stop**, while it is being translated) loads the page again as it was, and so does choosing another language for a page already translated; what you typed into the page is lost then. The next page you open is not translated by itself. Each tab is translated on its own, also in a split. The page's address, your history and your bookmarks stay as they are.
+
+**Never translate this site** and **Never offer for German** (or whichever language it is) keep the button away; Translate page… in the More menu still works. Undo either in **Settings → Translation**.
+
+When a page can't be translated, the row in the More menu is grey and says why: RemBrowse's own pages, PDFs and error pages can't be, and a few older processors can't run the translations at all.
+
+**What is sent and what isn't.** Pages are translated on your device, by the browser engine. No text of a page, and no address, is sent to anyone for it. What is contacted are Mozilla's servers: for the list of languages, when you first open a web page (also with the offer turned off), and for a language's files, when you translate with it for the first time. Like any server you download from, they see your IP address, and which files you ask for.
+
 ## 2. Find in page
 
 Press `Ctrl+F` (or **More → Find in page**) to search the page you are on. A bar drops into the top corner of that page, in a split on the page you are searching, and every match is highlighted as you type.
@@ -251,11 +267,12 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **History** — the web pages you have visited, newest first, grouped by day. See [History](#history) below.
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
+* **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
 * **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **Send to your device…** in the More menu opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
-Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 

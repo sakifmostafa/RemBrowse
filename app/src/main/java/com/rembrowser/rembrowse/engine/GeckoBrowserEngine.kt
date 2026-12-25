@@ -513,6 +513,7 @@ class GeckoBrowserEngine(
         installDelegates(geckoSession, handle, listener)
         listenForPageMenus(handle)
         sessions[tabId] = handle
+        pageTranslator.watch(tabId, geckoSession)
         onGeckoSessionCreated?.invoke(geckoSession)
 
         if (adopt) {
@@ -587,6 +588,7 @@ class GeckoBrowserEngine(
                     )
                 }
                 sitePermissions.onLocationChange(handle, url, perms)
+                pageTranslator.onLocationChange(tabId)
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -723,6 +725,7 @@ class GeckoBrowserEngine(
             // page came back over the whole window, with the panes beside it hidden and paused.
             private fun onPageGone() {
                 sitePermissions.onPageGone(handle)
+                pageTranslator.onPageGone(tabId)
                 listener.onRecordingChanged(tabId, false)
                 listener.onCaptureDevicesChanged(tabId, emptySet(), null)
                 if (isFullScreen) {
@@ -737,6 +740,7 @@ class GeckoBrowserEngine(
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 sitePermissions.onPageStart(handle, url)
+                pageTranslator.onPageStart(tabId)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
                 val address = url.takeUnless { handle.window.isOwnBlankPage(it, handle.page.target) }
                 val isUsersMove = address != null && handle.page.started(address)
@@ -892,6 +896,9 @@ class GeckoBrowserEngine(
     /** Told about each tab's session as it is created, after its own delegates (see ExtensionTabControl). */
     var onGeckoSessionCreated: ((GeckoSession) -> Unit)? = null
 
+    /** Translates the pages in these sessions. */
+    val pageTranslator = GeckoPageTranslator()
+
     /** Every tab's session. */
     fun geckoSessions(): List<GeckoSession> = sessions.values.map { it.session }
 
@@ -962,6 +969,7 @@ class GeckoBrowserEngine(
                 owner.releaseSession()
             }
             sitePermissions.onSessionClosed(handle)
+            pageTranslator.forget(tabId)
             handle.close()
         }
     }

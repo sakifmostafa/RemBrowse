@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -103,6 +104,9 @@ import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.DownloadNoticeBar
 import com.rembrowser.rembrowse.ui.components.FindInPageActions
 import com.rembrowser.rembrowse.ui.components.FindInPageOverlay
+import com.rembrowser.rembrowse.ui.components.TranslateDialog
+import com.rembrowser.rembrowse.ui.components.TranslationActions
+import com.rembrowser.rembrowse.ui.components.TranslationNoticeBar
 import com.rembrowser.rembrowse.ui.components.UpdateActions
 import com.rembrowser.rembrowse.ui.components.UpdateNoticeBar
 import com.rembrowser.rembrowse.ui.components.DownloadPromptDialog
@@ -155,6 +159,8 @@ import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
+import com.rembrowser.rembrowse.viewmodel.TranslateButton
+import com.rembrowser.rembrowse.viewmodel.TranslationViewModel
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
 import androidx.compose.ui.platform.LocalContext
 import com.rembrowser.rembrowse.engine.PointerDevices
@@ -315,6 +321,8 @@ fun RemBrowseScreen(
     terminalViewModel: TerminalViewModel? = null,
     /** Settings → Sync and sending pages to other devices; null leaves them out. */
     syncViewModel: SyncViewModel? = null,
+    /** Translating pages; null leaves it out. */
+    translationViewModel: TranslationViewModel? = null,
     /**
      * Copies the window pixels in the area (window coordinates, the overlay already gone) to the
      * clipboard as a picture, and says what became of it. Cancelled if it takes too long, after
@@ -447,6 +455,26 @@ fun RemBrowseScreen(
                 onOpenPage = { url -> browserViewModel.openNewTab(url) }
             )
         } ?: SyncActions()
+    }
+    val translation = translationViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val translationActions = remember(translationViewModel) {
+        translationViewModel?.let { translator ->
+            TranslationActions(
+                onSetFrom = translator::setFrom,
+                onSetTo = translator::setTo,
+                onTranslate = translator::translate,
+                onDeclineMetered = translator::declineMetered,
+                onShowOriginal = translator::showOriginal,
+                onRetry = translator::retry,
+                onCloseDialog = translator::closeDialog,
+                onSetOffer = translator::setOffer,
+                onSetNeverSite = translator::setNeverSite,
+                onSetNeverLanguage = translator::setNeverLanguage,
+                onLoadDownloaded = translator::loadDownloaded,
+                onRemoveDownloaded = translator::removeDownloaded,
+                onRemoveAllDownloaded = translator::removeAllDownloaded
+            )
+        } ?: TranslationActions()
     }
     val terminalActions = remember(terminalViewModel) {
         terminalViewModel?.let { terminal ->
@@ -581,6 +609,13 @@ fun RemBrowseScreen(
     // Null when there is no address another app could open: RemBrowse's own pages, a file
     val sharePage: (() -> Unit)? = browserState.activeTab?.takeIf { UrlResolver.isWebUrl(it.url) }?.let { tab ->
         { onShare(SharedContent.ofAddress(tab.url, tab.title)) }
+    }
+    val translateUnavailable = translation?.unavailableReason(browserState.activeTab)
+    val translatePage: (() -> Unit)? = translationViewModel?.let { translator ->
+        {
+            chrome.showTabSwitcher = false
+            browserViewModel.uiState.value.activeTab?.let(translator::openDialog)
+        }
     }
     val otherDevices = syncState?.devices.orEmpty()
     // The page is remembered from when it was asked for: a pane can change under the dialog
@@ -875,6 +910,9 @@ fun RemBrowseScreen(
                         onShare = sharePage,
                         onSendToDevice = sendToDevice,
                         onShowOtherDevices = showOtherDevices,
+                        translateButton = translation?.buttonFor(browserState.activeTab) ?: TranslateButton.HIDDEN,
+                        translateUnavailable = translateUnavailable,
+                        onTranslate = translatePage,
                         onTakeScreenshot = takeScreenshot,
                         onOpenExtensions = openExtensions,
                         onOpenSettings = { openSettings(null) },
@@ -951,6 +989,8 @@ fun RemBrowseScreen(
                                     terminalActions = terminalActions,
                                     sync = syncState,
                                     syncActions = syncActions,
+                                    translation = translation,
+                                    translationActions = translationActions,
                                     sitePermissions = sitePermissions,
                                     sitePermissionActions = sitePermissionActions
                                 )
@@ -1076,6 +1116,7 @@ fun RemBrowseScreen(
                     },
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
+                TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,
@@ -1228,6 +1269,9 @@ fun RemBrowseScreen(
             },
             PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
             PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
+            translatePage?.takeIf { translateUnavailable == null }?.let { translate ->
+                PaletteCommand("translate", "Translate page…", Icons.Outlined.Translate, keywords = listOf("language"), promotable = false, action = translate)
+            },
             sharePage?.let { share ->
                 PaletteCommand("share", "Share page…", Icons.Outlined.Share, keywords = listOf("send", "link"), promotable = false, action = share)
             },
@@ -1321,6 +1365,8 @@ fun RemBrowseScreen(
             onDismiss = chrome::closeGoToAddress
         )
     }
+
+    translation?.takeIf { it.dialog != null }?.let { TranslateDialog(state = it, actions = translationActions) }
 
     chrome.pageToSend?.let { page ->
         SendToDeviceDialog(
