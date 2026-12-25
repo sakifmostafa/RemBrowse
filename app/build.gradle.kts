@@ -476,7 +476,7 @@ abstract class UnpackFirefoxTools : DefaultTask() {
  * RemBrowse changes in them and in the engine's half of the tools, is in app/devtools (see the
  * README there, and buildSrc's DevToolsClient, which puts it together).
  *
- * And it changes two of the scripts (see [PATCHES]):
+ * And it changes five of the scripts (see [PATCHES]):
  *
  * - [PROXY_SCRIPT] lets extensions use the WebExtensions `proxy.settings` API, which GeckoView
  *   refuses on Android. Firefox's code for it throws "proxy.settings is not supported on
@@ -488,6 +488,13 @@ abstract class UnpackFirefoxTools : DefaultTask() {
  * - [NAVIGATION_SCRIPT] says of each address it reports whether the page there is one that only
  *   says that it couldn't be loaded, and whether it is a new page at all. The engine knows, and
  *   GeckoView tells the app neither (see ArrivedPageListener).
+ * - [WINDOW_SCRIPT] and [EXTENSION_TABS_SCRIPT] give back the memory of a closed tab. The engine
+ *   keeps a tab's window for as long as anything holds on to it, and two things did: GeckoView's own
+ *   listeners, and what is noted for the tab about each extension's button. About 0.5 MB stayed of
+ *   every tab ever closed, until the app ended. Either change alone does nothing.
+ * - [WINDOW_SCRIPT] and [CONTENT_SCRIPT] have the engine's front window follow the app's focus. A new
+ *   window comes to the front by itself, also for a tab that opens beside or behind a page, and the
+ *   text box being typed in there then hears no more of the keyboard (see PageKeys.kt).
  *
  * The task checks its own result and fails the build if the code it expects is not found
  * exactly once, so a GeckoView update that changes a script is noticed instead of shipping
@@ -561,9 +568,10 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
             ),
             otherBuild.get()
         )
-        val twice = PATCHES.keys intersect tools.changed.keys
-        check(twice.isEmpty()) { "app/devtools changes $twice, which is patched here" }
-        val scripts = PATCHES.keys.associateWith { patchScript(it, read(it).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8) }
+        // app/devtools may change one of these as well: then this is about what it has made of it
+        val scripts = PATCHES.keys.associateWith { name ->
+            patchScript(name, (tools.changed[name] ?: read(name)).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
+        }
         return tools.changed + scripts to tools.added
     }
 
@@ -640,6 +648,9 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
         const val OMNI_JA = "omni.ja"
         const val PROXY_SCRIPT = "chrome/toolkit/content/extensions/parent/ext-proxy.js"
         const val NAVIGATION_SCRIPT = "modules/GeckoViewNavigation.sys.mjs"
+        const val WINDOW_SCRIPT = "chrome/geckoview/content/geckoview.js"
+        const val CONTENT_SCRIPT = "modules/GeckoViewContent.sys.mjs"
+        const val EXTENSION_TABS_SCRIPT = "chrome/geckoview/content/ext-android.js"
         const val PATCH_MARKER = "RemBrowse: proxy.settings is allowed on Android"
 
         /**
@@ -692,6 +703,67 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
                     "      isTopLevel: aWebProgress.isTopLevel,\n" +
                     "      arrivedPage: aWebProgress.isTopLevel ? this._arrivedPage(aFlags) : null,\n" +
                     "      permissions,\n"
+            ),
+            WINDOW_SCRIPT to listOf(
+                // As the window unloads: the listeners its modules still have, then its own
+                """
+                    |        module.onDestroy();
+                    |      });
+                    |
+                    |      this._modules.clear();
+                    |    });
+                """.trimMargin() to """
+                    |        module.onDestroy();
+                    |        // RemBrowse: whatever still listens to a closed window keeps it in memory
+                    |        module.impl?.unregisterListener();
+                    |      });
+                    |
+                    |      this._modules.clear();
+                    |      WindowEventDispatcher.unregisterListener(this, [
+                    |        "GeckoView:UpdateModuleState",
+                    |        "GeckoView:UpdateInitData",
+                    |        "GeckoView:UpdateSettings",
+                    |      ]);
+                    |    });
+                """.trimMargin(),
+                // After a moment: the app gives a tab that opens in front the focus only once it is there,
+                // and the page before would be told that it has the focus again, and then that it hasn't.
+                // An extension's popup comes without the app's focus, and is in front of the page all the same.
+                "    });\n\n    browser.addEventListener(\"WillChangeBrowserRemoteness\", () =>\n" to """
+                    |    });
+                    |
+                    |    // RemBrowse: a new window has come to the front by itself. The one that has the app's focus gets it back.
+                    |    const hasFocusOfApp = w =>
+                    |      w.moduleManager?._modules.get("GeckoViewContent")?.impl?._focused;
+                    |    const giveFrontBack = () => {
+                    |      if (hasFocusOfApp(window) || this.settings.isExtensionPopup) {
+                    |        return;
+                    |      }
+                    |      const front =
+                    |        Services.wm.getMostRecentWindow("navigator:popup") ??
+                    |        [...Services.wm.getEnumerator("navigator:geckoview")].find(hasFocusOfApp);
+                    |      if (front) {
+                    |        Services.focus.setFocus(front.moduleManager.browser, Services.focus.FLAG_RAISE);
+                    |      }
+                    |    };
+                    |    window.addEventListener("activate", () => setTimeout(giveFrontBack, 100), { once: true });
+                    |
+                    |    browser.addEventListener("WillChangeBrowserRemoteness", () =>
+                    |
+                """.trimMargin()
+            ),
+            CONTENT_SCRIPT to listOf(
+                "        if (aData.focused) {\n          this.browser.focus();\n" to """
+                    |        if (aData.focused) {
+                    |          // RemBrowse: and its window comes to the front, if another one is there
+                    |          Services.focus.setFocus(this.browser, Services.focus.FLAG_RAISE);
+                    |
+                """.trimMargin()
+            ),
+            EXTENSION_TABS_SCRIPT to listOf(
+                // Its keys are the tabs themselves, and each has its window
+                "    this.tabData = new Map();\n" to
+                    "    this.tabData = new WeakMap(); // RemBrowse: a Map kept every closed tab in memory\n"
             )
         )
 

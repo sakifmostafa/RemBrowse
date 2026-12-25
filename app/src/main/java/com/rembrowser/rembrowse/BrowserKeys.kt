@@ -132,8 +132,7 @@ internal class BrowserKeys(
         if (event.action == KeyEvent.ACTION_DOWN) {
             val shortcut = resolveShortcut(event, focus)
             if (shortcut != null) {
-                takenKeys.take(event.keyCode)
-                performShortcut(shortcut, focus)
+                takeShortcut(shortcut, event, focus)
                 return true
             }
         }
@@ -161,8 +160,7 @@ internal class BrowserKeys(
         if (interceptTypingBeforeIme(event, focus)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val shortcut = resolveShortcut(event, focus) ?: return false
-        takenKeys.take(event.keyCode)
-        performShortcut(shortcut, focus)
+        takeShortcut(shortcut, event, focus)
         return true
     }
 
@@ -347,13 +345,14 @@ internal class BrowserKeys(
 
     /**
      * A physical keyboard's Enter goes to the focused web page as the key itself, before the keyboard
-     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]).
+     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]). So does
+     * what is typed for a text box that hears nothing from the keyboard app.
      * The rest of an Enter that submitted the address bar or a popup is swallowed, as in
      * [dispatch]: focus has moved to the page by then, and it must not see half a key press.
      */
     private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
         if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
-        return keyRouter.route(event, focus as? PaneGeckoView) {
+        return keyRouter.route(event, focus as? PaneGeckoView, isShortcut = { resolveShortcut(event, focus) != null }) {
             val swallow = isEnterTaken
             isEnterTaken = false
             swallow
@@ -370,6 +369,33 @@ internal class BrowserKeys(
         inTerminal = terminalHasKeyboard(focus),
         inDevTools = devToolsHaveKeyboard(focus)
     )
+
+    private fun takeShortcut(shortcut: BrowserShortcut, event: KeyEvent, focus: View?) {
+        takenKeys.take(event.keyCode)
+        letGoOfModifiers(event, focus)
+        performShortcut(shortcut, focus)
+    }
+
+    /**
+     * Tells the page with the [focus] that Shift and Alt are let go, though they are still held. Its
+     * text box noted that they went down, and a shortcut like Ctrl+Shift+Tab gives the keyboard to
+     * something else, which then gets their release: back in the page, Enter was Shift+Enter and the
+     * arrows selected, until the key was pressed once more. (Ctrl a text box doesn't note.) While they
+     * are held, each key says so itself.
+     */
+    private fun letGoOfModifiers(event: KeyEvent, focus: View?) {
+        val page = focus as? PageKeyTarget ?: return
+        val without = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_ALT_MASK).inv()
+        for ((held, key) in NOTED_MODIFIERS) {
+            if (event.metaState and held == 0) continue
+            page.sendKeyPastKeyboardApp(
+                KeyEvent(
+                    event.downTime, event.eventTime, KeyEvent.ACTION_UP, key, 0, without,
+                    event.deviceId, 0, event.flags, event.source
+                )
+            )
+        }
+    }
 
     private fun performShortcut(shortcut: BrowserShortcut, focus: View?) {
         // The rail over the page steps aside first, so the shortcut lands where it would without it;
@@ -467,6 +493,12 @@ internal class BrowserKeys(
         if (browser.uiState.value.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change)
     }
 }
+
+/** The modifiers a page's text box remembers from their press to their release. */
+private val NOTED_MODIFIERS = listOf(
+    KeyEvent.META_SHIFT_LEFT_ON to KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.META_SHIFT_RIGHT_ON to KeyEvent.KEYCODE_SHIFT_RIGHT,
+    KeyEvent.META_ALT_LEFT_ON to KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.META_ALT_RIGHT_ON to KeyEvent.KEYCODE_ALT_RIGHT
+)
 
 /** The keys that saved passwords suggested on a page can take. */
 private val SUGGESTION_KEYS = setOf(

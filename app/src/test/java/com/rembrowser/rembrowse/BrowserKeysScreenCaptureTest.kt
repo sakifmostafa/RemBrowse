@@ -109,6 +109,25 @@ class BrowserKeysScreenCaptureTest {
     }
 
     @Test
+    fun aShortcut_letsGoOfShiftAndAltInThePage_firstAndOnlyWhatIsHeld() {
+        val page = FakePage("page")
+        down(KeyEvent.KEYCODE_CTRL_LEFT, page)
+        down(KeyEvent.KEYCODE_SHIFT_LEFT, page)
+        log.clear()
+        assertTrue("Ctrl+Shift+Tab is the browser's", down(KeyEvent.KEYCODE_TAB, page))
+        assertEquals(listOf("page got up KEYCODE_SHIFT_LEFT"), log)
+        up(KeyEvent.KEYCODE_TAB, page); up(KeyEvent.KEYCODE_SHIFT_LEFT, View(context)); log.clear()
+
+        assertTrue("Ctrl+Tab too", down(KeyEvent.KEYCODE_TAB, page))
+        assertEquals("With nothing to let go of", emptyList<String>(), log)
+        up(KeyEvent.KEYCODE_TAB, page); up(KeyEvent.KEYCODE_CTRL_LEFT, page)
+
+        down(KeyEvent.KEYCODE_ALT_LEFT, page); log.clear()
+        assertTrue("Alt+Left is Back", down(KeyEvent.KEYCODE_DPAD_LEFT, page))
+        assertEquals(listOf("page got up KEYCODE_ALT_LEFT"), log)
+    }
+
+    @Test
     fun ctrlAndAltLetGoWhileTheOverlayIsUp_reachThePage_beforeItsNextKey() {
         val page = FakePage("page")
         startScreenshot(page)

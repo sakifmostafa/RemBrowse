@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -17,9 +18,18 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
+import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.InputMethodSubtype
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.BrowserKeys
+import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
+import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.TouchpadGestures
+import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import java.lang.reflect.Proxy
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.gecko.GeckoAppShell
+import org.mozilla.gecko.IGeckoEditableChild
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.robolectric.Robolectric
@@ -129,6 +140,127 @@ class PaneGeckoViewTest {
     }
 
     /** The engine lays a page out for its view and what the page was last told, once the view's size changes. */
+    @Test
+    fun aTextBoxCutOffFromTheKeyboard_getsLettersThroughThePagesWindow_untilTheKeyboardAppHasStartedAnew() {
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        val sent = mutableListOf<Pair<Any?, Any?>>()
+        fun after(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+        fun engine(noted: MutableList<Pair<Any?, Any?>>) =
+            Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IGeckoEditableChild::class.java)) { _, method, arguments ->
+                if (method.name == "onKeyEvent") noted += arguments[0] to arguments[1]
+                null
+            }
+        fun key(action: Int, code: Int) = KeyEvent(0, 0, action, code, 0, 0, 3, 0, 0, InputDevice.SOURCE_KEYBOARD)
+        view.setSession(session)
+        ReflectionHelpers.setField(input, "mDefaultChild", engine(sent))
+        ReflectionHelpers.setField(input, "mIMEState", 1)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+
+        val a = KeyEvent.KEYCODE_A
+        assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_DOWN, a)))
+        assertEquals(listOf<Pair<Any?, Any?>>(KeyEvent.ACTION_DOWN to a), sent)
+
+        // The page's window is in front again, and the keyboard app starts anew with its text box
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        after(400)
+        assertTrue("It may not be there yet", view.losesWhatKeyboardAppTypes)
+        view.onCreateInputConnection(EditorInfo())
+        after(400)
+        assertTrue("Still", view.losesWhatKeyboardAppTypes)
+        after(101)
+        assertFalse(view.losesWhatKeyboardAppTypes)
+        view.onCreateInputConnection(EditorInfo())
+        assertFalse("Started anew for another reason", view.losesWhatKeyboardAppTypes)
+
+        // As long as the typing goes on, in the same way: the text box would have a letter by its own way sooner
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        for (code in listOf(KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ENTER)) {
+            after(400)
+            assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_DOWN, code)))
+            assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_UP, code)))
+            assertEquals(listOf<Pair<Any?, Any?>>(KeyEvent.ACTION_DOWN to code, KeyEvent.ACTION_UP to code), sent.takeLast(2))
+        }
+        assertEquals(7, sent.size)
+        after(501)
+        assertFalse(view.losesWhatKeyboardAppTypes)
+        while (sent.size > 1) sent.removeAt(sent.lastIndex)
+
+        // The letter pressed before ends where it began, and the next one is the text box's own
+        assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_UP, a)))
+        assertEquals(listOf<Pair<Any?, Any?>>(KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_UP to a), sent)
+        assertTrue(view.onKeyDown(KeyEvent.KEYCODE_B, key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B)))
+        assertTrue(view.onKeyUp(KeyEvent.KEYCODE_B, key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_B)))
+        after(0)
+        assertEquals("Only the letter that had to", 2, sent.size)
+
+        // What comes without the keyboard app, as from a remote control of the device
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.onKeyDown(a, key(KeyEvent.ACTION_DOWN, a)))
+        assertTrue(view.onKeyUp(a, key(KeyEvent.ACTION_UP, a)))
+        assertEquals(4, sent.size)
+
+        // Cut off without a key pressed meanwhile: the keyboard app starting anew tells of it
+        after(600)
+        view.onCreateInputConnection(EditorInfo())
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        assertTrue(view.losesWhatKeyboardAppTypes)
+
+        // One that builds characters gets the letters as soon as the text box is back
+        val keyboards = context.getSystemService(InputMethodManager::class.java)
+        shadowOf(keyboards).setCurrentInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder().setLanguageTag("ja").build())
+        assertFalse(view.losesWhatKeyboardAppTypes)
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+        view.releaseSession()
+    }
+
+    /**
+     * A text box notes that Shift went down, and a shortcut takes the keyboard away before it is let
+     * go. Back in the page, Enter was Shift+Enter, and the arrows selected.
+     */
+    @Test
+    fun aTextBoxLeftByAShortcut_doesNotGoOnHoldingShift() {
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        val heard = mutableListOf<Pair<Any?, Boolean>>()
+        val engine = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IGeckoEditableChild::class.java)) { _, method, arguments ->
+            if (method.name == "onKeyEvent" && arguments[0] == KeyEvent.ACTION_DOWN) {
+                heard += arguments[1] to ((arguments[3] as Int) and KeyEvent.META_SHIFT_ON != 0)
+            }
+            null
+        }
+        view.setSession(session)
+        for (child in listOf("mDefaultChild", "mFocusedChild")) ReflectionHelpers.setField(input, child, engine)
+        ReflectionHelpers.setField(input, "mIMEState", 1)
+        val keys = BrowserKeys(BrowserViewModel(FakeBrowserEngine(), FakeBrowserStateRepository()), BrowserChromeState())
+        fun press(code: Int, meta: Int = 0): Boolean {
+            val event = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            val taken = keys.dispatch(event, view)
+            if (!taken) view.onKeyDown(code, event)
+            shadowOf(Looper.getMainLooper()).idle()
+            return taken
+        }
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+
+        press(KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals("As long as nobody lets go of it", listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to true), heard)
+
+        press(KeyEvent.KEYCODE_CTRL_LEFT, shift or ctrl)
+        assertTrue(press(KeyEvent.KEYCODE_TAB, shift or ctrl))
+        // Shift is let go in the tab before. Back here:
+        heard.clear()
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to false), heard)
+        view.releaseSession()
+    }
+
     @Test
     fun aPage_hearsWhatItsViewLosesToTheOnScreenKeyboard_withEachNewSize() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()

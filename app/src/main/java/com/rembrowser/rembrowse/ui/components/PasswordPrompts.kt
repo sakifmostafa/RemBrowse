@@ -117,7 +117,12 @@ private val OfferTextMaxHeight = 364.dp
 fun BoxScope.PasswordSuggestionsOverlay(suggestions: LoginSuggestions?, actions: PagePasswordActions) {
     // What was last shown, for while it goes
     var shown by remember { mutableStateOf<LoginSuggestions?>(null) }
-    if (suggestions != null) shown = suggestions
+    if (suggestions != null) {
+        shown = suggestions
+        // In a very low pane it lies over the card at the top. This counts as the bar begins to go: it
+        // slides out of the way at once, and is gone only half a second later.
+        key(suggestions.field) { NotesItsGoing() }
+    }
     val reduceMotion = rememberReduceMotion()
     AnimatedVisibility(
         visible = suggestions != null,
@@ -145,8 +150,6 @@ private fun SuggestionsBar(suggestions: LoginSuggestions, actions: PagePasswordA
     val colors = MaterialTheme.colorScheme
     // A page can guess when the bar comes up, and have the user tap where a row will be
     val guard = rememberActionGuard(suggestions.field, reduceMotion)
-    // In a very low pane it lies over the card at the top
-    NotesItsGoing()
     val marked = suggestions.logins.getOrNull(suggestions.marked)
     val scroll = remember(suggestions.field) { ScrollState(0) }
     Surface(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,7 +63,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -74,6 +75,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
@@ -149,25 +152,8 @@ fun TabSwitcher(
             switcherCells(TabGroups.rows(content, uiState.paneTabIds))
         }
     }
-    // The tab in front stands a third down the window: some of those before it are in sight, too
-    val aThirdDown = -LocalWindowInfo.current.containerSize.height / 3
-    val activeCell = if (searching) -1 else cells.indexOfFirst { it.key == uiState.activeTabId }
-    val start = if (activeCell < 0) intArrayOf(0, 0) else intArrayOf(activeCell, aThirdDown)
-    val gridState = rememberLazyGridState(start[0], start[1])
-    val searchedFor = remember { arrayOf(query) }
-    val place = remember(uiState.workspaceId) { SwitcherPlace(gridState, content.tabs) }
-    val places = remember { WorkspacePlaces(uiState.workspaceId) }
     val fade = Modifier.workspaceFade(uiState.workspaceId)
     val emptyPartMenu = remember { EmptyPartMenuState() }
-    SideEffect {
-        val goesOnFrom = places.goOnFrom(
-            uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching, start
-        )
-        val otherSearch = searchedFor[0] != query
-        searchedFor[0] = query
-        (goesOnFrom ?: start.takeIf { otherSearch })?.let { (index, offset) -> gridState.requestScrollToItem(index, offset) }
-        place.show(cells, content.tabs)
-    }
     val searchFocus = remember { FocusRequester() }
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     LaunchedEffect(Unit) {
@@ -251,9 +237,25 @@ fun TabSwitcher(
                 )
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            // Here the room for the cards is known before they are laid out, and where to begin with it
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val activeCell = if (searching) -1 else cells.indexOfFirst { it.key == uiState.activeTabId }
+                val start = if (activeCell < 0) intArrayOf(0, 0) else LocalDensity.current.startAt(activeCell, constraints)
+                val gridState = rememberLazyGridState(start[0], start[1])
+                val searchedFor = remember { arrayOf(query) }
+                val place = remember(uiState.workspaceId) { SwitcherPlace(gridState, content.tabs) }
+                val places = remember { WorkspacePlaces(uiState.workspaceId) }
+                SideEffect {
+                    val goesOnFrom = places.goOnFrom(
+                        uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching, start
+                    )
+                    val otherSearch = searchedFor[0] != query
+                    searchedFor[0] = query
+                    (goesOnFrom ?: start.takeIf { otherSearch })?.let { (index, offset) -> gridState.requestScrollToItem(index, offset) }
+                    place.show(cells, content.tabs)
+                }
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 200.dp),
+                    columns = SwitcherColumns,
                     state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(SwitcherGap),
                     verticalArrangement = Arrangement.spacedBy(SwitcherGap),
@@ -316,6 +318,27 @@ fun TabSwitcher(
     }
 }
 
+private val SwitcherColumns = GridCells.Adaptive(minSize = 200.dp)
+
+/** A card is a tile so much wider than it is high, with the row of its title under it. */
+private const val CardRatio = 1.6f
+private val CardTitleHeight = 48.dp
+
+/**
+ * Where the grid begins, its first cell and how far that is scrolled, for the tab in front to be in
+ * sight, the cell [index]: a third down the [room] for the cards, so that some of those before it are
+ * in sight, too, but no further down than all of it is. Where a card is higher than that room, its
+ * lower end is in sight, which has the title.
+ */
+private fun Density.startAt(index: Int, room: Constraints): IntArray {
+    val width = with(SwitcherColumns) {
+        calculateCrossAxisCellSizes(room.maxWidth - (SwitcherSidePadding * 2).roundToPx(), SwitcherGap.roundToPx()).first()
+    }
+    // With its focus ring, 4 dp above and below
+    val card = width / CardRatio + (CardTitleHeight + 8.dp).toPx()
+    return intArrayOf(index, -minOf(room.maxHeight / 3f, room.maxHeight - card).toInt())
+}
+
 private fun openTabsLabel(count: Int): String = if (count == 1) "1 open tab" else "$count open tabs"
 
 @Composable
@@ -375,7 +398,9 @@ private fun TabSearchField(
                         Text(
                             text = "Search tabs",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     innerTextField()
@@ -537,7 +562,7 @@ private fun TabCardContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1.6f)
+                .aspectRatio(CardRatio)
                 .background(if (isActive) colors.primaryContainer else colors.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
@@ -582,7 +607,7 @@ private fun TabCardContent(
             }
         }
         Row(
-            modifier = Modifier.padding(start = 12.dp),
+            modifier = Modifier.heightIn(min = CardTitleHeight).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (sound != null) {

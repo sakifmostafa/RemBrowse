@@ -394,6 +394,25 @@ class TerminalKeysUiTest {
         field.assertIsFocused()
     }
 
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun aNewTerminalThatComesToTheFront_behindTheTabSwitcher_leavesItsSearchTheKeyboard() {
+        launch()
+        press(KeyEvent.KEYCODE_T, ctrlShift)
+        val terminal = browserVm.uiState.value.activeTabId!!
+        onScreen { browserVm.openNewTab(url = "https://example.com/") }
+        assertNotEquals(terminal, browserVm.uiState.value.activeTabId)
+        onScreen { chrome.showTabSwitcher = true }
+        val search = composeRule.onNodeWithTag("switcher_search")
+        search.assertIsFocused()
+
+        onScreen { browserVm.selectTab(terminal) }
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsNotFocused()
+        search.assertIsFocused()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        composeRule.onNodeWithTag("terminal_quick_connect").assertIsFocused()
+    }
+
     /** What is typed into its search went on into the password, or into the shell. */
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")

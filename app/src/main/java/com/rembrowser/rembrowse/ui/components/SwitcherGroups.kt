@@ -236,7 +236,8 @@ internal fun Modifier.switcherGroupLine(color: Color?): Modifier {
             if (!firstInRow) return@drawBehind
             val width = 3.dp.toPx()
             val outside = SwitcherSidePadding.toPx() + width
-            val above = SwitcherGap.toPx()
+            // Over the end of the line above, whose round corners would leave a notch between the two
+            val above = SwitcherGap.toPx() + width
             drawRoundRect(
                 color = color,
                 topLeft = Offset(if (rtl) size.width + outside - width else -outside, -above),

@@ -21,6 +21,7 @@ class PhysicalKeyRouterTest {
     ) : PageKeyTarget {
         val sent = mutableListOf<Pair<Int, Int>>()
         val askedEnter = mutableListOf<Boolean>()
+        override var losesWhatKeyboardAppTypes = false
         override fun takesKeysPastKeyboardApp(enter: Boolean): Boolean {
             askedEnter += enter
             return takes
@@ -48,8 +49,12 @@ class PhysicalKeyRouterTest {
 
     private fun up(code: Int, meta: Int = 0) = key(KeyEvent.ACTION_UP, code, meta)
 
-    private fun route(event: KeyEvent, focused: PageKeyTarget? = page, swallow: () -> Boolean = { false }) =
-        router.route(event, focused, swallow)
+    private fun route(
+        event: KeyEvent,
+        focused: PageKeyTarget? = page,
+        isShortcut: () -> Boolean = { false },
+        swallow: () -> Boolean = { false }
+    ) = router.route(event, focused, isShortcut, swallow)
 
     private val enter = KeyEvent.KEYCODE_ENTER
     private val numpadEnter = KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -67,6 +72,39 @@ class PhysicalKeyRouterTest {
             ),
             page.sent
         )
+    }
+
+    @Test
+    fun whatIsTypedInATextBoxThatIsCutOff_goesThere_wholeThoughTheBoxIsBackMeanwhile() {
+        val a = KeyEvent.KEYCODE_A
+        assertFalse("The keyboard app has it otherwise", route(down(a)))
+
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(a)))
+        page.losesWhatKeyboardAppTypes = false
+        assertTrue(route(down(a, repeat = 1)))
+        assertTrue(route(up(a)))
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_UP to a), page.sent)
+        assertTrue("Nobody asks whether the keyboard app builds characters", page.askedEnter.isEmpty())
+
+        assertFalse("The next letter is the keyboard app's again", route(down(a)))
+    }
+
+    @Test
+    fun aTextBoxThatIsCutOff_getsWhatWorksInIt_andNoShortcuts() {
+        page.losesWhatKeyboardAppTypes = true
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        for (code in listOf(KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_TAB)) {
+            assertTrue(KeyEvent.keyCodeToString(code), route(down(code)))
+        }
+        assertTrue("Select all", route(down(KeyEvent.KEYCODE_A, ctrl)))
+        for (event in listOf(
+            down(KeyEvent.KEYCODE_SLASH, ctrl),
+            down(KeyEvent.KEYCODE_C, KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON),
+            down(KeyEvent.KEYCODE_SHIFT_LEFT), down(KeyEvent.KEYCODE_ESCAPE), down(KeyEvent.KEYCODE_F5),
+            down(KeyEvent.KEYCODE_A, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        )) assertFalse(event.toString(), route(event))
+        assertFalse("One of the browser's own", route(down(KeyEvent.KEYCODE_T, ctrl), isShortcut = { true }))
     }
 
     @Test

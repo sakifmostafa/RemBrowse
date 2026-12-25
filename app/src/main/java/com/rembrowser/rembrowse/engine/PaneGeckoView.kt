@@ -15,6 +15,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.KeyEvent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
 import android.view.View
@@ -22,9 +23,18 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.isTextBoxCutOff
+import org.mozilla.geckoview.sendKeyToWindow
 import org.mozilla.geckoview.tellKeyboardHeight
 import com.rembrowser.rembrowse.util.PageKeyTarget
+import com.rembrowser.rembrowse.util.PhysicalTyping
 import com.rembrowser.rembrowse.util.unscaled
+
+/**
+ * How long a keyboard app may take to start anew, with plenty to spare: Gboard needs about 0.02 s. And
+ * how long the typing has to pause for it to have the keys again.
+ */
+private const val KEYBOARD_APP_STARTS_MS = 500L
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -175,6 +185,10 @@ class PaneGeckoView(
     var takesCode = false
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        // The keyboard app starts anew, as the text box is cut off and again when it is back
+        if (!noteCutOff() && SystemClock.uptimeMillis() < keyboardAppBackAt) {
+            keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+        }
         val connection = super.onCreateInputConnection(outAttrs)
         if (takesCode) {
             outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
@@ -215,6 +229,7 @@ class PaneGeckoView(
      * always false and Enter never came here.)
      */
     override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean {
+        if (sendKeyPastTextBox(event)) return true
         val textInput = session?.textInput ?: return false
         // Input events are recycled once handled; Gecko reads the key on its own thread
         val copy = KeyEvent(event)
@@ -224,6 +239,57 @@ class PaneGeckoView(
             else -> false
         }
     }
+
+    /**
+     * The text box being typed in can lose the keyboard while this view has it: the mouse moved over
+     * the page beside, or a tab opened there. GeckoView would drop every letter until the page is
+     * clicked again; one that goes to the page's window instead is typed, and the box is back.
+     *
+     * The keyboard app starts anew then, and what it gets in that moment is lost as well. So the keys
+     * go on past it until it is there and the typing pauses: what it types takes a shorter way to the
+     * text box, and could land before the letter pressed last. Only one that builds characters from the
+     * keys has them again at once.
+     */
+    override val losesWhatKeyboardAppTypes: Boolean
+        get() {
+            if (noteCutOff()) return true
+            return SystemClock.uptimeMillis() < keyboardAppBackAt && !keyboardComposesCharacters()
+        }
+
+    private var keyboardAppBackAt = 0L
+
+    private fun noteCutOff(): Boolean {
+        val isCutOff = session?.isTextBoxCutOff == true
+        if (isCutOff) keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+        return isCutOff
+    }
+
+    // The keys whose press went to the window: their release goes there too, so the page has it whole
+    private val pressedPastTextBox = HashSet<Int>()
+
+    private fun sendKeyPastTextBox(event: KeyEvent): Boolean {
+        val session = session ?: return false
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val goesThere = PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+                    losesWhatKeyboardAppTypes && session.sendKeyToWindow(event)
+                if (goesThere) {
+                    pressedPastTextBox += event.keyCode
+                    keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+                }
+                goesThere
+            }
+            KeyEvent.ACTION_UP -> pressedPastTextBox.remove(event.keyCode) && session.sendKeyToWindow(event)
+            else -> false
+        }
+    }
+
+    // What no keyboard app took, and what an app or a remote control types without being a keyboard
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        sendKeyPastTextBox(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        sendKeyPastTextBox(event) || super.onKeyUp(keyCode, event)
 
     private fun keyboardComposesCharacters(): Boolean {
         val subtype = context.getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype ?: return false
