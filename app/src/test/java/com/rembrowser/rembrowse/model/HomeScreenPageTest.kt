@@ -25,6 +25,19 @@ class HomeScreenPageTest {
     }
 
     @Test
+    fun aLongName_isCutBetweenCharacters_neverWithinOne() {
+        val start = "x".repeat(HomeScreenPage.MAX_NAME - 1)
+        // An emoji, a family of them, a flag, a letter with its accent, and one with its vowel sign
+        listOf(
+            "\uD83D\uDE00", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "\uD83C\uDDE7\uD83C\uDDE9", "e\u0301", "\u0995\u09CB"
+        ).forEach {
+            assertEquals(it, start, nameOf("$start$it and more"))
+            assertEquals("Room for it", "x$it", nameOf("x$it"))
+        }
+        assertEquals("Exactly as long as it may be", "${start}y", nameOf("${start}y and more"))
+    }
+
+    @Test
     fun withoutATitle_theNameIsThePagesSite() {
         assertEquals("example.com", nameOf(""))
         assertEquals("example.com", nameOf(" \n"))

@@ -712,12 +712,11 @@ fun RemBrowseScreen(
     var launcherTakesPages by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { launcherTakesPages = homeScreen?.isSupported == true }
     val addToHomeScreen: (() -> Unit)? = browserState.activeTab
-        ?.takeIf { launcherTakesPages }
-        ?.let { HomeScreenPage.of(it, withoutTracking = browserState.settings.cleanSharedLinks) }
-        ?.let { page ->
+        ?.takeIf { launcherTakesPages && HomeScreenPage.isIn(it) }
+        ?.let { tab ->
             {
                 homeScreenResult = null
-                chrome.pageForHomeScreen = page
+                chrome.pageForHomeScreen = browserViewModel.pageForHomeScreen(tab.id)
             }
         }
     val showOtherDevices: (() -> Unit)? = if (otherDevices.isEmpty()) null else {

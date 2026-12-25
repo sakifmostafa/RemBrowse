@@ -4,6 +4,7 @@ import com.rembrowser.rembrowse.engine.withoutUserInfo
 import com.rembrowser.rembrowse.util.LinkCleaner
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.security.MessageDigest
+import java.text.BreakIterator
 
 /** A page for the Home screen: the address its shortcut opens, and the name to suggest for it. */
 data class HomeScreenPage(val url: String, val name: String) {
@@ -27,25 +28,32 @@ data class HomeScreenPage(val url: String, val name: String) {
 
         private val GAPS = Regex("[\\s\\p{Cntrl}]+")
 
-        /**
-         * The page in [tab], or null where there is none to put on the Home screen: in a private
-         * tab, whose address is kept nowhere, and for anything but a page on the web.
-         * [withoutTracking] cleans the address as it does a shared one.
-         */
+        /** Whether [tab] has a page to put on the Home screen. */
+        fun isIn(tab: BrowserTab): Boolean = addressOf(tab) != null
+
+        /** The page in [tab], or null where there is none. [withoutTracking] cleans the address as it does a shared one. */
         fun of(tab: BrowserTab, withoutTracking: Boolean): HomeScreenPage? {
-            if (tab.isPrivate) return null
-            val address = addressIn(tab.url) ?: return null
+            val address = addressOf(tab) ?: return null
             val url = if (withoutTracking) LinkCleaner.clean(address) else address
             return HomeScreenPage(url, nameFrom(tab.title) ?: UrlResolver.toSiteDisplay(url).orEmpty().removePrefix("www."))
         }
+
+        /** None in a private tab, whose address is kept nowhere, and none for anything but a page on the web. */
+        private fun addressOf(tab: BrowserTab): String? = if (tab.isPrivate) null else addressIn(tab.url)
 
         /** [text] as an address a shortcut may have, without any name and password, or null if it is not a web page's. */
         fun addressIn(text: String): String? = text.trim().withoutUserInfo()
             .takeIf { it.length <= MAX_ADDRESS && SiteOrigins.originOf(it) != null }
 
         /** A page's title, or a name as typed, on one line; null when there is nothing in it. */
-        fun nameFrom(text: String): String? =
-            text.replace(GAPS, " ").trim().take(MAX_NAME).trimEnd().takeIf { it.isNotEmpty() }
+        fun nameFrom(text: String): String? = shortened(text.replace(GAPS, " ").trim()).trimEnd().takeIf { it.isNotEmpty() }
+
+        /** [name] cut to [MAX_NAME], but never within an emoji or between a letter and its accents. */
+        private fun shortened(name: String): String {
+            if (name.length <= MAX_NAME) return name
+            val characters = BreakIterator.getCharacterInstance().apply { setText(name) }
+            return name.take(characters.preceding(MAX_NAME + 1))
+        }
 
         /** Whether a tab at [url] is on the page at [address], whatever tracking parts either has. */
         fun isAt(url: String, address: String): Boolean =

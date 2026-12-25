@@ -9,6 +9,7 @@ import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Binder
+import android.os.Bundle
 import android.os.Parcelable
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
@@ -44,7 +45,8 @@ class HomeScreenShortcutsTest {
     private val homeScreen = HomeScreenShortcuts(app) { emptyMap() }
 
     private var ids = 0
-    private val browser = BrowserViewModel(FakeBrowserEngine(), FakeBrowserStateRepository(), idGenerator = { "tab-${++ids}" })
+    private val engine = FakeBrowserEngine()
+    private val browser = BrowserViewModel(engine, FakeBrowserStateRepository(), idGenerator = { "tab-${++ids}" })
     private val state get() = browser.uiState.value
 
     @After
@@ -125,6 +127,35 @@ class HomeScreenShortcutsTest {
         assertNull(homeScreen.nameOf(page()))
     }
 
+    // --- The page to put there ---
+
+    @Test
+    fun aPageWithoutATitleOfItsOwnYet_isNamedAfterItsSite() {
+        val tab = browser.openNewTab(PAGE)
+        val session = engine.sessions.getValue(tab)
+        session.simulatePageLoad(PAGE, "The tides")
+        assertEquals(HomeScreenPage(PAGE, "The tides"), browser.pageForHomeScreen(tab))
+
+        // The last page's title stays until the page typed comes
+        val typed = "https://bank.example/login"
+        session.holdLoads = true
+        browser.navigatePane(0, typed)
+        assertEquals("The tides", state.activeTab?.title)
+        assertEquals(HomeScreenPage(typed, "bank.example"), browser.pageForHomeScreen(tab))
+        session.simulatePageLoad(typed, "Sign in")
+        assertEquals(HomeScreenPage(typed, "Sign in"), browser.pageForHomeScreen(tab))
+
+        session.simulateErrorPage(typed)
+        assertEquals("You're offline", state.activeTab?.title)
+        assertEquals(HomeScreenPage(typed, "bank.example"), browser.pageForHomeScreen(tab))
+    }
+
+    @Test
+    fun aPrivateTab_andOneThatIsGone_haveNone() {
+        assertNull(browser.pageForHomeScreen(browser.openNewTab(PAGE, isPrivate = true)))
+        assertNull(browser.pageForHomeScreen("gone"))
+    }
+
     // --- Opened from there ---
 
     /** What the activity does with [intent], or false when it is not a shortcut's. */
@@ -146,6 +177,24 @@ class HomeScreenShortcutsTest {
         assertTrue(open(shortcutTo(PAGE)))
         assertEquals(tab, state.activeTabId)
         assertEquals(tabs, state.tabs)
+    }
+
+    @Test
+    fun aPageThatCouldNotBeLoaded_isLoadedAgain_andOneThatCameIsNot() {
+        val tab = browser.openNewTab(PAGE)
+        val session = engine.sessions.getValue(tab)
+        session.simulateErrorPage(PAGE)
+        browser.openNewTab("https://example.com/")
+        val shortcut = shortcutTo(PAGE)
+        val tabs = state.tabs.size
+        open(shortcut)
+        assertEquals(tab, state.activeTabId)
+        assertEquals(1, session.reloadCount)
+
+        session.simulatePageLoad(PAGE, "The tides")
+        open(shortcut)
+        assertEquals("It may have something typed on it", 1, session.reloadCount)
+        assertEquals(tabs, state.tabs.size)
     }
 
     @Test
@@ -182,15 +231,34 @@ class HomeScreenShortcutsTest {
 
     @Test
     fun aPageFullscreenInAnotherTab_givesWay() {
-        val engine = FakeBrowserEngine()
-        val browser = BrowserViewModel(engine, FakeBrowserStateRepository())
         val page = browser.openNewTab(PAGE)
         val video = browser.openNewTab("https://video.example/")
         engine.sessions.getValue(video).simulateFullScreen(true)
-        assertEquals(video, browser.uiState.value.fullscreenTabId)
+        assertEquals(video, state.fullscreenTabId)
         browser.showTabForPage(PAGE)
-        assertEquals(page, browser.uiState.value.activeTabId)
-        assertNull(browser.uiState.value.fullscreenTabId)
+        assertEquals(page, state.activeTabId)
+        assertNull(state.fullscreenTabId)
+    }
+
+    /** It keeps a shortcut's intent as text, with the extras beside it. */
+    @Test
+    fun anyAddress_comesBackAsItWas_fromWhatAndroidKeeps() {
+        listOf(
+            "$PAGE#part", "$PAGE#Intent;action=x;S.y=1;end", "$PAGE;b=1?x=1#Intent;end", "$PAGE?u=https://b.example/#x#y",
+            "$PAGE?q=%23Intent%3B&z=a|b", "https://b\u00fccher.example/caf\u00e9#\u00fc"
+        ).forEach {
+            val intent = HomeScreenShortcuts.intentFor(app, it)
+            val kept = Intent.parseUri(Intent(intent).replaceExtras(null as Bundle?).toUri(0), 0).putExtras(intent.extras!!)
+            assertEquals(it, HomeScreenShortcuts.urlIn(kept))
+        }
+    }
+
+    @Test
+    fun theIntentOfAWindowOpenedFromRecents_isKnownAsAnOldOne() {
+        val shortcut = shortcutTo(PAGE)
+        assertFalse(shortcut.isSentAgain)
+        assertTrue(Intent(shortcut).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).isSentAgain)
+        assertFalse(null.isSentAgain)
     }
 
     @Test

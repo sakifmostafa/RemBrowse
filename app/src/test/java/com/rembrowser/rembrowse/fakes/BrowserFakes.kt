@@ -38,7 +38,10 @@ class FakeSessionHandle(
 
     /** The address the page last committed to (a load or a move within it), not a page start. */
     var committedUrl: String = initialUrl
-        private set
+        private set(value) {
+            field = value
+            isOnErrorPage = false
+        }
     var desktopModeEnabled: Boolean = initialDesktopMode
     var visibleState: Boolean = false
     var focusedForExtensionsState: Boolean = false
@@ -65,6 +68,12 @@ class FakeSessionHandle(
     }
 
     override fun reload() { reloadCount++ }
+
+    override var isOnErrorPage = false
+        private set
+
+    override fun isTitled(url: String): Boolean = url == committedUrl && !isOnErrorPage
+
     override fun stop() { stopCount++ }
     override fun goBack() { goBackCount++ }
     override fun goForward() { goForwardCount++ }
@@ -187,6 +196,12 @@ class FakeSessionHandle(
                 serial = serial
             )
         )
+    }
+
+    /** The page at [url] couldn't be loaded, and one that says so came in its place. */
+    fun simulateErrorPage(url: String, title: String = "You're offline") {
+        simulatePageLoad(url, title)
+        isOnErrorPage = true
     }
 
     fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true) {

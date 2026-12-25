@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
+import coil3.request.ImageRequest
 import com.rembrowser.rembrowse.engine.EngineFetch
 import com.rembrowser.rembrowse.engine.TestIcons
 import com.rembrowser.rembrowse.engine.iconImageLoader
@@ -19,6 +20,7 @@ import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.ui.theme.remColorScheme
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.hypot
@@ -54,17 +56,21 @@ class HomeScreenIconTest {
     @After
     fun tearDown() = SingletonImageLoader.reset()
 
-    /** Serves a [color] square at each of [found]; nothing ever comes from [silent], and a 404 from anywhere else. */
+    /** Serves a square of the colour given at each of [found], see [servePictures]. */
+    private fun serve(vararg found: Pair<String, Int>, silent: String? = null) =
+        servePictures(found.associate { (address, color) -> address to TestIcons.png(64, color) }, silent)
+
+    /** Serves each of [found]; nothing ever comes from [silent], and a 404 from anywhere else. */
     @OptIn(DelicateCoilApi::class)
-    private fun serve(vararg found: Pair<String, Int>, silent: String? = null) {
+    private fun servePictures(found: Map<String, ByteArray>, silent: String? = null) {
         val engine = EngineFetch { request, _ ->
             asked += request.uri
             if (request.uri == silent) awaitCancellation()
-            val color = found.toMap()[request.uri]
+            val picture = found[request.uri]
             WebResponse.Builder(request.uri)
-                .statusCode(if (color != null) 200 else 404)
-                .header("Content-Type", if (color != null) "image/png" else "text/html")
-                .body(ByteArrayInputStream(if (color != null) TestIcons.png(64, color) else "Not found".toByteArray()))
+                .statusCode(if (picture != null) 200 else 404)
+                .header("Content-Type", if (picture != null) "image/png" else "text/html")
+                .body(ByteArrayInputStream(picture ?: "Not found".toByteArray()))
                 .build()
         }
         SingletonImageLoader.setUnsafe(iconImageLoader(context, engine))
@@ -163,6 +169,37 @@ class HomeScreenIconTest {
         val small = iconIn(drawn(icon(16, 16, Color.BLACK))!!)
         val usual = iconIn(drawn(icon(138, 138, Color.BLACK))!!)
         assertTrue("$small beside $usual", small.width() in 60..72 && usual.width() in 130..138)
+    }
+
+    /** How wide the site's icon of [side] pixels comes out by way of the loader. */
+    private fun widthThroughLoader(side: Int): Int {
+        val icon = load(DeclaredSiteIcon("$site/$side.png", sizes = listOf(side)))
+        assertFalse("No icon of $side", icon.isLetter)
+        return iconIn(icon.bitmap).width()
+    }
+
+    private fun serveOwnIcons(vararg sides: Int) = servePictures(
+        sides.associate { side ->
+            val png = ByteArrayOutputStream().also { icon(side, side, Color.BLACK).compress(Bitmap.CompressFormat.PNG, 100, it) }
+            "$site/$side.png" to png.toByteArray()
+        }
+    )
+
+    @Test
+    fun theLoader_doesNotBlowUpASmallIconEither() {
+        serveOwnIcons(16, 192)
+        val small = widthThroughLoader(16)
+        val large = widthThroughLoader(192)
+        assertTrue("$small beside $large", small in 60..72 && large in 130..138)
+    }
+
+    @Test
+    fun aCopyShrunkForTheRail_isNotUsedForTheShortcut() {
+        serveOwnIcons(192)
+        val forRail = ImageRequest.Builder(context).data("$site/192.png").size(55).build()
+        val shown = runBlocking(Dispatchers.IO) { SingletonImageLoader.get(context).execute(forRail) }
+        assertEquals(55, shown.image?.width)
+        assertTrue(widthThroughLoader(192) in 130..138)
     }
 
     @Test

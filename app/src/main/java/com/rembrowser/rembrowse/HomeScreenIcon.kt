@@ -14,6 +14,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Precision
 import coil3.toBitmap
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
@@ -76,9 +77,13 @@ class HomeScreenIcon(val bitmap: Bitmap, val isLetter: Boolean) {
                 ?: HomeScreenIcon(drawLetter(UrlResolver.monogram(page.url, page.name), density), isLetter = true)
         }
 
-        /** Through the loader the rail's icons come from, and so with its rules for what may be fetched. */
+        /**
+         * Through the loader the rail's icons come from, and so with its rules for what may be
+         * fetched. An icon smaller than [side] comes as it is, for [draw] to enlarge.
+         */
         private suspend fun iconAt(address: String, side: Int, context: Context): Bitmap? {
-            val request = ImageRequest.Builder(context).data(address).size(side).allowHardware(false).build()
+            val request = ImageRequest.Builder(context).data(address).size(side).precision(Precision.INEXACT)
+                .allowHardware(false).build()
             return (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()
         }
 

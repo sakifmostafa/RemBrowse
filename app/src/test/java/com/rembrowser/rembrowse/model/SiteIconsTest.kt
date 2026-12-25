@@ -145,6 +145,20 @@ class SiteIconsTest {
     }
 
     @Test
+    fun aSitesIcons_areFoundForPagesWhoseAddressUriCannotRead() {
+        val declared = mapOf(
+            "https://a.example" to listOf(icon("https://a.example/i.png", 64)),
+            "https://xn--bcher-kva.example" to listOf(icon("https://xn--bcher-kva.example/i.png", 64))
+        )
+        listOf("https://a.example/a|b", "https://a.example/a?q={x}", "https://b\u00fccher.example/a").forEach { page ->
+            val site = SiteOrigins.originOf(page)
+            val expected = listOf("$site/i.png", "$site/favicon.ico")
+            assertEquals(page, expected, SiteIcons.addressesFor(page, declared, 55))
+            assertEquals(page, expected, SiteIcons.addressesForHomeScreen(page, declared, 138))
+        }
+    }
+
+    @Test
     fun addressesFor_aDeclaredFaviconIcoIsNotTriedTwice() {
         val declared = mapOf("https://a.example" to listOf(icon("https://a.example/favicon.ico")))
         assertEquals(listOf("https://a.example/favicon.ico"), SiteIcons.addressesFor("https://a.example/x", declared, 55))
