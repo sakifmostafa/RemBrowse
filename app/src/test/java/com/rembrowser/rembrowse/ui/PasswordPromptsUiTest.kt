@@ -126,7 +126,9 @@ class PasswordPromptsUiTest {
         val root = composeRule.activity.window.decorView
         root.viewTreeObserver.dispatchOnPreDraw()
         val bitmap = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(bitmap))
+        val canvas = Canvas(bitmap)
+        root.draw(canvas)
+        canvas.setBitmap(null)
         bitmap.recycle()
     }
 

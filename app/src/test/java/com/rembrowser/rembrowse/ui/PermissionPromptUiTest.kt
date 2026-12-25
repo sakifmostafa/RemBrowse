@@ -118,7 +118,10 @@ class PermissionPromptUiTest {
             // As the window does each frame: the pre-draw listeners, then the drawing
             root.viewTreeObserver.dispatchOnPreDraw()
             val bitmap = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
+            val canvas = Canvas(bitmap)
+            root.draw(canvas)
+            // Kept by the canvas, all the windows drawn in a test stay in memory: gigabytes
+            canvas.setBitmap(null)
             bitmap.recycle()
         }
     }
