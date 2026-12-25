@@ -2,11 +2,14 @@ package com.rembrowser.rembrowse.model
 
 import kotlin.math.abs
 
-/** Whether any private tab is open. When the last one closes, what it left behind goes. */
+/**
+ * Whether any private tab is open. When the last one closes, what it left behind goes. Until then
+ * the rail and the tab switcher may show its title, so Android keeps no picture of the window.
+ */
 val BrowserUiState.hasPrivateTabs: Boolean
     get() = tabs.any { it.isPrivate }
 
-/** Whether a private tab is in a pane, where Android's picture of the window would show it. */
+/** Whether a private tab is on screen, in any pane. */
 val BrowserUiState.showsPrivateTab: Boolean
     get() = tabs.any { it.isPrivate && layout.contains(it.id) }
 

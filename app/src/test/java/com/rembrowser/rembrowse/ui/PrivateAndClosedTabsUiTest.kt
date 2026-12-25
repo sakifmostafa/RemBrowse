@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.compose.ui.test.assertIsEnabled
 import android.graphics.Bitmap
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
@@ -292,6 +293,38 @@ class PrivateAndClosedTabsUiTest {
         assertTrue(asksNotToLearn())
         composeRule.onNodeWithTag("field").performTextInput("still typed")
         assertEquals("still typed", text.value)
+    }
+
+    private fun keepNotesOut() {
+        extensionManager.installedExtensions.value = listOf(
+            InstalledExtension("notes@example.com", "Notes", "1.0", "", enabled = true, hasBrowserAction = true, isKeptFromPage = true),
+            InstalledExtension("vpn@example.com", "VPN", "1.0", "", enabled = true, hasBrowserAction = true, worksInPrivateTabs = true)
+        )
+        openPage("https://secret.example/", "Secret page", isPrivate = true)
+    }
+
+    @Test
+    fun phone_anExtensionKeptOutOfPrivateTabs_isOffInTheMenu_andSaysWhy() {
+        keepNotesOut()
+        launch()
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_extension_vpn@example.com").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("menu_extension_notes@example.com").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithText("Doesn't work in private tabs").assertIsDisplayed()
+        save("phone-extension-off")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = LAPTOP)
+    fun laptop_anExtensionKeptOutOfPrivateTabs_opensItsMenuInstead_whichSaysWhy() {
+        keepNotesOut()
+        launch()
+        composeRule.onNodeWithTag("rail_extension_notes@example.com").performClick()
+        assertTrue(extensionManager.triggeredActionIds.isEmpty())
+        composeRule.onNodeWithTag("menu_extension_notes@example.com").assertIsNotEnabled()
+        composeRule.onNodeWithText("Doesn't work in private tabs").assertIsDisplayed()
+        composeRule.onNodeWithText("Manage extensions").assertIsDisplayed()
+        save("laptop-extension-off")
     }
 }
 

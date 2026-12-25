@@ -24,7 +24,7 @@ private const val TAG = "UploadCache"
  * into the app's cache, and the engine is given the copy.
  *
  * Copies are kept while the page may still be reading them, and removed the next time the
- * browser starts.
+ * browser starts; those for private tabs as soon as the last private tab closes.
  */
 class UploadCache(
     private val context: Context,
@@ -32,32 +32,41 @@ class UploadCache(
     private val worker: Executor = Executors.newSingleThreadExecutor(),
     private val deliver: (Runnable) -> Unit = Handler(Looper.getMainLooper())::post
 ) {
+    // Inside the root, so that a new start clears them too
+    private val privateRoot = File(root, "private")
+
     /** Removes the copies made during earlier runs. */
     fun clearPrevious() {
         worker.execute { root.deleteRecursively() }
     }
 
+    /** Removes the copies made for private tabs, once any still being made is done. */
+    fun clearPrivate() {
+        worker.execute { privateRoot.deleteRecursively() }
+    }
+
     /**
      * Copies [uris] off the main thread and passes the copies to [onCopied] on the main thread,
-     * in the same order. A file that cannot be read is left out.
+     * in the same order. A file that cannot be read is left out. [isPrivate] is for a private
+     * tab's page.
      */
-    fun copyInBackground(uris: List<Uri>, onCopied: (List<File>) -> Unit) {
+    fun copyInBackground(uris: List<Uri>, isPrivate: Boolean = false, onCopied: (List<File>) -> Unit) {
         worker.execute {
-            val files = copy(uris)
+            val files = copy(uris, isPrivate)
             deliver { onCopied(files) }
         }
     }
 
     @WorkerThread
-    fun copy(uris: List<Uri>): List<File> = uris.mapNotNull { uri ->
-        runCatching { copyOne(uri) }
+    fun copy(uris: List<Uri>, isPrivate: Boolean = false): List<File> = uris.mapNotNull { uri ->
+        runCatching { copyOne(uri, if (isPrivate) privateRoot else root) }
             .onFailure { Log.w(TAG, "Couldn't read a picked file", it) }
             .getOrNull()
     }
 
-    private fun copyOne(uri: Uri): File {
+    private fun copyOne(uri: Uri, parent: File): File {
         // A folder of its own per file keeps the original name even when two files share it
-        val folder = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
+        val folder = File(parent, UUID.randomUUID().toString()).apply { mkdirs() }
         val target = File(folder, DownloadFileNames.sanitize(displayName(uri) ?: uri.lastPathSegment ?: "file"))
         try {
             val input = context.contentResolver.openInputStream(uri) ?: error("No content for $uri")

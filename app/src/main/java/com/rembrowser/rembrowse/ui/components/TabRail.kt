@@ -94,6 +94,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1017,6 +1018,9 @@ private fun RailExtensionItem(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val badge = extension.badgeText?.takeIf { it.isNotBlank() }
+    // Off, it opens its menu, which says why and leads to where that can be changed
+    val isOff = extension.isKeptFromPage
+    val click = if (isOff) ({ showMenu = true }) else onClick
     Box {
         RailTile(
             // The badge is part of the name, so a screen reader hears the count too
@@ -1025,18 +1029,20 @@ private fun RailExtensionItem(
             highlighted = false,
             role = Role.Button,
             selectable = true,
-            onClick = onClick,
+            onClick = click,
             onOpenMenu = { showMenu = true },
+            tooltip = if (isOff) "${extension.name}: ${KEPT_FROM_PRIVATE_TABS.replaceFirstChar(Char::lowercase)}" else extension.name,
+            stateDescription = KEPT_FROM_PRIVATE_TABS.takeIf { isOff },
             title = extension.name,
             showTitle = showTitle,
             titleTag = "rail_extension_title_${extension.id}",
             modifier = modifier
-                .extensionButtonTarget(buttonTargets, extension.id, onMenu = { showMenu = true }, onClick = onClick)
+                .extensionButtonTarget(buttonTargets, extension.id, onMenu = { showMenu = true }, onClick = click)
                 .testTag("rail_extension_${extension.id}")
         ) {
             ExtensionIcon(
                 icon = extension.icon,
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.align(Alignment.Center).alpha(if (isOff) 0.38f else 1f)
             )
             if (badge != null) {
                 ExtensionBadge(
@@ -1050,13 +1056,17 @@ private fun RailExtensionItem(
             }
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            RemMenuItem(
-                text = { Text("Open ${extension.name}") },
-                onClick = {
-                    showMenu = false
-                    onClick()
-                }
-            )
+            if (isOff) {
+                ExtensionMenuItem(extension = extension, onClick = {})
+            } else {
+                RemMenuItem(
+                    text = { Text("Open ${extension.name}") },
+                    onClick = {
+                        showMenu = false
+                        onClick()
+                    }
+                )
+            }
             RemMenuItem(
                 text = { Text("Manage extensions") },
                 onClick = {

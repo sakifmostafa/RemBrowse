@@ -28,7 +28,7 @@ class ExtensionPromptAnswerTest {
     }
 
     @Test
-    fun onlyTheDefaultAdBlockerAndProxiesWorkInPrivateTabsByDefault() {
+    fun onlyTheBrowsersOwnBlockersAndProxiesWorkInPrivateTabsByDefault() {
         assertTrue(ExtensionPrivateAccess.byDefault(DefaultAdBlocker.ID, listOf("storage", "<all_urls>")))
         assertTrue(ExtensionPrivateAccess.byDefault("vpn@example.com", listOf("proxy", "storage")))
         assertFalse(ExtensionPrivateAccess.byDefault("notes@example.com", listOf("tabs", "<all_urls>")))

@@ -442,6 +442,9 @@ class GeckoBrowserEngine(
     /** Told which session has browser focus so per-tab extension badges can follow it. */
     var onFocusedSessionChanged: ((GeckoSession) -> Unit)? = null
 
+    /** Told when a tab's session has closed. */
+    var onSessionClosed: ((GeckoSession) -> Unit)? = null
+
     private val sessions = ConcurrentHashMap<String, GeckoSessionHandle>()
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
 
@@ -608,7 +611,8 @@ class GeckoBrowserEngine(
             ): GeckoResult<GeckoSession> {
                 // Returning the new tab's own session (instead of null plus a separate load)
                 // keeps window.opener, POST data and popup-based sign-in flows working.
-                return GeckoResult.fromValue(adoptNewTab(uri, tabId))
+                // Private if this session is, whatever became of its tab
+                return GeckoResult.fromValue(adoptNewTab(uri, tabId, session.settings.usePrivateMode))
             }
 
             override fun onLoadError(
@@ -967,13 +971,19 @@ class GeckoBrowserEngine(
             }
             sitePermissions.onSessionClosed(handle)
             handle.close()
+            onSessionClosed?.invoke(handle.session)
         }
     }
 
     override fun closeAll() {
         val allIds = sessions.keys.toList()
         allIds.forEach { closeSession(it) }
+        // The process may live on without a window
+        deletePrivateUploads()
     }
+
+    /** Once the last private tab is closed: deletes the copies of files uploaded from private tabs. */
+    fun deletePrivateUploads() = uploads.clearPrivate()
 
     override fun setEnhancedPrivacy(enabled: Boolean) {
         runOnMain {
@@ -1524,7 +1534,9 @@ private class GeckoPagePrompts(
                 multiple = multiple,
                 mimeTypes = UploadCache.pickerMimeTypes(prompt.mimeTypes?.toList()),
                 onResult = { uris ->
-                    uploads.copyInBackground(uris.map(Uri::parse)) { files ->
+                    // Closed while the picker was open: a copy made now would be nobody's to delete
+                    val chosen = if (session.isOpen) uris.map(Uri::parse) else emptyList()
+                    uploads.copyInBackground(chosen, session.settings.usePrivateMode) { files ->
                         val picked = if (multiple) files else files.take(1)
                         completer.complete {
                             if (picked.isEmpty()) {

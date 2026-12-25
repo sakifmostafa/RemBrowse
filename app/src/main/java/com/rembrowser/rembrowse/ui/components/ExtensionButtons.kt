@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,6 +112,9 @@ fun ExtensionBadge(
     }
 }
 
+/** Why an extension's button is off ([InstalledExtension.isKeptFromPage]). */
+internal const val KEPT_FROM_PRIVATE_TABS = "Doesn't work in private tabs"
+
 /** A row in a menu that opens an extension's popup: its icon, its name and its badge. */
 @Composable
 fun ExtensionMenuItem(
@@ -120,12 +124,17 @@ fun ExtensionMenuItem(
 ) {
     RemMenuItem(
         text = {
-            Text(
-                text = extension.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp)
-            )
+            Column(modifier = Modifier.widthIn(max = 220.dp)) {
+                Text(text = extension.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (extension.isKeptFromPage) {
+                    // Why the row is off, in a colour that is still easy to read
+                    Text(
+                        text = KEPT_FROM_PRIVATE_TABS,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         },
         leadingIcon = { ExtensionIcon(icon = extension.icon) },
         trailingIcon = {
@@ -133,6 +142,7 @@ fun ExtensionMenuItem(
             if (!badge.isNullOrBlank()) ShortcutHint(badge)
         },
         onClick = onClick,
+        enabled = !extension.isKeptFromPage,
         modifier = modifier.testTag("menu_extension_${extension.id}")
     )
 }

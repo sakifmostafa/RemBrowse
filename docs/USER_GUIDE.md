@@ -164,8 +164,8 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 * **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.
 * **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, and anything you share or send to another device yourself.
 * **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
-* Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is on screen.
-* **Extensions**: uBlock Origin and VPN or proxy extensions work in private tabs, others don't until you allow it; see [Extensions](#9-extensions).
+* Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is open.
+* **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions).
 
 ---
 
@@ -334,7 +334,7 @@ Enabled extensions with a toolbar button appear at the bottom of the tab rail, w
 
 **VPN and proxy extensions.** Extensions such as Proton VPN work by taking control of the browser's proxy setting. Firefox's engine refuses that on Android; RemBrowse ships the engine with that refusal removed, so these extensions can connect. Firefox also requires that they are allowed in private tabs, so RemBrowse allows it for them from the start (see below). Site and add-on icons are fetched through the browser engine's own network stack, as pages are, without your cookies for that site; notification icons are still fetched by RemBrowse itself.
 
-**In private tabs.** uBlock Origin works in private tabs from the start, and so do VPN and proxy extensions, as a private tab would otherwise go round the VPN. Other extensions don't, because they could remember or send what they see there. To change it, use **Works in private tabs** under the extension in **Installed**. An extension that was allowed automatically by an earlier version is set to this once; your own choice is kept after that.
+**In private tabs.** uBlock Origin works in private tabs from the start, and so do VPN and proxy extensions, as a private tab would otherwise go round the VPN. So does AdGuard AdBlocker, for those who still use it. Other extensions don't, because they could remember or send what they see there; on a private page their buttons are off and say so. With a private tab on screen, a tab opened by an extension that works there is private too. To change it, use **Works in private tabs** under the extension in **Installed**. An extension that was allowed automatically by an earlier version is set to this once; your own choice is kept after that.
 
 **Updates.** Add-ons keep themselves up to date, as in desktop Firefox. Shortly after RemBrowse starts, if a day has passed since the last check or RemBrowse itself was updated since then (the first start after an update always checks), and then once a day while it keeps running, every add-on you installed (on or off) is checked on addons.mozilla.org and a newer version is installed. Nothing is checked while RemBrowse is closed; without a connection, the check waits until there is one. RemBrowse's own built-in helpers come with the app and are never checked.
 
@@ -370,7 +370,7 @@ Good to know:
 * A download that receives nothing for 30 seconds is treated as failed.
 * A link that opens an empty tab only to hand over a file has that tab closed once the download is over.
 
-**Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts. Uploading a whole folder is not supported yet.
+**Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts, or for a private tab when the last private tab closes. Uploading a whole folder is not supported yet.
 
 
 ---

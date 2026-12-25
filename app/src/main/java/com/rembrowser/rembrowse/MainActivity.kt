@@ -76,6 +76,7 @@ import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.engine.PullAction
 import com.rembrowser.rembrowse.engine.SharedPrefsExtensionPrivateAccessStore
+import com.rembrowser.rembrowse.engine.SharedPrefsExtensionRestartStore
 import com.rembrowser.rembrowse.engine.WindowTouchpadInput
 import com.rembrowser.rembrowse.engine.WholePageShot
 import com.rembrowser.rembrowse.engine.WindowScreenshot
@@ -238,16 +239,20 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         )
         extensionManager = GeckoExtensionManager(
             runtime = runtime,
-            // From a private tab the page is private too, for an extension that works there, so
-            // that what it opens about the page doesn't end up in the history
+            // Gecko doesn't say which page an extension opens a tab for. With a private page in any
+            // pane it may be that one, so the tab is private: at worst an ordinary page isn't in
+            // the history, instead of a private one being in it. An extension kept out of private
+            // tabs has seen none of them, and its tabs stay ordinary.
             openExtensionTab = { url, worksInPrivateTabs ->
-                val inPrivate = browser.uiState.value.activeTab?.isPrivate == true
+                val inPrivate = browser.uiState.value.showsPrivateTab
                 engine.adoptNewTab(url, openerTabId = null, isPrivate = inPrivate && worksInPrivateTabs)
             },
             openUrlInNewTab = ::openTabForExtension,
-            privateAccess = SharedPrefsExtensionPrivateAccessStore(application)
+            privateAccess = SharedPrefsExtensionPrivateAccessStore(application),
+            restartStore = SharedPrefsExtensionRestartStore(application)
         )
         engine.onFocusedSessionChanged = extensionManager::setActiveSession
+        engine.onSessionClosed = extensionManager::sessionClosed
         app.openSync?.handOver()
         app.openBrowser?.handOver()
         browser = BrowserViewModel(
@@ -287,7 +292,10 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             privateTabsOpen = { browser.uiState.value.hasPrivateTabs }
         )
         browser.downloadHandler = downloads::onDownloadRequested
-        browser.onPrivateTabsClosed = downloads::onPrivateTabsClosed
+        browser.onPrivateTabsClosed = {
+            downloads.onPrivateTabsClosed()
+            engine.deletePrivateUploads()
+        }
         val installedChannel = UpdateChannel.fromId(BuildConfig.CHANNEL)
         updates = UpdatesViewModel(
             source = OkHttpUpdateSource(
@@ -861,11 +869,11 @@ class MainActivity : ComponentActivity() {
         holder.updates.onResumed()
     }
 
-    /** Android keeps a picture of the window for its Recents screen: not while a private tab is in it. */
+    /** Android keeps a picture of the window for its Recents screen: not while a private tab is open, on screen or listed. */
     private fun keepPrivateTabsOutOfRecents() {
         lifecycleScope.launch {
-            holder.browser.uiState.map { it.showsPrivateTab }.distinctUntilChanged().collect { shown ->
-                setRecentsScreenshotEnabled(!shown)
+            holder.browser.uiState.map { it.hasPrivateTabs }.distinctUntilChanged().collect { open ->
+                setRecentsScreenshotEnabled(!open)
             }
         }
     }

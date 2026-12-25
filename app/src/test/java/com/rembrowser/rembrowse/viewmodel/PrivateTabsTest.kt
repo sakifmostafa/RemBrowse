@@ -232,6 +232,41 @@ class PrivateTabsTest {
         assertEquals(listOf(SECRET), repository.storedState.bookmarks.map { it.url })
     }
 
+    @Test
+    fun aPrivateTabOutOfSight_stillCountsAsOpen_andOneInAnyPaneAsShown() {
+        val first = state.activeTabId!!
+        val id = openPrivatePage()
+        viewModel.selectTab(first)
+        assertTrue("the rail and the switcher still list it", state.hasPrivateTabs)
+        assertFalse(state.showsPrivateTab)
+
+        viewModel.setLayoutMode(LayoutMode.SPLIT_1X2)
+        viewModel.focusPane(1)
+        viewModel.selectTab(id)
+        viewModel.focusPane(0)
+        assertFalse(state.activeTab!!.isPrivate)
+        assertTrue("beside the tab in front", state.showsPrivateTab)
+    }
+
+    @Test
+    fun aPrivatePagesPrintFile_isDeletedWhenThePrintScreenCloses() {
+        val id = openPrivatePage()
+        val pdf = java.io.File.createTempFile("private", ".pdf")
+        fun print() {
+            pdf.writeText("%PDF")
+            session(id).listener.onPrintReady(id, pdf.path, "Secret", requestedByPage = false)
+            assertTrue(viewModel.printPreview.value!!.isPrivate)
+        }
+        print()
+        viewModel.dismissPrintPreview()
+        assertFalse("cancelled", pdf.exists())
+
+        print()
+        viewModel.downloadHandler = { it.body.close() }
+        assertTrue(viewModel.savePrintPreviewAsPdf("Secret"))
+        assertFalse("saved", pdf.exists())
+    }
+
     private companion object {
         const val SECRET = "https://secret.example/"
     }

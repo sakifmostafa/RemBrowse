@@ -400,7 +400,12 @@ private fun InstalledExtensionsList(
                     if (ext.hasBrowserAction && ext.enabled) {
                         RemIconButton(
                             icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                            label = "Open ${ext.name}",
+                            label = if (ext.isKeptFromPage) {
+                                "Open ${ext.name}: ${KEPT_FROM_PRIVATE_TABS.replaceFirstChar(Char::lowercase)}"
+                            } else {
+                                "Open ${ext.name}"
+                            },
+                            enabled = !ext.isKeptFromPage,
                             onClick = { onOpenAction(ext.id) }
                         )
                     }
