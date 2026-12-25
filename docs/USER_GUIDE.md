@@ -83,6 +83,8 @@ On a page that is an article, a small page icon appears at the end of the addres
 
 The **text** button in the corner of the page changes the text size, the font (serif or sans), the width of the text on a wide window, and the colours: light, sepia, dark, or **Auto**, which is light or dark as RemBrowse is. Your choices are kept for every article. **Back**, the **×** beside it, or the address bar's button shows the page again, where you left it.
 
+Sound and video playing on the page pause when the reader opens (a player embedded from another site may go on).
+
 The address stays the article's own, so bookmarks, history and sharing work as usual, and links, find in page, zoom, printing and screenshots work on the article. Reloading the page leaves the reader. RemBrowse goes by a quick look at the page, so now and then the button is missing on an article, or there is no article behind it; then it says so and the page stays.
 
 ### Reading list
@@ -91,7 +93,7 @@ The address stays the article's own, so bookmarks, history and sharing work as u
 
 The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read; the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
 
-The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced.
+The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
 
 ### Address suggestions
 

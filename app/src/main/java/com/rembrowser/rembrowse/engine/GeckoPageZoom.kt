@@ -47,9 +47,12 @@ internal class GeckoPageZoom(private val runtime: GeckoRuntime) {
         }.onFailure { Log.w(TAG, "Page zoom could not be installed", it) }
     }
 
-    /** Shows pages at [standard] percent, and those of a host in [sites] at its own. */
-    fun setLevels(standard: Int, sites: Map<String, Int>) {
-        val message = levelsMessage(standard, sites)
+    /**
+     * Shows pages at [standard] percent, and those of a host in [sites] at its own. In private
+     * tabs a host's level in [privateSites] comes first.
+     */
+    fun setLevels(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) {
+        val message = levelsMessage(standard, sites, privateSites)
         levels = message
         port?.postMessage(message)
     }
@@ -91,8 +94,9 @@ internal class GeckoPageZoom(private val runtime: GeckoRuntime) {
     companion object {
         private const val TAG = "PageZoom"
 
-        internal fun levelsMessage(standard: Int, sites: Map<String, Int>): JSONObject =
+        internal fun levelsMessage(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>): JSONObject =
             JSONObject().put("standard", standard).put("sites", JSONObject(sites))
+                .put("privateSites", JSONObject(privateSites))
 
         /** What a message from a page's wheel asks for, or null when it is not one. */
         internal fun wheelZoom(message: Any): ZoomChange? {

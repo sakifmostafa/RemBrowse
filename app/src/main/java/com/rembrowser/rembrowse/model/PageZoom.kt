@@ -40,3 +40,29 @@ object PageZoom {
         return host.lowercase().ifBlank { null }
     }
 }
+
+/** The zoom the page at [url] is shown at, in a private tab if [isPrivate]. */
+fun BrowserUiState.zoomOf(url: String, isPrivate: Boolean = false): Int =
+    (if (isPrivate) PageZoom.siteOf(url)?.let(privateZoom::get) else null) ?: settings.zoomFor(url)
+
+/**
+ * This state with the site of [url] zoomed by [change], or null when nothing changes. This is the
+ * one place that decides where a site's level goes: into the settings, which are saved, or, from
+ * a private tab, into [BrowserUiState.privateZoom], which is not.
+ */
+fun BrowserUiState.zoomed(change: ZoomChange, url: String, isPrivate: Boolean = false): BrowserUiState? {
+    val site = PageZoom.siteOf(url) ?: return null
+    val current = zoomOf(url, isPrivate)
+    val next = when (change) {
+        ZoomChange.LARGER -> PageZoom.larger(current)
+        ZoomChange.SMALLER -> PageZoom.smaller(current)
+        ZoomChange.RESET -> settings.pageZoom
+    }
+    if (next == current) return null
+    // What the site has without a level here: not stored, so that it follows that one
+    val without = if (isPrivate) settings.zoomFor(url) else settings.pageZoom
+    val others = (if (isPrivate) privateZoom else settings.siteZoom) - site
+    val sites = (if (next == without) others else others + (site to next))
+        .entries.toList().takeLast(PageZoom.MAX_SITES).associate { it.toPair() }
+    return if (isPrivate) copy(privateZoom = sites) else copy(settings = settings.copy(siteZoom = sites))
+}

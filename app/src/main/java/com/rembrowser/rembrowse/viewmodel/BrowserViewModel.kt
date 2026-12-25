@@ -54,6 +54,7 @@ import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.zoomed
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -1698,18 +1699,13 @@ class BrowserViewModel(
     fun zoomPage(change: ZoomChange, tabId: String? = _uiState.value.activeTabId) {
         val state = _uiState.value
         val tab = state.tabs.firstOrNull { it.id == tabId }?.takeIf { it.isWebPage } ?: return
-        val site = PageZoom.siteOf(tab.url) ?: return
-        val standard = state.settings.pageZoom
-        val current = state.settings.zoomFor(tab.url)
-        val next = when (change) {
-            ZoomChange.LARGER -> PageZoom.larger(current)
-            ZoomChange.SMALLER -> PageZoom.smaller(current)
-            ZoomChange.RESET -> standard
-        }
-        if (next == current) return
-        val others = state.settings.siteZoom - site
-        val sites = if (next == standard) others else others + (site to next)
-        setZoomLevels(standard, sites.entries.toList().takeLast(PageZoom.MAX_SITES).associate { it.toPair() })
+        showZoom(state.zoomed(change, tab.url) ?: return)
+    }
+
+    /** The zoom of the private tabs goes with the last of them. */
+    fun forgetPrivateZoom() {
+        val state = _uiState.value
+        if (state.privateZoom.isNotEmpty()) showZoom(state.copy(privateZoom = emptyMap()))
     }
 
     /** Shows the article in the active tab alone, or its page again; nothing on a page that isn't one. */
@@ -1748,16 +1744,24 @@ class BrowserViewModel(
     /** The zoom for every site without one of its own. A site already at it stops having its own. */
     fun setDefaultPageZoom(percent: Int) {
         val level = PageZoom.levelOrNull(percent) ?: return
-        setZoomLevels(level, _uiState.value.settings.siteZoom.filterValues { it != level })
+        val state = _uiState.value
+        val sites = state.settings.siteZoom.filterValues { it != level }
+        showZoom(state.copy(settings = state.settings.copy(pageZoom = level, siteZoom = sites)))
     }
 
     /** Every site goes back to the zoom for all sites. */
-    fun forgetSiteZoom() = setZoomLevels(_uiState.value.settings.pageZoom, emptyMap())
+    fun forgetSiteZoom() {
+        val state = _uiState.value
+        showZoom(state.copy(settings = state.settings.copy(siteZoom = emptyMap()), privateZoom = emptyMap()))
+    }
 
-    private fun setZoomLevels(standard: Int, sites: Map<String, Int>) {
-        _uiState.update { it.copy(settings = it.settings.copy(pageZoom = standard, siteZoom = sites)) }
-        engine.setPageZoom(standard, sites)
-        persistCurrentState()
+    /** Shows pages at the levels in [changed], and saves them unless only the private tabs' differ. */
+    private fun showZoom(changed: BrowserUiState) {
+        val settings = changed.settings
+        val saved = _uiState.value.settings
+        _uiState.update { it.copy(settings = settings, privateZoom = changed.privateZoom) }
+        engine.setPageZoom(settings.pageZoom, settings.siteZoom, changed.privateZoom)
+        if (settings != saved) persistCurrentState()
     }
 
     /** Changes how pages reach the screen. Pages on screen are shown the new way at once. */

@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListEntry
+import com.rembrowser.rembrowse.model.ReadingListRemoval
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,28 +36,43 @@ class ReadingListStoreTest {
             ReadingListEntry("a", "https://one.example/", "One", addedAtMillis = 1_000, changedAtMillis = 5_000, read = true),
             ReadingListEntry("b", "https://two.example/", "", addedAtMillis = 2_000)
         )
-        store().save(entries)
-        assertEquals(entries, store().load())
+        val content = ReadingListContent(entries, listOf(ReadingListRemoval("c", 7_000)))
+        store().save(content)
+        assertEquals(content, store().load())
     }
 
     @Test
     fun aListNotWrittenYet_isLoadedAllTheSame() {
         val held = store(run = false)
         val entries = listOf(ReadingListEntry("a", "https://one.example/", "One", 1_000))
-        held.save(entries)
-        assertEquals(entries, held.load())
+        held.save(ReadingListContent(entries))
+        assertEquals(entries, held.load().entries)
     }
 
     @Test
     fun oddEntries_areLeftOut_andTheRestKept() {
-        assertTrue(store().load().isEmpty())
+        assertEquals(ReadingListContent(), store().load())
         prefs.edit().putString(
             "entries",
             """[{"url":"https://no-id.example/"},{"id":"x"},7,{"id":"a","url":"https://one.example/","addedAt":3,"later":"?"},
                {"id":"a","url":"https://twice.example/"}]"""
         ).commit()
-        assertEquals(listOf(ReadingListEntry("a", "https://one.example/", "", 3)), store().load())
+        assertEquals(listOf(ReadingListEntry("a", "https://one.example/", "", 3)), store().load().entries)
         prefs.edit().putString("entries", "not json").commit()
-        assertTrue(store().load().isEmpty())
+        assertTrue(store().load().entries.isEmpty())
+    }
+
+    @Test
+    fun removals_areReadApartFromTheEntries_andHoldOnlyTheIdAndTheTime() {
+        val entries = listOf(ReadingListEntry("a", "https://one.example/", "One", 1_000))
+        store().save(ReadingListContent(entries, listOf(ReadingListRemoval("gone", 5))))
+        assertEquals("""[{"id":"gone","at":5}]""", prefs.getString("removals", null))
+
+        prefs.edit().putString("removals", """[{"at":3},7,{"id":"x","at":9,"later":"?"},{"id":"x","at":1}]""").commit()
+        assertEquals(listOf(ReadingListRemoval("x", 9)), store().load().removals)
+        prefs.edit().putString("removals", "not json").commit()
+        assertEquals("The list itself is untouched", ReadingListContent(entries), store().load())
+        prefs.edit().remove("removals").commit()
+        assertEquals("A list from before there were any", ReadingListContent(entries), store().load())
     }
 }

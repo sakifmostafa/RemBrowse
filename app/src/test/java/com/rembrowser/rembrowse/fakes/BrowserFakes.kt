@@ -354,8 +354,11 @@ class FakeBrowserEngine : BrowserEngine {
     /** The zoom levels in force: the one for all sites, and each site's own. */
     var pageZoom: Pair<Int, Map<String, Int>>? = null
 
-    override fun setPageZoom(standard: Int, sites: Map<String, Int>) {
+    var privateZoom: Map<String, Int> = emptyMap()
+
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) {
         pageZoom = standard to sites
+        privateZoom = privateSites
     }
 
     /** The tabs asked to show their article, with its look, and those asked to show the page again. */
@@ -820,10 +823,11 @@ class FakeDownloadHistoryStore(
     }
 }
 
-class FakeReadingListStore(var saved: List<com.rembrowser.rembrowse.model.ReadingListEntry> = emptyList()) :
-    com.rembrowser.rembrowse.data.ReadingListStore {
+class FakeReadingListStore(
+    var saved: com.rembrowser.rembrowse.model.ReadingListContent = com.rembrowser.rembrowse.model.ReadingListContent()
+) : com.rembrowser.rembrowse.data.ReadingListStore {
     override fun load() = saved
-    override fun save(entries: List<com.rembrowser.rembrowse.model.ReadingListEntry>) {
-        saved = entries
+    override fun save(content: com.rembrowser.rembrowse.model.ReadingListContent) {
+        saved = content
     }
 }

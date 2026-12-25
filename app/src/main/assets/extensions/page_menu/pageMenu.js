@@ -47,14 +47,27 @@ window.addEventListener("contextmenu", event => {
 // end, which GeckoView does not have. So it is asked for here, for a click the page left alone.
 // A page that handles the click itself (a web app's own Ctrl+click) cancels it, and keeps it.
 // The listeners capture, so a page that only stops the click from bubbling (a table row with
-// its own click handler) still gets the tab, as in Firefox. A link inside a closed shadow root
-// is out of reach: the event's path leaves it out.
+// its own click handler) still gets the tab, as in Firefox. The
+// link can be inside a shadow root, a closed one too (see fullPath).
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
-// The link the click landed on, inside an open shadow tree too. Found while the event is being
+// The path of an event from the innermost node out. composedPath leaves out what is in a closed
+// shadow root, as RemBrowse's reader is; Gecko says separately where the event began.
+function fullPath(event) {
+  const path = event.composedPath();
+  const inner = [];
+  let node = event.explicitOriginalTarget;
+  while (node && node !== path[0]) {
+    inner.push(node);
+    node = node.parentNode || node.host;
+  }
+  return node ? [...inner, ...path] : path;
+}
+
+// The link the click landed on, inside a shadow tree too. Found while the event is being
 // dispatched: its path is gone once that is over.
 function clickedLink(event) {
-  for (const node of event.composedPath()) {
+  for (const node of fullPath(event)) {
     if (node.nodeType === Node.ELEMENT_NODE && node.matches("a[*|href], area[href]")) {
       return node;
     }
@@ -382,7 +395,7 @@ function scrollSides(box, style, isPage, range) {
 function sidewaysScroll(event) {
   const sides = { left: false, right: false };
   const page = document.scrollingElement;
-  for (const node of event.composedPath()) {
+  for (const node of fullPath(event)) {
     if (node.nodeType !== Node.ELEMENT_NODE) {
       continue;
     }

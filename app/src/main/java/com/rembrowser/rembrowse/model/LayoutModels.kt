@@ -416,7 +416,12 @@ data class BrowserUiState(
     /** Page dialogs (alert/confirm/prompt/select/auth) waiting for an answer, oldest first. */
     val pendingPrompts: List<PagePrompt> = emptyList(),
     /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
-    val fullscreenTabId: String? = null
+    val fullscreenTabId: String? = null,
+    /**
+     * The sites zoomed in private tabs, by [PageZoom.siteOf]. It counts in those tabs only, is
+     * never saved, and goes with the last of them.
+     */
+    val privateZoom: Map<String, Int> = emptyMap()
 ) {
     /** The web page to offer on the user's other devices: the one in front, unless Settings says no. */
     val pageToContinue: String?
@@ -518,7 +523,8 @@ fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     bookmarks = bookmarks,
     addressBarInput = addressBarInput,
     isAddressBarFocused = isAddressBarFocused,
-    settings = settings
+    settings = settings,
+    privateZoom = privateZoom
 )
 
 /**

@@ -131,6 +131,7 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -339,7 +340,7 @@ fun BrowserTopBar(
                 onOpenHistory = onOpenHistory,
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
-                zoomPercent = activeTab?.takeIf { it.isWebPage }?.let { uiState.settings.zoomFor(it.url) } ?: uiState.settings.pageZoom,
+                zoomPercent = activeTab?.takeIf { it.isWebPage }?.let { uiState.zoomOf(it.url) } ?: uiState.settings.pageZoom,
                 onZoom = onZoom,
                 reader = activeTab?.takeIf { it.isWebPage }?.reader ?: ReaderState.NONE,
                 onToggleReader = onToggleReader,

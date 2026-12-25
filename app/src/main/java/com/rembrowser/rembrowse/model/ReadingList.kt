@@ -15,6 +15,47 @@ data class ReadingListEntry(
     val read: Boolean = false
 )
 
+/** That the entry [id] was removed, and when. Nothing here says which page it was. */
+data class ReadingListRemoval(val id: String, val removedAtMillis: Long)
+
+/**
+ * The reading list as it is stored. The removals are for bringing it together with another
+ * device's one day: without them, a page removed here would come back from there.
+ */
+data class ReadingListContent(
+    val entries: List<ReadingListEntry> = emptyList(),
+    val removals: List<ReadingListRemoval> = emptyList()
+) {
+    /** Without the entry [id], and with a note that it was removed. */
+    fun without(id: String, now: Long): ReadingListContent {
+        val entry = entries.firstOrNull { it.id == id } ?: return this
+        return copy(
+            entries = entries - entry,
+            removals = removals.filterNot { it.id == id } + ReadingListRemoval(id, changeAfter(entry.changedAtMillis, now))
+        )
+    }
+
+    /** With [entry], in place of the one with its id if there is one; it no longer counts as removed. */
+    fun with(entry: ReadingListEntry): ReadingListContent = copy(
+        entries = entries.filterNot { it.id == entry.id } + entry,
+        removals = removals.filterNot { it.id == entry.id }
+    )
+
+    /** Without the removals so old that every device in use has heard of them. */
+    fun withoutOldRemovals(now: Long): ReadingListContent {
+        val kept = removals.filter { it.removedAtMillis >= now - KEEP_REMOVALS_MS }
+        return if (kept.size == removals.size) this else copy(removals = kept)
+    }
+
+    companion object {
+        /** As long as the deleted bookmarks' (BookmarkRecords). */
+        const val KEEP_REMOVALS_MS = 365L * 24 * 60 * 60 * 1000
+
+        /** A change made after another counts as the later one, whatever the clock says. */
+        fun changeAfter(previous: Long, now: Long): Long = maxOf(now, previous + 1)
+    }
+}
+
 /** What to read first: unread pages, the newest at the top, then the read ones, the last read at the top. */
 fun List<ReadingListEntry>.inReadingOrder(): List<ReadingListEntry> {
     val (read, unread) = partition { it.read }

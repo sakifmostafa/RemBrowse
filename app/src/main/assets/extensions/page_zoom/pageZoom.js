@@ -24,17 +24,23 @@ this.pageZoom = class extends ExtensionAPI {
   // The tab's address says which site it is: a frame's site has no say
   apply(browser, uri) {
     let percent = 100;
-    if (this.levels && (uri.schemeIs("http") || uri.schemeIs("https"))) {
-      percent = this.levels.sites.get(uri.asciiHost) ?? this.levels.standard;
-    }
     const context = browser.browsingContext;
+    if (this.levels && (uri.schemeIs("http") || uri.schemeIs("https"))) {
+      const { standard, sites, privateSites } = this.levels;
+      const host = uri.asciiHost;
+      percent = (context?.usePrivateBrowsing ? privateSites.get(host) : undefined) ?? sites.get(host) ?? standard;
+    }
     if (context && Math.abs(context.fullZoom - percent / 100) > 0.001) {
       context.fullZoom = percent / 100;
     }
   }
 
-  setLevels({ standard, sites }) {
-    this.levels = { standard, sites: new Map(Object.entries(sites)) };
+  setLevels({ standard, sites, privateSites }) {
+    this.levels = {
+      standard,
+      sites: new Map(Object.entries(sites)),
+      privateSites: new Map(Object.entries(privateSites))
+    };
     if (!this.windowTracker) {
       // Each of RemBrowse's tabs is a window to the engine. Extension popups are not counted.
       this.windowTracker = ExtensionParent.apiManager.global.windowTracker;

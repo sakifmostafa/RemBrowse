@@ -2,15 +2,17 @@ package com.rembrowser.rembrowse.data
 
 import android.content.Context
 import android.util.Log
+import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListEntry
+import com.rembrowser.rembrowse.model.ReadingListRemoval
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executor
 
 /** Remembers the reading list between launches. */
 interface ReadingListStore {
-    fun load(): List<ReadingListEntry>
-    fun save(entries: List<ReadingListEntry>)
+    fun load(): ReadingListContent
+    fun save(content: ReadingListContent)
 }
 
 /**
@@ -23,23 +25,33 @@ class SharedPrefsReadingListStore(
 ) : ReadingListStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val latest = LatestWriter<List<ReadingListEntry>>(writer) { entries ->
-        prefs.edit().putString(KEY_ENTRIES, toJson(entries)).apply()
+    private val latest = LatestWriter<ReadingListContent>(writer) { content ->
+        prefs.edit()
+            .putString(KEY_ENTRIES, toJson(content.entries))
+            .putString(KEY_REMOVALS, removalsToJson(content.removals))
+            .apply()
     }
 
-    override fun load(): List<ReadingListEntry> {
+    override fun load(): ReadingListContent {
         latest.flush()
-        val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
+        return ReadingListContent(
+            entries = read(KEY_ENTRIES, ::parse).distinctBy { it.id },
+            removals = read(KEY_REMOVALS, ::parseRemoval).distinctBy { it.id }
+        )
+    }
+
+    private fun <T : Any> read(key: String, parse: (JSONObject?) -> T?): List<T> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }.distinctBy { it.id }
+            (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }
         } catch (e: Exception) {
             Log.w(TAG, "Ignoring an unreadable reading list", e)
             emptyList()
         }
     }
 
-    override fun save(entries: List<ReadingListEntry>) = latest.submit(entries)
+    override fun save(content: ReadingListContent) = latest.submit(content)
 
     private fun toJson(entries: List<ReadingListEntry>): String {
         val array = JSONArray()
@@ -55,6 +67,17 @@ class SharedPrefsReadingListStore(
             )
         }
         return array.toString()
+    }
+
+    private fun removalsToJson(removals: List<ReadingListRemoval>): String {
+        val array = JSONArray()
+        removals.forEach { array.put(JSONObject().put("id", it.id).put("at", it.removedAtMillis)) }
+        return array.toString()
+    }
+
+    private fun parseRemoval(obj: JSONObject?): ReadingListRemoval? {
+        val id = obj?.optString("id")?.takeIf { it.isNotBlank() } ?: return null
+        return ReadingListRemoval(id, obj.optLong("at", 0L))
     }
 
     /** An entry without an id or an address is no use and is left out. */
@@ -76,5 +99,6 @@ class SharedPrefsReadingListStore(
         const val TAG = "ReadingList"
         const val PREFS_NAME = "rembrowse_reading_list"
         const val KEY_ENTRIES = "entries"
+        const val KEY_REMOVALS = "removals"
     }
 }

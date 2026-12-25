@@ -2,8 +2,13 @@ package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
+import com.rembrowser.rembrowse.model.BrowserSettings
+import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.PageZoom
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.forToolbar
+import com.rembrowser.rembrowse.model.zoomOf
+import com.rembrowser.rembrowse.model.zoomed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -119,5 +124,36 @@ class PageZoomTest {
         assertEquals(PageZoom.MAX_SITES, settings.siteZoom.size)
         assertNull(settings.siteZoom["site0.example"])
         assertEquals(110, settings.siteZoom["site${PageZoom.MAX_SITES}.example"])
+    }
+
+    @Test
+    fun aPrivateTabsZoom_isKeptApart_andNeverInTheSettings() {
+        val url = "https://example.com/a"
+        val ordinary = BrowserUiState(settings = BrowserSettings(siteZoom = mapOf("example.com" to 150)))
+        assertEquals("It starts from the site's own", 150, ordinary.zoomOf(url, isPrivate = true))
+
+        val larger = ordinary.zoomed(ZoomChange.LARGER, url, isPrivate = true)!!
+        assertEquals(175, larger.zoomOf(url, isPrivate = true))
+        assertEquals(150, larger.zoomOf(url))
+        assertEquals(ordinary.settings, larger.settings)
+        assertEquals("The toolbar shows it", larger.privateZoom, larger.forToolbar().privateZoom)
+
+        val reset = larger.zoomed(ZoomChange.RESET, url, isPrivate = true)!!
+        assertEquals(100, reset.zoomOf(url, isPrivate = true))
+        assertEquals(150, reset.zoomOf(url))
+
+        val back = larger.zoomed(ZoomChange.SMALLER, url, isPrivate = true)!!
+        assertEquals("As outside, so nothing to keep", emptyMap<String, Int>(), back.privateZoom)
+        assertNull(ordinary.zoomed(ZoomChange.RESET, "rem://settings", isPrivate = true))
+    }
+
+    @Test
+    fun anOrdinaryTabsZoom_leavesThePrivateOnesAlone() {
+        val url = "https://example.com/"
+        val state = BrowserUiState(privateZoom = mapOf("example.com" to 125))
+        assertEquals(100, state.zoomOf(url))
+        val zoomed = state.zoomed(ZoomChange.LARGER, url)!!
+        assertEquals(mapOf("example.com" to 110), zoomed.settings.siteZoom)
+        assertEquals(state.privateZoom, zoomed.privateZoom)
     }
 }

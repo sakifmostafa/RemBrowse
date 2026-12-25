@@ -900,7 +900,8 @@ class GeckoBrowserEngine(
         pageZoom.listenTo(handle.session) { change -> handle.listener.onZoomRequested(handle.tabId, change) }
     }
 
-    override fun setPageZoom(standard: Int, sites: Map<String, Int>) = runOnMain { pageZoom.setLevels(standard, sites) }
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) =
+        runOnMain { pageZoom.setLevels(standard, sites, privateSites) }
 
     private fun listenForArticles(handle: GeckoSessionHandle) = runOnMain {
         readerView.listenTo(handle.session, handle.tabId, handle.listener)

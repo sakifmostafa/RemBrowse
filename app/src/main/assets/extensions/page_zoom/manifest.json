@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "RemBrowse page zoom",
   "description": "Part of RemBrowse: shows each site at the zoom level chosen for it in RemBrowse, laid out again at that size as in a desktop browser, and tells RemBrowse when Ctrl and the mouse wheel ask for another one.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "page-zoom@rembrowse"

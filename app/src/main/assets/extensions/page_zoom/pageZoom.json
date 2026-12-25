@@ -23,6 +23,11 @@
                 "type": "object",
                 "description": "Percent by host name.",
                 "additionalProperties": { "type": "integer", "minimum": 30, "maximum": 300 }
+              },
+              "privateSites": {
+                "type": "object",
+                "description": "Percent by host name, for private tabs alone. These come before the others.",
+                "additionalProperties": { "type": "integer", "minimum": 30, "maximum": 300 }
               }
             }
           }

@@ -248,8 +248,9 @@ interface BrowserEngine {
      * Lays web pages out at [standard] percent, and those of the hosts in [sites]
      * ([com.rembrowser.rembrowse.model.PageZoom.siteOf]) at their own, from now on and in every
      * tab open. The pages see a smaller or larger window, as with a desktop browser's zoom.
+     * [privateSites] come first in private tabs, and don't count in any other.
      */
-    fun setPageZoom(standard: Int, sites: Map<String, Int>) {}
+    fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int> = emptyMap()) {}
 
     /** Shows the article of [tabId]'s page alone, in the page's place, looking like [style]. */
     fun openReader(tabId: String, style: ReaderStyle) {}

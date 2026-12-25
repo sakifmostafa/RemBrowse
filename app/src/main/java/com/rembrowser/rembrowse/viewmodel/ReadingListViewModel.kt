@@ -1,6 +1,8 @@
 package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.data.ReadingListStore
+import com.rembrowser.rembrowse.model.ReadingListContent
+import com.rembrowser.rembrowse.model.ReadingListContent.Companion.changeAfter
 import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.ReadingListNotice
 import com.rembrowser.rembrowse.model.inReadingOrder
@@ -15,7 +17,10 @@ class ReadingListViewModel(
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    private val _entries = MutableStateFlow(store.load().inReadingOrder())
+    /** With the removals, which nothing on screen shows. */
+    private var content = store.load().withoutOldRemovals(clock())
+
+    private val _entries = MutableStateFlow(content.entries.inReadingOrder())
 
     /** Unread first; see [inReadingOrder]. */
     val entries: StateFlow<List<ReadingListEntry>> = _entries.asStateFlow()
@@ -39,22 +44,22 @@ class ReadingListViewModel(
         val entry = known?.copy(
             title = name.ifEmpty { known.title },
             addedAtMillis = now,
-            changedAtMillis = now,
+            changedAtMillis = changeAfter(known.changedAtMillis, now),
             read = false
         ) ?: ReadingListEntry(id = idGenerator(), url = url, title = name, addedAtMillis = now)
-        set(_entries.value.filterNot { it.id == entry.id } + entry)
+        set(content.with(entry))
         show(ReadingListNotice.Kind.ADDED)
     }
 
     fun setRead(id: String, read: Boolean) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
         if (entry.read == read) return
-        set(_entries.value.map { if (it.id == id) it.copy(read = read, changedAtMillis = clock()) else it })
+        set(content.with(entry.copy(read = read, changedAtMillis = changeAfter(entry.changedAtMillis, clock()))))
     }
 
     fun remove(id: String) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
-        set(_entries.value - entry)
+        set(content.without(id, clock()))
         show(ReadingListNotice.Kind.REMOVED)
         removed = entry
     }
@@ -63,7 +68,9 @@ class ReadingListViewModel(
     fun undoRemove() {
         val entry = removed ?: return
         dismissNotice()
-        if (_entries.value.none { it.url == entry.url }) set(_entries.value + entry.copy(changedAtMillis = clock()))
+        if (_entries.value.any { it.url == entry.url }) return
+        val removedAt = content.removals.firstOrNull { it.id == entry.id }?.removedAtMillis ?: entry.changedAtMillis
+        set(content.with(entry.copy(changedAtMillis = changeAfter(removedAt, clock()))))
     }
 
     fun dismissNotice() {
@@ -76,8 +83,9 @@ class ReadingListViewModel(
         _notice.value = ReadingListNotice(kind, ++noticeSerial)
     }
 
-    private fun set(entries: List<ReadingListEntry>) {
-        _entries.value = entries.inReadingOrder()
-        store.save(_entries.value)
+    private fun set(changed: ReadingListContent) {
+        content = changed.withoutOldRemovals(clock()).copy(entries = changed.entries.inReadingOrder())
+        _entries.value = content.entries
+        store.save(content)
     }
 }

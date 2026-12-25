@@ -2,7 +2,7 @@
 
 "use strict";
 
-/* exported safeArticle */
+/* exported safeArticle, belongsInArticle */
 
 // What the extractor returns is still the page's own markup, and the extractor is no sanitiser.
 // So nothing of it is used as it is: it is parsed in a document without a window, where nothing
@@ -14,8 +14,8 @@ const HTML_NS = "http://www.w3.org/1999/xhtml";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 
 const ATTRIBUTES = {
-  a: ["href"],
-  img: ["src", "alt", "width", "height"],
+  a: ["href", "referrerpolicy"],
+  img: ["src", "alt", "width", "height", "referrerpolicy", "crossorigin"],
   ol: ["start", "reversed", "type"],
   li: ["value"],
   td: ["colspan", "rowspan"],
@@ -46,6 +46,8 @@ const DROPPED = new Set([
 ]);
 
 const LINK_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
+// What a link's rel says about what the next page may know
+const LINK_RULES = new Set(["noopener", "noreferrer"]);
 const INLINE_PICTURE = /^data:image\/(png|jpeg|gif|webp|avif);/i;
 
 // Deeper than any article; a page nested further would overrun the stack
@@ -91,19 +93,26 @@ function copyAttributes(from, to, name, base) {
     if (href) {
       to.setAttribute("href", href);
     }
+    const rel = (from.getAttribute("rel") || "").toLowerCase().split(/\s+/).filter(token => LINK_RULES.has(token));
+    if (rel.length) {
+      to.setAttribute("rel", rel.join(" "));
+    }
   }
 }
 
-function picture(from, target, base) {
+// An address set by this script would be loaded with the extension's rights, past the page's own
+// content policy. A copy of the element carries the same address without them, so the page's rules
+// say what is loaded. The first one is made in [from]'s document, where nothing loads.
+function picture(from, base) {
   const src = safePicture(from.getAttribute("src") || firstOfSet(from.getAttribute("srcset")), base);
   if (!src) {
     return null;
   }
-  const img = target.createElementNS(HTML_NS, "img");
+  const img = from.ownerDocument.createElementNS(HTML_NS, "img");
   copyAttributes(from, img, "img", base);
   img.setAttribute("loading", "lazy");
   img.setAttribute("src", src);
-  return img;
+  return img.cloneNode();
 }
 
 function copyChildren(from, to, target, base, depth) {
@@ -120,7 +129,7 @@ function copyChildren(from, to, target, base, depth) {
       continue;
     }
     if (name === "img" && child.namespaceURI === HTML_NS) {
-      const img = picture(child, target, base);
+      const img = picture(child, base);
       if (img) {
         to.appendChild(img);
       }
@@ -141,6 +150,18 @@ function copyChildren(from, to, target, base, depth) {
       to.appendChild(copy);
     }
   }
+}
+
+// Whether [node], with all that is in it, is made of what an article may have
+function belongsInArticle(node) {
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return true;
+  }
+  return [node, ...node.querySelectorAll("*")].every(element =>
+    element.namespaceURI === MATHML_NS
+      ? MATH_ELEMENTS.has(element.localName)
+      : element.namespaceURI === HTML_NS && ELEMENTS.has(element.localName)
+  );
 }
 
 // The article in [html] as a fragment for [target], made only of what is listed above

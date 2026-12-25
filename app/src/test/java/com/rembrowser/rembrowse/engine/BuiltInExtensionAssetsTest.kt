@@ -142,6 +142,42 @@ class BuiltInExtensionAssetsTest {
     }
 
     @Test
+    fun readerView_loadsPicturesByThePagesOwnRules() {
+        val sanitize = File(readerDir, "sanitize.js").readText()
+        // An address the script sets itself is loaded with the extension's rights; a copy's isn't
+        assertTrue(sanitize.contains("from.ownerDocument.createElementNS(HTML_NS, \"img\")"))
+        assertTrue(sanitize.contains("return img.cloneNode();"))
+        assertTrue(Regex("""img: \[[^]]*"referrerpolicy", "crossorigin"]""").containsMatchIn(sanitize))
+        assertTrue(Regex("""a: \[[^]]*"referrerpolicy"]""").containsMatchIn(sanitize))
+        assertTrue(sanitize.contains("[\"noopener\", \"noreferrer\"]"))
+    }
+
+    @Test
+    fun readerView_isClosedToThePage_andGivesItItsViewportBack() {
+        val reader = File(readerDir, "reader.js").readText()
+        assertTrue(reader.contains("attachShadow({ mode: \"closed\" })"))
+        assertTrue(reader.contains("!belongsInArticle(node)"))
+        assertTrue(reader.contains("media.pause()"))
+        // The page's own viewport before the tag goes: the engine doesn't look for it again
+        val restored = reader.indexOf("viewport.content = own ? own.content : \"\"")
+        assertTrue(restored in 0 until reader.indexOf("viewport.remove()"))
+        // Its links are found by Ctrl+click all the same
+        assertTrue(File(pageMenuDir, "pageMenu.js").readText().contains("event.explicitOriginalTarget"))
+    }
+
+    @Test
+    fun readerView_neverWaitsForEver() {
+        val parser = File(readerDir, "articleParser.js").readText()
+        val limit = Regex("MAX_PARSE_MS = (\\d+)").find(parser)!!.groupValues[1].toInt()
+        assertTrue(parser.contains("worker.terminate()"))
+        val reader = File(readerDir, "reader.js").readText()
+        val wait = Regex("MAX_WAIT_MS = (\\d+)").find(reader)!!.groupValues[1].toInt()
+        assertTrue("The extractor's own limit comes first", limit < wait)
+        assertFalse("Only in idle time", reader.contains("{ timeout:"))
+        assertTrue(reader.contains("isProbablyReaderable(FIRST_PARAGRAPHS)"))
+    }
+
+    @Test
     fun readerView_licenceIsInTheApp() {
         assertTrue(File(assets, "licenses/THIRD-PARTY-NOTICES.txt").readText().contains("readability-readerable.js"))
         assertTrue(File(readerDir, "readability-readerable.js").readText().contains("Licensed under the Apache License"))
@@ -189,9 +225,11 @@ class BuiltInExtensionAssetsTest {
         val function = JSONArray(File(pageZoomDir, api.getString("schema")).readText())
             .getJSONObject(0).getJSONArray("functions").getJSONObject(0)
         val levels = function.getJSONArray("parameters").getJSONObject(0).getJSONObject("properties")
-        val sent = GeckoPageZoom.levelsMessage(100, mapOf("example.com" to 150))
+        val sent = GeckoPageZoom.levelsMessage(100, mapOf("example.com" to 150), mapOf("other.org" to 80))
         assertEquals(levels.keys().asSequence().toSet(), sent.keys().asSequence().toSet())
         assertEquals(150, sent.getJSONObject("sites").getInt("example.com"))
+        assertEquals(80, sent.getJSONObject("privateSites").getInt("other.org"))
+        assertTrue(File(pageZoomDir, parent.getString("script")).readText().contains("usePrivateBrowsing ? privateSites.get(host)"))
         // Every level there is passes the schema, which refuses the whole message otherwise
         val range = levels.getJSONObject("standard").let { it.getInt("minimum")..it.getInt("maximum") }
         assertTrue(PageZoom.LEVELS.all { it in range })

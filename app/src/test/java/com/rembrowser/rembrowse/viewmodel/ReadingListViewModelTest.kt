@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.fakes.FakeReadingListStore
+import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListNotice.Kind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -71,7 +72,7 @@ class ReadingListViewModelTest {
         assertEquals(listOf("c", "b", "a"), titles)
         assertEquals(before, id("b"))
         assertNull(list.notice.value)
-        assertEquals(titles, store.saved.map { it.title })
+        assertEquals(titles, store.saved.entries.map { it.title })
     }
 
     @Test
@@ -86,5 +87,51 @@ class ReadingListViewModelTest {
         list.add("https://a.example/", "a")
         list.undoRemove()
         assertEquals(listOf("a", "c"), titles)
+    }
+
+    @Test
+    fun aRemoval_leavesTheIdAndTheTime_untilItIsUndone() {
+        addThree()
+        val gone = id("b")
+        list.remove(gone)
+        val removal = store.saved.removals.single()
+        assertEquals(gone, removal.id)
+        assertTrue(removal.removedAtMillis > 2)
+
+        list.undoRemove()
+        assertTrue(store.saved.removals.isEmpty())
+        val back = list.entries.value.first { it.id == gone }
+        assertTrue("Coming back is the later change", back.changedAtMillis > removal.removedAtMillis)
+
+        // Saved again later it is a new entry, and the old one stays removed
+        list.remove(gone)
+        list.add("https://b.example/", "b")
+        assertEquals(listOf(gone), store.saved.removals.map { it.id })
+        assertTrue(id("b") != gone)
+    }
+
+    @Test
+    fun aRemoval_countsAsLaterThanTheEntry_evenWithTheClockSetBack() {
+        now = 1_000
+        list.add("https://a.example/", "a")
+        now = 10
+        list.setRead(id("a"), true)
+        val changed = list.entries.value.single().changedAtMillis
+        assertTrue(changed > 1_001)
+        list.remove(id("a"))
+        assertTrue(store.saved.removals.single().removedAtMillis > changed)
+    }
+
+    @Test
+    fun removals_areForgottenAfterAYear() {
+        addThree()
+        list.remove(id("a"))
+        now += ReadingListContent.KEEP_REMOVALS_MS / 2
+        list.remove(id("b"))
+        assertEquals(2, store.saved.removals.size)
+        now += ReadingListContent.KEEP_REMOVALS_MS / 2 + 10
+        val later = viewModel()
+        later.setRead(later.entries.value.single().id, true)
+        assertEquals(listOf("id2"), store.saved.removals.map { it.id })
     }
 }

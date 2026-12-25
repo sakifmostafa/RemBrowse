@@ -127,7 +127,8 @@ class ReadingListUiTest {
     fun theList_marksRemovesUndoesAndOpens() {
         list.add("https://one.example/", "One")
         list.add("https://two.example/", "Two")
-        val (two, one) = list.entries.value.map { it.id }
+        // By title: both can be added within a millisecond, and then either may be first
+        val (two, one) = listOf("Two", "One").map { title -> list.entries.value.first { it.title == title }.id }
         launch()
         openList()
         composeRule.onNodeWithContentDescription("Mark Two as read").performClick()
