@@ -331,6 +331,11 @@ data class BrowserTab(
      */
     val openerTabId: String? = null,
     /**
+     * For a tab opened in the background from a page's link, the tab of that page: the next one
+     * opened from it goes after this one ([TabGroups.open]). Not saved, and nothing to Back.
+     */
+    val openedFromTabId: String? = null,
+    /**
      * A private tab: its engine session keeps what the page stores apart, in memory, and nothing
      * about the tab is saved, listed or sent anywhere (see [withoutPrivateTabs]). Set when the tab
      * is made and never changed: a session can't turn private, or back, later.

@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -349,11 +350,13 @@ class TabGroupsUiTest {
 
         tabNode("a").rightClick()
         click("tab_bar_reopen_a")
-        assertEquals(3, state.tabs.size)
         assertEquals("The one on screen comes back first", "https://c.example/", state.activeTab?.url)
+        heading("w").assertIsDisplayed()
+        assertEquals("The group is back with it", TabGroup("w", "Work", "blue"), state.tabGroups.single())
         tabNode("a").rightClick()
         click("tab_bar_reopen_a")
-        assertEquals("https://b.example/", state.activeTab?.url)
+        assertEquals(listOf("a", "b", "c", "d").map { "https://$it.example/" }, state.tabs.map { it.url })
+        assertEquals(listOf(null, "w", "w", null), state.tabs.map { it.groupId })
     }
 
     @Test
@@ -744,6 +747,28 @@ class TabGroupsUiTest {
         run("move tab", "tab_move_up")
         assertEquals("Past the collapsed group as a whole", "a d w:b w:c", line())
         run("new group", "group_new")
+        node("group_editor").assertIsDisplayed()
+    }
+
+    @Test
+    fun addOrMove_andEnter_searches_andOnlyGroupMakesAGroup() {
+        launch("a w:b w:c d")
+        fun goTo(typed: String) {
+            composeRule.runOnUiThread { chrome.toggleGoToAddress() }
+            composeRule.waitForIdle()
+            node("go_to_address_input").performTextClearance()
+            node("go_to_address_input").performTextInput(typed)
+            node("go_to_address_input").performKeyInput { pressKey(Key.Enter) }
+            composeRule.waitForIdle()
+        }
+        goTo("add")
+        node("group_editor").assertDoesNotExist()
+        assertTrue(state.activeTab!!.url, state.activeTab!!.url.endsWith("=add"))
+        composeRule.runOnUiThread { browserVm.selectTab("b") }
+        goTo("move")
+        node("group_editor").assertDoesNotExist()
+        assertTrue(state.activeTab!!.url, state.activeTab!!.url.endsWith("=move"))
+        goTo("group")
         node("group_editor").assertIsDisplayed()
     }
 

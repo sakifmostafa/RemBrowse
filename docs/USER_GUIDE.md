@@ -46,7 +46,7 @@ On a phone-sized window the rail is replaced by a **tab counter** in the toolbar
 
 ### Go to address (`Ctrl+G`)
 
-`Ctrl+G` opens the address in the middle of the window, over a blur of everything behind it (a darkened window where the device has blur turned off, as in battery saver). It starts with the current page's address selected, so you can type over it. As you type, it offers the address or search, browser commands, your saved SSH hosts, open tabs and pages from your history. When what you type is the start of a word in a command's name (three letters or more), or one of its keywords, and not an address, that command comes first and Enter runs it: `ter` or `terminal` opens a new terminal, `pri` or `pdf` prints, `screenshot` takes one, `set` opens Settings. Commands that close or rearrange things (Close tab, split view) are listed but never come first. The start of a saved host's name, or `ssh`, puts **Connect to** that host first; other matches with its address are listed below the search. Searching the web for the same word is one row down. Up and Down choose, **Enter** goes there in the focused pane, **Alt+Enter** opens it in a new tab, and Esc, a click outside or `Ctrl+G` again closes it. It is also in the command palette as **Go to address…**. In a terminal, use `Ctrl+Shift+G`.
+`Ctrl+G` opens the address in the middle of the window, over a blur of everything behind it (a darkened window where the device has blur turned off, as in battery saver). It starts with the current page's address selected, so you can type over it. As you type, it offers the address or search, browser commands, your saved SSH hosts, open tabs and pages from your history. When what you type is the start of a word in a command's name (three letters or more), or one of its keywords, and not an address, that command comes first and Enter runs it: `ter` or `terminal` opens a new terminal, `pri` or `pdf` prints, `screenshot` takes one, `set` opens Settings. Commands that close or rearrange things (Close tab, split view, a tab's group) are listed but never come first; only `group` asks for a new group. The start of a saved host's name, or `ssh`, puts **Connect to** that host first; other matches with its address are listed below the search. Searching the web for the same word is one row down. Up and Down choose, **Enter** goes there in the focused pane, **Alt+Enter** opens it in a new tab, and Esc, a click outside or `Ctrl+G` again closes it. It is also in the command palette as **Go to address…**. In a terminal, use `Ctrl+Shift+G`.
 
 ### Screenshots (`Ctrl+Alt+S`)
 
@@ -212,25 +212,27 @@ Tabs that belong together can stand in a group, with a name and a colour. They a
 * **Make a group**: right-click or long-press a tab and choose **Add to new group…** (once there are groups, **Add to group → New group…**). Give it a name and one of six colours. The name may stay empty; the group is then called by its colour, such as "Blue group".
 * **Add a tab, or take it out**: a tab's menu has **Add to group** (**Move to group** for one that is in a group) and **Remove from group**. On the rail you can also drag the tab: a line shows where it will go, and in which group. Dropped on the heading of a collapsed group, it goes into that group.
 * **Collapse and expand**: select the heading to hide the group's tabs, and again to show them. Tabs you have on screen stay in sight. The number on the heading counts them all. When you go to a hidden tab some other way, such as with `Ctrl+Tab`, the command palette or a notification, its group expands.
-* **The heading's menu** (right-click or long-press it, or the **⋮** beside it in the tab switcher): **New tab in group**, **Rename**, **Change colour**, **Ungroup**, which leaves the tabs open, and **Close tabs in group**. **Reopen closed tab** brings closed ones back one at a time.
+* **The heading's menu** (right-click or long-press it, or the **⋮** beside it in the tab switcher): **New tab in group**, **Rename**, **Change colour**, **Ungroup**, which leaves the tabs open, and **Close tabs in group**. **Reopen closed tab** then brings the group back, one tab at a time.
 * **Change the order**: drag a tab up or down the rail, or a heading to move its whole group. With a finger, long-press first and drag without lifting. Held near the end of a long list, it scrolls.
 * **Without dragging**: the command palette does all of this for the tab in front and its group (`group`), and moves them one place at a time with **Move tab up** and **Move tab down** (`move`). On a phone it is in the **More** menu. With a screen reader, tabs and headings on the rail have **Move up** and **Move down** actions.
 
-A tab that a page opens from a tab in a group joins that group, beside the tab it came from. A new tab (`Ctrl+T`), a bookmark, a link from another app or a tab from another device doesn't. A closed tab goes back into its group when you reopen it, as long as the group is still there. A group whose last tab is closed is gone.
+A tab that a page opens from a tab in a group joins that group: beside the tab it came from when it is shown at once, and at the group's end when it opens in the background. With **Open new tabs → Next to the current tab** (Settings → Tabs), links opened in the background follow the tab they came from, in the order you opened them. A new tab (`Ctrl+T`), a bookmark, a link from another app or a tab from another device doesn't join.
+
+A group whose last tab is closed is gone. When you reopen a closed tab it goes back to its place in its group, and a group that is gone comes back with it, with its name and colour.
 
 Groups are kept with your tabs, on this device. Private tabs can have groups of their own, never together with other tabs.
 
 ### Reopening a closed tab
 
-`Alt+Shift+T`, **More → Reopen closed tab**, the command palette (`reopen`) or a tab's own menu brings back the tab you closed last, at its old place and in its group if that is still there, and loads its address again. Do it again for the one before that, so **Close other tabs** can be undone one tab at a time. What you had typed in the page and its Back history don't come back.
+`Alt+Shift+T`, **More → Reopen closed tab**, the command palette (`reopen`) or a tab's own menu brings back the tab you closed last, at its old place and in its group, and loads its address again. Do it again for the one before that, so **Close other tabs** and **Close tabs in group** can be undone one tab at a time. What you had typed in the page and its Back history don't come back.
 
-* The last 25 are remembered, also after a restart. **Settings → History** lists the latest five under **Recently closed**; select one to open it again.
+* The last 100 are remembered, also after a restart. **Settings → History** lists the latest five under **Recently closed**; select one to open it again.
 * A terminal on a host is remembered too, and connects again when you reopen it. Start pages, settings pages and private tabs are not remembered.
 * **Clear history** empties the list, and removing a page from the history removes its closed tabs. With **Keep browsing history** off, closed tabs can be reopened until RemBrowse closes, but nothing is written down.
 
 ### Private tabs
 
-`Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher (a phone's address bar shows the eye alone, to leave room for the site's name); the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too.
+`Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher (a phone's address bar shows the eye alone, to leave room for the site's name); the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too. When you close an ordinary tab, or split the window beside one, another ordinary tab is shown, even if a private one is nearer: a private page comes on screen by itself only when there is no other.
 
 * **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab. Private tabs don't come back after a restart, and a group of them, with its name, is gone with the last of its tabs.
 * **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.
@@ -267,7 +269,7 @@ The **Split** menu, beside **More** in the toolbar, has buttons for the common l
 | **Grid** | Four panes |
 | **One left, two right** | The current tab full height on the left, two more stacked on the right |
 
-"Another tab" is one of your background tabs if you have any, otherwise a new start page. Focus stays on the page you were on.
+"Another tab" is one of your background tabs if you have any, otherwise a new start page. Tabs hidden in a collapsed group come after the others and, beside an ordinary tab, private ones last. Focus stays on the page you were on.
 
 While a split is open, the **Split** button is filled and the same menu holds its controls:
 

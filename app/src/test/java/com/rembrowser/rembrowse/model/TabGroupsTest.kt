@@ -95,6 +95,49 @@ class TabGroupsTest {
         assertEquals("a w:b w:c w:new d", TabGroups.open(content, tab("new"), "c", openerTabId = "c").line())
     }
 
+    /** With the tab [id] opened in the background from a page in [opener]. */
+    private fun GroupedTabs.link(id: String, opener: String, nextToCurrent: Boolean): GroupedTabs {
+        val link = this@TabGroupsTest.tab(id).copy(openedFromTabId = opener)
+        return TabGroups.open(this, link, opener.takeIf { nextToCurrent }, openerTabId = opener)
+    }
+
+    @Test
+    fun open_linksInTheBackground_standInTheOrderTheyWereOpened() {
+        var atTheEnd = content("a w:b w:c d")
+        var nextToCurrent = atTheEnd
+        for (id in listOf("1", "2", "3", "4")) {
+            atTheEnd = atTheEnd.link(id, "b", nextToCurrent = false)
+            nextToCurrent = nextToCurrent.link(id, "b", nextToCurrent = true)
+        }
+        assertEquals("a w:b w:c w:1 w:2 w:3 w:4 d", atTheEnd.line())
+        assertEquals("a w:b w:1 w:2 w:3 w:4 w:c d", nextToCurrent.line())
+    }
+
+    @Test
+    fun open_linksNextToTheirOpener_goAfterThoseThatStillFollowIt() {
+        val content = content("w:a w:b").link("1", "a", true).link("2", "a", true)
+        val further = content.link("x", "1", true)
+        assertEquals("w:a w:1 w:x w:2 w:b", further.line())
+        assertEquals("Those opened from them count", "w:a w:1 w:x w:2 w:3 w:b", further.link("3", "a", true).line())
+
+        val moved = TabGroups.move(content, "2", TabSlot("w"))
+        assertEquals("One moved away doesn't", "w:a w:1 w:3 w:b w:2", moved.link("3", "a", true).line())
+
+        val inFront = TabGroups.open(content, tab("p").copy(openerTabId = "a"), "a", openerTabId = "a")
+        assertEquals("One shown at once is beside its opener, and counts", "w:a w:p w:1 w:2 w:3 w:b", inFront.link("3", "a", true).line())
+
+        val restarted = content.copy(tabs = content.tabs.map { it.asSaved() })
+        assertEquals("Not known any more after a restart: beside it", "w:a w:3 w:1 w:2 w:b", restarted.link("3", "a", true).line())
+    }
+
+    @Test
+    fun open_linksFromATabInNoGroup_goWhereTheyWentBeforeGroups() {
+        val content = content("a w:b w:c")
+        assertEquals("a 2 1 w:b w:c", content.link("1", "a", true).link("2", "a", true).line())
+        assertEquals("a w:b w:c 1 2", content.link("1", "a", false).link("2", "a", false).line())
+        assertEquals("Nor do private ones join", "a w:b w:c *2 *1", content.link("*1", "b", true).link("*2", "b", true).line())
+    }
+
     @Test
     fun open_anyOtherTab_staysOut_andNeverLandsInsideAGroup() {
         val content = content("a w:b w:c d")
@@ -126,19 +169,35 @@ class TabGroupsTest {
     }
 
     @Test
-    fun reopen_goesBackIntoItsGroup_asNearToItsOldPlaceAsTheGroupIs() {
-        val content = content("a w:b w:c d")
-        assertEquals("a w:b w:back w:c d", TabGroups.reopen(content, tab("back"), 2, "w").line())
-        assertEquals("a w:back w:b w:c d", TabGroups.reopen(content, tab("back"), 0, "w").line())
-        assertEquals("a w:b w:c w:back d", TabGroups.reopen(content, tab("back"), 99, "w").line())
+    fun reopen_goesBackToItsPlaceInItsGroup_whereverThatStands() {
+        val work = TabGroup("w", "Its old name", "rose")
+        for (line in listOf("a w:b w:d", "w:b w:d a")) {
+            fun reopened(place: Int) = TabGroups.reopen(content(line), tab("c"), 2, work, place)
+            assertEquals(line.replace("w:d", "w:c w:d"), reopened(1).line())
+            assertEquals(line.replace("w:b", "w:c w:b"), reopened(0).line())
+            assertEquals("Fewer are left", line.replace("w:d", "w:d w:c"), reopened(9).line())
+            assertEquals("Damaged", line.replace("w:d", "w:d w:c"), reopened(Int.MAX_VALUE).line())
+            assertEquals("The group is as it is now", listOf(TabGroup("w", "Group w")), reopened(1).groups)
+        }
+        assertTrue(TabGroups.reopen(content("w:b", collapsed = "w"), tab("c"), 0, work, 1).groups.single().isCollapsed)
     }
 
     @Test
-    fun reopen_withoutItsGroup_comesBackAlone_andSplitsNoOther() {
+    fun reopen_withItsGroupGone_bringsItBack_andSplitsNoOther() {
+        val work = TabGroup("w", "Work", "teal", isCollapsed = true)
+        val back = TabGroups.reopen(content("a x:b x:c d"), tab("back"), 2, work, 3)
+        assertEquals("a x:b x:c w:back d", back.line())
+        assertEquals("Expanded, to show what came back", listOf(TabGroup("x", "Group x"), TabGroup("w", "Work", "teal")), back.groups)
+        assertEquals("The next one finds it", "a x:b x:c w:next w:back d", TabGroups.reopen(back, tab("next"), 0, work, 0).line())
+        assertHolds(back)
+    }
+
+    @Test
+    fun reopen_aTabThatWasInNone_goesBackThere_andSplitsNoGroup() {
         val content = content("a w:b w:c d")
-        assertEquals("a w:b w:c back d", TabGroups.reopen(content, tab("back"), 2, "gone").line())
-        assertEquals("back a w:b w:c d", TabGroups.reopen(content, tab("back"), 0, null).line())
-        assertEquals("a back w:b w:c d", TabGroups.reopen(content, tab("back"), 1, null).line())
+        assertEquals("a w:b w:c back d", TabGroups.reopen(content, tab("back"), 2).line())
+        assertEquals("back a w:b w:c d", TabGroups.reopen(content, tab("back"), 0).line())
+        assertEquals("a back w:b w:c d", TabGroups.reopen(content, tab("back"), 1).line())
     }
 
     // --- moving a tab ---
@@ -373,15 +432,21 @@ class TabGroupsTest {
                 val otherId = (ids + "gone").random(random)
                 val groupId = (content.groups.map { it.id } + "gone").random(random)
                 val delta = if (random.nextBoolean()) 1 else -1
-                val fresh = BrowserTab("t$next", isPrivate = random.nextInt(4) == 0)
+                val fresh = BrowserTab(
+                    id = "t$next",
+                    openedFromTabId = tabId.takeIf { random.nextBoolean() },
+                    isPrivate = random.nextInt(4) == 0
+                )
                 val before = content
                 var expected = ids.toSet()
                 val action = random.nextInt(14)
                 content = when (action) {
                     0, 1 -> TabGroups.open(content, fresh, tabId).also { next++; expected = expected + fresh.id }
-                    2, 3 -> TabGroups.open(content, fresh, tabId, openerTabId = tabId).also { next++; expected = expected + fresh.id }
+                    2, 3 -> TabGroups.open(content, fresh, tabId.takeIf { random.nextBoolean() }, openerTabId = tabId)
+                        .also { next++; expected = expected + fresh.id }
                     4 -> TabGroups.close(content, tabId).also { expected = expected - tabId }
-                    5 -> TabGroups.reopen(content, fresh, random.nextInt(-2, 20), groupId).also { next++; expected = expected + fresh.id }
+                    5 -> TabGroups.reopen(content, fresh, random.nextInt(-2, 20), TabGroup(groupId).takeIf { random.nextInt(4) > 0 }, random.nextInt(-2, 9))
+                        .also { next++; expected = expected + fresh.id }
                     6 -> TabGroups.move(content, tabId, TabSlot(groupId.takeIf { random.nextBoolean() }, otherId.takeIf { random.nextInt(4) > 0 }))
                     7 -> TabGroups.moveGroup(content, groupId, otherId.takeIf { random.nextInt(4) > 0 })
                     8 -> TabGroups.step(content, tabId, delta, onScreen = ids.shuffled(random).take(2))

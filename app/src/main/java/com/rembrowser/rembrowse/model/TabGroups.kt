@@ -162,8 +162,13 @@ object TabGroups {
 
     /**
      * With the new [tab]. One a page opened in the tab [openerTabId] goes into that tab's group,
-     * right after it, unless one of the two is private and the other isn't. Any other stands in no
-     * group: right after [afterTabId], or after that tab's group, or at the end without one.
+     * unless one of the two is private and the other isn't: right after that tab when it is shown
+     * at once. In the background ([BrowserTab.openedFromTabId]) several may be opened one after
+     * another, and they stand in that order: at the group's end without [afterTabId], else right
+     * after the opener and those opened from it before.
+     *
+     * Any other tab stands in no group: right after [afterTabId], or after that tab's group, or at
+     * the end without one.
      */
     fun open(
         content: GroupedTabs,
@@ -173,8 +178,25 @@ object TabGroups {
     ): GroupedTabs {
         val opener = content.tab(openerTabId)
         val groupId = opener?.takeIf { it.isPrivate == tab.isPrivate }?.groupId
-        val after = content.tabs.indexOfFirst { it.id == if (groupId != null) openerTabId else afterTabId }
+        val after = when {
+            groupId == null -> content.tabs.indexOfFirst { it.id == afterTabId }
+            tab.openedFromTabId == null -> content.tabs.indexOf(opener)
+            afterTabId == null -> content.tabs.lastIndex
+            else -> content.lastOpenedFrom(opener)
+        }
         return content.placing(tab, if (after < 0) content.tabs.size else after + 1, groupId)
+    }
+
+    /**
+     * Where the last of the tabs opened from [opener] is, or [opener] itself without any: those of
+     * its group that follow it without a gap, with the ones opened from them in turn.
+     */
+    private fun GroupedTabs.lastOpenedFrom(opener: BrowserTab): Int {
+        val index = tabs.indexOf(opener)
+        val family = hashSetOf<String?>(opener.id)
+        return index + tabs.drop(index + 1)
+            .takeWhile { it.groupId == opener.groupId && (it.openedFromTabId ?: it.openerTabId) in family && family.add(it.id) }
+            .size
     }
 
     /** Without the tab [tabId]; its group goes with the last of its tabs. */
@@ -182,11 +204,18 @@ object TabGroups {
         tidied(content.copy(tabs = content.tabs.filterNot { it.id == tabId }))
 
     /**
-     * With [tab], closed before, back at [index]: in the group [groupId] it was in, as near to its
-     * old place as the group's tabs are, or loose when that group is gone (or it was in none).
+     * With [tab], closed before, open again. When it was in a [group] that is still there, it goes
+     * back to its place among the group's tabs, [groupIndex], wherever the group stands by now; the
+     * group's name and colour stay as they are. When the group is gone it comes back with the tab,
+     * expanded, at [index] in the list; so the next tab closed with it finds it there. A tab that
+     * was in none goes back to [index].
      */
-    fun reopen(content: GroupedTabs, tab: BrowserTab, index: Int, groupId: String?): GroupedTabs =
-        content.placing(tab, index, groupId)
+    fun reopen(content: GroupedTabs, tab: BrowserTab, index: Int, group: TabGroup? = null, groupIndex: Int = 0): GroupedTabs {
+        if (group == null) return content.placing(tab, index, null)
+        val first = content.tabs.indexOfFirst { it.groupId == group.id }
+        if (first >= 0) return content.placing(tab, first + groupIndex.coerceIn(0, content.tabs.size), group.id)
+        return content.copy(groups = content.groups + group.copy(isCollapsed = false)).placing(tab, index, group.id)
+    }
 
     /**
      * With the tab [tabId] moved to [slot]. Nothing happens when it can't go there: into a group

@@ -38,31 +38,34 @@ fun BrowserUiState.withoutPrivateTabs(): BrowserUiState {
 }
 
 /**
- * The tab that takes the place of [tabId] in its pane, as the list below says, but rather not one
- * out of sight in a collapsed group: whoever collapsed it isn't using it now.
+ * The tab that takes the place of [tabId] in its pane: of those not [onScreen] that are [allowed],
+ * the ones that suit it best ([GroupedTabs.reluctanceToShow]), and of these the nearest, the one
+ * just after it before the one just before it. Null when there is none.
  */
 internal fun BrowserUiState.standInFor(
     tabId: String,
     onScreen: List<String> = paneTabIds,
     allowed: (BrowserTab) -> Boolean = { true }
 ): BrowserTab? {
-    val collapsed = tabGroups.filter { it.isCollapsed }.mapTo(HashSet()) { it.id }
-    return tabs.standInFor(tabId, onScreen) { allowed(it) && it.groupId !in collapsed }
-        ?: tabs.standInFor(tabId, onScreen, allowed)
+    val content = groupedTabs
+    val index = tabs.indexOfFirst { it.id == tabId }
+    val isPrivate = tabs.getOrNull(index)?.isPrivate == true
+    return tabs.withIndex()
+        .filter { (_, tab) -> tab.id != tabId && tab.id !in onScreen && allowed(tab) }
+        .minWithOrNull(
+            compareBy(
+                { (_, tab) -> content.reluctanceToShow(tab, besidePrivate = isPrivate) },
+                { (at, _) -> abs(at - index) * 2 - if (at > index) 1 else 0 }
+            )
+        )
+        ?.value
 }
 
 /**
- * The tab that takes the place of [tabId] in its pane: the nearest one not [onScreen] that is
- * [allowed], the one just after it before the one just before it. Null when there is none.
+ * How little [tab] suits a pane that nobody chose a tab for; the lowest goes first. A private page
+ * doesn't come on screen by itself while an ordinary one can, unless it is in place of a private
+ * page or beside one ([besidePrivate]). Of either kind, one out of sight in a collapsed group comes
+ * after the others: whoever collapsed the group isn't using it now.
  */
-internal fun List<BrowserTab>.standInFor(
-    tabId: String,
-    onScreen: List<String>,
-    allowed: (BrowserTab) -> Boolean = { true }
-): BrowserTab? {
-    val index = indexOfFirst { it.id == tabId }
-    return withIndex()
-        .filter { (_, tab) -> tab.id != tabId && tab.id !in onScreen && allowed(tab) }
-        .minByOrNull { (at, _) -> abs(at - index) * 2 - if (at > index) 1 else 0 }
-        ?.value
-}
+internal fun GroupedTabs.reluctanceToShow(tab: BrowserTab, besidePrivate: Boolean): Int =
+    (if (tab.isPrivate && !besidePrivate) 2 else 0) + (if (group(tab.groupId)?.isCollapsed == true) 1 else 0)

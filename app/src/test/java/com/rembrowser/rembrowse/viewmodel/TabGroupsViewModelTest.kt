@@ -73,14 +73,15 @@ class TabGroupsViewModelTest {
 
     // --- which tabs join ---
 
+    private fun openFromMenu(tabId: String, link: String, action: PageMenuAction = PageMenuAction.OPEN_LINK_IN_NEW_TAB) {
+        session(tabId).simulateContextMenu(linkUrl = page(link))
+        viewModel.onPageMenuAction(action)
+    }
+
     @Test
-    fun aTabAPageOpens_joinsItsGroup_besideIt_whateverTheSettingForNewTabsSays() {
+    fun aTabAPageShowsAtOnce_joinsItsGroup_besideIt_whateverTheSettingForNewTabsSays() {
         for (nextTo in listOf(true, false)) {
             val settings = BrowserSettings(openNewTabsNextToCurrent = nextTo)
-            launch("w:a w:b c", settings = settings)
-            session("a").simulateOpenLink(page("link"))
-            assertEquals("Ctrl+click or a middle click", "w:a w:link w:b c", line())
-
             launch("w:a w:b c", settings = settings)
             session("a").simulateOpenLink(page("link"), inForeground = true)
             assertEquals("Ctrl+Shift+click", "w:a w:link w:b c", line())
@@ -88,17 +89,37 @@ class TabGroupsViewModelTest {
             launch("w:a w:b c", settings = settings)
             session("a").simulateNewTab(page("link"))
             assertEquals("window.open", "w:a w:link w:b c", line())
-
-            launch("w:a w:b c", settings = settings)
-            session("a").simulateContextMenu(linkUrl = page("link"))
-            viewModel.onPageMenuAction(PageMenuAction.OPEN_LINK_IN_NEW_TAB)
-            assertEquals("Open link in new tab", "w:a w:link w:b c", line())
-
-            launch("w:a w:b c", settings = settings)
-            session("a").simulateContextMenu(linkUrl = page("link"))
-            viewModel.onPageMenuAction(PageMenuAction.OPEN_LINK_IN_SPLIT)
-            assertEquals("Open link in split view", "w:a w:link w:b c", line())
         }
+    }
+
+    @Test
+    fun linksOpenedInTheBackground_joinTheGroup_inTheOrderTheyWereOpened() {
+        val ways = mapOf<String, (String) -> Unit>(
+            "Ctrl+click or a middle click" to { session("a").simulateOpenLink(page(it)) },
+            "Open link in new tab" to { openFromMenu("a", it) },
+            "Open link in split view" to { openFromMenu("a", it, PageMenuAction.OPEN_LINK_IN_SPLIT) }
+        )
+        ways.forEach { (way, open) ->
+            launch("w:a w:b c")
+            (1..3).forEach { open("$it") }
+            assertEquals("$way: at the group's end", "w:a w:b w:1 w:2 w:3 c", line())
+
+            launch("w:a w:b c", settings = nextToCurrent)
+            (1..3).forEach { open("$it") }
+            assertEquals("$way: next to the current tab", "w:a w:1 w:2 w:3 w:b c", line())
+            assertEquals("a", state.activeTabId)
+        }
+    }
+
+    @Test
+    fun linksOpenedInTheBackground_outsideAGroup_goWhereTheyWent() {
+        launch("a b")
+        (1..3).forEach { session("a").simulateOpenLink(page("$it")) }
+        assertEquals("a b 1 2 3", line())
+        launch("a b", settings = nextToCurrent)
+        (1..3).forEach { session("a").simulateOpenLink(page("$it")) }
+        assertEquals("a 3 2 1 b", line())
+        assertFalse("Back in one still doesn't close it", state.canNavigateBack(state.tabs[1]))
     }
 
     @Test
@@ -183,6 +204,7 @@ class TabGroupsViewModelTest {
     fun aTabOnScreen_isSelected_withoutOpeningItsGroup() {
         launch("w:a w:b c", collapsed = "w")
         viewModel.splitCurrentTab()
+        viewModel.assignTabToPane(1, "b")
         assertEquals(listOf("a", "b"), state.paneTabIds)
         viewModel.selectTab("b")
         viewModel.selectTab("a")
@@ -206,7 +228,7 @@ class TabGroupsViewModelTest {
         assertEquals("Round to the first", shown.first(), state.activeTabId)
     }
 
-    // --- closing, and what comes back ---
+    // --- what comes on screen by itself ---
 
     @Test
     fun aClosedTabsPlace_isNotTakenByOneHiddenInACollapsedGroup_whileThereAreOthers() {
@@ -219,47 +241,122 @@ class TabGroupsViewModelTest {
     }
 
     @Test
-    fun reopened_aTabGoesBackIntoItsGroup_whileThatIsThere() {
+    fun aClosedTabsPlace_isTakenByAHiddenTab_beforeAPrivateOne() {
+        launch("a w:b w:c", collapsed = "w")
+        val secret = viewModel.openTabInBackground(page("secret"), openerTabId = null, isPrivate = true)
+        viewModel.closeTab("a")
+        assertEquals("b", state.activeTabId)
+        assertTrue(group("w").isCollapsed)
+        viewModel.closeTab("b")
+        assertEquals("c", state.activeTabId)
+        viewModel.closeTab("c")
+        assertEquals("With nothing else left", secret, state.activeTabId)
+    }
+
+    @Test
+    fun aPrivateTabsPlace_isTakenByTheNearestInSight_ofEitherKind() {
+        launch("a w:b w:c d", collapsed = "w")
+        val one = viewModel.openTabInBackground(page("one"), openerTabId = null, isPrivate = true)
+        val two = viewModel.openTabInBackground(page("two"), openerTabId = null, isPrivate = true)
+        viewModel.selectTab(one)
+        viewModel.closeTab(one)
+        assertEquals(two, state.activeTabId)
+        viewModel.closeTab(two)
+        assertEquals("d", state.activeTabId)
+    }
+
+    @Test
+    fun splitView_bringsOutTabsHiddenInACollapsedGroup_afterTheOthers_andPrivateOnesLast() {
+        launch("a w:b w:c d", collapsed = "w")
+        val secret = viewModel.openTabInBackground(page("secret"), openerTabId = null, isPrivate = true)
+        viewModel.moveTab(secret, TabSlot(beforeTabId = "a"))
+        viewModel.splitCurrentTab()
+        assertEquals(listOf("a", "d"), state.paneTabIds)
+        viewModel.setLayoutMode(LayoutMode.GRID_2X2)
+        assertEquals(listOf("a", "d", "b", "c"), state.paneTabIds)
+
+        viewModel.closeTab("b")
+        assertEquals("The only one left", listOf("a", "d", secret, "c"), state.paneTabIds)
+
+        launch("a w:b d", collapsed = "w")
+        viewModel.openNewTab(page("secret"), isPrivate = true)
+        viewModel.splitCurrentTab()
+        assertEquals("Beside a private tab, the first in sight as before", "a", state.paneTabIds[1])
+    }
+
+    @Test
+    fun aSplitFromBeforeFreeFormLayouts_isFilledTheSameWay() {
+        launch("a w:b w:c d", collapsed = "w")
+        repository.storedState = repository.storedState.copy(layout = null, layoutMode = LayoutMode.SPLIT_1X2, paneTabIds = listOf("a"))
+        restart()
+        assertEquals(listOf("a", "d"), state.paneTabIds)
+    }
+
+    // --- closing, and what comes back ---
+
+    @Test
+    fun reopened_aTabGoesBackToItsPlaceInItsGroup_whereverThatHasGone() {
         launch("a w:b w:c w:d e")
         viewModel.closeTab("c")
         assertEquals("a w:b w:d e", line())
         viewModel.reopenClosedTab()
         assertEquals("a w:b w:c w:d e", line())
 
-        val c = state.tabs.first { it.url == page("c") }.id
-        viewModel.closeTab(c)
+        viewModel.closeTab(state.tabs.first { it.url == page("c") }.id)
         viewModel.moveTabGroup("w", null)
+        viewModel.renameTabGroup("w", "Travel")
+        viewModel.setTabGroupColor("w", "teal")
         viewModel.setTabGroupCollapsed("w", true)
         assertEquals("a e w:b w:d", line())
         val back = viewModel.reopenClosedTab()
-        assertEquals("Wherever the group has gone meanwhile", "w", state.tabs.first { it.id == back }.groupId)
+        assertEquals("a e w:b w:c w:d", line())
         assertEquals(back, state.activeTabId)
-        assertTrue("It is on screen, so its group can stay collapsed", group("w").isCollapsed)
+        assertEquals(
+            "The group is as it is now; with the tab on screen it can stay collapsed",
+            TabGroup("w", "Travel", "teal", isCollapsed = true), group("w")
+        )
     }
 
     @Test
-    fun reopened_aTabWhoseGroupIsGone_comesBackAlone() {
-        launch("a w:b c")
+    fun reopened_aTabWhoseGroupIsGone_bringsTheGroupBack_andTheNextOneJoinsIt() {
+        launch("a w:b w:c d", collapsed = "w")
+        viewModel.renameTabGroup("w", "Work")
+        viewModel.setTabGroupColor("w", "teal")
         viewModel.closeTab("b")
+        viewModel.closeTab("c")
+        assertEquals("a d", line())
         assertTrue(state.tabGroups.isEmpty())
-        viewModel.reopenClosedTab()
-        assertEquals("a b c", line())
 
-        launch("a w:b w:c d")
-        viewModel.closeTab("b")
-        viewModel.ungroupTabs("w")
         viewModel.reopenClosedTab()
-        assertEquals("a b c d", line())
+        assertEquals("a w:c d", line())
+        assertEquals("Expanded, so the tab isn't out of sight again at once", TabGroup("w", "Work", "teal"), group("w"))
+        viewModel.reopenClosedTab()
+        assertEquals("a w:b w:c d", line())
+        assertEquals(listOf("w"), repository.storedState.tabGroups.map { it.id })
+    }
+
+    @Test
+    fun aGroupRenamedBetweenTwoClosings_comesBackWithItsLastName_whicheverIsReopened() {
+        launch("a w:b w:c")
+        viewModel.closeTab("b")
+        viewModel.renameTabGroup("w", "Travel")
+        viewModel.setTabGroupColor("w", "teal")
+        viewModel.closeTab("c")
+        viewModel.reopenClosedTab("b")
+        assertEquals(TabGroup("w", "Travel", "teal"), group("w"))
+        viewModel.reopenClosedTab()
+        assertEquals("a w:b w:c", line())
     }
 
     @Test
     fun theGroupOfAClosedTab_isStillKnownAfterARestart() {
-        launch("a w:b w:c")
-        viewModel.closeTab("b")
-        assertEquals("w", closed.saved.single().groupId)
+        launch("a w:b w:c d")
+        viewModel.closeTabGroup("w")
+        assertEquals(listOf("w", "w"), closed.saved.map { it.group?.id })
         restart()
-        viewModel.reopenClosedTab()
-        assertEquals("a w:b w:c", line())
+        repeat(2) { viewModel.reopenClosedTab() }
+        assertEquals("a w:b w:c d", line())
+        assertEquals(TabGroup("w", "Group w"), group("w"))
     }
 
     @Test
@@ -281,6 +378,59 @@ class TabGroupsViewModelTest {
     }
 
     @Test
+    fun aGroupOfFortyTabs_closedByMistake_comesBackAsItWas() {
+        launch("a " + (1..40).joinToString(" ") { "w:t$it" } + " z")
+        val before = line()
+        viewModel.selectTab("t20")
+        viewModel.closeTabGroup("w")
+        assertEquals("a z", line())
+        repeat(40) { viewModel.reopenClosedTab() }
+        assertEquals(before, line())
+        assertEquals(listOf(TabGroup("w", "Group w")), state.tabGroups)
+    }
+
+    @Test
+    fun aClosedGroup_whoseTabsAreChosenFromTheHistoryInAnyOrder_isAsItWas() {
+        repeat(60) { seed ->
+            launch("a w:b w:c w:d w:e f x:g")
+            viewModel.closeTabGroup("w")
+            assertEquals("a f x:g", line())
+            val order = viewModel.closedTabs.value.map { it.id }.shuffled(Random(seed))
+            order.forEach { viewModel.reopenClosedTab(it) }
+            assertEquals("$order", "a w:b w:c w:d w:e f x:g", line())
+        }
+    }
+
+    @Test
+    fun whateverWasClosed_reopenedOneByOne_isAsItWas() {
+        repeat(200) { seed ->
+            val random = Random(seed)
+            val words = (0 until random.nextInt(4, 14)).map { i -> listOf("", "", "w:", "x:", "y:").random(random) + "t$i" }
+            launch(words.joinToString(" "), settings = BrowserSettings(openNewTabsNextToCurrent = random.nextBoolean()))
+            // Put right on the way in, as saved tabs are
+            repository.storedState = SharedPrefsBrowserStateRepository.decode(SharedPrefsBrowserStateRepository.encode(repository.storedState))
+            restart()
+            if (random.nextBoolean()) viewModel.splitCurrentTab()
+            val before = line()
+            val groups = state.tabGroups
+
+            // Two stay, so that no pane needs a start page
+            while (state.tabs.size > 2 && random.nextInt(6) > 0) {
+                val group = state.tabGroups.randomOrNull(random)?.id
+                if (group != null && random.nextInt(3) == 0 && state.tabs.count { it.groupId != group } >= 2) {
+                    viewModel.closeTabGroup(group)
+                } else {
+                    viewModel.closeTab(state.tabs.random(random).id)
+                }
+            }
+            val left = line()
+            while (viewModel.closedTabs.value.isNotEmpty()) viewModel.reopenClosedTab()
+            assertEquals("seed $seed, from $left", before, line())
+            assertEquals("seed $seed", groups, state.tabGroups)
+        }
+    }
+
+    @Test
     fun closingAGroup_closesItsTabsOnly_showsNoneOfThemOnTheWay_andReopenBringsThemBackInOrder() {
         launch("a w:b w:c w:d e")
         viewModel.selectTab("c")
@@ -291,7 +441,7 @@ class TabGroupsViewModelTest {
         assertTrue("None was loaded only to be closed", "b" !in engine.sessions && "d" !in engine.sessions)
 
         repeat(3) { viewModel.reopenClosedTab() }
-        assertEquals("a b c d e", line())
+        assertEquals("a w:b w:c w:d e", line())
     }
 
     @Test
@@ -404,6 +554,9 @@ class TabGroupsViewModelTest {
                 val group = state.tabGroups.randomOrNull(random)?.id ?: "none"
                 val step = if (random.nextBoolean()) 1 else -1
                 val before = line()
+                val panes = state.paneTabIds
+                val inFront = state.activeTab!!
+                val lastClosed = viewModel.closedTabs.value.firstOrNull()
                 val action = random.nextInt(24)
                 when (action) {
                     0 -> viewModel.openNewTab(page("p$count"), isPrivate = random.nextInt(3) == 0)
@@ -431,6 +584,18 @@ class TabGroupsViewModelTest {
                 assertEquals(at, state.groupedTabs, TabGroups.tidied(state.groupedTabs))
                 assertTrue("Every pane shows a tab that is there. $at", state.tabs.map { it.id }.containsAll(state.paneTabIds))
                 assertTrue("The tab in front is never hidden. $at", state.activeTabId in state.paneTabIds)
+
+                // Where nobody chose the tab that came on screen: a tab closed, or the panes are laid out anew
+                if (action == 3 || action == 4 || action == 20) {
+                    val came = state.tabs.filter { it.id in state.paneTabIds && it.id !in panes }
+                    val outOfSight = state.tabs.filter { it.id !in state.paneTabIds }
+                    if (!(if (action == 20) inFront else tab).isPrivate && came.any { it.isPrivate }) {
+                        assertTrue("A private page only when there is no other. $at", outOfSight.all { it.isPrivate })
+                    }
+                }
+                if ((action == 5 || action == 6) && lastClosed != null) {
+                    assertEquals("In front, in its group, there or not. $at", lastClosed.group?.id to lastClosed.url, state.activeTab!!.let { it.groupId to it.url })
+                }
 
                 val saved = repository.storedState
                 assertEquals(at, GroupedTabs(saved.tabs, saved.tabGroups), TabGroups.tidied(GroupedTabs(saved.tabs, saved.tabGroups)))
