@@ -1,0 +1,91 @@
+package com.rembrowser.rembrowse.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Which pages can go on the Home screen, under which name and with which address. */
+class HomeScreenPageTest {
+
+    private fun page(url: String, title: String = "Example", isPrivate: Boolean = false, withoutTracking: Boolean = true) =
+        HomeScreenPage.of(BrowserTab(id = "tab", url = url, title = title, isPrivate = isPrivate), withoutTracking)
+
+    private fun nameOf(title: String, url: String = "https://www.example.com/story") = page(url, title)?.name
+
+    @Test
+    fun theName_isThePagesTitle_onOneLineAndNotEndless() {
+        assertEquals("The tides", nameOf("The tides"))
+        assertEquals("The tides, explained", nameOf("  The tides,\n\t explained\u0000 "))
+        val long = nameOf("word ".repeat(40))!!
+        assertTrue(long.length in HomeScreenPage.MAX_NAME - 5..HomeScreenPage.MAX_NAME)
+        assertFalse(long.endsWith(" "))
+    }
+
+    @Test
+    fun withoutATitle_theNameIsThePagesSite() {
+        assertEquals("example.com", nameOf(""))
+        assertEquals("example.com", nameOf(" \n"))
+        assertEquals("192.168.1.20:8123", nameOf("", "http://192.168.1.20:8123/lovelace"))
+        // An address java.net.URI can't read, so that not all of it becomes the name
+        assertEquals("example.com", nameOf("", "https://example.com/a|b?q={x}"))
+    }
+
+    @Test
+    fun theAddress_isThePagesOwn_withoutTrackingPartsWhenThatIsOn() {
+        val visited = "https://example.com/story?id=7&utm_source=mail&fbclid=x#part-2"
+        assertEquals("https://example.com/story?id=7#part-2", page(visited)?.url)
+        assertEquals(visited, page(visited, withoutTracking = false)?.url)
+        // A signed address stops working when anything is taken out of it
+        val signed = "https://example.com/file?utm_source=mail&signature=abc"
+        assertEquals(signed, page(signed)?.url)
+    }
+
+    @Test
+    fun aNameAndPasswordInTheAddress_stayOutOfIt() {
+        assertEquals("https://example.com/", page("https://ann:secret@example.com/")?.url)
+        assertEquals("https://example.com/", page("https://ann:secret@example.com/", withoutTracking = false)?.url)
+    }
+
+    @Test
+    fun onlyPagesOnTheWeb_canGoThere() {
+        listOf(
+            BrowserTab.NEW_TAB_URL, "", "rem://settings/tabs", "rem://terminal/1", "file:///sdcard/a.html", "content://a/1",
+            "data:text/html,hello", "blob:https://example.com/1", "moz-extension://1/a.html", "javascript:alert(1)",
+            "view-source:https://example.com/", "https://", "https:///path"
+        ).forEach { assertNull(it, page(it)) }
+        assertNull("Too long", page("https://example.com/" + "a".repeat(20_000)))
+        assertEquals("http://example.com/", page("http://example.com/")?.url)
+    }
+
+    @Test
+    fun aPageInAPrivateTab_canNot() = assertNull(page("https://example.com/", isPrivate = true))
+
+    @Test
+    fun onePage_hasOneShortcut_whateverItsTrackingParts() {
+        fun id(url: String) = page(url, withoutTracking = false)!!.shortcutId
+        assertEquals(id("https://example.com/story"), id("https://example.com/story"))
+        assertEquals(id("https://example.com/story"), id("https://example.com/story?utm_source=mail"))
+        assertNotEquals(id("https://example.com/story"), id("https://example.com/other"))
+        assertNotEquals(id("https://chat.example/#one"), id("https://chat.example/#two"))
+    }
+
+    @Test
+    fun theShortcutsId_doesNotGiveTheAddressAway() {
+        val id = page("https://example.com/story")!!.shortcutId
+        assertTrue(id, Regex("page-[0-9a-f]{64}").matches(id))
+    }
+
+    @Test
+    fun aTab_isAtThePage_whenItsAddressIsTheSame_trackingPartsAside() {
+        val address = "https://example.com/story"
+        assertTrue(HomeScreenPage.isAt(address, address))
+        assertTrue(HomeScreenPage.isAt("$address?utm_source=mail", address))
+        assertTrue(HomeScreenPage.isAt(address, "$address?utm_source=mail"))
+        assertTrue(HomeScreenPage.isAt("https://ann:secret@example.com/story", address))
+        listOf("https://example.com/", "$address/2", "$address?page=2", "$address#end", "http://example.com/story", "about:blank")
+            .forEach { assertFalse(it, HomeScreenPage.isAt(it, address)) }
+    }
+}

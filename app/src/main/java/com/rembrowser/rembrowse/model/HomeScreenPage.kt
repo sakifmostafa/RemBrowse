@@ -1,0 +1,66 @@
+package com.rembrowser.rembrowse.model
+
+import com.rembrowser.rembrowse.engine.withoutUserInfo
+import com.rembrowser.rembrowse.util.LinkCleaner
+import com.rembrowser.rembrowse.util.UrlResolver
+import java.security.MessageDigest
+
+/** A page for the Home screen: the address its shortcut opens, and the name to suggest for it. */
+data class HomeScreenPage(val url: String, val name: String) {
+
+    /**
+     * What Android tells the page's shortcut from others by: the same for one page every time, so
+     * that it never has two. Launchers are given it, but not the address, so it is made from the
+     * address without giving it away.
+     */
+    val shortcutId: String
+        get() = "page-" + MessageDigest.getInstance("SHA-256")
+            .digest(LinkCleaner.clean(url).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    companion object {
+        /** An address anywhere near this is no page to come back to. */
+        private const val MAX_ADDRESS = 16_000
+
+        /** Launchers cut a name short much sooner. */
+        const val MAX_NAME = 60
+
+        private val GAPS = Regex("[\\s\\p{Cntrl}]+")
+
+        /**
+         * The page in [tab], or null where there is none to put on the Home screen: in a private
+         * tab, whose address is kept nowhere, and for anything but a page on the web.
+         * [withoutTracking] cleans the address as it does a shared one.
+         */
+        fun of(tab: BrowserTab, withoutTracking: Boolean): HomeScreenPage? {
+            if (tab.isPrivate) return null
+            val address = addressIn(tab.url) ?: return null
+            val url = if (withoutTracking) LinkCleaner.clean(address) else address
+            return HomeScreenPage(url, nameFrom(tab.title) ?: UrlResolver.toSiteDisplay(url).orEmpty().removePrefix("www."))
+        }
+
+        /** [text] as an address a shortcut may have, without any name and password, or null if it is not a web page's. */
+        fun addressIn(text: String): String? = text.trim().withoutUserInfo()
+            .takeIf { it.length <= MAX_ADDRESS && SiteOrigins.originOf(it) != null }
+
+        /** A page's title, or a name as typed, on one line; null when there is nothing in it. */
+        fun nameFrom(text: String): String? =
+            text.replace(GAPS, " ").trim().take(MAX_NAME).trimEnd().takeIf { it.isNotEmpty() }
+
+        /** Whether a tab at [url] is on the page at [address], whatever tracking parts either has. */
+        fun isAt(url: String, address: String): Boolean =
+            LinkCleaner.clean(url.withoutUserInfo()) == LinkCleaner.clean(address)
+    }
+}
+
+/** What became of a page for the Home screen. */
+enum class HomeScreenResult {
+    /** Android asks where to put it, and shows how that went. */
+    ASKED,
+
+    /** The shortcut it had there has the name now. */
+    RENAMED,
+
+    /** Android or the launcher wouldn't. */
+    FAILED
+}

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
@@ -82,9 +83,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DownloadItem
+import com.rembrowser.rembrowse.model.HomeScreenPage
+import com.rembrowser.rembrowse.model.HomeScreenResult
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.SharedContent
@@ -122,6 +128,8 @@ import com.rembrowser.rembrowse.ui.components.ExtensionButtonTargets
 import com.rembrowser.rembrowse.ui.components.ExtensionPopupDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionsPanelActions
 import com.rembrowser.rembrowse.ui.components.HistoryActions
+import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
+import com.rembrowser.rembrowse.ui.components.HomeScreenNoticeBar
 import com.rembrowser.rembrowse.ui.components.PageContextMenuOverlay
 import com.rembrowser.rembrowse.ui.components.PermissionPromptOverlay
 import com.rembrowser.rembrowse.ui.components.SitePermissionActions
@@ -201,6 +209,9 @@ class BrowserChromeState {
 
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
+
+    /** The page being put on the Home screen, while the dialog for it is open. */
+    var pageForHomeScreen by mutableStateOf<HomeScreenPage?>(null)
     var showBookmarks by mutableStateOf(false)
     /** The folder the bookmarks list opens at, when the rail sent the user to one. */
     var bookmarksFolder by mutableStateOf<String?>(null)
@@ -264,6 +275,7 @@ class BrowserChromeState {
         }
         showCommandPalette = false
         pageToSend = null
+        pageForHomeScreen = null
         showTabSwitcher = false
         showGoToAddress = true
     }
@@ -356,6 +368,8 @@ fun RemBrowseScreen(
     translationViewModel: TranslationViewModel? = null,
     /** Pages saved to read later; null leaves them out. */
     readingListViewModel: ReadingListViewModel? = null,
+    /** Pages on the Home screen; null leaves them out. */
+    homeScreen: HomeScreenShortcuts? = null,
     /**
      * Copies the window pixels in the area (window coordinates, the overlay already gone) to the
      * clipboard as a picture, and says what became of it. Cancelled if it takes too long, after
@@ -693,6 +707,19 @@ fun RemBrowseScreen(
     val sendToDevice: (() -> Unit)? = browserState.activeTab
         ?.takeIf { otherDevices.isNotEmpty() && UrlResolver.isWebUrl(it.url) }
         ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, tab.title) } }
+    var homeScreenResult by remember { mutableStateOf<HomeScreenResult?>(null) }
+    // Another launcher may be in use by the time the user is back
+    var launcherTakesPages by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { launcherTakesPages = homeScreen?.isSupported == true }
+    val addToHomeScreen: (() -> Unit)? = browserState.activeTab
+        ?.takeIf { launcherTakesPages }
+        ?.let { HomeScreenPage.of(it, withoutTracking = browserState.settings.cleanSharedLinks) }
+        ?.let { page ->
+            {
+                homeScreenResult = null
+                chrome.pageForHomeScreen = page
+            }
+        }
     val showOtherDevices: (() -> Unit)? = if (otherDevices.isEmpty()) null else {
         { openSettings(SettingsSection.SYNC) }
     }
@@ -1003,6 +1030,7 @@ fun RemBrowseScreen(
                         onShare = sharePage,
                         onCopyCleanLink = copyCleanLink,
                         onSendToDevice = sendToDevice,
+                        onAddToHomeScreen = addToHomeScreen,
                         onShowOtherDevices = showOtherDevices,
                         translateButton = translation?.buttonFor(browserState.activeTab) ?: TranslateButton.HIDDEN,
                         translateUnavailable = translateUnavailable,
@@ -1254,6 +1282,7 @@ fun RemBrowseScreen(
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
                 TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
+                HomeScreenNoticeBar(result = homeScreenResult, onDismiss = { homeScreenResult = null })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,
@@ -1452,6 +1481,12 @@ fun RemBrowseScreen(
             sendToDevice?.let { send ->
                 PaletteCommand("send_to_device", "Send to your device…", Icons.Outlined.Devices, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = send)
             },
+            addToHomeScreen?.let { add ->
+                PaletteCommand(
+                    "home_screen", "Add to Home screen…", Icons.AutoMirrored.Outlined.AddToHomeScreen,
+                    keywords = listOf("shortcut", "launcher", "install"), promotable = false, action = add
+                )
+            },
             showOtherDevices?.let { show ->
                 PaletteCommand("other_devices", "Tabs on other devices", Icons.Outlined.Sync, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = show)
             },
@@ -1551,6 +1586,19 @@ fun RemBrowseScreen(
                 syncViewModel?.sendPage(device.id, page.url, page.title)
             },
             onDismiss = { chrome.pageToSend = null }
+        )
+    }
+
+    if (homeScreen != null) chrome.pageForHomeScreen?.let { page ->
+        HomeScreenDialog(
+            page = page,
+            homeScreen = homeScreen,
+            onDone = { result ->
+                chrome.pageForHomeScreen = null
+                homeScreenResult = result
+            },
+            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onDismiss = { chrome.pageForHomeScreen = null }
         )
     }
 

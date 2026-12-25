@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
@@ -191,6 +192,8 @@ fun BrowserTopBar(
     onCopyCleanLink: (() -> Unit)? = null,
     /** Sends the active page to another of the user's devices; null while there is none, or no page to send. */
     onSendToDevice: (() -> Unit)? = null,
+    /** Puts the active page on the Home screen; null for one that can't go there, or where the launcher takes none. */
+    onAddToHomeScreen: (() -> Unit)? = null,
     /** Shows the pages open on the user's other devices; null while there is none. */
     onShowOtherDevices: (() -> Unit)? = null,
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
@@ -378,6 +381,7 @@ fun BrowserTopBar(
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
+                onAddToHomeScreen = onAddToHomeScreen,
                 onShowOtherDevices = onShowOtherDevices,
                 onTakeScreenshot = onTakeScreenshot,
                 onOpenExtensions = onOpenExtensions,
@@ -1040,6 +1044,7 @@ private fun MoreMenu(
     onShare: (() -> Unit)?,
     onCopyCleanLink: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
+    onAddToHomeScreen: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
     onTakeScreenshot: () -> Unit,
     onOpenExtensions: () -> Unit,
@@ -1140,6 +1145,14 @@ private fun MoreMenu(
                     leadingIcon = { MenuIcon(Icons.Outlined.Devices) },
                     onClick = run(onSendToDevice),
                     modifier = Modifier.testTag("menu_send_to_device")
+                )
+            }
+            if (onAddToHomeScreen != null) {
+                RemMenuItem(
+                    text = { Text("Add to Home screen…") },
+                    leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.AddToHomeScreen) },
+                    onClick = run(onAddToHomeScreen),
+                    modifier = Modifier.testTag("menu_home_screen")
                 )
             }
             divider()

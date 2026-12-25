@@ -38,7 +38,7 @@ There is no keyboard shortcut for it: the usual ones (`Ctrl+B`, `Ctrl+Shift+,`) 
 
 On a phone-sized window the rail is replaced by a **tab counter** in the toolbar, and reload, bookmark, split view and the extension buttons move into the **More** menu. The toolbar is a little taller there, so the address bar is a full-size touch target.
 
-**More → Page tools** holds what you can do with the page in front, besides finding, zooming and reading: add it to the reading list, translate it, share it, copy a clean link, send it to another device, print it, take a screenshot, ask for its desktop site, or clear what its site has saved. The arrow at the top goes back to the menu.
+**More → Page tools** holds what you can do with the page in front, besides finding, zooming and reading: add it to the reading list, translate it, share it, copy a clean link, send it to another device, put it on the Home screen, print it, take a screenshot, ask for its desktop site, or clear what its site has saved. The arrow at the top goes back to the menu.
 
 **In a desktop window** (a Googlebook, or Android's desktop windowing on a tablet), the window's header, with its minimise, maximise and close buttons, takes the toolbar's colour, so the window reads as one piece; the buttons are dark in the light theme and light in the dark theme.
 
@@ -96,6 +96,16 @@ The address stays the article's own, so bookmarks, history and sharing work as u
 The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read (not from a private tab); the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
 
 The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
+
+### A page on the Home screen
+
+**More → Page tools → Add to Home screen…**, or the same in the command palette, puts the page you are on beside your apps, with its site's icon, or the site's letter when it has none. Change the name if you like and choose **Add**; Android then asks once more. Its address is kept without tracking parts, as when you share it (see [Clean links](#clean-links)).
+
+Opening it shows the tab that has the page, or opens the page in a new tab. It is a way to the page in RemBrowse, not an app of its own. To give it another name, add the page again: the one you have is renamed, and there is no second one.
+
+**To remove it**, touch and hold it on the Home screen (right-click it on a laptop) and remove it there. RemBrowse can't do that for you, and clearing the history or a site's data doesn't either: its name, icon and address stay until you remove it.
+
+It is there for web pages only, not in private tabs, and not when your Home screen app doesn't take such shortcuts.
 
 ### Address suggestions
 

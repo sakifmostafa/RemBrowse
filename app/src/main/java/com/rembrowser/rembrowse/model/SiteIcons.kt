@@ -60,15 +60,17 @@ object SiteIcons {
      *
      * Among sized icons of one group, the smallest that is at least [targetPx] comes first, as it
      * is drawn sharp with the least to fetch, then the larger ones, then the largest of the rest.
+     *
+     * [forHomeScreen], which is what they are made for, the icons of the third group are in the first.
      */
-    fun ranked(icons: List<DeclaredSiteIcon>, targetPx: Int): List<DeclaredSiteIcon> {
+    fun ranked(icons: List<DeclaredSiteIcon>, targetPx: Int, forHomeScreen: Boolean = false): List<DeclaredSiteIcon> {
         fun sideOf(icon: DeclaredSiteIcon): Int? = icon.sizes.maxOrNull() ?: if (icon.isTouchIcon) TOUCH_ICON_SIZE else null
         fun group(icon: DeclaredSiteIcon): Int {
             val side = sideOf(icon)
             return when {
                 side == null -> 1
                 side < MIN_PREFERRED_SIZE -> 3
-                icon.isTouchIcon -> 2
+                icon.isTouchIcon && !forHomeScreen -> 2
                 else -> 0
             }
         }
@@ -95,6 +97,18 @@ object SiteIcons {
         val siteIcons = SiteOrigins.originOf(pageUrl)?.let(declared::get).orEmpty()
         val chosen = ranked(siteIcons, targetPx).take(DECLARED_TRIED).map { it.url }
         return (chosen + favicon).distinct()
+    }
+
+    /**
+     * As [addressesFor], for an icon on the Home screen, which is drawn much larger. All the site's
+     * icons are tried: without a connection only one the rail has shown may be left, on the device.
+     */
+    fun addressesForHomeScreen(pageUrl: String, declared: Map<String, List<DeclaredSiteIcon>>, targetPx: Int): List<String> {
+        val favicon = UrlResolver.faviconUrl(pageUrl) ?: return emptyList()
+        val siteIcons = SiteOrigins.originOf(pageUrl)?.let(declared::get).orEmpty()
+        // A touch icon is as good as any larger one on the sharpest screens too
+        val ranked = ranked(siteIcons, minOf(targetPx, TOUCH_ICON_SIZE), forHomeScreen = true)
+        return (ranked.map { it.url } + favicon).distinct()
     }
 
     /**

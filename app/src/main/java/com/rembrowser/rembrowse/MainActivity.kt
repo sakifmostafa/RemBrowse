@@ -229,6 +229,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         onAnswered = { id -> browser.resolvePrompt(id) }
     )
 
+    /** Pages on the Home screen. */
+    val homeScreen = HomeScreenShortcuts(application) { browser.declaredSiteIcons.value }
+
     /** Fetches pictures and other media from pages to save (the page menu's Save image). */
     private val mediaFetcher: GeckoMediaFetcher
 
@@ -711,6 +714,7 @@ class MainActivity : ComponentActivity() {
                             syncViewModel = holder.sync,
                             translationViewModel = holder.translation,
                             readingListViewModel = holder.readingList,
+                            homeScreen = holder.homeScreen,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },
@@ -1262,6 +1266,11 @@ class MainActivity : ComponentActivity() {
         }
         PageHandoff.urlIn(intent)?.let { page ->
             holder.browser.openNewTab(url = page)
+            return
+        }
+        HomeScreenShortcuts.urlIn(intent)?.let { page ->
+            chrome.showTabSwitcher = false
+            holder.browser.showTabForPage(page)
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return
