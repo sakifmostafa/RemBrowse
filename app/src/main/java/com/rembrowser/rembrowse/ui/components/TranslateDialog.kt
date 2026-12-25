@@ -116,6 +116,7 @@ fun TranslateDialog(state: TranslationUiState, actions: TranslationActions) {
                 isTranslating && tab?.page?.isEngineReady != true && tab?.downloads == true -> "Downloading the languages. This can take a while."
                 isTranslating -> "Translating…"
                 tab?.foundNothing == true && dialog.pair == tab.page.requested -> TranslationViewModel.NOTHING_TO_TRANSLATE
+                tab?.neverReady == true && dialog.pair == tab.page.requested -> TranslationViewModel.NEVER_READY
                 languages == null -> "Loading the list of languages…"
                 shown != null && shown == dialog.pair -> "This page is translated."
                 dialog.from == null -> "Choose the language of this page."
@@ -124,7 +125,7 @@ fun TranslateDialog(state: TranslationUiState, actions: TranslationActions) {
                     "You may be charged for data on this connection. Download ${TranslationViewModel.sizeLabel(bytes)} now?"
                 bytes == null -> "Checking what has to be downloaded…"
                 bytes == 0L -> "These languages are already on this device."
-                else -> "Downloads ${TranslationViewModel.sizeLabel(bytes)} first, only once for these languages."
+                else -> "Downloads ${TranslationViewModel.sizeLabel(bytes)} first. The files stay on this device."
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,

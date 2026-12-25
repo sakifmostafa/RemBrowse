@@ -313,20 +313,36 @@ class TranslationViewModelTest {
         model.openDialog(tab)
         model.setTo("fr")
         model.translate()
-        translator.say("a", PageLanguage())
-        advanceTimeBy(TranslationViewModel.RELOAD_MILLIS + 1)
-        assertFalse(model.state.tabs["a"]!!.isTranslating)
-        assertNotNull(model.state.dialog!!.error)
-
-        translator.say("a", done())
-        model.setTo("en")
+        // Not even an answer
+        translator.answersTranslate = false
+        model.showOriginal("a")
+        model.openDialog(tab)
         model.setTo("fr")
         model.translate()
-        model.closeDialog()
-        translator.say("a", PageLanguage())
-        advanceTimeBy(TranslationViewModel.RELOAD_MILLIS + 1)
-        assertFalse(model.state.tabs["a"]!!.isTranslating)
-        assertNull("It may be another page by now", model.state.notice)
+        advanceTimeBy(TranslationViewModel.START_MILLIS - 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(2)
+        assertEquals(listOf("a"), translator.cancelled)
+        assertNotNull(model.state.dialog!!.error)
+        assertEquals("Still in the other language", TranslateButton.TRANSLATED, model.button())
+    }
+
+    @Test
+    fun aTranslationThatIsOffIsNotWaitedFor() = runTest {
+        val model = model()
+        translator.say("a", done())
+        model.openDialog(tab)
+        model.setTo("fr")
+        model.translate()
+        // The user stays on the page
+        translator.onTranslationOff("a")
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+        assertNull(model.state.dialog)
+        advanceTimeBy(TranslationViewModel.START_MILLIS + 1)
+        assertNull(model.state.notice)
+        model.openDialog(tab)
+        translator.onTranslationOff("a")
+        assertNotNull("Nothing was waited for", model.state.dialog)
     }
 
     @Test
@@ -337,6 +353,7 @@ class TranslationViewModelTest {
         model.translate()
         translator.say("a", working())
         translator.say("a", PageLanguage())
+        translator.onTranslationOff("a")
         assertEquals(TranslateButton.HIDDEN, model.button())
         assertNull(model.state.dialog)
         advanceTimeBy(TranslationViewModel.SILENCE_MILLIS + 1)
@@ -491,9 +508,12 @@ class TranslationViewModelTest {
         translator.say("a", german)
         model.openDialog(tab)
         model.translate()
-        // Downloading or starting takes as long as it takes: the engine isn't ready yet
         translator.say("a", working())
-        advanceTimeBy(10 * TranslationViewModel.QUIET_MILLIS)
+        // A download that moves takes as long as it takes
+        repeat(5) {
+            translator.sizes[deEn] = size - it
+            advanceTimeBy(TranslationViewModel.DOWNLOAD_MILLIS - 2 * TranslationViewModel.STEP_MILLIS)
+        }
         assertTrue(model.state.tabs["a"]!!.isTranslating)
         model.closeDialog()
         translator.say("a", ready())
@@ -525,6 +545,101 @@ class TranslationViewModelTest {
         assertFalse(model.state.tabs["a"]!!.isTranslating)
     }
 
+    @Test
+    fun anEngineThatNeverGetsReadyIsGivenUp_butMayStillCome() = runTest {
+        translator.sizes[deEn] = size
+        val model = model()
+        translator.say("a", german)
+        model.openDialog(tab)
+        model.translate()
+        translator.say("a", working())
+        advanceTimeBy(TranslationViewModel.READY_MILLIS * 2)
+        assertTrue("Still downloading", model.state.tabs["a"]!!.isTranslating)
+        translator.sizes[deEn] = 0
+        advanceTimeBy(TranslationViewModel.READY_MILLIS + 2 * TranslationViewModel.STEP_MILLIS)
+        assertFalse(model.state.tabs["a"]!!.isTranslating)
+        assertTrue(model.state.tabs["a"]!!.neverReady)
+
+        model.translate()
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        model.closeDialog()
+        translator.say("a", PageLanguage())
+        translator.say("a", working())
+        advanceTimeBy(TranslationViewModel.READY_MILLIS + 2 * TranslationViewModel.STEP_MILLIS)
+        assertEquals(TranslationViewModel.NEVER_READY, model.state.notice)
+        translator.say("a", ready())
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        translator.say("a", done())
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+        assertNull(model.state.notice)
+    }
+
+    @Test
+    fun aDownloadThatStandsStillIsGivenUp() = runTest {
+        translator.sizes[deEn] = size
+        val model = model()
+        translator.say("a", working())
+        advanceTimeBy(TranslationViewModel.DOWNLOAD_MILLIS)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(2 * TranslationViewModel.STEP_MILLIS)
+        assertFalse(model.state.tabs["a"]!!.isTranslating)
+    }
+
+    @Test
+    fun aPageIsNotJudgedWhileTheWindowIsAway() = runTest {
+        val model = model()
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS / 2)
+        model.setWindowShown(false)
+        advanceTimeBy(5 * TranslationViewModel.QUIET_MILLIS)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        assertNull(model.state.notice)
+        model.setWindowShown(true)
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS - 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(TranslationViewModel.STEP_MILLIS + 1)
+        assertEquals(TranslationViewModel.NOTHING_TO_TRANSLATE, model.state.notice)
+    }
+
+    @Test
+    fun tryingAgainKeepsTheLanguagesChosen() = runTest {
+        val frEn = LanguagePair("fr", "en")
+        translator.sizes[frEn] = null
+        val model = model()
+        translator.say("a", german)
+        model.openDialog(tab)
+        model.setFrom("fr")
+        assertNotNull(model.state.dialog!!.error)
+        translator.sizes[frEn] = size
+        model.retry()
+        assertEquals(frEn, model.state.dialog!!.pair)
+        assertEquals(size, model.state.dialog!!.downloadBytes)
+        assertNull(model.state.dialog!!.error)
+    }
+
+    @Test
+    fun noAnswerAboutTheLanguagesOnTheDevice_endsWithAWayToTryAgain() = runTest {
+        translator.downloaded += "fr" to 7L
+        translator.answers = false
+        val model = model()
+        model.loadDownloaded()
+        assertEquals(DownloadedLanguages.Loading, model.state.downloaded)
+        advanceTimeBy(TranslationViewModel.LIST_MILLIS + 1)
+        assertTrue(model.state.downloaded is DownloadedLanguages.Failed)
+        translator.answers = true
+        model.loadDownloaded(evenIfFetched = true)
+        assertTrue(model.state.downloaded is DownloadedLanguages.Ready)
+
+        translator.answers = false
+        model.removeDownloaded("fr")
+        assertTrue(model.state.isRemoving)
+        advanceTimeBy(TranslationViewModel.LIST_MILLIS + 1)
+        assertEquals("That couldn't be removed. Try again.", model.state.notice)
+        advanceTimeBy(TranslationViewModel.LIST_MILLIS + 1)
+        assertFalse(model.state.isRemoving)
+        assertTrue(model.state.downloaded is DownloadedLanguages.Failed)
+    }
+
     // Private tabs
 
     @Test
@@ -538,6 +653,7 @@ class TranslationViewModelTest {
         model.setTo("fr")
         model.translate()
         assertEquals("It is translated all the same", 1, translator.translations.size)
+        assertEquals("Nor kept by the engine", listOf("a"), translator.unremembered)
         assertEquals(TranslationSettings(), store.load())
         assertEquals(TranslationSettings(), model.state.settings)
 

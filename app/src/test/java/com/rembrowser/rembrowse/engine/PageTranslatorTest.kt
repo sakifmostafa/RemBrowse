@@ -5,6 +5,7 @@ import com.rembrowser.rembrowse.data.SharedPrefsTranslationStore
 import com.rembrowser.rembrowse.engine.GeckoPageTranslator.Companion.appLanguageOf
 import com.rembrowser.rembrowse.engine.GeckoPageTranslator.Companion.downloadedLanguages
 import com.rembrowser.rembrowse.model.DownloadedLanguage
+import com.rembrowser.rembrowse.model.LanguagePair
 import com.rembrowser.rembrowse.model.Languages
 import com.rembrowser.rembrowse.model.PageLanguage
 import com.rembrowser.rembrowse.model.TranslationSettings
@@ -15,40 +16,169 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PageTranslatorTest {
+    private class Commands : TranslationCommands {
+        val calls = mutableListOf<String>()
+        override fun translate(session: GeckoSession, pair: LanguagePair): GeckoResult<Void> {
+            calls += "${pair.from}-${pair.to}"
+            return GeckoResult.fromValue(null)
+        }
+        override fun restore(session: GeckoSession): GeckoResult<Void>? {
+            calls += "restore"
+            return GeckoResult.fromValue(null)
+        }
+        override fun forgetLanguages() {
+            calls += "forget"
+        }
+    }
+
+    private val commands = Commands()
+    private val told = mutableListOf<PageLanguage?>()
+    private var off = 0
+    private val session = GeckoSession()
+    private val translator = GeckoPageTranslator(commands).apply {
+        onPageChanged = { _, page -> told += page }
+        onTranslationOff = { off++ }
+        watch("a", session)
+    }
+    private val deEn = LanguagePair("de", "en")
+    private val deFr = LanguagePair("de", "fr")
+    private val german = PageLanguage(language = "de", isSupported = true, isForeign = true)
+    private fun done(pair: LanguagePair = deEn) = german.copy(requested = pair, hasVisibleChange = true, isEngineReady = true)
+
+    private fun arrive(url: String, state: PageLanguage? = PageLanguage()) {
+        translator.onPageStart("a")
+        state?.let { translator.onState("a", it) }
+        translator.onLocationChange("a", url)
+    }
+
+    private fun translate(pair: LanguagePair, keepsLanguage: Boolean = true) {
+        translator.translate("a", pair, keepsLanguage) { }
+        ShadowLooper.idleMainLooper()
+    }
+
+    /** The page at [ONE] translated, and the engine told to load it again, which it calls untouched at once. */
+    private fun translated() {
+        arrive(ONE)
+        translator.onState("a", german)
+        translate(deEn)
+        translator.onState("a", done())
+    }
+
+    private fun restored() {
+        translator.onState("a", done().copy(hasVisibleChange = false))
+        translator.onState("a", german.copy(isEngineReady = true))
+    }
+
     @Test
     fun whatIsKnownOfAPageGoesWithIt_unlessTheEngineSpeaksOfTheNext() {
-        val translator = GeckoPageTranslator()
-        val told = mutableListOf<PageLanguage?>()
-        translator.onPageChanged = { _, page -> told += page }
-        val session = GeckoSession()
-        translator.watch("a", session)
-        val engine = session.translationsSessionDelegate!!
-
-        // A page it can translate: it speaks just before the address changes
-        translator.onPageStart("a")
-        engine.onTranslationStateChange(session, null)
-        translator.onLocationChange("a")
-        assertEquals(1, told.size)
+        arrive(ONE)
+        assertEquals(listOf<PageLanguage?>(PageLanguage()), told)
 
         // An address changed without a new page (a hash)
-        translator.onLocationChange("a")
+        translator.onLocationChange("a", "$ONE#x")
         assertEquals(1, told.size)
 
         // A page it says nothing of
         translator.onPageStart("a")
         assertEquals("The old page is still there", 1, told.size)
-        translator.onLocationChange("a")
-        assertEquals(listOf(null, null), told)
+        translator.onLocationChange("a", TWO)
+        assertEquals(listOf(PageLanguage(), null), told)
 
         translator.forget("a")
         assertNull(session.translationsSessionDelegate)
+    }
+
+    @Test
+    fun aPageLeftDoesntSpeakForTheNext_untilItIsBack() {
+        arrive(ONE)
+        translate(deEn)
+        translator.onState("a", german.copy(requested = deEn))
+        arrive(TWO)
+        assertEquals(PageLanguage(), told.last())
+        val count = told.size
+        translator.onState("a", german.copy(requested = deEn, isEngineReady = true))
+        translator.onState("a", german.copy(hasFailed = true))
+        assertEquals(count, told.size)
+
+        arrive(ONE, done())
+        assertEquals(done(), told.last())
+        translator.onState("a", done().copy(language = "nl"))
+        assertEquals("It is that page's own again", "nl", told.last()!!.language)
+    }
+
+    @Test
+    fun showOriginalThenStay_isStillTranslated_andBothWaysOutLoadItAgain() {
+        translated()
+        translator.showOriginal("a")
+        restored()
+        translator.onStayed("a")
+        assertEquals(done(), told.last())
+
+        commands.calls.clear()
+        translator.showOriginal("a")
+        translate(deFr)
+        assertEquals("Not asked for before the page has loaded", listOf("restore", "restore"), commands.calls)
+        arrive(ONE)
+        ShadowLooper.idleMainLooper()
+        assertEquals("de-fr", commands.calls.last())
+        assertEquals(PageLanguage(), told.last())
+        translator.onState("a", done(deFr))
+        assertEquals(deFr, told.last()!!.shown)
+    }
+
+    @Test
+    fun anotherLanguageThenStay_translatesNoLaterPage() {
+        translated()
+        translate(deFr)
+        restored()
+        val before = off
+        translator.onStayed("a")
+        assertEquals(before + 1, off)
+        assertEquals(done(), told.last())
+        arrive(TWO)
+        arrive(ONE)
+        assertEquals(listOf("de-en", "restore"), commands.calls)
+    }
+
+    @Test
+    fun anotherLanguage_isDroppedWhenAnotherPageComes_orWhenGivenUp() {
+        translated()
+        translate(deFr)
+        restored()
+        val before = off
+        arrive(TWO)
+        assertEquals(before + 1, off)
+
+        translate(deEn)
+        translator.onState("a", done())
+        translate(deFr)
+        restored()
+        translator.cancel("a")
+        assertEquals(done(), told.last())
+        arrive(TWO)
+        assertFalse("de-fr" in commands.calls)
+        assertEquals(PageLanguage(), told.last())
+    }
+
+    @Test
+    fun theEngineForgetsTheLanguageOfAPrivatePage_alsoAfterAReload() {
+        arrive(ONE)
+        translate(deEn, keepsLanguage = false)
+        assertEquals(listOf("de-en", "forget"), commands.calls)
+        translator.onState("a", done())
+        translate(deFr, keepsLanguage = false)
+        arrive(ONE)
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("restore", "de-fr", "forget"), commands.calls.drop(2))
     }
 
     @Test
@@ -99,5 +229,10 @@ class PageTranslatorTest {
         val settings = TranslationSettings(offer = false, target = "fr", neverLanguages = setOf("de"), neverSites = setOf("example.de"))
         SharedPrefsTranslationStore(context).save(settings)
         assertEquals(settings, SharedPrefsTranslationStore(context).load())
+    }
+
+    private companion object {
+        const val ONE = "https://www.example.de/"
+        const val TWO = "https://www.example.de/zwei"
     }
 }

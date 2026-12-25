@@ -840,6 +840,7 @@ class MainActivity : ComponentActivity() {
         holder.browser.setWindowShown(true)
         holder.keepAlive.setWindowShown(true)
         holder.sync.setWindowShown(true)
+        holder.translation.setWindowShown(true)
         // Only a window on screen can show the system's permission dialog
         holder.androidPermissions.attach(launchAndroidPermissions)
     }
@@ -851,6 +852,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         holder.browser.setWindowShown(false)
+        holder.translation.setWindowShown(false)
         // Being re-created is not leaving the screen
         if (!isChangingConfigurations) {
             holder.keepAlive.setWindowShown(false)

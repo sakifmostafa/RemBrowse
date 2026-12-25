@@ -25,6 +25,12 @@ interface PageTranslator {
     var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit
 
     /**
+     * Told when nothing will come of a translation asked for before: another page has come in the
+     * tab, or the user stayed on the page when it had to load again. Also told when none was.
+     */
+    var onTranslationOff: (tabId: String) -> Unit
+
+    /**
      * Turns the engine's translations on or off for the pages that load from now on. On, it finds
      * out every page's language, for which it fetches the list of languages if it isn't here yet;
      * off, it does nothing.
@@ -46,54 +52,157 @@ interface PageTranslator {
 
     /**
      * Translates the page in [tabId], downloading what is missing. True means that the engine took
-     * it on, not that it worked: [onPageChanged] tells. A page already translated is loaded again.
+     * it on, not that it worked: [onPageChanged] tells. A page already translated is loaded again
+     * first. [keepsLanguage]: the engine may remember which language it was.
      */
-    fun translate(tabId: String, pair: LanguagePair, onResult: (Boolean) -> Unit)
+    fun translate(tabId: String, pair: LanguagePair, keepsLanguage: Boolean, onResult: (Boolean) -> Unit)
 
-    /** Loads the page again, as it was. */
+    /** Gives up a translation that still waits for its page to load again. */
+    fun cancel(tabId: String)
+
+    /** Loads the page again, as it was. Until it has, it counts as translated. */
     fun showOriginal(tabId: String)
     fun loadDownloaded(onResult: (List<DownloadedLanguage>?) -> Unit)
     fun removeDownloaded(code: String, onResult: (Boolean) -> Unit)
     fun removeAllDownloaded(onResult: (Boolean) -> Unit)
 }
 
-class GeckoPageTranslator : PageTranslator {
+/** What is asked of the engine about a page's translation; replaced in tests. */
+internal interface TranslationCommands {
+    fun translate(session: GeckoSession, pair: LanguagePair): GeckoResult<Void>
+
+    /** Loads the page again. */
+    fun restore(session: GeckoSession): GeckoResult<Void>?
+
+    /** Empties the engine's list of the languages last translated into. */
+    fun forgetLanguages()
+}
+
+private object GeckoTranslationCommands : TranslationCommands {
+    override fun translate(session: GeckoSession, pair: LanguagePair): GeckoResult<Void> =
+        session.sessionTranslation?.translate(pair.from, pair.to, TranslationOptions.Builder().downloadModel(true).build())
+            ?: GeckoResult.fromException(IllegalStateException("No translations"))
+
+    override fun restore(session: GeckoSession): GeckoResult<Void>? = session.sessionTranslation?.restoreOriginalPage()
+
+    override fun forgetLanguages() {
+        GeckoPreferenceController.clearGeckoUserPref(RECENT_LANGUAGES_PREF)
+            .accept({ }, { Log.w(TAG, "The engine kept its list of languages", it) })
+    }
+
+    private const val RECENT_LANGUAGES_PREF = "browser.translations.mostRecentTargetLanguages"
+}
+
+class GeckoPageTranslator internal constructor(private val commands: TranslationCommands) : PageTranslator {
+    constructor() : this(GeckoTranslationCommands)
+
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
 
-    private val sessions = mutableMapOf<String, GeckoSession>()
+    override var onTranslationOff: (tabId: String) -> Unit = { }
 
-    /** Tabs a new document is on its way to; true once the engine has spoken of a page since. */
-    private val arriving = mutableMapOf<String, Boolean>()
+    private class Again(val pair: LanguagePair, val keepsLanguage: Boolean, val onResult: (Boolean) -> Unit)
+
+    private class WatchedTab(val session: GeckoSession) {
+        /** A new document is on its way. */
+        var isArriving = false
+
+        /** The last the engine said since the address last changed. */
+        var latest: PageLanguage? = null
+
+        /** [latest] was not about the page here, as far as could be told. */
+        var isLatestStray = false
+
+        /** What was told of the page here. */
+        var page: PageLanguage? = null
+
+        /** The translation asked for on the page here. */
+        var asked: LanguagePair? = null
+
+        /** The page as it was when the engine was told to load it again, until a page comes. */
+        var restoring: PageLanguage? = null
+
+        /** To be asked for once the page has loaded again. */
+        var again: Again? = null
+        var url: String? = null
+    }
+
+    private val tabs = mutableMapOf<String, WatchedTab>()
 
     fun watch(tabId: String, session: GeckoSession) {
-        sessions[tabId] = session
+        tabs[tabId] = WatchedTab(session)
         session.translationsSessionDelegate = object : SessionTranslation.Delegate {
             override fun onTranslationStateChange(session: GeckoSession, state: TranslationState?) {
-                if (tabId in arriving) arriving[tabId] = true
-                onPageChanged(tabId, state?.toPageLanguage())
+                state?.let { onState(tabId, it.toPageLanguage()) }
             }
         }
     }
 
+    /**
+     * A page that was left lives on in the engine's back/forward cache and still speaks, for the
+     * tab: a translation nobody asked for here, or its failure, is that page's.
+     */
+    internal fun onState(tabId: String, state: PageLanguage) {
+        val tab = tabs[tabId] ?: return
+        val isStray = if (state.requested != null) state.requested != tab.asked else state.hasFailed && tab.asked == null
+        tab.latest = state
+        tab.isLatestStray = isStray
+        if (!isStray && tab.again == null) tell(tabId, tab, state)
+    }
+
+    private fun tell(tabId: String, tab: WatchedTab, state: PageLanguage?) {
+        val before = tab.restoring
+        val page = if (before == null || state == null || state.hasFailed) state else state.stillTranslated(before)
+        if (page == tab.page && page != null) return
+        tab.page = page
+        onPageChanged(tabId, page)
+    }
+
     fun onPageStart(tabId: String) {
-        arriving[tabId] = false
+        val tab = tabs[tabId] ?: return
+        tab.isArriving = true
+        tab.latest = null
+        tab.isLatestStray = false
     }
 
     /**
      * The engine speaks of every page it can translate just before it reports its address
      * (TranslationsParent.onLocationChange, called from GeckoViewNavigation), and says nothing of
-     * the others: a PDF, about:, an error page. What was known of the page before goes then.
+     * the others: a PDF, about:, an error page. So what it said last is about the page that has
+     * come, also when that is one gone back to, with its translation.
      */
-    fun onLocationChange(tabId: String) {
-        if (arriving.remove(tabId) == false) onPageChanged(tabId, null)
+    fun onLocationChange(tabId: String, url: String?) {
+        val tab = tabs[tabId] ?: return
+        val isSameAddress = url != null && url.substringBefore('#') == tab.url?.substringBefore('#')
+        tab.url = url
+        if (!tab.isArriving && !tab.isLatestStray) return
+        val page = tab.latest
+        val again = tab.again
+        tab.isArriving = false
+        tab.isLatestStray = false
+        tab.again = null
+        tab.restoring = null
+        tab.asked = page?.requested
+        tell(tabId, tab, page)
+        if (again != null && page != null && isSameAddress) start(tab, again) else onTranslationOff(tabId)
+    }
+
+    /** The user was asked whether the page may be left, or its form sent again, and said no. */
+    fun onStayed(tabId: String) {
+        val tab = tabs[tabId] ?: return
+        tab.isArriving = false
+        if (tab.again == null) return
+        onTranslationOff(tabId)
+        cancel(tabId)
     }
 
     /** The page's process died, and its translation with it. */
-    fun onPageGone(tabId: String) = onPageChanged(tabId, null)
+    fun onPageGone(tabId: String) {
+        tabs[tabId]?.let { tabs[tabId] = WatchedTab(it.session) }
+        onPageChanged(tabId, null)
+    }
 
     fun forget(tabId: String) {
-        sessions.remove(tabId)?.translationsSessionDelegate = null
-        arriving.remove(tabId)
+        tabs.remove(tabId)?.session?.translationsSessionDelegate = null
         onPageChanged(tabId, null)
     }
 
@@ -106,7 +215,7 @@ class GeckoPageTranslator : PageTranslator {
         ).succeeded("turn translations on or off", onResult)
 
     override fun wake(tabId: String, onResult: (Boolean) -> Unit) = setPref(true) { isOn ->
-        val translation = sessions[tabId]?.sessionTranslation
+        val translation = tabs[tabId]?.session?.sessionTranslation
         if (!isOn || translation == null) return@setPref onResult(false)
         // The engine takes up a page when its address changes, or when anything is asked of its
         // translations: this question asks for nothing else, and fails where there are none
@@ -126,14 +235,42 @@ class GeckoPageTranslator : PageTranslator {
     override fun downloadSize(pair: LanguagePair, onResult: (Long?) -> Unit) =
         RuntimeTranslation.checkPairDownloadSize(pair.from, pair.to).answer("download size", onResult)
 
-    override fun translate(tabId: String, pair: LanguagePair, onResult: (Boolean) -> Unit) {
-        val translation = sessions[tabId]?.sessionTranslation ?: return onResult(false)
-        translation.translate(pair.from, pair.to, TranslationOptions.Builder().downloadModel(true).build())
-            .succeeded("translate", onResult)
+    // The engine can load a page again and translate it by itself, but doesn't notice when the
+    // user stays on the page: it then translates whatever page comes next. So it is asked twice.
+    override fun translate(tabId: String, pair: LanguagePair, keepsLanguage: Boolean, onResult: (Boolean) -> Unit) {
+        val tab = tabs[tabId] ?: return onResult(false)
+        val request = Again(pair, keepsLanguage, onResult)
+        if (tab.page?.requested == null) return start(tab, request)
+        tab.again = request
+        restore(tab)
+    }
+
+    private fun start(tab: WatchedTab, request: Again) {
+        tab.asked = request.pair
+        commands.translate(tab.session, request.pair).succeeded("translate") { started ->
+            // The engine keeps a list of the languages translated into, which nothing here needs
+            if (!request.keepsLanguage) commands.forgetLanguages()
+            request.onResult(started)
+        }
+    }
+
+    override fun cancel(tabId: String) {
+        val tab = tabs[tabId] ?: return
+        if (tab.again == null) return
+        tab.again = null
+        // What it said meanwhile was kept back
+        tab.latest?.takeUnless { tab.isLatestStray }?.let { tell(tabId, tab, it) }
     }
 
     override fun showOriginal(tabId: String) {
-        sessions[tabId]?.sessionTranslation?.restoreOriginalPage()?.succeeded("show original") { }
+        val tab = tabs[tabId] ?: return
+        tab.again = null
+        restore(tab)
+    }
+
+    private fun restore(tab: WatchedTab) {
+        tab.restoring = tab.restoring ?: tab.page?.takeIf { it.requested != null }
+        commands.restore(tab.session)?.succeeded("show original") { }
     }
 
     override fun loadDownloaded(onResult: (List<DownloadedLanguage>?) -> Unit) {
@@ -198,6 +335,15 @@ class GeckoPageTranslator : PageTranslator {
     companion object {
         /** Between two other languages, the engine translates into English first. */
         internal const val PIVOT = "en"
+
+        /**
+         * Told to load a page again, the engine calls it untouched at once. It isn't before it has
+         * loaded, and never when the user stays on it.
+         */
+        private fun PageLanguage.stillTranslated(before: PageLanguage) = before.copy(
+            hasVisibleChange = hasVisibleChange || before.hasVisibleChange,
+            isEngineReady = isEngineReady || before.isEngineReady
+        )
 
         internal fun TranslationState.toPageLanguage() = PageLanguage(
             language = detectedLanguages?.docLangTag,

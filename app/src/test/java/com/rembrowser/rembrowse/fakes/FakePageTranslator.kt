@@ -9,6 +9,7 @@ import com.rembrowser.rembrowse.model.TranslationLanguages
 /** Answers at once, and leaves what becomes of a page to the test ([say]). */
 class FakePageTranslator : PageTranslator {
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
+    override var onTranslationOff: (tabId: String) -> Unit = { }
 
     var isSupported = true
     var languages: TranslationLanguages? = TranslationLanguages(
@@ -19,11 +20,20 @@ class FakePageTranslator : PageTranslator {
     /** What a pair downloads; null: it can't be found out. Pairs not named download nothing. */
     val sizes = mutableMapOf<LanguagePair, Long?>()
     var accepts = true
+
+    /** False: a translation asked for is never answered. */
+    var answersTranslate = true
     val downloaded = mutableMapOf<String, Long>()
     var listsDownloaded = true
     var removes = true
 
+    /** False: requests about the languages on the device are never answered. */
+    var answers = true
+
     val translations = mutableListOf<Pair<String, LanguagePair>>()
+    /** Tabs whose translation the engine was told not to remember, and those given up. */
+    val unremembered = mutableListOf<String>()
+    val cancelled = mutableListOf<String>()
     val originals = mutableListOf<String>()
 
     /** Set to hold back the answers about sizes until the test gives them. */
@@ -65,9 +75,14 @@ class FakePageTranslator : PageTranslator {
         heldSizes?.add(answer) ?: answer()
     }
 
-    override fun translate(tabId: String, pair: LanguagePair, onResult: (Boolean) -> Unit) {
+    override fun translate(tabId: String, pair: LanguagePair, keepsLanguage: Boolean, onResult: (Boolean) -> Unit) {
         translations += tabId to pair
-        onResult(accepts)
+        if (!keepsLanguage) unremembered += tabId
+        if (answersTranslate) onResult(accepts)
+    }
+
+    override fun cancel(tabId: String) {
+        cancelled += tabId
     }
 
     override fun showOriginal(tabId: String) {
@@ -76,10 +91,12 @@ class FakePageTranslator : PageTranslator {
 
     override fun loadDownloaded(onResult: (List<DownloadedLanguage>?) -> Unit) {
         listCalls++
+        if (!answers) return
         onResult(if (listsDownloaded) downloaded.map { DownloadedLanguage(it.key, it.value) } else null)
     }
 
     override fun removeDownloaded(code: String, onResult: (Boolean) -> Unit) {
+        if (!answers) return
         if (removes) downloaded -= code
         onResult(removes)
     }

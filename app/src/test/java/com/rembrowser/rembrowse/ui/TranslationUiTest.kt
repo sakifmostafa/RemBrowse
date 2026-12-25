@@ -146,7 +146,7 @@ class TranslationUiTest {
         composeRule.onNodeWithTag("translate_from", useUnmergedTree = false).assertTextContains("German")
         composeRule.onNodeWithTag("translate_to").assertTextContains("English")
         composeRule.onNodeWithTag("translate_status", useUnmergedTree = true)
-            .assertTextEquals("Downloads about 23 MB first, only once for these languages.")
+            .assertTextEquals("Downloads about 23 MB first. The files stay on this device.")
         composeRule.onNodeWithTag("translate_never_language").performScrollTo().assertIsDisplayed()
         picture("dialog")
         composeRule.onNodeWithTag("translate_start").performScrollTo().performClick()

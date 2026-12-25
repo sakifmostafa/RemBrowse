@@ -565,7 +565,11 @@ class GeckoBrowserEngine(
             context = appContext,
             uploads = uploads,
             page = handle.page,
-            onStayed = { handle.page.stayed()?.let(handle::reportStayed) }
+            onStayed = {
+                handle.page.stayed()?.let(handle::reportStayed)
+                pageTranslator.onStayed(tabId)
+            },
+            onNotSentAgain = { pageTranslator.onStayed(tabId) }
         )
 
         geckoSession.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -589,7 +593,7 @@ class GeckoBrowserEngine(
                     )
                 }
                 sitePermissions.onLocationChange(handle, url, perms)
-                pageTranslator.onLocationChange(tabId)
+                pageTranslator.onLocationChange(tabId, url)
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -1306,7 +1310,9 @@ private class GeckoPagePrompts(
     private val uploads: UploadCache,
     private val page: TabPage,
     /** The user was asked whether to leave the page, and stays. */
-    private val onStayed: () -> Unit
+    private val onStayed: () -> Unit,
+    /** The page isn't loaded again, as that would send its form once more. */
+    private val onNotSentAgain: () -> Unit
 ) : PromptDelegate {
 
     /** What backs out of each prompt still open, by its id. */
@@ -1423,6 +1429,7 @@ private class GeckoPagePrompts(
     ): GeckoResult<PromptDelegate.PromptResponse> = present(prompt) { id, completer ->
         val answer = { again: Boolean ->
             completer.complete { prompt.confirm(if (again) AllowOrDeny.ALLOW else AllowOrDeny.DENY) }
+            if (!again) onNotSentAgain()
         }
         PagePrompt.Confirm(
             id = id,

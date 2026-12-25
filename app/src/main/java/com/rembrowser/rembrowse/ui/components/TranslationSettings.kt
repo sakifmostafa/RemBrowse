@@ -40,13 +40,16 @@ fun TranslationSettingsSection(state: TranslationUiState, actions: TranslationAc
 
     Quiet(
         "Pages are translated on this device and their text isn't sent anywhere. " +
-            "The languages come from Mozilla's servers, once each, when you first translate."
+            "A language's files come from Mozilla's servers when you first translate it, " +
+            "and the translator itself (about 1 MB) with the first of them."
     )
     Spacer(modifier = Modifier.height(8.dp))
     Quiet(
         "To find pages to offer, RemBrowse gets the list of languages from Mozilla too. " +
             "With the offer turned off, it does so only when you open Translate page. " +
-            "Once the list is on this device, the browser engine checks it for changes about once a day."
+            "Once the list is on this device, the browser engine checks it for changes about once a day. " +
+            "When Mozilla has improved a language you have downloaded, the engine may replace its files then, " +
+            "without asking and on any connection. Remove a language to stop that."
     )
     if (state.isSupported == false) {
         Spacer(modifier = Modifier.height(12.dp))
