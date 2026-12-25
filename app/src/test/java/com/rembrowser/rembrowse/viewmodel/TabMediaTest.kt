@@ -42,17 +42,14 @@ class TabMediaTest {
     }
 
     @Test
-    fun withPagesKeptRunning_aPageWithMediaIsStillNotActive_norWhenPaused() {
+    fun withPagesKeptRunning_aPageOnScreenStaysActive_whateverItPlays() {
         viewModel.setKeepPagesRunningInBackground(true)
         val music = viewModel.openNewTab("https://music.example/")
         viewModel.setWindowShown(false)
-        assertTrue(active(music))
-        page(music).simulateMedia(playing)
-        assertFalse(active(music))
-        page(music).simulateMedia(playing.copy(playing = false))
-        assertFalse("Shown again, it might go on by itself", active(music))
-        page(music).simulateMedia(TabMedia(presence = MediaPresence.ENDED))
-        assertTrue(active(music))
+        for (media in listOf(playing, playing.copy(playing = false), TabMedia(presence = MediaPresence.ENDED), null)) {
+            page(music).simulateMedia(media)
+            assertTrue("A site that pauses itself when hidden must not notice: $media", active(music))
+        }
     }
 
     @Test

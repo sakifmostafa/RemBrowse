@@ -41,7 +41,6 @@ import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SiteDataNotice
 import com.rembrowser.rembrowse.model.MediaCommand
-import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.VideoNotice
@@ -405,11 +404,11 @@ class BrowserViewModel(
 
         override fun onMediaChanged(tabId: String, media: TabMedia?) {
             if (media != null && _uiState.value.tabs.none { it.id == tabId }) return
-            val before = _tabMedia.value[tabId]
+            val wasAudible = _tabMedia.value[tabId]?.audible == true
             _tabMedia.update { if (media == null) it - tabId else it + (tabId to media) }
             showTabSounds()
             // The engine is told which pages are to play on: see syncSessions
-            if (before?.audible != media?.audible || before?.presence != media?.presence) syncSessions()
+            if (wasAudible != (media?.audible == true)) syncSessions()
         }
 
         override fun onDownloadRequested(request: DownloadRequest) {
@@ -2281,14 +2280,11 @@ class BrowserViewModel(
             // screen running then. A call keeps running wherever it is.
             val windowCounts = windowShown || state.settings.keepPagesRunningInBackground
             val coveredBy = pictureInPictureTabId ?: fullscreenId
-            // Active, a video nobody sees would keep the screen on over other apps, and go on being
-            // decoded. Paused too: a page shown again might go on playing by itself.
-            val media = _tabMedia.value[tab.id]
-            val playsUnseen = !windowShown && media?.presence == MediaPresence.CONTROLLED
-            val seen = inPane && windowCounts && !playsUnseen && (coveredBy == null || tab.id == coveredBy)
+            val seen = inPane && windowCounts && (coveredBy == null || tab.id == coveredBy)
             session.setVisible(seen || tab.id in recordingTabIds)
-            // What plays goes on in an inactive page too
-            session.setKeepsPlaying(state.settings.keepPlayingInBackground && media?.audible == true)
+            // What plays goes on in an inactive page too. It is no reason to keep one active: a
+            // video nobody sees would keep the screen on over other apps, and go on being decoded.
+            session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
     }
