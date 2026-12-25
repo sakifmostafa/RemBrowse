@@ -35,6 +35,12 @@ internal class HttpsUpgrades(private val prefs: SharedPreferences) {
         write(tabId, read(tabId).filterNot { it.startsWith(server) })
     }
 
+    /** Drops what is kept of tabs that are no more, such as those not reopened at the start. */
+    fun keepOnly(tabIds: Set<String>) {
+        val gone = prefs.all.keys - tabIds
+        if (gone.isNotEmpty()) prefs.edit { gone.forEach { remove(it) } }
+    }
+
     fun forgetTab(tabId: String) = write(tabId, emptyList())
 
     private fun read(tabId: String): List<String> =

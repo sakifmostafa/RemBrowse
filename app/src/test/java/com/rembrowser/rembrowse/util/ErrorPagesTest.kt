@@ -68,7 +68,7 @@ class ErrorPagesTest {
         assertTrue(html.contains("if (open.hasAttribute('aria-disabled')) wait(); else document.reloadWithHttpsOnlyException();"))
         assertTrue(html.contains("}, 1000);"))
         assertTrue(html.contains("addEventListener('blur', hold);"))
-        assertTrue(html.contains("addEventListener('focus', wait);"))
+        assertTrue(html.contains("addEventListener('focus', function () { if (open.hasAttribute('aria-disabled')) wait(); });"))
         assertFalse("No way round the wait", html.contains("onclick=\"document.reload"))
     }
 

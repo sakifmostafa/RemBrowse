@@ -1066,6 +1066,8 @@ class GeckoBrowserEngine(
         deletePrivateUploads()
     }
 
+    override fun onTabsRestored(tabIds: Set<String>) = upgrades.keepOnly(tabIds)
+
     override fun setHttpsOnly(enabled: Boolean) {
         httpsOnly = enabled
         runOnMain {

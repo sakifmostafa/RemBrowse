@@ -530,6 +530,7 @@ class BrowserViewModel(
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
         engine.setHttpsOnly(persisted.settings.httpsOnly)
+        engine.onTabsRestored(validTabIds)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),

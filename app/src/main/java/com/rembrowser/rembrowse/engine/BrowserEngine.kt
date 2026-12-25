@@ -254,6 +254,9 @@ interface BrowserEngine {
      */
     fun setHttpsOnly(enabled: Boolean) {}
 
+    /** The tabs there are at the start: what the engine kept of any other is dropped. */
+    fun onTabsRestored(tabIds: Set<String>) {}
+
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {
         onResult(emptyList())

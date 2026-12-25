@@ -44,7 +44,7 @@ object ErrorPages {
                   if (open.hasAttribute('aria-disabled')) wait(); else document.reloadWithHttpsOnlyException();
                 });
                 addEventListener('blur', hold);
-                addEventListener('focus', wait);
+                addEventListener('focus', function () { if (open.hasAttribute('aria-disabled')) wait(); });
                 wait();
               })();
             </script>

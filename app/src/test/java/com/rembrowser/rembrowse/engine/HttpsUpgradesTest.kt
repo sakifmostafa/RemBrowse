@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.engine
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,15 @@ class HttpsUpgradesTest {
         assertFalse(restarted.wasUpgraded("b", "https://old.example/page"))
         assertFalse(restarted.wasUpgraded("a", "https://old.example/other"))
         assertFalse(prefs.all.values.joinToString().contains("old.example"))
+    }
+
+    @Test
+    fun tabsNotReopenedLeaveNothing() {
+        upgrades.upgraded("a", "https://old.example/")
+        upgrades.upgraded("b", "https://old.example/")
+        upgrades.keepOnly(setOf("a", "c"))
+        assertTrue(upgrades.wasUpgraded("a", "https://old.example/"))
+        assertEquals(setOf("a"), prefs.all.keys)
     }
 
     @Test
