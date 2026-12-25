@@ -11,8 +11,11 @@ interface DevTools {
     /** The tabs whose tools are open, by id, and what those are doing. */
     val open: StateFlow<Map<String, DevToolsState>>
 
-    /** Opens the tools for [tabId]'s page to do [task]; the ones already open do it at once. */
-    fun show(tabId: String, task: DevToolsTask = DevToolsTask.Show())
+    /**
+     * Opens the tools for [tabId]'s page to do [task]; the ones already open do it at once. False when
+     * there is no page to look into: the tab sleeps, or has only RemBrowse's own in it.
+     */
+    fun show(tabId: String, task: DevToolsTask = DevToolsTask.Show()): Boolean
 
     /** Gives a click or tap on the page back to the page, after [DevToolsTask.PickElement]. */
     fun stopPicking(tabId: String)

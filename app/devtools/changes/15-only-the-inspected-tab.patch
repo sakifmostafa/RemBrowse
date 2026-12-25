@@ -1,0 +1,126 @@
+Only the tab the tools were opened for: a request can't name a window of another one, or a file of the device
+
+diff --git a/chrome/devtools/modules/devtools/server/actors/inspector/walker.js b/chrome/devtools/modules/devtools/server/actors/inspector/walker.js
+--- a/chrome/devtools/modules/devtools/server/actors/inspector/walker.js
++++ b/chrome/devtools/modules/devtools/server/actors/inspector/walker.js
+@@ -513,6 +513,13 @@ class WalkerActor extends Actor {
+       return actor;
+     }
+ 
++    // RemBrowse: requests can name a window by its id, or a property that leads to one. Others of
++    // the same site can be in this process, and only this tab's may be reached
++    const tab = node.documentGlobal?.browsingContext?.browserId;
++    if (tab && tab !== this.targetActor.sessionContext.browserId) {
++      throw new Error("These tools are for another tab");
++    }
++
+     actor = new NodeActor(this, node);
+ 
+     // Add the node actor as a child of this walker actor, assigning
+diff --git a/chrome/devtools/modules/devtools/server/actors/network-monitor/network-parent.js b/chrome/devtools/modules/devtools/server/actors/network-monitor/network-parent.js
+--- a/chrome/devtools/modules/devtools/server/actors/network-monitor/network-parent.js
++++ b/chrome/devtools/modules/devtools/server/actors/network-monitor/network-parent.js
+@@ -157,12 +157,9 @@ class NetworkParentActor extends Actor {
+     this.networkEventWatcher.setPersist(enabled);
+   }
+ 
+-  override(url, path) {
+-    if (!this.networkEventWatcher) {
+-      throw new Error("Not listening for network events");
+-    }
+-    this.networkEventWatcher.override(url, path);
+-    return {};
++  // RemBrowse: a page gets no files of the device, neither here nor in setLocalModeMappings
++  override() {
++    throw new Error("Not in RemBrowse");
+   }
+ 
+   removeOverride(url) {
+@@ -172,11 +169,8 @@ class NetworkParentActor extends Actor {
+     this.networkEventWatcher.removeOverride(url);
+   }
+ 
+-  setLocalModeMappings(mappings) {
+-    if (!this.networkEventWatcher) {
+-      throw new Error("Not listening for network events");
+-    }
+-    this.networkEventWatcher.setLocalModeMappings(mappings);
++  setLocalModeMappings() {
++    throw new Error("Not in RemBrowse");
+   }
+ 
+   setBodyLimit(bodyLimit) {
+diff --git a/chrome/devtools/modules/devtools/server/actors/screenshot.js b/chrome/devtools/modules/devtools/server/actors/screenshot.js
+--- a/chrome/devtools/modules/devtools/server/actors/screenshot.js
++++ b/chrome/devtools/modules/devtools/server/actors/screenshot.js
+@@ -20,6 +20,11 @@ exports.ScreenshotActor = class ScreenshotActor extends Actor {
+ 
+   async capture(args) {
+     const browsingContext = BrowsingContext.get(args.browsingContextID);
++    // RemBrowse: the one tab this connection is for, see createRootActor in
++    // client/rembrowse/server.js
++    if (browsingContext?.browserId !== this.conn.rootActor.browserId) {
++      throw new Error("These tools are for another tab");
++    }
+     return captureScreenshot(args, browsingContext);
+   }
+ };
+diff --git a/chrome/devtools/modules/devtools/server/actors/targets/window-global.js b/chrome/devtools/modules/devtools/server/actors/targets/window-global.js
+--- a/chrome/devtools/modules/devtools/server/actors/targets/window-global.js
++++ b/chrome/devtools/modules/devtools/server/actors/targets/window-global.js
+@@ -991,7 +991,8 @@ class WindowGlobalTargetActor extends BaseTargetActor {
+     } catch (e) {
+       // ignore
+     }
+-    if (!win) {
++    // RemBrowse: nor one of another tab in this process
++    if (win?.browsingContext?.browserId !== this.sessionContext.browserId) {
+       throw {
+         error: "noWindow",
+         message: "The related docshell is destroyed or not found",
+diff --git a/chrome/devtools/modules/devtools/server/actors/watcher.js b/chrome/devtools/modules/devtools/server/actors/watcher.js
+--- a/chrome/devtools/modules/devtools/server/actors/watcher.js
++++ b/chrome/devtools/modules/devtools/server/actors/watcher.js
+@@ -573,22 +573,14 @@ exports.WatcherActor = class WatcherActor extends Actor {
+    */
+   getParentBrowsingContextID(browsingContextID) {
+     const browsingContext = BrowsingContext.get(browsingContextID);
+-    if (!browsingContext) {
++    // RemBrowse: or is in another tab
++    if (browsingContext?.browserId !== this.sessionContext.browserId) {
+       throw new Error(
+         `BrowsingContext with ID=${browsingContextID} doesn't exist.`
+       );
+     }
+-    // Top-level documents of tabs, loaded in a <browser> element expose a null `parent`.
+-    // i.e. Their BrowsingContext has no parent and is considered top level.
+-    // But... in the context of the Browser Toolbox, we still consider them as child of the browser window.
+-    // So, for them, fallback on `embedderWindowGlobal`, which will typically be the WindowGlobal for browser.xhtml.
+-    if (browsingContext.parent) {
+-      return browsingContext.parent.id;
+-    }
+-    if (browsingContext.embedderWindowGlobal) {
+-      return browsingContext.embedderWindowGlobal.browsingContext.id;
+-    }
+-    return null;
++    // RemBrowse: nobody inspects the window a tab is in, so its page has no parent
++    return browsingContext.parent?.id ?? null;
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/server/actors/webconsole/eval-with-debugger.js b/chrome/devtools/modules/devtools/server/actors/webconsole/eval-with-debugger.js
+--- a/chrome/devtools/modules/devtools/server/actors/webconsole/eval-with-debugger.js
++++ b/chrome/devtools/modules/devtools/server/actors/webconsole/eval-with-debugger.js
+@@ -705,7 +705,11 @@ function getDbgGlobal(options, dbg, webConsole) {
+       options.innerWindowID
+     );
+ 
+-    if (window) {
++    // RemBrowse: a window of this tab. Others of the same site can be in this process
++    if (
++      window?.browsingContext?.browserId ===
++      webConsole.targetActor.sessionContext.browserId
++    ) {
+       evalGlobal = window;
+     }
+   }

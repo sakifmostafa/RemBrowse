@@ -118,7 +118,7 @@ class GeckoDevToolsTest {
 
     @Test
     fun aTabWithoutAPage_hasNoTools() {
-        tools.show("start page")
+        assertFalse("whoever asked can wake the tab first", tools.show("start page"))
         assertEquals(emptyList<Any>(), windows)
         assertEquals(emptyMap<String, DevToolsState>(), tools.open.value)
     }
@@ -126,8 +126,8 @@ class GeckoDevToolsTest {
     @Test
     fun askedForAgain_theOpenToolsDoIt() {
         val window = ready()
-        tools.show("a", DevToolsTask.InspectPressedElement)
-        tools.show("a", DevToolsTask.PickElement)
+        assertTrue(tools.show("a", DevToolsTask.InspectPressedElement))
+        assertTrue(tools.show("a", DevToolsTask.PickElement))
         assertEquals(listOf<Any>(DevToolsTask.InspectPressedElement, DevToolsTask.PickElement), window.told)
         assertEquals(1, windows.size)
     }
@@ -413,20 +413,22 @@ class GeckoDevToolsTest {
     }
 
     @Test
-    fun theToolsOwnAddress_isKnownInAnyForm() {
+    fun theEnginesOwnFiles_areKnownInAnyForm() {
         for (address in listOf(
+            "chrome://geckoview/content/config.xhtml", "resource://gre/modules/AppConstants.sys.mjs", "moz-src:///toolkit/a.sys.mjs",
+            "chrome://global/content/", "resource://android/assets/error.html?https://devtools.example/", "view-source:resource://gre/",
             GeckoDevTools.ADDRESS, "chrome://devtools/content/framework/toolbox.xhtml?type=process", " CHROME://DevTools/content/",
             "chr\nome://dev\ttools/content/", "resource://devtools/client/main.js", "about:devtools-toolbox?id=1", "\u0000chrome://devtools/",
             "chrome:devtools/content/", "chrome:///devtools/content/", "chrome:\\\\devtools\\content", "chrome://%64ev%54ools/content/",
             "chrome://\uFF44evtools/content/", "chrome://dev\u00ADtools/content/", "chrome://x@devtools/content/",
             "chrome:/\t/x:y@devtools:80/content/", "chrome://devtools?x@y",
             "view-source:chrome://devtools/content/", "view-source: View-Source:chrome:devtools/content/"
-        )) assertTrue(address, GeckoDevTools.isToolsAddress(address))
+        )) assertTrue(address, GeckoDevTools.isEngineAddress(address))
         for (address in listOf(
-            "https://example.com/chrome://devtools/", "about:config", "chrome://global/content/", "", "about:blank", "view-source",
-            "https://devtools.example/", "view-source:https://devtools.example/", "chrome://global/content/?x@devtools",
-            "resource://android/assets/error.html?https://devtools.example/", "data:text/html,chrome://devtools/"
-        )) assertFalse(address, GeckoDevTools.isToolsAddress(address))
+            "https://example.com/chrome://devtools/", "about:config", "", "about:blank", "view-source", "about:neterror?u=chrome://x",
+            "https://devtools.example/", "view-source:https://devtools.example/", "https://chrome/", "http://resource:80/",
+            "moz-extension://0a1b/chrome.html", "data:text/html,chrome://devtools/", "blob:https://example.com/chrome", "file:///sdcard/chrome:a"
+        )) assertFalse(address, GeckoDevTools.isEngineAddress(address))
     }
 
     @Test

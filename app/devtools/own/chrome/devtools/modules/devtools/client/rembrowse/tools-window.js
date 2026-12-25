@@ -188,8 +188,8 @@ class ToolsWindow {
       setTheme(dark);
       return;
     }
-    if (what == "close" && !this.#isOpening) {
-      this.#end("closed");
+    if (what == "close") {
+      await this.#close();
       return;
     }
     const toolbox = await this.#toolbox.promise;
@@ -208,11 +208,28 @@ class ToolsWindow {
       case "tool":
         await toolbox.selectTool(tool);
         break;
-      case "close":
-        await toolbox.destroy();
-        break;
       default:
         throw new Error(`Unknown: ${what}`);
+    }
+  }
+
+  /** The app closes this window at the answer, so it waits until the tools have let go of all. */
+  async #close() {
+    if (!this.#isOpening) {
+      this.#end("closed");
+      return;
+    }
+    let toolbox;
+    try {
+      toolbox = await this.#toolbox.promise;
+    } catch (e) {
+      // They ended by themselves meanwhile, with the page
+      return;
+    }
+    if (toolbox.isDestroying()) {
+      await toolbox.once("destroyed");
+    } else {
+      await toolbox.destroy();
     }
   }
 

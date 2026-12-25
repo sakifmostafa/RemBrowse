@@ -687,12 +687,12 @@ class GeckoBrowserEngine(
                 pageTranslator.onLocationChange(tabId, url)
             }
 
-            // The developer tools' page has the system's rights and is no page to visit
+            // The engine's own files, the developer tools among them, have the system's rights and are no pages to visit
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny>? {
-                if (!GeckoDevTools.isToolsAddress(request.uri)) return null
+                if (!GeckoDevTools.isEngineAddress(request.uri)) return null
                 handle.page.stayed()?.let(handle::reportStayed)
                 return GeckoResult.deny()
             }

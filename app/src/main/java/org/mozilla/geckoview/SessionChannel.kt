@@ -4,6 +4,7 @@
 package org.mozilla.geckoview
 
 import androidx.annotation.UiThread
+import java.util.UUID
 import org.mozilla.gecko.util.BundleEventListener
 import org.mozilla.gecko.util.EventCallback
 import org.mozilla.gecko.util.GeckoBundle
@@ -11,6 +12,13 @@ import org.mozilla.gecko.util.GeckoBundle
 /** What the engine calls the window it has open for this session, or null while it has none. */
 val GeckoSession.engineWindowName: String?
     get() = if (isOpen) id else null
+
+/**
+ * Opens this session's window under a name that starts with [kind], where the engine makes up any
+ * name. Its own code can tell by it what the window is for, from the first moment on.
+ */
+@UiThread
+fun GeckoSession.openNamed(runtime: GeckoRuntime, kind: String) = open(runtime, "$kind-${UUID.randomUUID()}")
 
 /**
  * The messages between the app and the engine's own code in the window of one session (in there

@@ -195,7 +195,35 @@ diff --git a/chrome/devtools/modules/devtools/server/actors/watcher/session-cont
 diff --git a/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs b/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
 --- a/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
 +++ b/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
-@@ -391,6 +391,15 @@ export class WorkerTargetWatcherClass {
+@@ -6,6 +6,14 @@ import { ContentProcessWatcherRegistry } from "resource://devtools/server/connec
+ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
+ 
+ const lazy = {};
++ChromeUtils.defineESModuleGetters(
++  lazy,
++  {
++    isPrincipalFromTheWeb:
++      "resource://devtools/server/actors/watcher/browsing-context-helpers.sys.mjs",
++  },
++  { global: "contextual" }
++);
+ XPCOMUtils.defineLazyServiceGetter(
+   lazy,
+   "wdm",
+@@ -361,6 +369,12 @@ export class WorkerTargetWatcherClass {
+       );
+     }
+ 
++    // RemBrowse: an extension can put a frame of its own into a page, and its workers run as the
++    // extension, like the frame
++    if (!lazy.isPrincipalFromTheWeb(dbg.principal)) {
++      return false;
++    }
++
+     if (dbg.type === TYPE_DEDICATED) {
+       // Assume that all dedicated workers executes in the same process as the debugged document.
+       const browsingContext = BrowsingContext.getCurrentTopByBrowserId(
+@@ -391,6 +405,15 @@ export class WorkerTargetWatcherClass {
          return false;
        }
  

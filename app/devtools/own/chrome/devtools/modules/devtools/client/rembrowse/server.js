@@ -142,11 +142,14 @@ function createRootActor(connection, browser) {
   for (const name of HELPERS) {
     helpers[name] = ActorRegistry.globalActorFactories[name];
   }
-  return new RootActor(connection, {
+  const root = new RootActor(connection, {
     tabList: new OnePage(connection, browser),
     serviceWorkerRegistrationList: new PageRegistrations(connection, browser),
     globalActorFactories: helpers,
   });
+  // For the helper that takes pictures: it is told which tab by an id (server/actors/screenshot.js)
+  root.browserId = browser.browserId;
+  return root;
 }
 
 /** For any other connection. The server keeps this one, so it must not know a page: that would stay, too. */

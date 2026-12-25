@@ -1,0 +1,169 @@
+The page goes while the tools open: they end at once, and nothing of them stays in memory
+
+diff --git a/chrome/devtools/modules/devtools/client/framework/devtools.js b/chrome/devtools/modules/devtools/client/framework/devtools.js
+--- a/chrome/devtools/modules/devtools/client/framework/devtools.js
++++ b/chrome/devtools/modules/devtools/client/framework/devtools.js
+@@ -782,12 +782,14 @@ class DevTools extends EventEmitter {
+       this.emit("toolbox-destroy", toolbox);
+     });
+ 
+-    toolbox.once("destroyed", () => {
++    const destroyed = toolbox.once("destroyed", () => {
+       this.#toolboxesPerCommands.delete(commands);
+       this.emit("toolbox-destroyed", toolbox);
+     });
+ 
+-    await toolbox.open();
++    // RemBrowse: when the page goes while the toolbox opens, the toolbox ends, but its opening may
++    // wait for good for a panel that isn't there any more. Waited for here, it would stay in memory
++    await Promise.race([toolbox.open(), destroyed]);
+     this.emit("toolbox-ready", toolbox);
+ 
+     return toolbox;
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -263,6 +263,8 @@ class Toolbox extends EventEmitter {
+   #defaultToolOptions;
+   #descriptorFront;
+   #destroyer;
++  /** RemBrowse: ends the wait for a panel's page with the toolbox. */
++  #closing = new AbortController();
+   #errorCount;
+   #hostType;
+   #inspectorExtensionSidebars;
+@@ -2878,6 +2880,11 @@ class Toolbox extends EventEmitter {
+       this.emit(id + "-init", iframe);
+ 
+       const onLoad = async () => {
++        // RemBrowse: a panel begun after the end of the toolbox would stay in memory
++        if (this.#destroyer) {
++          return;
++        }
++
+         // Try to set the dir attribute as early as possible.
+         this.setIframeDocumentDir(iframe);
+ 
+@@ -2916,6 +2923,12 @@ class Toolbox extends EventEmitter {
+ 
+         // Wait till the panel is fully ready and fire 'ready' events.
+         Promise.resolve(built).then(panel => {
++          // RemBrowse: nor may one stay that was still opening at the end, see #destroyToolbox
++          if (this.#destroyer) {
++            panel.destroy();
++            return;
++          }
++
+           this.#toolPanels.set(id, panel);
+ 
+           // Make sure to decorate panel object with event API also in case
+@@ -2952,7 +2965,12 @@ class Toolbox extends EventEmitter {
+       // if the (xul chrome) iframe is loaded in a content docshell.
+       if (iframe.contentWindow) {
+         const loadingUrl = definition.url || "about:blank";
+-        DOMHelpers.onceDOMReady(iframe.contentWindow, onLoad, loadingUrl);
++        DOMHelpers.onceDOMReady(
++          iframe.contentWindow,
++          onLoad,
++          loadingUrl,
++          this.#closing.signal
++        );
+       } else {
+         const callback = () => {
+           iframe.removeEventListener("DOMContentLoaded", callback);
+@@ -4374,6 +4392,7 @@ class Toolbox extends EventEmitter {
+ 
+   async #destroyToolbox() {
+     this.emit("destroy");
++    this.#closing.abort();
+ 
+     // This flag will be checked by Fronts in order to decide if they should
+     // skip their destroy.
+@@ -4436,7 +4455,17 @@ class Toolbox extends EventEmitter {
+     }
+     this.destroyHarAutomation();
+ 
+-    for (const [id, panel] of this.#toolPanels) {
++    // RemBrowse: with those still opening, as when the tab is closed right after the order to open
++    // the tools. Nobody else would put them away
++    const panels = new Map(this.#toolPanels);
++    for (const { id, panel } of this.doc.querySelectorAll(".toolbox-panel-iframe")) {
++      const tool = id.replace("toolbox-panel-iframe-", "");
++      if (panel && !panels.has(tool)) {
++        panels.set(tool, panel);
++      }
++    }
++
++    for (const [id, panel] of panels) {
+       try {
+         gDevTools.emit(id + "-destroy", this, panel);
+         this.emit(id + "-destroy", panel);
+@@ -4543,7 +4572,10 @@ class Toolbox extends EventEmitter {
+             }
+ 
+             if (this.#sourceMapURLService) {
+-              await this.#sourceMapURLService.waitForSourcesLoading();
++              // RemBrowse: this fails when the page has gone, and with it what was asked of it
++              await this.#sourceMapURLService
++                .waitForSourcesLoading()
++                .catch(() => {});
+               this.#sourceMapURLService.destroy();
+               this.#sourceMapURLService = null;
+             }
+@@ -4570,6 +4602,11 @@ class Toolbox extends EventEmitter {
+             // some fronts unresponsive and block the cleanup.
+             return this.commands.destroy();
+           }, console.error)
++          // RemBrowse: should another part fail to end, the toolbox ends all the same
++          .catch(e => {
++            console.error(e);
++            return this.commands.destroy();
++          })
+           .then(() => {
+             this.emit("destroyed");
+ 
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/connector/index.js b/chrome/devtools/modules/devtools/client/netmonitor/src/connector/index.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/connector/index.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/connector/index.js
+@@ -153,9 +153,10 @@ class Connector {
+       this.actions.batchReset();
+     }
+ 
+-    this.dataProvider.destroy();
++    // RemBrowse: neither is there when the page went before the connection to it was made
++    this.dataProvider?.destroy();
+     this.dataProvider = null;
+-    this.#harMetadataCollector.destroy();
++    this.#harMetadataCollector?.destroy();
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/shared/dom-helpers.js b/chrome/devtools/modules/devtools/shared/dom-helpers.js
+--- a/chrome/devtools/modules/devtools/shared/dom-helpers.js
++++ b/chrome/devtools/modules/devtools/shared/dom-helpers.js
+@@ -20,8 +20,11 @@ exports.DOMHelpers = {
+    * @param String targetURL
+    *        (optional) Check that the frame URL corresponds to the provided URL
+    *        before calling the callback.
++   * @param AbortSignal signal
++   *        (optional) RemBrowse: when to give up waiting. The one that is listened to here lives on
++   *        after the tools, and would keep them.
+    */
+-  onceDOMReady(win, callback, targetURL) {
++  onceDOMReady(win, callback, targetURL, signal) {
+     if (!win) {
+       throw new Error("window can't be null or undefined");
+     }
+@@ -50,7 +53,11 @@ exports.DOMHelpers = {
+     ) {
+       Services.tm.dispatchToMainThread(callback);
+     } else {
+-      docShell.chromeEventHandler.addEventListener("DOMContentLoaded", onReady);
++      docShell.chromeEventHandler.addEventListener(
++        "DOMContentLoaded",
++        onReady,
++        { signal }
++      );
+     }
+   },
+ };

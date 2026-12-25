@@ -75,9 +75,10 @@ class DevToolsBench : ContentProvider() {
         val state = holder.browser.uiState.value
         val tab = extras.getString("tab") ?: state.activeTabId.orEmpty()
         when (method) {
-            // A tool's name, "" for the one used last, "inspect" for the element pressed last, "pick"
+            // A tool's name, "" for the one used last, "inspect" for the element pressed last, "pick".
+            // Another call takes adb a second or two, so what is to end sooner is said here
             "show" -> {
-                tools.show(
+                val hasPage = tools.show(
                     tab,
                     when (arg) {
                         "inspect" -> DevToolsTask.InspectPressedElement
@@ -85,7 +86,13 @@ class DevToolsBench : ContentProvider() {
                         else -> DevToolsTask.Show(DevTool.entries.firstOrNull { it.name.equals(arg, ignoreCase = true) })
                     }
                 )
+                check(hasPage) { "The tab has no page" }
                 layOut(activity, holder, tab)
+                fun soon(name: String, block: () -> Unit) {
+                    if (extras.containsKey(name)) main.postDelayed(block, extras.getInt(name).toLong())
+                }
+                soon("close_tools_after") { tools.close(tab) }
+                soon("close_tab_after") { holder.browser.closeTab(tab) }
             }
             "stop-picking" -> tools.stopPicking(tab)
             "dark" -> tools.setDark(arg == "true")

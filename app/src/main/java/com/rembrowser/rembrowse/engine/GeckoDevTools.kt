@@ -19,6 +19,7 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.SessionChannel
 import org.mozilla.geckoview.engineWindowName
+import org.mozilla.geckoview.openNamed
 
 private const val TAG = "GeckoDevTools"
 
@@ -63,10 +64,15 @@ class GeckoDevTools internal constructor(
     /** The session to show for [tabId]'s tools, while they are open. */
     fun sessionOf(tabId: String): GeckoSession? = tools[tabId]?.window?.session
 
-    override fun show(tabId: String, task: DevToolsTask) {
-        tools[tabId]?.let { return it.take(task) }
-        val page = pageOf(tabId) ?: return
-        Tools(tabId, page, task).also { tools[tabId] = it }.start()
+    override fun show(tabId: String, task: DevToolsTask): Boolean {
+        val open = tools[tabId]
+        if (open != null) {
+            open.take(task)
+        } else {
+            val page = pageOf(tabId) ?: return false
+            Tools(tabId, page, task).also { tools[tabId] = it }.start()
+        }
+        return true
     }
 
     override fun stopPicking(tabId: String) {
@@ -252,19 +258,19 @@ class GeckoDevTools internal constructor(
         private const val VIEW_SOURCE = "view-source:"
 
         /**
-         * Whether [address] belongs to the tools' own window. Nothing else may open it: not typed,
-         * not from a link, not from another app. The engine takes it in many spellings, such as
-         * `chrome:devtools`, `chrome://%64evtools`, `chrome://x@devtools` or with a tab in the
-         * middle, so only the letters of its host are compared.
+         * Whether [address] is one of the engine's own files. The tools' window is, and like others
+         * among them it has the system's full rights, so no tab opens any: not typed, not from a
+         * link, not from another app. RemBrowse and the engine never need one in a tab: the pages
+         * meant to be seen, such as `about:config`, have addresses of their own. The engine takes
+         * an address in many spellings, with a line break in the middle, say, so only letters are
+         * compared.
          */
-        tailrec fun isToolsAddress(address: String): Boolean = when (lettersOf(address.substringBefore(':'))) {
-            "viewsource" -> isToolsAddress(address.substringAfter(':', ""))
-            "chrome", "resource", "about" -> lettersOf(hostOf(address.substringAfter(':', ""))).startsWith("devtools")
+        tailrec fun isEngineAddress(address: String): Boolean = when (lettersOf(address.substringBefore(':'))) {
+            "viewsource" -> isEngineAddress(address.substringAfter(':', ""))
+            "chrome", "resource", "mozsrc" -> true
+            "about" -> lettersOf(address.substringAfter(':', "")).startsWith("devtools")
             else -> false
         }
-
-        private fun hostOf(rest: String): String =
-            rest.filter { it > ' ' }.trimStart('/', '\\').takeWhile { it !in "/\\?#" }.substringAfterLast('@')
 
         private fun lettersOf(text: String): String =
             Normalizer.normalize(Uri.decode(text), Normalizer.Form.NFKC).lowercase().filter { it in 'a'..'z' }
@@ -374,7 +380,7 @@ internal class GeckoDevToolsWindows(
                 }
             }
         }
-        session.open(runtime)
+        session.openNamed(runtime, WINDOW_NAME)
         session.setActive(true)
         session.loadUri(GeckoDevTools.ADDRESS)
         return Window(session, channel)
@@ -418,6 +424,9 @@ internal class GeckoDevToolsWindows(
     }
 
     internal companion object {
+        /** By this the engine keeps the window out of the tabs that extensions see (ext-android.js in app/devtools/changes). */
+        const val WINDOW_NAME = "rembrowse-tools"
+
         const val ORDER = "RemBrowse:Tools:Order"
         const val DO = "RemBrowse:Tools:Do"
         const val EVENT = "RemBrowse:Tools:Event"

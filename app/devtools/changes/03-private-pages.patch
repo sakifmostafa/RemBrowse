@@ -382,3 +382,18 @@ diff --git a/chrome/devtools/modules/devtools/client/webconsole/middleware/histo
        const state = store.getState();
        asyncStorage
          .setItem("webConsoleHistory", state.history.entries)
+diff --git a/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js b/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
+--- a/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
++++ b/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
+@@ -115,6 +115,11 @@ async function fetchStyleSheetText(styleSheet) {
+       result = await fetch(href, options);
+     }
+   } catch (e) {
++    // RemBrowse: without its window the request would leave the private tab, and take the cookies
++    // of ordinary ones along
++    if (/^https?:/i.test(href)) {
++      throw e;
++    }
+     // The list of excluded protocols can be missing some protocols, try to use the
+     // system principal if the first fetch failed.
+     console.error(
