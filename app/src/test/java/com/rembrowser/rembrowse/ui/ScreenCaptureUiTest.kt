@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -64,6 +65,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -523,6 +525,29 @@ class ScreenCaptureUiTest {
         composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
         assertEquals("half typed", browserVm.uiState.value.addressBarInput)
         assertTrue(browserVm.uiState.value.isAddressBarFocused)
+    }
+
+    /** The tab it was typed for is gone when the screenshot is done: the page left has the keyboard. */
+    @Test
+    fun theAddressBar_doesNotGetTheKeyboardBack_inAnotherTab() {
+        launch()
+        loadPage()
+        composeRule.runOnUiThread { browserVm.openNewTab() }
+        composeRule.runOnUiThread { chrome.focusAddressBar() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("omnibox_input").assertIsFocused().performTextInput("half typed")
+
+        startCapture()
+        composeRule.runOnUiThread { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+        composeRule.waitForIdle()
+        overlay.performKeyInput { pressKey(Key.Escape) }
+        composeRule.waitForIdle()
+
+        overlay.assertDoesNotExist()
+        composeRule.onNodeWithTag("omnibox_input").assertIsNotFocused()
+        val state = browserVm.uiState.value
+        assertEquals(state.activeTab!!.url, state.addressBarInput)
+        assertFalse(state.isAddressBarFocused)
     }
 
     @Test

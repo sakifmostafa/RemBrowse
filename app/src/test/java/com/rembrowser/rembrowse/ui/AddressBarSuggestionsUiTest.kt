@@ -2,18 +2,25 @@ package com.rembrowser.rembrowse.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,6 +30,7 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
@@ -185,6 +193,229 @@ class AddressBarSuggestionsUiTest {
         field().performTextInput(".")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("address_suggestions").assertExists()
+    }
+
+    /** The list is there or not, and the field has the keyboard and [text], which typing goes on from. */
+    private fun assertStillTyping(text: String, listed: Boolean) {
+        val list = composeRule.onNodeWithTag("address_suggestions")
+        if (listed) list.assertExists() else list.assertDoesNotExist()
+        field().assertIsFocused()
+        assertEquals(text, field().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    /**
+     * A press on what [tag] names, near its right end (where the toolbar and the rail are bare), with
+     * an address half typed. It takes the keyboard from nobody, so the field's focus is no word of it.
+     */
+    private fun assertListCloses(tag: String, byMouse: Boolean = true) {
+        launchWithTwoTabs()
+        type("exam")
+        assertStillTyping("exam", listed = true)
+        composeRule.onNodeWithTag(tag).run {
+            if (byMouse) performMouseInput { click(Offset(right - 2f, centerY)) } else performTouchInput { click(Offset(right - 2f, centerY)) }
+        }
+        composeRule.waitForIdle()
+        assertStillTyping("exam", listed = false)
+
+        field().performTextInput("p")
+        composeRule.waitForIdle()
+        assertStillTyping("examp", listed = true)
+    }
+
+    @Test
+    fun aClickOnTheToolbar_closesTheSuggestions() = assertListCloses("toolbar")
+
+    @Test
+    fun aTapOnTheToolbar_closesTheSuggestions() = assertListCloses("toolbar", byMouse = false)
+
+    @Test
+    fun aClickOnAButtonOfTheToolbar_closesTheSuggestions() = assertListCloses("bookmark_button")
+
+    @Test
+    fun aClickOnTheRail_closesTheSuggestions() = assertListCloses("tab_rail")
+
+    @Test
+    fun aClickInThePane_closesTheSuggestions() = assertListCloses("browser_pane_0")
+
+    @Test
+    fun aPressInTheBarItself_leavesTheSuggestions() {
+        launchWithTwoTabs()
+        type("exam")
+        field().performMouseInput { click() }
+        composeRule.waitForIdle()
+        assertStillTyping("exam", listed = true)
+        // Beside the field, at the bar's round end
+        composeRule.onNodeWithTag("address_pill").performMouseInput { click(Offset(right - 6f, centerY)) }
+        composeRule.waitForIdle()
+        assertStillTyping("exam", listed = true)
+        // Its own word on a press is about that one only
+        composeRule.onNodeWithTag("tab_rail").performMouseInput { click(Offset(right - 2f, centerY)) }
+        composeRule.waitForIdle()
+        assertStillTyping("exam", listed = false)
+    }
+
+    /** What is half typed was for the tab before. The field may keep the keyboard, and then says nothing of it. */
+    private fun assertStartsEmpty(open: () -> Unit) {
+        launchWithTwoTabs()
+        type("exam")
+        assertStillTyping("exam", listed = true)
+        open()
+        composeRule.waitForIdle()
+        assertEquals(3, browserVm.uiState.value.tabs.size)
+        assertStillTyping("", listed = false)
+
+        field().performTextInput("rust")
+        composeRule.waitForIdle()
+        assertStillTyping("rust", listed = true)
+        assertEquals("rust", browserVm.uiState.value.addressBarInput)
+    }
+
+    @Test
+    fun aNewTabByMouse_startsWithAnEmptyBar() =
+        assertStartsEmpty { composeRule.onNodeWithTag("new_tab_button").performMouseInput { click() } }
+
+    @Test
+    fun aNewTabByKey_startsWithAnEmptyBar() =
+        assertStartsEmpty { composeRule.runOnUiThread { browserVm.openNewTab() } }
+
+    @Test
+    fun aNewPrivateTab_startsWithAnEmptyBar() =
+        assertStartsEmpty { composeRule.runOnUiThread { browserVm.openNewTab(isPrivate = true) } }
+
+    @Test
+    fun aTabThatAPageOpens_leavesWhatIsBeingTyped() {
+        val (_, second) = launchWithTwoTabs()
+        type("exam")
+        composeRule.runOnUiThread {
+            browserVm.openNewTab("https://popup.example/", openedByPage = true, openerTabId = second)
+        }
+        composeRule.waitForIdle()
+        assertStillTyping("exam", listed = true)
+    }
+
+    @Test
+    fun aTabThatAPageCloses_leavesWhatIsBeingTyped() {
+        val (_, second) = launchWithTwoTabs()
+        lateinit var popup: String
+        composeRule.runOnUiThread {
+            popup = browserVm.openNewTab("https://popup.example/", openedByPage = true, openerTabId = second)
+        }
+        type("exam")
+        composeRule.runOnUiThread { engine.sessions.getValue(popup).simulateCloseRequest() }
+        composeRule.waitForIdle()
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        assertStillTyping("exam", listed = true)
+    }
+
+    @Test
+    fun aTabAnExtensionBringsToTheFront_leavesWhatIsBeingTyped() {
+        val (first, _) = launchWithTwoTabs()
+        type("rust")
+        composeRule.runOnUiThread { browserVm.leavingTypingAlone { browserVm.selectTab(first) } }
+        composeRule.waitForIdle()
+        assertStillTyping("rust", listed = true)
+    }
+
+    /** Another tab is in front for a moment on the way there, when the panes are changed. */
+    @Test
+    fun aSplitWithTheSameTabInFront_leavesWhatIsBeingTyped() {
+        val (_, second) = launchWithTwoTabs()
+        type("exam")
+        composeRule.runOnUiThread { browserVm.splitCurrentTab(currentOnLeft = false) }
+        composeRule.waitForIdle()
+        assertEquals(1, browserVm.uiState.value.paneIndexOf(second))
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        assertStillTyping("exam", listed = true)
+    }
+
+    /** The first tab, a page, is in front after [goThere], with an address half typed for the second. */
+    private fun assertThePageHasTheKeyboard(goThere: (second: String) -> Unit) {
+        val (first, second) = launchWithTwoTabs()
+        type("rust")
+        assertStillTyping("rust", listed = true)
+        composeRule.runOnUiThread { goThere(second) }
+        composeRule.waitForIdle()
+        assertEquals(first, browserVm.uiState.value.activeTabId)
+        composeRule.onNodeWithTag("address_suggestions").assertDoesNotExist()
+        field().assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+        assertEquals("https://example.com/", browserVm.uiState.value.addressBarInput)
+    }
+
+    @Test
+    fun anotherTabByKey_takesTheKeyboardFromTheBar() = assertThePageHasTheKeyboard { browserVm.selectAdjacentTab(-1) }
+
+    @Test
+    fun closingTheTab_takesTheKeyboardFromTheBar() = assertThePageHasTheKeyboard { browserVm.closeTab(it) }
+
+    @Test
+    fun closingANewTabAtOnce_givesThePageTheKeyboardBack() {
+        val (_, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread { browserVm.openNewTab() }
+        field().performClick()
+        composeRule.waitForIdle()
+        assertStillTyping("", listed = false)
+        composeRule.runOnUiThread { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+        composeRule.waitForIdle()
+        assertEquals(second, browserVm.uiState.value.activeTabId)
+        field().assertIsNotFocused()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+        assertEquals("https://www.rust-lang.org/", browserVm.uiState.value.addressBarInput)
+    }
+
+    /** An address is what comes next there, as in a new tab. */
+    @Test
+    fun aStartPageGoneTo_leavesTheKeyboardInTheBar_whichStartsEmpty() {
+        val (_, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread {
+            browserVm.openNewTab()
+            browserVm.selectTab(second)
+        }
+        type("exam")
+        assertStillTyping("exam", listed = true)
+        composeRule.runOnUiThread { browserVm.selectAdjacentTab(1) }
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.activeTab!!.isNewTabPage)
+        assertStillTyping("", listed = false)
+
+        field().performTextInput("rust")
+        composeRule.waitForIdle()
+        assertStillTyping("rust", listed = true)
+    }
+
+    /** Otherwise the bar would go on showing over Settings what was typed for the page before. */
+    @Test
+    fun settingsFromTheMenu_takeTheKeyboardFromTheBar() {
+        launchWithTwoTabs()
+        type("exam")
+        composeRule.onNodeWithTag("more_button").performMouseInput { click() }
+        composeRule.onNodeWithText("Settings").performScrollTo().performMouseInput { click() }
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.activeTab!!.isSettingsPage)
+        composeRule.onNodeWithTag("address_suggestions").assertDoesNotExist()
+        field().assertIsNotFocused()
+        assertEquals(browserVm.uiState.value.activeTab!!.url, browserVm.uiState.value.addressBarInput)
+    }
+
+    /** What was typed was for the pane before: the bar acts on the one in front. */
+    @Test
+    fun aClickInTheOtherPaneOfASplit_takesTheKeyboardFromTheBar() {
+        launchWithTwoTabs()
+        composeRule.runOnUiThread {
+            browserVm.openNewTab()
+            browserVm.setLayoutMode(LayoutMode.SPLIT_1X2)
+            browserVm.focusPane(1)
+        }
+        composeRule.waitForIdle()
+        type("exam")
+        assertStillTyping("exam", listed = true)
+        // Not at its edge: the divider reaches a little into it
+        composeRule.onNodeWithTag("browser_pane_0").performMouseInput { click(Offset(centerX, bottom - 40f)) }
+        composeRule.waitForIdle()
+        assertEquals(0, browserVm.uiState.value.activePaneIndex)
+        composeRule.onNodeWithTag("address_suggestions").assertDoesNotExist()
+        field().assertIsNotFocused()
+        assertEquals("", browserVm.uiState.value.addressBarInput)
     }
 
     @Test

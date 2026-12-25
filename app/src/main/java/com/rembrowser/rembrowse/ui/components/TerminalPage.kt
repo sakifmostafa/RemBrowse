@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -209,6 +210,14 @@ fun TerminalPage(
         // A connected terminal in the focused pane takes the keyboard
         LaunchedEffect(status is TerminalStatus.Connected, isActive, screen) {
             if (status is TerminalStatus.Connected && isActive) screen?.requestFocus()
+        }
+        // Also whenever the pane is given it, once the tab switcher has closed, say: to type on, or
+        // for the Enter that reconnects
+        val paneKeyboard = LocalPaneKeyboard.current
+        val hearsKeys = status is TerminalStatus.Connected || status is TerminalStatus.Disconnected
+        DisposableEffect(paneKeyboard, hearsKeys) {
+            if (hearsKeys) paneKeyboard?.taker = { screen?.requestFocus() }
+            onDispose { paneKeyboard?.taker = null }
         }
 
         val savedHost = (target as? TerminalTarget.SavedHost)?.let { terminal.hostById(it.hostId) }

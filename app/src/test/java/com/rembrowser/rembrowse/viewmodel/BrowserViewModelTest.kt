@@ -81,6 +81,65 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun aNewTab_dropsAnAddressHalfTyped_butOneAPageOpensDoesNot() {
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        val starts = viewModel.uiState.value.addressBarStarts
+
+        val popup = viewModel.openNewTab("https://popup.example/", openedByPage = true, openerTabId = "tab-1")
+        assertEquals(popup, viewModel.uiState.value.activeTabId)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+        assertEquals(starts, viewModel.uiState.value.addressBarStarts)
+
+        viewModel.openNewTab()
+        assertEquals("", viewModel.uiState.value.addressBarInput)
+        assertTrue(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals(starts + 1, viewModel.uiState.value.addressBarStarts)
+    }
+
+    @Test
+    fun anAddressHalfTyped_isNotSentToATabTheUserWentToSince() {
+        val other = viewModel.openNewTab("https://other.example/")
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+
+        viewModel.selectTab("tab-1")
+        assertTrue(viewModel.uiState.value.isAddressForTabBefore)
+        viewModel.submitAddressBar()
+        assertTrue("Still where it was", viewModel.uiState.value.activeTab!!.isNewTabPage)
+        assertFalse(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals("", viewModel.uiState.value.addressBarInput)
+
+        // Back at the tab it was typed for before the window knew of it: it still is that tab's
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        viewModel.selectTab(other)
+        viewModel.selectTab("tab-1")
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+
+        viewModel.selectTab(other)
+        viewModel.restartAddressBar()
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertTrue(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals("https://other.example/", viewModel.uiState.value.addressBarInput)
+    }
+
+    /** The user went to another tab, and a page changes the one in front before the window knew of that. */
+    @Test
+    fun aTabOpenedByAPage_doesNotBringBackAnAddressTypedForAnotherTab() {
+        val other = viewModel.openNewTab("https://other.example/")
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        viewModel.selectTab("tab-1")
+        viewModel.openNewTab("https://popup.example/", openedByPage = true, openerTabId = "tab-1")
+        assertTrue(viewModel.uiState.value.isAddressForTabBefore)
+        viewModel.selectTab(other)
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+    }
+
+    @Test
     fun init_onlyCreatesEngineSessionsForTabsShownInAPane() {
         repository.storedState = PersistedBrowserState(
             tabs = listOf(
@@ -1345,6 +1404,22 @@ class BrowserViewModelTest {
         viewModel.closeTab(popup.id)
         viewModel.closeTabLeftBehindByDownload(fromPopup)
         assertEquals(listOf("tab-1"), viewModel.uiState.value.tabs.map { it.id })
+    }
+
+    /** A link that opens a new tab is clicked, an address begun meanwhile, and only then the file comes. */
+    @Test
+    fun aTabLeftBehindByADownload_leavesWhatIsBeingTyped() {
+        engine.sessions.getValue("tab-1").simulateNewTab("https://example.org/files/report.pdf")
+        val downloadTab = viewModel.uiState.value.activeTab!!
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+
+        viewModel.closeTabLeftBehindByDownload(
+            engine.sessions.getValue(downloadTab.id).simulateDownload("https://example.org/files/report.pdf", "report.pdf")
+        )
+        assertEquals("tab-1", viewModel.uiState.value.activeTabId)
+        assertFalse(viewModel.uiState.value.isAddressForTabBefore)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
     }
 
     /** Reddit beside YouTube, with a third tab waiting in the rail. */

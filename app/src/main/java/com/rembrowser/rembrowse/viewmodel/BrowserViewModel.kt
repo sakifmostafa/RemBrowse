@@ -331,7 +331,7 @@ class BrowserViewModel(
             // A page may close only a tab a page opened, never one the user opened
             if (!tab.openedByPage) return
             // Nothing the user closed, so nothing to offer again: a sign-in popup, mostly
-            closeReturningToOpener(tabId, remember = false)
+            leavingTypingAlone { closeReturningToOpener(tabId, remember = false) }
         }
 
         override fun onPromptRequested(prompt: PagePrompt) {
@@ -756,14 +756,42 @@ class BrowserViewModel(
     fun onAddressBarFocusChange(focused: Boolean) {
         _uiState.update { state ->
             val input = if (!focused) addressTextFor(state.activeTab) else state.addressBarInput
-            state.copy(isAddressBarFocused = focused, addressBarInput = input)
+            state.copy(
+                isAddressBarFocused = focused,
+                addressBarInput = input,
+                addressBarTabId = state.activeTabId.takeIf { focused }
+            )
         }
+    }
+
+    /** The address bar begins anew, for the tab now in front ([BrowserUiState.isAddressForTabBefore]). */
+    fun restartAddressBar() {
+        _uiState.update { it.withAddressBarFor(it.activeTab) }
+    }
+
+    /** With an address bar that has forgotten what was being typed in it and is [tab]'s from now on. */
+    private fun BrowserUiState.withAddressBarFor(tab: BrowserTab?): BrowserUiState = copy(
+        addressBarInput = addressTextFor(tab),
+        addressBarStarts = addressBarStarts + 1,
+        addressBarTabId = tab?.id
+    )
+
+    /**
+     * Makes [change], which a page or an extension asked for. An address being typed meanwhile goes on
+     * whatever tab is in front after it: only the user's going to another one ends it
+     * ([BrowserUiState.isAddressForTabBefore]). Otherwise a page could have the rest of it typed
+     * into itself.
+     */
+    fun leavingTypingAlone(change: () -> Unit) {
+        val wasForTabInFront = _uiState.value.run { addressBarTabId == activeTabId }
+        change()
+        if (wasForTabInFront) _uiState.update { it.copy(addressBarTabId = it.activeTabId) }
     }
 
     fun submitAddressBar() {
         val state = _uiState.value
-        if (state.addressBarInput.isBlank()) {
-            // Nothing typed: just leave edit mode and show the current address again.
+        if (state.addressBarInput.isBlank() || state.isAddressForTabBefore) {
+            // Nothing typed (for this tab): just leave edit mode and show the current address again.
             _uiState.update { it.copy(isAddressBarFocused = false, addressBarInput = addressTextFor(it.activeTab)) }
             return
         }
@@ -834,7 +862,13 @@ class BrowserViewModel(
         // that asked for it, or else the tab it replaces on screen.
         val replacedTabId = current.paneTabIds[targetPane]
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
-        applyLayout(withNewTab, current.layout.replaceTab(replacedTabId, newTab.id), newTab.id)
+        val layout = current.layout.replaceTab(replacedTabId, newTab.id)
+        when {
+            openedByPage -> leavingTypingAlone { applyLayout(withNewTab, layout, newTab.id) }
+            // At once, not when the window comes to it: the first letters may follow within a frame
+            url == null -> applyLayout(withNewTab.withAddressBarFor(newTab), layout, newTab.id)
+            else -> applyLayout(withNewTab, layout, newTab.id)
+        }
         return newTab.id
     }
 
@@ -1219,11 +1253,12 @@ class BrowserViewModel(
         }
     }
 
-    /** Another app shared [text]: the address in it, or a search for it, opens in a new tab. */
-    fun openShared(text: String) {
-        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl) ?: return
-        openNewTab(url)
-    }
+    /**
+     * Another app shared [text]: the address in it, or a search for it, opens in a new tab. Returns
+     * that tab, or null when there is nothing in the text.
+     */
+    fun openShared(text: String): String? =
+        UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl)?.let { openNewTab(it) }
 
     /**
      * Opens [url] in a new tab that stays in the background, next to the tab it came from (when
@@ -1266,7 +1301,7 @@ class BrowserViewModel(
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
-        return showTabOr(url) { SiteOrigins.originOf(it.url) == origin }
+        return showTabOr(url, { SiteOrigins.originOf(it.url) == origin })
     }
 
     /**
@@ -1276,8 +1311,13 @@ class BrowserViewModel(
      */
     fun showTabForPage(url: String): String? {
         val address = HomeScreenPage.addressIn(url) ?: return null
-        val tabId = showTabOr(address) { HomeScreenPage.isAt(it.url, address) }
-        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.reload()
+        // The very page first: a site can have another one behind https
+        val tabId = showTabOr(address, { HomeScreenPage.isAt(it.url, address) }, { HomeScreenPage.isSecurelyAt(it.url, address) })
+        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.let { session ->
+            val tab = _uiState.value.activeTab
+            // Where https is what failed, that would fail each time
+            if (tab != null && HomeScreenPage.isAt(tab.url, address)) session.reload() else navigatePane(_uiState.value.activePaneIndex, address)
+        }
         return tabId
     }
 
@@ -1295,12 +1335,14 @@ class BrowserViewModel(
     fun titleToKeep(tab: BrowserTab): String =
         if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
 
-    private fun showTabOr(url: String, isWanted: (BrowserTab) -> Boolean): String {
+    /** Shows one of the tabs the first of [isWanted] finds any with, or else [url] in a new one. */
+    private fun showTabOr(url: String, vararg isWanted: (BrowserTab) -> Boolean): String {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
-        val match = state.tabs
-            .filter { it.isWebPage && !it.isPrivate && isWanted(it) }
-            .maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
+        val tabs = state.tabs.filter { it.isWebPage && !it.isPrivate }
+        val match = isWanted.firstNotNullOfOrNull { isIt ->
+            tabs.filter(isIt).maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
+        }
         val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
         if (match == null) return openNewTab(url)
@@ -1308,12 +1350,16 @@ class BrowserViewModel(
         return match.id
     }
 
-    /** Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page gives way. */
-    fun showPlayingTab(tabId: String) {
+    /**
+     * Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page
+     * gives way. Returns the tab, or null when it has been closed since.
+     */
+    fun showPlayingTab(tabId: String): String? {
         val state = _uiState.value
-        if (state.tabs.none { it.id == tabId }) return
+        if (state.tabs.none { it.id == tabId }) return null
         if (state.fullscreenTabId != null && state.fullscreenTabId != tabId) exitFullscreen()
         selectTab(tabId)
+        return tabId
     }
 
     fun setTabMuted(tabId: String, muted: Boolean) = performMedia(tabId, MediaCommand.Mute(muted))
@@ -2212,7 +2258,7 @@ class BrowserViewModel(
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
         val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) closeTab(tab.id, remember = false)
+        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeTab(tab.id, remember = false) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {

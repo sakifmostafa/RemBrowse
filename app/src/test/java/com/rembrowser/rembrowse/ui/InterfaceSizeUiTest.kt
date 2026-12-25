@@ -59,7 +59,6 @@ import com.rembrowser.rembrowse.ui.components.TabGroupEditor
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -161,6 +160,32 @@ class InterfaceSizeUiTest {
             assertEquals("$percent", percent != 150, besideTheSections())
             node("home_page_field").assertTextContains("half typed")
             node("omnibox_input").assertTextContains("and this")
+        }
+    }
+
+    @Test
+    fun aPage_keepsTheKeyboard_whenTheSizeChanges() {
+        app.browser.navigatePane(0, "https://example.com/")
+        app.show()
+        val page = app.pages.single().second
+        composeRule.runOnIdle { assertTrue(page.isFocused) }
+        for (percent in listOf(125, 150, 80)) {
+            choose(percent)
+            composeRule.runOnIdle { assertTrue("At $percent%", page.isFocused) }
+        }
+    }
+
+    /** What RemBrowseScreen sets on the window's Compose view reaches it here too, inside a layout and with a context of its own. */
+    @Test
+    fun aMouseClickBesideTheAddressBar_leavesItTheKeyboard_atEverySize() {
+        app.browser.navigatePane(0, "https://example.com/")
+        app.show()
+        node("omnibox_input").performClick().performTextInput("half typed")
+        for (percent in listOf(100, 150, 80)) {
+            choose(percent)
+            // In its corner, where the rail has nothing to press
+            node("tab_rail").performMouseInput { click(Offset(1f, bottom - 2f)) }
+            node("omnibox_input").assertIsFocused().assertTextContains("half typed")
         }
     }
 

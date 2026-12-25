@@ -50,6 +50,7 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.tellNoKeyboard
 import java.util.UUID
 import java.util.WeakHashMap
 import java.net.URL
@@ -181,7 +182,10 @@ class GeckoSessionHandle(
             } else {
                 page.sentTo(url)
                 if (url != BrowserTab.NEW_TAB_URL) reportLoading()
-                whenOpen { session.loadUri(url) }
+                whenOpen {
+                    leavingPage()
+                    session.loadUri(url)
+                }
             }
         }
     }
@@ -218,6 +222,7 @@ class GeckoSessionHandle(
                 val canGo = page.goes(by)
                 reportDoubt()
                 if (canGo) reportLoading()
+                leavingPage()
                 toPage()
             }
         }
@@ -324,6 +329,19 @@ class GeckoSessionHandle(
     internal fun awaitErrorPage() {
         val awaited = page.awaitedErrorPage ?: return
         mainHandler.postDelayed({ page.errorPageOverdue(awaited)?.let(::reportStayed) }, ERROR_PAGE_WAIT_MS)
+    }
+
+    /**
+     * The tab may be about to leave its page. The engine can keep that page for Back, tells it
+     * nothing of the on-screen keyboard once it returns, and would lay it out for a window too high
+     * by the keyboard it was left with (a search sent with its Enter key). So it is left with none,
+     * and hears of none until it stays or another page is there ([TabPage.isMovingOn]).
+     */
+    internal fun leavingPage() = session.tellNoKeyboard()
+
+    /** A new page is there, and hears of the keyboard as it is before it is laid out. */
+    internal fun atNewPage() {
+        (shownIn() as? PaneGeckoView)?.tellPageOfKeyboard()
     }
 
     /** Tells the engine whether the page is active, unless it has been told already. */
@@ -887,6 +905,7 @@ class GeckoBrowserEngine(
 
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                handle.leavingPage()
                 sitePermissions.onPageStart(handle, url)
                 pageTranslator.onPageStart(tabId, url)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
@@ -936,6 +955,8 @@ class GeckoBrowserEngine(
                 securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
                 val isOther = handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                // Said of every new page, and of none that only moved within itself
+                handle.atNewPage()
                 if (securityInfo.isSecure) upgrades.loadedSecurely(tabId, securityInfo.origin.orEmpty())
                 if (isOther) handle.lastTitle = null
                 if (!handle.page.isAtAddress) return
@@ -1069,6 +1090,9 @@ class GeckoBrowserEngine(
 
     /** Every tab's session. */
     fun geckoSessions(): List<GeckoSession> = sessions.values.map { it.session }
+
+    /** Whether [tabId] may be about to leave the page on screen: see [TabPage.isMovingOn]. */
+    fun isMovingOn(tabId: String): Boolean = sessions[tabId]?.page?.isMovingOn == true
 
     /** The tab whose page [session] shows, or null when it is not one of the browser's tabs (an extension's popup). */
     fun tabIdOf(session: GeckoSession): String? = sessions.entries.firstOrNull { it.value.session === session }?.key

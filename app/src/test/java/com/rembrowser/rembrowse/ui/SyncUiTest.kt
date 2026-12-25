@@ -72,6 +72,7 @@ class SyncUiTest {
     private val secret = ByteArray(32) { 7 }
     private lateinit var browser: BrowserViewModel
     private lateinit var sync: SyncViewModel
+    private val chrome = BrowserChromeState()
 
     @After
     fun tearDown() = uiScope.cancel()
@@ -109,6 +110,7 @@ class SyncUiTest {
                         versionName = "0.17.0",
                         onPickLocalXpi = {},
                         syncViewModel = sync,
+                        chrome = chrome,
                         paneViewport = { tab, modifier ->
                             Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) { Text(tab.displayTitle) }
                         },
@@ -227,10 +229,13 @@ class SyncUiTest {
         composeRule.onNodeWithText("From Pixel 9: Sent page").assertExists()
         assertEquals("https://en.wikipedia.org/wiki/Tide", browser.uiState.value.activeTab!!.url)
         picture("notice")
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.onNodeWithTag("tab_switcher").assertExists()
         composeRule.onNodeWithTag("sync_notice_show").performClick()
         composeRule.waitForIdle()
         assertEquals("https://sent.example/", browser.uiState.value.activeTab!!.url)
         composeRule.onNodeWithTag("sync_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
     }
 
     @Test

@@ -363,8 +363,8 @@ fun BoxScope.CaptureRegionMarker(state: ScreenCaptureState, key: String, layer: 
  * and gives it back the same way (BrowserChromeState.focusBeforeTabRail).
  */
 sealed interface FocusBeforeCapture {
-    /** The address bar, with what was typed in it: losing the focus put the page's address back. */
-    class AddressBar(val typed: String) : FocusBeforeCapture
+    /** The address bar, with what was typed in it for that tab: losing the focus put the page's address back. */
+    class AddressBar(val typed: String, val tabId: String?) : FocusBeforeCapture
 
     /** The tab switcher's search field. */
     data object TabSearch : FocusBeforeCapture

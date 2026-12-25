@@ -1,5 +1,11 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onSizeChanged
+import android.view.WindowInsetsAnimation
+import android.view.WindowInsets
+import android.view.View
+import android.graphics.Insets
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -9,7 +15,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -77,8 +85,13 @@ class CompactWindowUiTest {
 
     private val shared = mutableListOf<SharedContent>()
 
+    /** Every height the page was laid out at. */
+    private val pageHeights = mutableListOf<Int>()
+    private lateinit var composeView: View
+
     private fun launch() {
         composeRule.setContent {
+            composeView = LocalView.current
             CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
                 RemBrowseTheme {
                     RemBrowseScreen(
@@ -87,7 +100,9 @@ class CompactWindowUiTest {
                         downloadsViewModel = downloadsVm,
                         onPickLocalXpi = {},
                         onShare = { shared += it },
-                        paneViewport = { tab, modifier -> Box(modifier) { Text(tab.displayTitle) } },
+                        paneViewport = { tab, modifier ->
+                            Box(modifier.onSizeChanged { pageHeights += it.height }) { Text(tab.displayTitle) }
+                        },
                         extensionPopupContent = { Box(it) }
                     )
                 }
@@ -109,6 +124,35 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("switcher_new_tab").performClick()
         composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
         assertEquals(3, browserVm.uiState.value.tabs.size)
+    }
+
+    @Test
+    fun aStart_givesAPageTheKeyboard() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+    }
+
+    /** The first control of a phone's window is the address bar, the right one without a page. */
+    @Test
+    fun aStartWithoutAPage_leavesTheKeyboardToTheAddressBar() {
+        launch()
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsNotFocused()
+    }
+
+    /** The page and its tab are closed with a key: Android's choice is left alone, as at a start. */
+    @Test
+    fun theStartPageAfterAPage_leavesTheKeyboardToTheAddressBar() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+
+        composeRule.runOnIdle { browserVm.closeTab(browserVm.uiState.value.activeTabId!!) }
+
+        assertTrue(browserVm.uiState.value.activeTab!!.isNewTabPage)
+        composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
     }
 
     @Test
@@ -290,5 +334,42 @@ class CompactWindowUiTest {
         val field = composeRule.onNodeWithTag("omnibox_input").fetchSemanticsNode().config
         val end = "accounts.google.com.sign-in.session.check.example".length
         assertEquals("The bar scrolls to its caret", TextRange(end), field[SemanticsProperties.TextSelectionRange])
+    }
+
+    /** A web page hears of each new size, and lays itself out again. */
+    @Test
+    fun theOnScreenKeyboard_resizesThePageOnce_howeverLongItSlides() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+        composeRule.waitForIdle()
+        val whole = pageHeights.last()
+
+        slideKeyboard(from = 0, to = 300)
+        assertEquals("Coming up", listOf(whole, whole - 300), pageHeights)
+        slideKeyboard(from = 300, to = 0)
+        assertEquals("Going", listOf(whole, whole - 300, whole), pageHeights)
+    }
+
+    /** As Android does: the insets of the end come first, then the slide towards them. */
+    private fun slideKeyboard(from: Int, to: Int) {
+        fun insets(height: Int) = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+            .setVisible(WindowInsets.Type.ime(), height > 0)
+            .build()
+        val slide = WindowInsetsAnimation(WindowInsets.Type.ime(), null, 300)
+        val steps = listOf<() -> Unit>(
+            { composeView.dispatchWindowInsetsAnimationPrepare(slide) },
+            { composeView.dispatchApplyWindowInsets(insets(to)) },
+            {
+                val bounds = WindowInsetsAnimation.Bounds(Insets.NONE, Insets.of(0, 0, 0, 300))
+                composeView.dispatchWindowInsetsAnimationStart(slide, bounds)
+            }
+        ) + (1..5).map { step ->
+            { composeView.dispatchWindowInsetsAnimationProgress(insets(from + (to - from) * step / 5), listOf(slide)); Unit }
+        } + { composeView.dispatchWindowInsetsAnimationEnd(slide) }
+        for (step in steps) {
+            composeRule.runOnUiThread(step)
+            composeRule.waitForIdle()
+        }
     }
 }

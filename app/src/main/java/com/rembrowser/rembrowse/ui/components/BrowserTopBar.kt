@@ -74,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -242,7 +243,9 @@ fun BrowserTopBar(
     /** Why the active page can't be translated, shown under More's greyed Translate page; null when it can. */
     translateUnavailable: String? = null,
     /** Opens Translate page; null leaves translation out. */
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    /** Tells of presses elsewhere in the window, which close the address bar's suggestions. */
+    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -306,6 +309,7 @@ fun BrowserTopBar(
             activeTab = activeTab,
             input = uiState.addressBarInput,
             isFocused = uiState.isAddressBarFocused,
+            starts = uiState.addressBarStarts,
             focusRequester = addressBarFocusRequester,
             onChange = onAddressBarChange,
             onFocusChange = onAddressBarFocusChange,
@@ -321,6 +325,7 @@ fun BrowserTopBar(
             translateButton = if (offersTranslation) translateButton else TranslateButton.HIDDEN,
             onTranslate = onTranslate ?: {},
             endRoom = if (showReader) ReaderButtonRoom else 0.dp,
+            windowPresses = addressBarPresses,
             modifier = Modifier.fillMaxWidth()
         )
             if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
@@ -501,6 +506,8 @@ private fun AddressPill(
     activeTab: BrowserTab?,
     input: String,
     isFocused: Boolean,
+    /** Another number each time the bar is to begin anew: see [BrowserUiState.addressBarStarts]. */
+    starts: Int,
     focusRequester: FocusRequester,
     onChange: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit,
@@ -517,6 +524,7 @@ private fun AddressPill(
     translateButton: TranslateButton = TranslateButton.HIDDEN,
     onTranslate: () -> Unit = {},
     onCopyCleanLink: (() -> Unit)?,
+    windowPresses: AddressBarPresses,
     /** Kept free at the end, for a button lying there. */
     endRoom: Dp = 0.dp
 ) {
@@ -545,11 +553,12 @@ private fun AddressPill(
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
-    // Suggestions are offered once the text has been changed since focus arrived, until Esc or
-    // the field losing focus closes them (typing again brings them back). Null: no row highlighted.
-    var edited by remember { mutableStateOf(false) }
-    var suggestionsClosed by remember { mutableStateOf(false) }
-    var highlighted by remember { mutableStateOf<Int?>(null) }
+    // Suggestions are offered once the text has been changed since focus arrived, until Esc, a press
+    // elsewhere or the field losing focus closes them (typing again brings them back). Null: no row
+    // highlighted. A bar that begins anew forgets all three.
+    var edited by remember(starts) { mutableStateOf(false) }
+    var suggestionsClosed by remember(starts) { mutableStateOf(false) }
+    var highlighted by remember(starts) { mutableStateOf<Int?>(null) }
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
@@ -564,7 +573,7 @@ private fun AddressPill(
             highlighted = null
         }
     }
-    LaunchedEffect(shown) {
+    LaunchedEffect(shown, starts) {
         // While the text is being edited the field's own is the right one. What comes back is what
         // was typed, a moment late, and taking it would undo the letters typed since.
         if (value.text != shown && !(isFocused && edited)) {
@@ -621,6 +630,14 @@ private fun AddressPill(
         }
     }
     val showSuggestions = suggestions.isNotEmpty() && menuAt == null
+    fun closeSuggestions() {
+        suggestionsClosed = true
+        highlighted = null
+    }
+    DisposableEffect(windowPresses, starts, suggestions.isNotEmpty()) {
+        if (suggestions.isNotEmpty()) windowPresses.onElsewhere = ::closeSuggestions
+        onDispose { windowPresses.onElsewhere = null }
+    }
     // The highlight stays on the same row when the rows change under it (a page finishing
     // loading adds to the history); it is dropped when that row is gone
     var highlightedRowId by remember { mutableStateOf<String?>(null) }
@@ -656,6 +673,7 @@ private fun AddressPill(
                 }
             }
             .testTag("address_pill")
+            .ownsPresses(windowPresses)
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
@@ -770,8 +788,7 @@ private fun AddressPill(
                             }
                             // The first Esc closes the suggestions, keeping what was typed
                             showSuggestions && event.key == Key.Escape -> {
-                                suggestionsClosed = true
-                                highlighted = null
+                                closeSuggestions()
                                 true
                             }
                             event.key == Key.Escape -> {
@@ -837,10 +854,7 @@ private fun AddressPill(
                 width = addressSuggestionsWidth(barWidth, windowSize.width),
                 anchorInset = AddressPillPadding,
                 onRun = ::runSuggestion,
-                onDismiss = {
-                    suggestionsClosed = true
-                    highlighted = null
-                }
+                onDismiss = ::closeSuggestions
             )
         }
     }

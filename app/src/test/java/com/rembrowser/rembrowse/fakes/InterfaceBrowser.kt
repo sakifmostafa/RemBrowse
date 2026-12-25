@@ -95,6 +95,7 @@ internal class InterfaceBrowser(
                         chrome = chrome,
                         versionName = "test",
                         onPickLocalXpi = {},
+                        onFocusWebContent = { tab -> pages.lastOrNull { it.first == tab }?.second?.requestFocus() },
                         paneViewport = { tab, modifier ->
                             AndroidView(
                                 modifier = modifier.fillMaxSize(),
