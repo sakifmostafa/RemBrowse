@@ -909,6 +909,7 @@ fun RemBrowseScreen(
                         TiledBrowserGrid(
                             uiState = panesState,
                             compact = compact,
+                            pictureInPicture = pictureInPicture,
                             onFocusPane = browserViewModel::focusPane,
                             onResizeSplit = browserViewModel::setSplitRatio,
                             onCommitSplit = browserViewModel::commitSplitRatios,

@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.service
 
 import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,24 +43,28 @@ class MediaPlaybackTest {
             check(watching != watch) { "Registered or let go of twice" }
             watching = watch
         }
+
+        var awake = false
+
+        override fun stayAwake(awake: Boolean) {
+            check(this.awake != awake) { "Taken or let go of twice" }
+            this.awake = awake
+        }
     }
 
     private val output = FakeOutput()
     private val timers = mutableListOf<() -> Unit>()
+    private var waited = 0L
     private val playback = MediaPlayback(output, after = { millis, block ->
-        assertEquals(MediaPlayback.PAUSED_FOR_MILLIS, millis)
+        waited = millis
         timers += block;
         { timers -= block }
     })
     private val tabs = linkedMapOf<String, MediaTab>()
     private val sent = mutableListOf<Pair<String, MediaCommand>>()
+    private val window = playback.takeOver { tabId, command -> sent += tabId to command }
 
-
-    init {
-        playback.send = { tabId, command -> sent += tabId to command }
-    }
-
-    private fun report() = playback.setTabs(tabs.values.toList())
+    private fun report() = window.setTabs(tabs.values.toList())
 
     private fun media(tabId: String, media: TabMedia) {
         tabs[tabId] = MediaTab(tabId, media, pageTitle = "Page $tabId", pageUrl = "https://$tabId.example/watch")
@@ -68,6 +73,10 @@ class MediaPlaybackTest {
 
     private fun play(tabId: String) = media(tabId, TabMedia(playing = true, title = "Song $tabId"))
     private fun pause(tabId: String) = media(tabId, TabMedia(playing = false, title = "Song $tabId"))
+
+    /** The engine has let go of it: the track is over, or the page goes elsewhere. */
+    private fun end(tabId: String, presence: MediaPresence = MediaPresence.ENDED) =
+        media(tabId, TabMedia(muted = presence == MediaPresence.MUTE_ONLY, presence = presence))
 
     private fun close(tabId: String) {
         tabs -= tabId
@@ -116,11 +125,74 @@ class MediaPlaybackTest {
         play("a")
         assertTrue("The wait was called off", timers.isEmpty())
         pause("a")
+        assertEquals(MediaPlayback.PAUSED_FOR_MILLIS, waited)
         timers.single().invoke()
         assertNull(output.shown)
         // And it can come back
         play("a")
         assertEquals("a", output.shown?.tabId)
+    }
+
+    @Test
+    fun betweenTwoTracks_theControlsAndTheServiceStay_forTheNextOne() {
+        play("a")
+        window.setWindowShown(false)
+        end("a")
+        assertEquals("What just played", "Song a", output.shown?.title)
+        assertEquals(false, output.shown?.playing)
+        assertTrue("The next one has to load, screen off or not", output.awake)
+        assertEquals(MediaPlayback.ENDED_FOR_MILLIS, waited)
+
+        play("a")
+        assertTrue(timers.isEmpty())
+        assertEquals(true, output.shown?.playing)
+
+        end("a")
+        timers.single().invoke()
+        assertNull("Nothing followed", output.shown)
+        assertFalse(output.awake || output.hasRequest)
+    }
+
+    @Test
+    fun closedCrashedOrStopped_nothingIsWaitedFor() {
+        play("a")
+        close("a")
+        assertNull("Closed", output.shown)
+        play("a")
+        end("a", MediaPresence.MUTE_ONLY)
+        assertNull("Crashed, and it was muted", output.shown)
+        play("a")
+        playback.command(MediaCommand.Stop)
+        end("a")
+        assertNull("Stopped", output.shown)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test
+    fun anOldWindowClosingLate_leavesTheNewOnesMediaAlone() {
+        play("a")
+        val sentToNew = mutableListOf<Pair<String, MediaCommand>>()
+        val newer = playback.takeOver { tabId, command -> sentToNew += tabId to command }
+        assertNull("The old window's tab is gone", output.shown)
+        assertEquals("a" to MediaCommand.Pause, sent.last())
+        assertFalse(output.hasRequest || output.awake)
+
+        newer.setWindowShown(true)
+        newer.setTabs(listOf(MediaTab("n", TabMedia(playing = true, title = "New"), "", "https://n.example/")))
+        val before = output.showCount
+        window.setMayPlayInBackground(false)
+        window.setWindowShown(false)
+        report()
+        window.pause("n")
+        window.close()
+        assertEquals("New", output.shown?.title)
+        assertEquals(before, output.showCount)
+        assertTrue(sentToNew.isEmpty())
+
+        playback.command(MediaCommand.Next)
+        assertEquals("n" to MediaCommand.Next, sentToNew.single())
+        newer.close()
+        assertNull(output.shown)
     }
 
     @Test
@@ -216,11 +288,11 @@ class MediaPlaybackTest {
 
     @Test
     fun withPlayingInTheBackgroundOff_leavingPausesIt_andTheControlsGo() {
-        playback.setMayPlayInBackground(false)
+        window.setMayPlayInBackground(false)
         play("a")
         assertEquals("On screen it has its controls", "a", output.shown?.tabId)
 
-        playback.setWindowShown(false)
+        window.setWindowShown(false)
         assertEquals("a" to MediaCommand.Pause, sent.single())
         assertNull(output.shown)
         pause("a")
@@ -234,9 +306,9 @@ class MediaPlaybackTest {
     @Test
     fun comingBackShowsTheControlsAgain_asAndroidMayHaveRefusedThemMeanwhile() {
         play("a")
-        playback.setWindowShown(false)
+        window.setWindowShown(false)
         val before = output.showCount
-        playback.setWindowShown(true)
+        window.setWindowShown(true)
         assertEquals(before + 1, output.showCount)
     }
 

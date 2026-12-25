@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import coil3.annotation.ExperimentalCoilApi
 import coil3.network.NetworkRequest
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -32,7 +32,10 @@ internal class MediaArtwork(engine: EngineFetch) {
                 response.body?.writeTo(received)
                 decode(received.readByteArray())
             }
-        } catch (e: IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Not only an IOException: the engine fails with a WebRequestError of its own
             Log.d(TAG, "Couldn't load a page's artwork", e)
             null
         }

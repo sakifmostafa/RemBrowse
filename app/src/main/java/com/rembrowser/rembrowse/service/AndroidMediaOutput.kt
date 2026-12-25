@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -15,6 +16,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.KeyEvent
 import com.rembrowser.rembrowse.MainActivity
 import com.rembrowser.rembrowse.R
@@ -109,6 +111,16 @@ internal class AndroidMediaOutput(
             context.unregisterReceiver(headphones)
         }
     }
+
+    private val wakeLock by lazy {
+        context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemBrowse:media")
+            .apply { setReferenceCounted(false) }
+    }
+
+    // For as long as something plays, which may be all night; let go of soon after it ends
+    @SuppressLint("WakelockTimeout")
+    override fun stayAwake(awake: Boolean) = if (awake) wakeLock.acquire() else wakeLock.release()
 
     /** A media key pressed in the browser's own window, where the page would take it; false without controls. */
     fun mediaKey(event: KeyEvent): Boolean = session?.controller?.dispatchMediaButtonEvent(event) == true

@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.service
 import com.rembrowser.rembrowse.model.MediaAction
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.MediaPosition
+import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.util.UrlResolver
 
@@ -56,6 +57,12 @@ interface MediaPlaybackOutput {
 
     /** Whether to listen for headphones being unplugged. */
     fun watchHeadphones(watch: Boolean)
+
+    /**
+     * Whether the processor must stay awake with the screen off. The engine sees to that only for
+     * what began to play on screen, not for the next track.
+     */
+    fun stayAwake(awake: Boolean)
 }
 
 /**
@@ -67,6 +74,8 @@ interface MediaPlaybackOutput {
  * - The controls belong to the tab that last began to play. While it is paused they stay for
  *   [PAUSED_FOR_MILLIS], and the service with them: without it Android would freeze the app, and
  *   Play would do nothing.
+ * - When it ends they stay for [ENDED_FOR_MILLIS]. Many pages put the next track in a moment later,
+ *   and Android wouldn't let the service start again from the background.
  * - Something short that wants the sound (a notification) lowers it: Android does that by itself
  *   for an app that doesn't ask to be told.
  *
@@ -77,8 +86,49 @@ class MediaPlayback(
     /** Runs a block after some milliseconds; what it returns calls that off. */
     private val after: (millis: Long, block: () -> Unit) -> (() -> Unit)
 ) {
-    /** Hands a command to a tab's page. Set by whoever owns the tabs. */
-    var send: ((tabId: String, command: MediaCommand) -> Unit)? = null
+    /**
+     * A browser window's side of this. A window closed and opened again at once is two for a
+     * moment, and the old one may stop and clear up after the new one has started. What it still
+     * says is not heard once a newer window has taken over, as with
+     * [com.rembrowser.rembrowse.viewmodel.BrowserViewModel.handOver].
+     */
+    inner class Window internal constructor(
+        /** Hands a command to a tab's page. */
+        internal val send: (tabId: String, command: MediaCommand) -> Unit
+    ) {
+        private inline fun ifCurrent(block: () -> Unit) {
+            if (window === this) block()
+        }
+
+        /** Every tab with media, as it is now. */
+        fun setTabs(now: List<MediaTab>) = ifCurrent { this@MediaPlayback.setTabs(now) }
+        fun setWindowShown(shown: Boolean) = ifCurrent { this@MediaPlayback.setWindowShown(shown) }
+
+        /** Settings → Tabs: whether media plays on while the window is away. */
+        fun setMayPlayInBackground(allowed: Boolean) = ifCurrent { this@MediaPlayback.setMayPlayInBackground(allowed) }
+        fun pause(tabId: String) = ifCurrent { command(tabId, MediaCommand.Pause) }
+
+        /** The window is gone for good, and what it played with it. */
+        fun close() = ifCurrent {
+            this@MediaPlayback.setTabs(emptyList())
+            window = null
+        }
+    }
+
+    private var window: Window? = null
+
+    /** A browser window opened, with its pages reached through [send]. What an older one plays stops. */
+    fun takeOver(send: (tabId: String, command: MediaCommand) -> Unit): Window {
+        stopAll()
+        setTabs(emptyList())
+        windowShown = true
+        mayPlayInBackground = true
+        return Window(send).also { window = it }
+    }
+
+    private fun send(tabId: String, command: MediaCommand) {
+        window?.send?.invoke(tabId, command)
+    }
 
     private var tabs: Map<String, MediaTab> = emptyMap()
 
@@ -98,7 +148,10 @@ class MediaPlayback(
     private var windowShown = true
     private var mayPlayInBackground = true
     private var callOffHiding: (() -> Unit)? = null
-    private var hidingFor: String? = null
+    private var staysAwake = false
+    private var hiding: Hiding? = null
+
+    private data class Hiding(val tabId: String, val ended: Boolean)
 
     /** What the controls show; null while there are none. */
     var current: NowPlaying? = null
@@ -107,15 +160,16 @@ class MediaPlayback(
     private fun plays(tab: MediaTab) = tab.media.audible && tab.tabId !in quieted
     private fun playing() = tabs.values.filter(::plays).map { it.tabId }
 
-    /** Every tab with media, as it is now. */
-    fun setTabs(now: List<MediaTab>) {
+    private fun setTabs(now: List<MediaTab>) {
         val before = tabs
-        tabs = now.associateBy { it.tabId }
+        // Of a page that is gone there is nothing to control
+        tabs = now.filter { it.media.presence != MediaPresence.MUTE_ONLY }.associateBy { it.tabId }
         began.keys.retainAll(tabs.keys)
         quieted.retainAll(tabs.keys)
         interrupted.retainAll(tabs.keys)
         for (tab in now) {
             if (!tab.media.playing) quieted -= tab.tabId
+            if (tab.media.presence == MediaPresence.ENDED) interrupted -= tab.tabId
             if (plays(tab) && before[tab.tabId]?.media?.audible != true) {
                 began[tab.tabId] = ++beganCount
                 interrupted -= tab.tabId
@@ -125,13 +179,12 @@ class MediaPlayback(
         if (!windowShown && !mayPlayInBackground) stopAll() else update()
     }
 
-    /** Settings → Tabs: whether media plays on while the window is away. */
-    fun setMayPlayInBackground(allowed: Boolean) {
+    private fun setMayPlayInBackground(allowed: Boolean) {
         mayPlayInBackground = allowed
         if (!allowed && !windowShown) stopAll()
     }
 
-    fun setWindowShown(shown: Boolean) {
+    private fun setWindowShown(shown: Boolean) {
         windowShown = shown
         if (shown) {
             // Android refuses the service while the window is away: this starts it after all
@@ -157,7 +210,7 @@ class MediaPlayback(
             MediaCommand.Pause, MediaCommand.Stop -> interrupted -= tabId
             else -> Unit
         }
-        send?.invoke(tabId, command)
+        send(tabId, command)
         update()
     }
 
@@ -190,15 +243,15 @@ class MediaPlayback(
         val resuming = interrupted.toList()
         interrupted.clear()
         quieted -= resuming.toSet()
-        resuming.forEach { send?.invoke(it, MediaCommand.FocusBack) }
+        resuming.forEach { send(it, MediaCommand.FocusBack) }
         // Kept for the pages to go on with; should none do so, it is given up with the controls
-        if (resuming.isEmpty()) update() else hideLater(current?.tabId)
+        if (resuming.isEmpty()) update() else hideLater(current?.let { Hiding(it.tabId, ended = false) })
     }
 
     private fun quiet(command: MediaCommand): List<String> {
         val playing = playing()
         quieted += playing
-        playing.forEach { send?.invoke(it, command) }
+        playing.forEach { send(it, command) }
         return playing
     }
 
@@ -218,6 +271,11 @@ class MediaPlayback(
         }
 
         val shown = began.maxByOrNull { it.value }?.key?.let(tabs::get)
+        val awake = playing.isNotEmpty() || shown?.media?.presence == MediaPresence.ENDED
+        if (staysAwake != awake) {
+            staysAwake = awake
+            output.stayAwake(awake)
+        }
         if (shown == null) {
             hideLater(null)
             if (current != null) {
@@ -226,8 +284,12 @@ class MediaPlayback(
             }
             return
         }
-        hideLater(shown.tabId.takeUnless { it in playing || it in interrupted })
-        val now = NowPlaying.of(shown)
+        val ended = shown.media.presence == MediaPresence.ENDED
+        hideLater(Hiding(shown.tabId, ended).takeUnless { it.tabId in playing || it.tabId in interrupted })
+        // Its page may be another one already, which isn't what played
+        val now = current?.takeIf { ended && it.tabId == shown.tabId }
+            ?.copy(playing = false, actions = emptySet(), position = shown.media.position)
+            ?: NowPlaying.of(shown)
         if (now == current) return
         current = now
         output.show(now)
@@ -254,14 +316,14 @@ class MediaPlayback(
         }
     }
 
-    /** Takes the controls away a while after [tabId], the tab they show, was paused; null calls it off. */
-    private fun hideLater(tabId: String?) {
-        if (tabId == hidingFor) return
+    /** Takes the controls away a while after what they show was paused or ended; null calls it off. */
+    private fun hideLater(next: Hiding?) {
+        if (next == hiding) return
         callOffHiding?.invoke()
-        hidingFor = tabId
-        callOffHiding = tabId?.let {
-            after(PAUSED_FOR_MILLIS) {
-                hidingFor = null
+        hiding = next
+        callOffHiding = next?.let {
+            after(if (it.ended) ENDED_FOR_MILLIS else PAUSED_FOR_MILLIS) {
+                hiding = null
                 callOffHiding = null
                 began.keys.retainAll((playing() + interrupted).toSet())
                 update()
@@ -272,5 +334,8 @@ class MediaPlayback(
     companion object {
         /** How long the controls of something paused stay. */
         const val PAUSED_FOR_MILLIS = 5 * 60_000L
+
+        /** How long they wait for something to follow what ended. */
+        const val ENDED_FOR_MILLIS = 60_000L
     }
 }

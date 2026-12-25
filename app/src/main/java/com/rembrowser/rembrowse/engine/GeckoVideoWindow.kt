@@ -16,7 +16,7 @@ import org.mozilla.geckoview.PictureInPictureController.SessionPictureInPicture
  *
  * Main thread only.
  */
-class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
+class GeckoVideoWindow internal constructor(private val sessions: VideoSessions) {
 
     class Player(val tabId: String, val session: GeckoSession, internal val source: GeckoSession)
 
@@ -31,7 +31,7 @@ class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
     internal fun delegateFor(tabId: String) = object : SessionPictureInPicture.Delegate {
         override fun onEnterPictureInPicture(session: GeckoSession, token: String) {
             // Only when the user asked: a page doesn't get to open a window over other apps
-            if (askedFor == tabId) show(tabId, session, token) else session.sessionPictureInPicture.exit()
+            if (askedFor == tabId) show(tabId, session, token) else sessions.exit(session)
         }
 
         // The video ended, or its page went elsewhere
@@ -58,9 +58,10 @@ class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
                 if (_player.value?.tabId != tabId) onNothing()
             }
         }
-        source.sessionPictureInPicture.request().accept(
-            { answered() },
-            { error ->
+        sessions.request(
+            source,
+            onDone = answered,
+            onError = { error ->
                 Log.w(TAG, "The engine couldn't show a video on its own", error)
                 if (askedFor == tabId) {
                     close()
@@ -72,22 +73,7 @@ class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
     }
 
     private fun show(tabId: String, source: GeckoSession, token: String) {
-        // The engine places it in the page's own process and group, so it must be as private
-        val settings = GeckoSessionSettings.Builder()
-            .usePrivateMode(source.settings.usePrivateMode)
-            .contextId(source.settings.contextId)
-            .suspendMediaWhenInactive(false)
-            .pictureInPictureToken(token)
-            .build()
-        val session = GeckoSession(settings)
-        session.contentDelegate = object : GeckoSession.ContentDelegate {
-            override fun onCrash(session: GeckoSession) = closeIfShown(session)
-            override fun onKill(session: GeckoSession) = closeIfShown(session)
-        }
-        // Loads nothing: the engine puts the video into the session's empty page
-        session.open(runtime)
-        session.setActive(true)
-        _player.value = Player(tabId, session, source)
+        _player.value = Player(tabId, sessions.open(source, token, onGone = ::closeIfShown), source)
     }
 
     private fun closeIfShown(session: GeckoSession) {
@@ -100,8 +86,8 @@ class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
         _player.value = null
         // Closed by the user before the engine answered: nothing to tell them then
         askedFor = null
-        if (player.source.isOpen) player.source.sessionPictureInPicture.exit().accept({}, {})
-        if (player.session.isOpen) player.session.close()
+        sessions.exit(player.source)
+        sessions.close(player.session)
     }
 
     /** [source]'s tab closed. */
@@ -111,5 +97,50 @@ class GeckoVideoWindow internal constructor(private val runtime: GeckoRuntime) {
 
     private companion object {
         const val TAG = "GeckoVideoWindow"
+    }
+}
+
+/** What [GeckoVideoWindow] asks of the engine, behind an interface for the tests. */
+internal interface VideoSessions {
+    /** Has the engine pick the video in [source]. Without one it is [onDone] without showing any. */
+    fun request(source: GeckoSession, onDone: () -> Unit, onError: (Throwable?) -> Unit)
+    fun exit(source: GeckoSession)
+
+    /** Opens the session that shows [source]'s video; [onGone] is called when its process ends. */
+    fun open(source: GeckoSession, token: String, onGone: (GeckoSession) -> Unit): GeckoSession
+    fun close(session: GeckoSession)
+}
+
+internal class GeckoVideoSessions(private val runtime: GeckoRuntime) : VideoSessions {
+
+    override fun request(source: GeckoSession, onDone: () -> Unit, onError: (Throwable?) -> Unit) {
+        source.sessionPictureInPicture.request().accept({ onDone() }, { onError(it) })
+    }
+
+    override fun exit(source: GeckoSession) {
+        if (source.isOpen) source.sessionPictureInPicture.exit().accept({}, {})
+    }
+
+    override fun open(source: GeckoSession, token: String, onGone: (GeckoSession) -> Unit): GeckoSession {
+        // The engine places it in the page's own process and group, so it must be as private
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(source.settings.usePrivateMode)
+            .contextId(source.settings.contextId)
+            .suspendMediaWhenInactive(false)
+            .pictureInPictureToken(token)
+            .build()
+        val session = GeckoSession(settings)
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCrash(session: GeckoSession) = onGone(session)
+            override fun onKill(session: GeckoSession) = onGone(session)
+        }
+        // Loads nothing: the engine puts the video into the session's empty page
+        session.open(runtime)
+        session.setActive(true)
+        return session
+    }
+
+    override fun close(session: GeckoSession) {
+        if (session.isOpen) session.close()
     }
 }

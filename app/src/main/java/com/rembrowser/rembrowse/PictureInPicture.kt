@@ -11,18 +11,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
-import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.engine.OwnVideo
 import com.rembrowser.rembrowse.model.ShrinkableVideo
 import com.rembrowser.rembrowse.model.VideoNotice
 import com.rembrowser.rembrowse.service.MediaActionReceiver
-import com.rembrowser.rembrowse.service.MediaPlayback
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+/** The activity as [PictureInPicture] uses it, behind an interface for the tests. */
+internal interface PictureInPictureWindow {
+    /** Whether the device has such windows. */
+    val isSupported: Boolean
+    val isSmall: Boolean
+
+    /** Whether the activity has left the screen. */
+    val isStopped: Boolean
+
+    /** False when Android refuses, as when the user turned it off for RemBrowse. */
+    fun enter(video: ShrinkableVideo): Boolean
+
+    /** What the window will show, or shows; null for nothing. */
+    fun prepare(video: ShrinkableVideo?)
+
+    /** Puts the small window away. */
+    fun dismiss()
+}
 
 /**
  * Android's picture-in-picture window: the activity itself, shrunk to a video. Two ways in:
@@ -36,12 +53,12 @@ import kotlinx.coroutines.launch
  * Nothing about the tabs or panes changes meanwhile, so the window comes back as it was.
  */
 internal class PictureInPicture(
-    private val activity: ComponentActivity,
-    private val engine: GeckoBrowserEngine,
+    private val window: PictureInPictureWindow,
+    private val ownVideo: OwnVideo,
     private val browser: BrowserViewModel,
-    private val playback: MediaPlayback
+    private val pause: (tabId: String) -> Unit
 ) {
-    val isSupported = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    val isSupported = window.isSupported
 
     /** Whether the activity is the small window now. */
     var isShowing by mutableStateOf(false)
@@ -49,22 +66,22 @@ internal class PictureInPicture(
 
     private var video: ShrinkableVideo? = null
 
-    /** Follows the videos for as long as the activity lives. */
-    fun start() {
+    /** Follows the videos in [scope], which lasts as long as the activity. */
+    fun start(scope: CoroutineScope) {
         if (!isSupported) return
         // A re-created activity may be the small window already
-        isShowing = activity.isInPictureInPictureMode
-        activity.lifecycleScope.launch {
+        isShowing = window.isSmall
+        scope.launch {
             combine(
                 browser.uiState.map { it.fullscreenTabId }.distinctUntilChanged(),
-                engine.videoWindow.player,
+                ownVideo.ownVideoTab,
                 browser.tabMedia
-            ) { fullscreen, player, media -> ShrinkableVideo.of(fullscreen, player?.tabId, media) }
+            ) { fullscreen, own, media -> ShrinkableVideo.of(fullscreen, own, media) }
                 .distinctUntilChanged()
                 .collect(::follow)
         }
-        activity.lifecycleScope.launch {
-            engine.videoWindow.player.collect { player -> if (player != null && !isShowing) enterWithOwnWindow() }
+        scope.launch {
+            ownVideo.ownVideoTab.collect { tabId -> if (tabId != null && !isShowing) enterWithOwnVideo(tabId) }
         }
     }
 
@@ -72,37 +89,58 @@ internal class PictureInPicture(
     fun request(tabId: String) {
         val fullscreen = video?.takeIf { it.tabId == tabId }
         if (fullscreen != null) {
-            if (!enter(fullscreen)) browser.showVideoNotice(VideoNotice.NOT_ALLOWED)
+            if (!window.enter(fullscreen)) browser.showVideoNotice(VideoNotice.NOT_ALLOWED)
         } else {
-            engine.showVideoOnItsOwn(tabId) { browser.showVideoNotice(VideoNotice.NOTHING_PLAYS) }
+            ownVideo.showVideoOnItsOwn(tabId) { browser.showVideoNotice(VideoNotice.NOTHING_PLAYS) }
         }
     }
 
     private fun follow(now: ShrinkableVideo?) {
         video = now
-        when {
-            now != null -> setParams(now)
-            // The video ended with its page, or its page left fullscreen: nothing to show small
-            isShowing -> activity.moveTaskToBack(false)
-            else -> setParams(null)
-        }
+        // A video that ended in fullscreen is still there: a playlist's next one follows in its
+        // place. Gone means that its page left fullscreen or went away: nothing to show small.
+        if (now == null && isShowing) window.dismiss() else window.prepare(now)
     }
 
-    private fun enterWithOwnWindow() {
-        val player = engine.videoWindow.player.value ?: return
-        if (enter(ShrinkableVideo(player.tabId, playing = true, size = null))) return
-        engine.videoWindow.close()
+    private fun enterWithOwnVideo(tabId: String) {
+        if (window.enter(ShrinkableVideo(tabId, playing = true, size = null))) return
+        ownVideo.closeOwnVideo()
         browser.showVideoNotice(VideoNotice.NOT_ALLOWED)
     }
 
-    /** False when Android refuses, as when the user turned it off for RemBrowse. */
-    private fun enter(video: ShrinkableVideo): Boolean = runCatching {
+    fun onModeChanged(showing: Boolean) {
+        if (isShowing == showing) return
+        isShowing = showing
+        val tabId = video?.tabId
+        if (showing) {
+            browser.setPictureInPicture(tabId)
+            return
+        }
+        // Closed with its X rather than opened up: the activity has stopped already
+        if (window.isStopped && tabId != null) pause(tabId)
+        browser.setPictureInPicture(null)
+        ownVideo.closeOwnVideo()
+    }
+}
+
+/** [PictureInPictureWindow] for the real [activity]. */
+internal class ActivityPictureInPictureWindow(private val activity: ComponentActivity) : PictureInPictureWindow {
+
+    override val isSupported = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    override val isSmall: Boolean get() = activity.isInPictureInPictureMode
+    override val isStopped: Boolean get() = !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    override fun enter(video: ShrinkableVideo): Boolean = runCatching {
         activity.enterPictureInPictureMode(paramsFor(video))
     }.onFailure { Log.w(TAG, "Couldn't open the small window", it) }.getOrDefault(false)
 
-    private fun setParams(video: ShrinkableVideo?) {
+    override fun prepare(video: ShrinkableVideo?) {
         runCatching { activity.setPictureInPictureParams(paramsFor(video)) }
             .onFailure { Log.w(TAG, "Couldn't prepare the small window", it) }
+    }
+
+    override fun dismiss() {
+        activity.moveTaskToBack(false)
     }
 
     private fun paramsFor(video: ShrinkableVideo?): PictureInPictureParams {
@@ -125,21 +163,6 @@ internal class PictureInPicture(
             label,
             MediaActionReceiver.toggle(activity, video.tabId)
         )
-    }
-
-    fun onModeChanged(showing: Boolean) {
-        if (isShowing == showing) return
-        isShowing = showing
-        val tabId = video?.tabId
-        if (showing) {
-            browser.setPictureInPicture(tabId)
-            return
-        }
-        // Closed with its X rather than opened up: the activity has stopped already
-        val closed = !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-        if (closed && tabId != null) playback.command(tabId, MediaCommand.Pause)
-        browser.setPictureInPicture(null)
-        engine.videoWindow.close()
     }
 
     private companion object {

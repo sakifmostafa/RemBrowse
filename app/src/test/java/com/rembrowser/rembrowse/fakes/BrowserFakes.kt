@@ -134,6 +134,9 @@ class FakeSessionHandle(
     }
 
     /** What the page was told to do with its media, in order. */
+    var keepsPlayingState = false
+    override fun setKeepsPlaying(keeps: Boolean) { keepsPlayingState = keeps }
+
     val mediaCommands = mutableListOf<MediaCommand>()
 
     override fun performMedia(command: MediaCommand) {

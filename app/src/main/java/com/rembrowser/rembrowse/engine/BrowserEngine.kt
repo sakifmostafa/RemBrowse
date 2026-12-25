@@ -202,6 +202,12 @@ interface BrowserSessionHandle {
     /** Takes the page out of fullscreen, as its own exit button or Esc would. */
     fun exitFullScreen() {}
 
+    /**
+     * The page plays something that is to go on while nobody sees it: its process is to be spared
+     * when memory runs short. The page itself is not made active for it (see [setVisible]).
+     */
+    fun setKeepsPlaying(keeps: Boolean) {}
+
     /** Has the page's sound or video do as told; nothing while it has none. */
     fun performMedia(command: MediaCommand) {}
 

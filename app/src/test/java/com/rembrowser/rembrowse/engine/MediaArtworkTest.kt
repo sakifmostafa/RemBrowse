@@ -5,6 +5,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -14,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -69,5 +74,20 @@ class MediaArtworkTest {
         assertNull(artwork { answer(it, "<html>".toByteArray()) }.load(page, "${page}cover.png"))
         assertNull(artwork { answer(it, png(8, 8), code = 404) }.load(page, "${page}cover.png"))
         assertNull(artwork { throw IOException("offline") }.load(page, "${page}cover.png"))
+        // What the engine really fails with, which is no IOException
+        val unknownHost = WebRequestError(WebRequestError.ERROR_UNKNOWN_HOST, WebRequestError.ERROR_CATEGORY_URI)
+        assertNull(artwork { throw unknownHost }.load(page, "${page}cover.png"))
+    }
+
+    @Test
+    fun aFetchGivenUp_isNotTakenForAFailedOne() = runTest {
+        val load = async { MediaArtwork { _, _ -> awaitCancellation() }.load("https://music.example/", "https://music.example/cover.png") }
+        testScheduler.runCurrent()
+        load.cancelAndJoin()
+        assertTrue(load.isCancelled)
+        val thrown = runCatching {
+            artwork { throw CancellationException() }.load("https://music.example/", "https://music.example/cover.png")
+        }.exceptionOrNull()
+        assertTrue("Was $thrown", thrown is CancellationException)
     }
 }

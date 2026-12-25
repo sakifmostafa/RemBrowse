@@ -28,6 +28,8 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.util.ErrorPages
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
@@ -304,6 +306,17 @@ class GeckoSessionHandle(
         runOnMain { if (session.isOpen) session.exitFullScreen() }
     }
 
+    private var keepsPlaying = false
+
+    override fun setKeepsPlaying(keeps: Boolean) {
+        runOnMain {
+            if (keepsPlaying == keeps) return@runOnMain
+            keepsPlaying = keeps
+            val priority = if (keeps) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+            if (session.isOpen) session.setPriorityHint(priority)
+        }
+    }
+
     override fun performMedia(command: MediaCommand) {
         runOnMain { if (session.isOpen) media.perform(command) }
     }
@@ -436,7 +449,7 @@ class GeckoBrowserEngine(
     androidPermissions: AndroidPermissionRequester? = null,
     /** Puts pictures that pages copy themselves on the clipboard; null refuses them. */
     private val pageImageClipboard: PageImageClipboard? = null
-) : BrowserEngine {
+) : BrowserEngine, OwnVideo {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -454,7 +467,11 @@ class GeckoBrowserEngine(
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
 
     /** Shows a page's video by itself, for picture-in-picture. */
-    val videoWindow = GeckoVideoWindow(runtime)
+    val videoWindow = GeckoVideoWindow(GeckoVideoSessions(runtime))
+
+    override val ownVideoTab: Flow<String?> = videoWindow.player.map { it?.tabId }
+
+    override fun closeOwnVideo() = videoWindow.close()
 
     private var currentListener: SessionEventListener? = null
 
@@ -972,7 +989,7 @@ class GeckoBrowserEngine(
     }
 
     /** Shows the video playing in [tabId]'s page in [videoWindow]; [onNothing] when none is. */
-    fun showVideoOnItsOwn(tabId: String, onNothing: () -> Unit) {
+    override fun showVideoOnItsOwn(tabId: String, onNothing: () -> Unit) {
         val session = sessions[tabId]?.session?.takeIf { it.isOpen } ?: return onNothing()
         videoWindow.request(tabId, session, onNothing)
     }

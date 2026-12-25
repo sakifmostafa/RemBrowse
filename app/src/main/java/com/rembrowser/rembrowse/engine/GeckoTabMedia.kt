@@ -5,6 +5,7 @@ import android.util.Log
 import com.rembrowser.rembrowse.model.MediaAction
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.MediaPosition
+import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.VideoSize
 import org.mozilla.gecko.util.ImageResource
@@ -34,14 +35,25 @@ internal class GeckoTabMedia(
     private var pageFullscreen = false
     private var fullscreenReported = false
 
+    /** Kept when a video ends: the next one of a playlist plays in the same fullscreen. */
+    private var fullscreenVideo: VideoSize? = null
+
+    private fun controlled(): TabMedia = current?.takeIf { it.presence == MediaPresence.CONTROLLED }
+        ?: TabMedia(muted = muted, isPrivate = isPrivate, fullscreenVideo = fullscreenVideo)
+
     override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
         controls = mediaSession
         // A new engine window for the tab knows nothing of the mute
         if (muted) mediaSession.muteAudio(true)
-        set(current ?: TabMedia(muted = muted, isPrivate = isPrivate))
+        set(controlled())
     }
 
-    override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) = set(null)
+    // Also between two tracks, so what is known stays: a mute, which the engine keeps too, and
+    // the video's place on the screen
+    override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+        stopped()
+        change { it.copy(presence = MediaPresence.ENDED) }
+    }
 
     override fun onMetadata(session: GeckoSession, mediaSession: MediaSession, meta: MediaSession.Metadata) = change {
         it.copy(
@@ -57,13 +69,13 @@ internal class GeckoTabMedia(
 
     override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
         controls = mediaSession
-        val media = current ?: TabMedia(muted = muted, isPrivate = isPrivate)
+        val media = controlled()
         // The engine says which video fills the screen only while something is playable: of one
         // started in fullscreen it has said nothing
-        val video = media.fullscreenVideo ?: VideoSize(0, 0).takeIf { pageFullscreen && !fullscreenReported }
+        if (fullscreenVideo == null && pageFullscreen && !fullscreenReported) fullscreenVideo = VideoSize(0, 0)
         // It stood still until now
         val position = if (media.playing) media.position else media.position?.copy(atMillis = now())
-        set(media.copy(playing = true, position = position, fullscreenVideo = video))
+        set(media.copy(playing = true, position = position, fullscreenVideo = fullscreenVideo))
     }
 
     override fun onPause(session: GeckoSession, mediaSession: MediaSession) = stopped()
@@ -84,8 +96,9 @@ internal class GeckoTabMedia(
         meta: MediaSession.ElementMetadata?
     ) {
         fullscreenReported = enabled
-        val video = meta?.takeIf { enabled && it.videoTrackCount > 0 }?.let { VideoSize(it.width.toInt(), it.height.toInt()) }
-        change { it.copy(fullscreenVideo = video) }
+        fullscreenVideo =
+            meta?.takeIf { enabled && it.videoTrackCount > 0 }?.let { VideoSize(it.width.toInt(), it.height.toInt()) }
+        current?.let { set(it.copy(fullscreenVideo = fullscreenVideo)) }
     }
 
     /** The page went into or out of fullscreen, whatever it shows there. */
@@ -93,7 +106,8 @@ internal class GeckoTabMedia(
         pageFullscreen = fullscreen
         if (!fullscreen) {
             fullscreenReported = false
-            change { it.copy(fullscreenVideo = null) }
+            fullscreenVideo = null
+            current?.let { set(it.copy(fullscreenVideo = null)) }
         }
     }
 
@@ -102,13 +116,15 @@ internal class GeckoTabMedia(
         controls = null
         pageFullscreen = false
         fullscreenReported = false
-        set(null)
+        fullscreenVideo = null
+        set(if (muted) muteOnly() else null)
     }
 
     fun perform(command: MediaCommand) {
         if (command is MediaCommand.Mute) {
             muted = command.muted
-            change { it.copy(muted = muted) }
+            val media = current
+            set(if (media?.presence == MediaPresence.MUTE_ONLY && !muted) null else media?.copy(muted = muted))
         }
         val controls = controls ?: return
         when (command) {
@@ -132,9 +148,11 @@ internal class GeckoTabMedia(
         }
     }
 
+    private fun muteOnly() = TabMedia(muted = true, isPrivate = isPrivate, presence = MediaPresence.MUTE_ONLY)
+
     /** Only for media the engine still controls: a late report must not bring back what has ended. */
     private inline fun change(to: (TabMedia) -> TabMedia) {
-        current?.let { set(to(it)) }
+        current?.takeIf { it.presence == MediaPresence.CONTROLLED }?.let { set(to(it)) }
     }
 
     private fun set(media: TabMedia?) {

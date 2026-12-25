@@ -92,6 +92,7 @@ import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.service.AndroidMediaOutput
+import com.rembrowser.rembrowse.service.MediaPlayback
 import com.rembrowser.rembrowse.service.MediaTab
 import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
@@ -226,7 +227,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
 
     /** The controls of what pages play, and playing on in the background (see MediaPlayback). */
-    val mediaPlayback = (application as RemBrowseApplication).mediaPlayback
+    val mediaPlayback: MediaPlayback.Window
 
     init {
         val app = application as RemBrowseApplication
@@ -349,7 +350,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                 .distinctUntilChanged()
                 .collect(keepAlive::setKeepPagesSetting)
         }
-        mediaPlayback.send = browser::performMedia
+        mediaPlayback = app.mediaPlayback.takeOver(browser::performMedia)
         viewModelScope.launch {
             browser.uiState
                 .map { it.settings.keepPlayingInBackground || it.settings.keepPagesRunningInBackground }
@@ -409,9 +410,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             keepAlive.onDisconnectAll = null
             keepAlive.setOpenSshSessions(0)
             keepAlive.setKeepPagesSetting(false)
-            mediaPlayback.send = null
-            mediaPlayback.setTabs(emptyList())
         }
+        mediaPlayback.close()
         downloads.shutdown()
         browser.shutdown()
         extensionManager.dismissPopup()
@@ -478,7 +478,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    private val pictureInPicture by lazy { PictureInPicture(this, holder.engine, holder.browser, holder.mediaPlayback) }
+    private val pictureInPicture by lazy { PictureInPicture(
+            window = ActivityPictureInPictureWindow(this),
+            ownVideo = holder.engine,
+            browser = holder.browser,
+            pause = holder.mediaPlayback::pause
+        ) }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
@@ -548,7 +553,7 @@ class MainActivity : ComponentActivity() {
             handleIncomingIntent(intent)
         }
         offerPageElsewhere()
-        pictureInPicture.start()
+        pictureInPicture.start(lifecycleScope)
 
         val initialSettings = holder.browser.uiState.value.settings
         val settingsFlow = holder.browser.uiState.map { it.settings }.distinctUntilChanged()

@@ -17,6 +17,18 @@ data class MediaPosition(val duration: Double, val position: Double, val rate: D
 /** A video's own size in pixels; 0 when not known. */
 data class VideoSize(val width: Int, val height: Int)
 
+/** What the engine has of a tab's media. */
+enum class MediaPresence {
+    /** Playing or paused, and there to be controlled. */
+    CONTROLLED,
+
+    /** It ended, or its page went elsewhere. The next track may be on its way. */
+    ENDED,
+
+    /** Its page is gone, and only the user's mute is left. */
+    MUTE_ONLY
+}
+
 /** The sound or video in a tab's page that can be controlled, as the page describes it. */
 data class TabMedia(
     val playing: Boolean = false,
@@ -31,7 +43,8 @@ data class TabMedia(
     /** The video filling the screen; null when none does. */
     val fullscreenVideo: VideoSize? = null,
     /** In a private tab: nothing that says what it is may leave the browser's window. */
-    val isPrivate: Boolean = false
+    val isPrivate: Boolean = false,
+    val presence: MediaPresence = MediaPresence.CONTROLLED
 ) {
     val audible: Boolean get() = playing && !muted
 }

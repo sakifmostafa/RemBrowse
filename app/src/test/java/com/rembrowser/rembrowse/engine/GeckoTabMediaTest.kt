@@ -3,9 +3,11 @@ package com.rembrowser.rembrowse.engine
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.model.MediaAction
 import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.VideoSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,10 +52,16 @@ class GeckoTabMediaTest {
         assertEquals(TabMedia(playing = true, title = "Song", actions = setOf(MediaAction.NEXT, MediaAction.PAUSE)), reported)
 
         media.onDeactivated(session, controls)
-        assertNull(reported)
+        assertEquals(MediaPresence.ENDED, reported!!.presence)
+        assertFalse(reported!!.playing)
         // What comes after the end brings nothing back
         media.onMetadata(session, controls, Meta("Late", null, null))
-        assertNull(reported)
+        assertEquals("Song", reported!!.title)
+
+        // The next track starts afresh
+        media.onActivated(session, controls)
+        media.onPlay(session, controls)
+        assertEquals(TabMedia(playing = true), reported)
     }
 
     @Test
@@ -76,10 +84,31 @@ class GeckoTabMediaTest {
         media.perform(MediaCommand.Mute(true))
         assertTrue(reported!!.muted)
         media.onDeactivated(session, controls)
+        assertTrue("The engine keeps it too, so the tab must say so", reported!!.muted)
 
         media.onActivated(session, controls)
         assertTrue(reported!!.muted)
         assertEquals(listOf("mute true", "mute true"), controls.calls)
+    }
+
+    @Test
+    fun aMutedTabWhoseMediaEnded_canBeUnmuted() {
+        media.onActivated(session, controls)
+        media.perform(MediaCommand.Mute(true))
+        media.onDeactivated(session, controls)
+        media.perform(MediaCommand.Mute(false))
+        assertFalse(reported!!.muted)
+        assertEquals("mute false", controls.calls.last())
+    }
+
+    @Test
+    fun aMutedTabWhosePageIsGone_staysMuted_untilUnmuted() {
+        media.onActivated(session, controls)
+        media.perform(MediaCommand.Mute(true))
+        media.onPageGone()
+        assertEquals(TabMedia(muted = true, presence = MediaPresence.MUTE_ONLY), reported)
+        media.perform(MediaCommand.Mute(false))
+        assertNull(reported)
     }
 
     @Test
@@ -113,6 +142,23 @@ class GeckoTabMediaTest {
         media.onPageFullscreen(true)
         media.onFullscreen(session, controls, true, fullscreenVideo())
         assertEquals(VideoSize(1280, 720), reported!!.fullscreenVideo)
+        media.onPageFullscreen(false)
+        assertNull(reported!!.fullscreenVideo)
+    }
+
+    @Test
+    fun aPlaylistsNextVideo_countsAsFullscreenToo_thoughTheEngineDoesntSaySoAgain() {
+        media.onActivated(session, controls)
+        media.onPlay(session, controls)
+        media.onPageFullscreen(true)
+        media.onFullscreen(session, controls, true, fullscreenVideo())
+        media.onDeactivated(session, controls)
+        assertEquals("The small window has something to stay for", VideoSize(1280, 720), reported!!.fullscreenVideo)
+        media.onActivated(session, controls)
+        media.onPlay(session, controls)
+        assertEquals(VideoSize(1280, 720), reported!!.fullscreenVideo)
+
+        media.onDeactivated(session, controls)
         media.onPageFullscreen(false)
         assertNull(reported!!.fullscreenVideo)
     }

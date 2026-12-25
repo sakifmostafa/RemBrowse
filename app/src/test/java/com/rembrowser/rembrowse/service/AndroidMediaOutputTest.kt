@@ -48,20 +48,23 @@ class AndroidMediaOutputTest {
         },
         playback = { playback }
     )
+    private val sent = mutableListOf<String>()
+    private lateinit var window: MediaPlayback.Window
     private var service: ServiceController<MediaPlaybackService>? = null
 
     init {
         playback = MediaPlayback(output, after = { _, _ -> {} })
+        window = playback.takeOver { tabId, command -> sent += "$tabId $command" }
     }
 
     @After
     fun tearDown() {
-        playback.setTabs(emptyList())
+        window.setTabs(emptyList())
         service?.destroy()
     }
 
     private fun report(media: TabMedia) =
-        playback.setTabs(listOf(MediaTab("a", media, pageTitle = "Secret page", pageUrl = "https://music.example/")))
+        window.setTabs(listOf(MediaTab("a", media, pageTitle = "Secret page", pageUrl = "https://music.example/")))
 
     /** Android starting the service that was asked for. */
     private fun startService() {
@@ -100,7 +103,7 @@ class AndroidMediaOutputTest {
     @Test
     fun stoppedBeforeTheServiceStarted_itStopsItself() {
         report(TabMedia(playing = true))
-        playback.setTabs(emptyList())
+        window.setTabs(emptyList())
         startService()
         assertTrue(shadowOf(service!!.get()).isStoppedBySelf)
     }
@@ -110,15 +113,13 @@ class AndroidMediaOutputTest {
         report(TabMedia(playing = true))
         startService()
         assertFalse(shadowOf(service!!.get()).isStoppedBySelf)
-        playback.setTabs(emptyList())
+        window.setTabs(emptyList())
         assertTrue(shadowOf(service!!.get()).isStoppedBySelf)
         assertFalse("No controls, no use for a media key", output.mediaKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)))
     }
 
     @Test
     fun unpluggingHeadphones_reachesThePage() {
-        val sent = mutableListOf<String>()
-        playback.send = { tabId, command -> sent += "$tabId $command" }
         report(TabMedia(playing = true))
         startService()
         app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))

@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.viewmodel
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.ShrinkableVideo
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.TabSound
@@ -14,7 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What pages play: which tabs stay active for it, what the rail says of them, and picture-in-picture. */
+/** What pages play: which pages go on for it, what the rail says of them, and picture-in-picture. */
 class TabMediaTest {
 
     private val engine = FakeBrowserEngine()
@@ -26,34 +27,54 @@ class TabMediaTest {
     private val sounds get() = viewModel.uiState.value.forTabRail().tabSounds
 
     @Test
-    fun onlyTheTabThatPlaysStaysActiveWhileTheWindowIsAway() {
+    fun whileTheWindowIsAway_whatPlaysGoesOn_withoutItsPageBeingActive() {
         val music = viewModel.openNewTab("https://music.example/")
-        val other = viewModel.openNewTab("https://other.example/")
-        assertFalse(active(music))
         page(music).simulateMedia(playing)
-        assertTrue("In a background tab too", active(music))
+        assertTrue(active(music))
 
         viewModel.setWindowShown(false)
-        assertTrue(active(music))
-        assertFalse(active(other))
+        assertFalse("Active, a video would keep the screen on", active(music))
+        assertTrue(page(music).keepsPlayingState)
+        assertTrue("Nothing pauses it", page(music).mediaCommands.isEmpty())
 
         page(music).simulateMedia(playing.copy(playing = false))
-        assertFalse("Paused, it is a tab like any other", active(music))
+        assertFalse("Paused, it is a tab like any other", page(music).keepsPlayingState)
     }
 
     @Test
-    fun withTheSettingOff_whatPlaysPausesLikeTheRest() {
+    fun withPagesKeptRunning_aPageWithMediaIsStillNotActive_norWhenPaused() {
+        viewModel.setKeepPagesRunningInBackground(true)
+        val music = viewModel.openNewTab("https://music.example/")
+        viewModel.setWindowShown(false)
+        assertTrue(active(music))
+        page(music).simulateMedia(playing)
+        assertFalse(active(music))
+        page(music).simulateMedia(playing.copy(playing = false))
+        assertFalse("Shown again, it might go on by itself", active(music))
+        page(music).simulateMedia(TabMedia(presence = MediaPresence.ENDED))
+        assertTrue(active(music))
+    }
+
+    @Test
+    fun inPictureInPicture_theVideosPageStaysActive() {
+        val video = viewModel.openNewTab("https://video.example/")
+        page(video).simulateMedia(playing)
+        viewModel.setPictureInPicture(video)
+        assertTrue(active(video))
+    }
+
+    @Test
+    fun withTheSettingOff_whatPlaysIsATabLikeTheRest() {
         val music = viewModel.openNewTab("https://music.example/")
         page(music).simulateMedia(playing)
         viewModel.setKeepPlayingInBackground(false)
-        viewModel.setWindowShown(false)
-        assertFalse(active(music))
+        assertFalse(page(music).keepsPlayingState)
         viewModel.setKeepPlayingInBackground(true)
-        assertTrue(active(music))
+        assertTrue(page(music).keepsPlayingState)
     }
 
     @Test
-    fun aMutedTabIsNotKeptActive_andStaysMarkedMuted() {
+    fun aMutedTab_staysMarkedMuted_alsoWhenItsMediaEnds() {
         val music = viewModel.openNewTab("https://music.example/")
         page(music).simulateMedia(playing)
         assertEquals(mapOf(music to TabSound.PLAYING), sounds)
@@ -62,8 +83,11 @@ class TabMediaTest {
         assertEquals(MediaCommand.Mute(true), page(music).mediaCommands.single())
         page(music).simulateMedia(playing.copy(muted = true))
         assertEquals(mapOf(music to TabSound.MUTED), sounds)
-        viewModel.setWindowShown(false)
-        assertFalse(active(music))
+        assertFalse(page(music).keepsPlayingState)
+        page(music).simulateMedia(TabMedia(muted = true, presence = MediaPresence.ENDED))
+        assertEquals(mapOf(music to TabSound.MUTED), sounds)
+        page(music).simulateMedia(TabMedia(presence = MediaPresence.ENDED))
+        assertTrue(sounds.isEmpty())
     }
 
     @Test

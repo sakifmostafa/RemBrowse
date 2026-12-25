@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,6 +42,7 @@ import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.VideoNotice
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
+import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
@@ -52,6 +55,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -194,6 +198,49 @@ class TabMediaUiTest {
 
         inPictureInPicture = false
         composeRule.onNodeWithText(VideoNotice.NOTHING_PLAYS.message).assertIsDisplayed()
+    }
+
+    @Test
+    fun underAFullscreenVideoThatShrinks_theOtherPaneKeepsItsSize() {
+        browserVm.splitCurrentTab(currentOnLeft = true)
+        browserVm.navigatePane(0, "https://video.example/")
+        browserVm.navigatePane(1, "https://other.example/")
+        val (left, right) = browserVm.uiState.value.paneTabIds
+        val sizes = mutableMapOf<String, IntSize>()
+        var small by mutableStateOf(false)
+        composeRule.setContent {
+            val state by browserVm.uiState.collectAsState()
+            Box(if (small) Modifier.size(100.dp) else Modifier) {
+                TiledBrowserGrid(
+                    uiState = state,
+                    compact = false,
+                    onFocusPane = {},
+                    onResizeSplit = { _, _ -> },
+                    onCommitSplit = {},
+                    onResetSplit = {},
+                    onReloadPane = {},
+                    contentFocusRequested = false,
+                    onContentFocusHandled = {},
+                    onFocusWebContent = {},
+                    internalPage = { tab, modifier -> Box(modifier.fillMaxSize().onSizeChanged { sizes[tab.id] = it }) },
+                    paneViewport = { tab, modifier -> Box(modifier.fillMaxSize().onSizeChanged { sizes[tab.id] = it }) },
+                    pictureInPicture = small
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val before = sizes.getValue(right)
+        engine.sessions.getValue(left).simulateFullScreen(true)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { small = true }
+        composeRule.waitForIdle()
+        assertEquals(before, sizes[right])
+        assertTrue("The video fits the small window", sizes.getValue(left).width < before.width)
+
+        composeRule.runOnIdle { small = false }
+        engine.sessions.getValue(left).simulateFullScreen(false)
+        composeRule.waitForIdle()
+        assertEquals(before, sizes[right])
     }
 
     @Test
