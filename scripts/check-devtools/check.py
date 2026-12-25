@@ -53,7 +53,8 @@ class Bench:
         self.engine = None
 
     def begin(self, anew=False):
-        """RemBrowse with no tab but the start page's, and the tools' settings as at first. `anew` also starts it again."""
+        """RemBrowse with no tab but the start page's, no extension of [install]'s, and the tools' settings as at first.
+        `anew` also starts it again."""
         if anew or not self.engine or not self.engine.windows("chrome"):
             self.end()
             self.emulator.stop()
@@ -61,7 +62,10 @@ class Bench:
             self.engine = Engine(self.emulator)
         for tab in self.state()["tools"]:
             self.close(tab)
-        self.engine.chrome("Services.prefs.getChildList('devtools.').forEach(name => Services.prefs.clearUserPref(name));")
+        self.engine.chrome("""
+            Services.prefs.getChildList("devtools.").forEach(name => Services.prefs.clearUserPref(name));
+            const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+            await (await AddonManager.getAddonByID("check@example.invalid"))?.uninstall();""")
         for tab in self.state()["tabs"]:
             self.emulator.bench("close-tab", tab=tab["id"])
 
@@ -97,6 +101,28 @@ class Bench:
         time.sleep(1)
         return self.tab()
 
+    def install(self, files, **manifest):
+        """Installs a small extension until the next check begins, and says where its pages are."""
+        manifest = {"manifest_version": 2, "name": "check", "version": "1",
+                    "browser_specific_settings": {"gecko": {"id": "check@example.invalid"}}, **manifest}
+        return self.engine.chrome("""
+            const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+            const folder = Services.dirsvc.get("TmpD", Ci.nsIFile);
+            folder.append("check-devtools-extension");
+            if (folder.exists()) folder.remove(true);
+            folder.create(Ci.nsIFile.DIRECTORY_TYPE, 0o700);
+            for (const [name, content] of Object.entries(args[0])) {
+              await IOUtils.writeUTF8(PathUtils.join(folder.path, name), content);
+            }
+            const { id } = await AddonManager.installTemporaryAddon(folder);
+            return WebExtensionPolicy.getByID(id).getURL();""", {**files, "manifest.json": json.dumps(manifest)})
+
+    def said(self, start):
+        """Waits until something has asked the test site for /said? with `start`, and returns what it said after that."""
+        start = "/said?" + start
+        path = self.until("word of " + start, lambda: next((path for path in list(self.site.asked) if path.startswith(start)), None))
+        return unquote(path[len(start):])
+
     def show(self, task, tab=None):
         """Opens the tools, or gives the open ones another task, and waits until they are ready."""
         tab = tab or self.tab()
@@ -108,6 +134,28 @@ class Bench:
         self.emulator.bench("close", tab=tab)
         self.until("the tools to go", lambda: tab not in self.state()["tools"])
         self.tools("await until('the window to close', () => !toolsWindow());")
+
+    def memory(self):
+        """
+        What the main process and the others, those of the pages and extensions, keep after giving
+        back what they can, in megabytes, and the tools' windows still there.
+        """
+        return self.engine.chrome("""
+            const manager = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
+            // Not what the collector has free, nor the outer window that GeckoView keeps of every session it
+            // has closed, a tab's as well: some 0.4 MB
+            const notCounted = /unused|decommitted|nursery|\\/free|detached.window.chrome:..geckoview/;
+            Services.obs.notifyObservers(null, "child-mmu-request");
+            await new Promise(resolve => manager.minimizeMemoryUsage(resolve));
+            const kept = { main: 0, others: 0 };
+            const windows = new Set();
+            await new Promise(resolve => manager.getReports((process, path, kind, units, amount) => {
+              if (path.startsWith("explicit/") && !notCounted.test(path)) kept[process ? "others" : "main"] += amount / 1e6;
+              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*)/)?.[1];
+              if (window) windows.add(window);
+            }, null, resolve, null, false));
+            return { main: Math.round(kept.main), others: Math.round(kept.others), unique: Math.round(manager.residentUnique / 1e6),
+              ghosts: manager.ghostWindows, windows: [...windows] };""")
 
     def is_picking(self):
         return "isPicking=true" in self.state()["tools"].get(self.tab(), "")
@@ -895,8 +943,8 @@ def pages_that_are_not_from_the_web(bench):
 
     bench.show("inspector")
     bench.see(".tag-line", "Words to inspect")
-    for address in ("about:config", "about:support", "chrome://geckoview/content/config.xhtml",
-                    "resource://content-accessible/plaintext.css", extensions[0], "view-source:" + page):
+    # No tab opens a chrome: or resource: address by itself (see ways_in)
+    for address in ("about:config", "about:support", extensions[0], "view-source:" + page):
         go(page, address)
         bench.until("the tools to notice " + address, lambda: says("isPageOutOfReach=true"))
         time.sleep(1)
@@ -965,7 +1013,7 @@ class Door:
         expect(not self.shown(), "Before anything was tried there is", self.shown())
 
     def shown(self):
-        """The documents in tabs, and in the frames in them, that are the tools' or have the system's rights."""
+        """The documents in tabs, and in the frames in them, that are the engine's own or have the system's rights."""
         return self.bench.engine.chrome("""
             return [...Services.wm.getEnumerator("navigator:geckoview")]
               .flatMap(w => [...w.document.querySelectorAll("browser")])
@@ -974,7 +1022,7 @@ class Door:
               .filter(Boolean)
               .map(page => [page.documentURI.spec, page.documentPrincipal.isSystemPrincipal])
               .filter(([address, isSystem]) => isSystem && address != "about:blank" ||
-                /^(view-source:)*((chrome|resource):[^?#]*devtools|about:devtools)/i.test(address));""")
+                /^(view-source:)*(chrome:|resource:|moz-src:|about:devtools)/i.test(address));""")
 
     def in_a_new_tab(self, way, address):
         """A page of the web that goes this way to the address."""
@@ -1018,12 +1066,15 @@ class Door:
 
 @check
 def ways_in(bench):
-    """Neither an address, a link pressed by hand, another app nor an extension opens the tools' page."""
+    """Neither an address, a link pressed by hand, another app nor an extension opens the tools' page, or another of the engine's."""
     door = Door(bench)
     for address in (TOOLS_PAGE, TOOLS_PAGE + "?type=process", TOOLS_PAGE.upper(), " " + TOOLS_PAGE, "view-source:" + TOOLS_PAGE,
                     "view-source: View-Source:" + TOOLS_PAGE, TOOLS_PAGE.replace("//", "///"), TOOLS_PAGE.replace("dev", "%64ev"),
                     TOOLS_PAGE.replace("dev", "\uFF44ev"), TOOLS_PAGE.replace("dev", "x@dev"),
-                    "resource://devtools/client/main.js", "about:devtools-toolbox?type=process&id=0"):
+                    "resource://devtools/client/main.js", "about:devtools-toolbox?type=process&id=0",
+                    # Nor any other of the engine's own files
+                    "chrome://geckoview/content/config.xhtml", "resource://gre/modules/AppConstants.sys.mjs",
+                    "view-source:resource://gre/modules/AppConstants.sys.mjs"):
         bench.emulator.bench("open", address)
         time.sleep(1)
         expect(not door.shown(), "Typed, %s opened" % address, door.shown())
@@ -1044,45 +1095,31 @@ def ways_in(bench):
         door.tidy_up()
 
     # An extension may ask for more than a page, but not for this
-    bench.engine.chrome("""
-        const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
-        const folder = Services.dirsvc.get("TmpD", Ci.nsIFile);
-        folder.append("check-devtools-extension");
-        if (folder.exists()) folder.remove(true);
-        folder.create(Ci.nsIFile.DIRECTORY_TYPE, 0o700);
-        await IOUtils.writeUTF8(PathUtils.join(folder.path, "manifest.json"), JSON.stringify({
-          manifest_version: 2, name: "check", version: "1",
-          permissions: ["tabs", "webRequest", "webRequestBlocking", "<all_urls>"],
-          browser_specific_settings: { gecko: { id: "check@example.invalid" } },
-          browser_action: {}, background: { scripts: ["background.js"] } }));
-        await IOUtils.writeUTF8(PathUtils.join(folder.path, "background.js"), `
-          (async () => {
-            const [site, ...urls] = ${JSON.stringify(args)};
-            browser.webRequest.onBeforeRequest.addListener(
-              () => ({ redirectUrl: urls[0] }), { urls: ["*://localhost/frame.html?extension"] }, ["blocking"]);
-            const said = [];
-            for (const url of urls) {
-              for (const [name, way] of Object.entries({
-                create: () => browser.tabs.create({ url }),
-                update: () => browser.tabs.update({ url }),
-                popup: () => browser.browserAction.setPopup({ popup: url }),
-                fetch: () => fetch(url) })) {
-                try { await way(); said.push(name + " did it"); } catch (e) { said.push(name + ": " + e); }
-              }
+    bench.install({"background.js": """
+        (async () => {
+          const urls = ADDRESSES;
+          browser.webRequest.onBeforeRequest.addListener(
+            () => ({ redirectUrl: urls[0] }), { urls: ["*://localhost/frame.html?extension"] }, ["blocking"]);
+          const said = [];
+          for (const url of urls) {
+            for (const [name, way] of Object.entries({
+              create: () => browser.tabs.create({ url }),
+              update: () => browser.tabs.update({ url }),
+              popup: () => browser.browserAction.setPopup({ popup: url }),
+              fetch: () => fetch(url) })) {
+              try { await way(); said.push(name + " did it"); } catch (e) { said.push(name + ": " + e); }
             }
-            await fetch(site + "said?" + encodeURIComponent(JSON.stringify(said)));
-          })();`);
-        await AddonManager.installTemporaryAddon(folder);""",
-                        bench.site.address(), TOOLS_PAGE, TOOLS_PAGE + "?type=process")
-    said = json.loads(unquote(bench.until("the extension", lambda: [path for path in bench.site.asked if path.startswith("/said?")])[0][6:]))
+          }
+          await fetch(SITE + "said?ways" + encodeURIComponent(JSON.stringify(said)));
+        })();""".replace("ADDRESSES", json.dumps([TOOLS_PAGE, TOOLS_PAGE + "?type=process"])).replace("SITE", json.dumps(bench.site.address()))},
+                  permissions=["tabs", "webRequest", "webRequestBlocking", "<all_urls>"],
+                  browser_action={}, background={"scripts": ["background.js"]})
+    said = json.loads(bench.said("ways"))
     expect(len(said) == 8 and not any("did it" in line for line in said), "An extension got through:", said)
     bench.emulator.bench("open", bench.site.address("frame.html?extension"))
     time.sleep(2)
     expect("/frame.html?extension" not in bench.site.asked, "The extension redirected nothing")
     expect(not door.shown(), "An extension opened the tools", door.shown())
-    bench.engine.chrome("""
-        const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
-        await (await AddonManager.getAddonByID("check@example.invalid")).uninstall();""")
     door.tidy_up()
     door.end()
 
@@ -1095,7 +1132,7 @@ def ways_in_from_a_page(bench):
     for number, (name, way) in enumerate(WAYS_OF_A_PAGE.items()):
         ordinary = "may-keep/way-%d/" % number
         door.in_a_new_tab(way, bench.site.address(ordinary + "frame.html"))
-        bench.until("a page to open with " + name, lambda: any(path.startswith("/" + ordinary) for path in bench.site.asked))
+        bench.until("a page to open with " + name, lambda: any(path.startswith("/" + ordinary) for path in list(bench.site.asked)))
         door.tidy_up()
         door.in_a_new_tab(way, TOOLS_PAGE)
         time.sleep(1)
@@ -1110,6 +1147,150 @@ def ways_in_from_a_page(bench):
         expect(not door.shown(), "A page opened %s:" % address, door.shown())
         door.tidy_up()
     door.end()
+
+
+@check
+def pages_that_still_open(bench):
+    """The engine's own files are refused in a tab, and with them none of the pages it has for people."""
+    bench.begin()
+    theirs = bench.install({"page.html": "<!doctype html><title>Theirs</title><p>Words of an extension"})
+    for address, owner in {
+        "about:config": "system", "about:support": "system", bench.site.address("paper.pdf"): "resource://pdf.js",
+        "view-source:" + bench.site.address("plain.html"): bench.site.address()[:-1], theirs + "page.html": theirs[:-1],
+        # RemBrowse's own page takes the place of one that can't be reached
+        "http://localhost:1/": "null"
+    }.items():
+        bench.emulator.bench("open", address)
+        bench.until("%s to open" % address, lambda: bench.engine.chrome("""
+            return [...Services.wm.getEnumerator("navigator:geckoview")].map(w => w.browser).some(browser => {
+              const page = browser?.browsingContext?.currentWindowGlobal;
+              const { isSystemPrincipal, isNullPrincipal, originNoSuffix } = page?.documentPrincipal ?? {};
+              const owner = isSystemPrincipal ? "system" : isNullPrincipal ? "null" : originNoSuffix;
+              return browser?.currentURI.spec == args[0] && page && !page.isInitialDocument && owner == args[1];
+            });""", address, owner))
+
+
+@check
+def what_extensions_see(bench):
+    """To an extension that may see every tab, the tools are none: it can't list them, follow them or load them again."""
+    bench.begin()
+    bench.open()
+    bench.install({"background.js": """
+        const seen = [];
+        for (const [name, event] of Object.entries({ created: browser.tabs.onCreated, updated: browser.tabs.onUpdated,
+            removed: browser.tabs.onRemoved, went: browser.webNavigation.onCommitted })) {
+          event.addListener((what, _, tab) => {
+            seen.push([what.id ?? what.tabId ?? what, name, tab?.url ?? what.url]);
+          });
+        }
+        browser.webRequest.onBeforeRequest.addListener(async ({ url }) => {
+          const question = url.split("?")[1];
+          const tabs = await browser.tabs.query({});
+          if (question == "reload") {
+            await Promise.all(tabs.map(tab => browser.tabs.reload(tab.id)));
+          }
+          const said = JSON.stringify({ tabs: tabs.map(tab => tab.id), seen });
+          await fetch(new URL("/said?" + question + encodeURIComponent(said), url));
+        }, { urls: ["*://localhost/ask*"] });
+        fetch("%s");""" % bench.site.address("said?listening")},
+                  permissions=["tabs", "webNavigation", "webRequest", "<all_urls>"], background={"scripts": ["background.js"]})
+
+    def ask(question):
+        """A request of the page's tells the extension to look."""
+        bench.page("fetch(`/ask?${args[0]}`);", question)
+        return json.loads(bench.said(question))
+
+    bench.said("listening")
+    known = ask("before")["tabs"]
+    expect(known, "The extension sees no tab at all")
+    bench.show("inspector")
+    bench.see(".tag-line", "Words to inspect")
+    bench.tools("toolsWindow().wasThere = true;")
+    listed = ask("open")["tabs"]
+    expect(listed == known, "The tools are a tab to an extension:", known, listed)
+    ask("reload")
+    bench.until("the page to be loaded again", lambda: any(what == "updated" for _, what, _ in ask("again-%d" % time.time())["seen"]))
+    time.sleep(3)
+    bench.see(".tag-line", "Words to inspect")
+    expect(bench.tools("return toolsWindow().wasThere === true"), "The extension loaded the tools again")
+    bench.close()
+    others = [event for event in ask("closed")["seen"] if event[0] not in known]
+    expect(not others, "An extension hears of the tools:", others)
+
+
+@check
+def workers_of_a_page(bench):
+    """The workers of a page can be inspected, but not one that an extension's frame in it has."""
+    bench.begin()
+    bench.install({
+        "content.js": "document.body.append(Object.assign(document.createElement('iframe'), { src: browser.runtime.getURL('frame.html') }));",
+        "frame.html": "<!doctype html><script src='frame.js'></script>",
+        "frame.js": "window.theirs = new Worker('theirs.js');",
+        "theirs.js": "onmessage = () => {}; fetch('%s');" % bench.site.address("said?theirs")
+    }, content_scripts=[{"matches": ["*://localhost/*"], "js": ["content.js"]}], web_accessible_resources=["frame.html"],
+                  permissions=["<all_urls>"])
+    bench.open()
+    bench.said("theirs")
+    bench.page("""
+        window.workers = ["worker.js?own", URL.createObjectURL(new Blob(["onmessage = () => {}"])),
+          "data:text/javascript,onmessage = () => {}"].map(address => new Worker(address));""")
+    bench.show("debugger")
+    found = []
+
+    def finds_the_pages():
+        found[:] = bench.tools("""
+            const { targetCommand } = toolbox().commands;
+            return targetCommand.getAllTargets([targetCommand.TYPES.WORKER]).map(target => target.url);""")
+        return all(any(address.startswith(start) for address in found) for start in (bench.site.address("worker.js?own"), "blob:", "data:"))
+
+    bench.until("the page's own workers", finds_the_pages)
+    time.sleep(2)
+    finds_the_pages()
+    expect(len(found) == 3, "Not only the page's own workers:", found)
+
+
+@check
+def requests_for_another_tab(bench):
+    """No request the tools' page can send reaches another tab, or gives the page a file of the device."""
+    bench.begin()
+    bench.open("index.html?another")
+    bench.open("index.html?own")
+    bench.show("inspector")
+    said = bench.tools("""
+        const { commands } = toolbox();
+        const target = commands.targetCommand.targetFront;
+        const { walker } = await target.getFront("inspector");
+        const pictures = await commands.client.mainRoot.getFront("screenshot");
+        const network = await commands.watcherFront.getNetworkParentActor();
+        // A page, and the frame in it that is of the same site
+        const pages = name => {
+          const { browsingContext } = [...Services.wm.getEnumerator("navigator:geckoview")].map(w => w.browser)
+            .find(browser => browser?.currentURI.spec.endsWith(name));
+          const near = browsingContext.children.find(frame => frame.currentWindowGlobal.documentURI.spec.endsWith("?near"));
+          return [browsingContext, near].map(({ id, currentWindowGlobal: page }) =>
+            ({ id, inner: page.innerWindowId, outer: String(page.outerWindowId), address: page.documentURI.spec }));
+        };
+        const requests = {
+          picture: async ({ id }) => !!(await pictures.capture({ browsingContextID: id, snapshotScale: 1, disableFlash: true })).data,
+          parent: async ({ id }) => (await commands.watcherFront.getParentBrowsingContextID(id), true),
+          script: async ({ inner, address }) =>
+            (await commands.scriptCommand.execute("location.href", { innerWindowID: inner })).result == address,
+          element: async ({ outer }) => !!(await walker.getNodeActorFromWindowID(outer)),
+          frame: async ({ outer }) => (await target.switchToFrame({ windowId: outer }), true),
+          file: async ({ address }) => (await network.override(address, "/etc/hosts"), true),
+          folder: async () => (await network.setLocalModeMappings({ "firefox.localhost": "/etc" }), true),
+        };
+        const answers = {};
+        for (const [name, ask] of Object.entries(requests)) {
+          answers[name] = [];
+          for (const page of [...pages("?own"), ...pages("?another")]) {
+            answers[name].push(await ask(page).catch(() => false));
+          }
+        }
+        return answers;""")
+    expect(said == {name: [name not in ("file", "folder")] * 2 + [False] * 2
+                    for name in ("picture", "parent", "script", "element", "frame", "file", "folder")},
+           "For the page, its frame, another tab's page and that one's frame:", said)
 
 
 @check
@@ -1301,6 +1482,28 @@ def closing_a_page(bench):
 
 
 @check
+def closing_while_they_open(bench):
+    """Tools closed right after the order, or with their tab, end at once, whatever they were doing, and nothing of them stays."""
+    bench.begin()
+    # The scripts need some window to run in
+    bench.open("plain.html")
+    tools = "inspector", "console", "debugger", "network", "style_editor", "storage"
+    for number, millis in enumerate((0, 50, 150, 400, 900, 1800)):
+        for way in ("close_tab_after", "close_tools_after"):
+            tab = bench.open("index.html?closing", private=number % 2 == 1)
+            bench.emulator.bench("show", tools[number], tab=tab, **{way: millis})
+            # Not the 30 s that RemBrowse gives them at most
+            bench.until("the tools to go (%s %d)" % (way, millis), lambda: tab not in bench.state()["tools"], 8)
+            bench.until("their window to go (%s %d)" % (way, millis), lambda: not bench.engine.chrome("return !!toolsWindow()"), 8)
+            if way == "close_tools_after":
+                # The page is free again, for new tools too
+                bench.show(tools[number], tab=tab)
+                bench.close(tab)
+                bench.emulator.bench("close-tab", tab=tab)
+    bench.until("everything of theirs to go", lambda: not bench.memory()["windows"], 20)
+
+
+@check
 def memory_after_twenty_rounds(bench):
     """Opening and closing the tools again and again leaves the memory where it was after the first time."""
     tools = "inspector", "console", "debugger", "network", "style_editor", "storage", "accessibility", "application"
@@ -1311,45 +1514,33 @@ def memory_after_twenty_rounds(bench):
         """What the main process uses, and the tools' windows still in it, once neither gets less any more."""
         before = None
         for _ in range(40):
-            now = look()
-            if before and not now["windows"] and now["kept"] >= before["kept"]:
+            now = bench.memory()
+            if before and not now["windows"] and now["main"] >= before["main"]:
                 break
             before = now
             time.sleep(1)
         return now
 
-    def look():
-        return bench.engine.chrome("""
-            const manager = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
-            // Not what the collector has free, nor the outer window that GeckoView keeps of every session it
-            // has closed, a tab's as well: some 0.4 MB
-            const others = /unused|decommitted|nursery|\\/free|detached.window.chrome:..geckoview/;
-            await new Promise(resolve => manager.minimizeMemoryUsage(resolve));
-            let kept = 0;
-            const windows = new Set();
-            await new Promise(resolve => manager.getReports((process, path, kind, units, amount) => {
-              if (path.startsWith("explicit/") && !others.test(path)) kept += amount / 1e6;
-              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*)/)?.[1];
-              if (window) windows.add(window);
-            }, null, resolve, null, false));
-            return { kept: Math.round(kept), unique: Math.round(manager.residentUnique / 1e6),
-              ghosts: manager.ghostWindows, windows: [...windows] };""")
-
     figures = []
     for cycle in range(4):
         for tool in tools:
             bench.show(tool)
+            # To say later which one is still there, without keeping it there
+            bench.tools("""
+                const seen = (Cu.getGlobalForObject(Services).toolsSeen ??= []);
+                seen.push([args[0], Cu.getWeakReference(toolsWindow())]);""", "%s, round %d" % (tool, cycle + 1))
             bench.close()
         # Closed again before they are open
-        bench.emulator.bench("show", "inspector", tab=bench.tab())
-        time.sleep(cycle / 2)
+        bench.emulator.bench("show", "inspector", tab=bench.tab(), close_tools_after=cycle * 150)
         bench.close()
         figures.append(used())
         print("        after %2d: %s" % ((cycle + 1) * (len(tools) + 1), figures[-1]), flush=True)
-    expect(not figures[-1]["windows"] and not figures[-1]["ghosts"], "Windows of the tools are still there:", figures[-1])
+    left = bench.tools("return Cu.getGlobalForObject(Services).toolsSeen.filter(([, window]) => window.get()).map(([name]) => name);")
+    expect(not left and not figures[-1]["windows"] and not figures[-1]["ghosts"], "Windows of the tools are still there:", left, figures[-1])
     # The code of each tool stays from its first time on, which every figure has in it; the first can have
     # more that goes later. A window kept is some 9 MB, so one tool that kept its own would show as 18 at least
-    expect(figures[-1]["kept"] - min(figure["kept"] for figure in figures[:-1]) < 12, "The memory grows")
+    for where in ("main", "others"):
+        expect(figures[-1][where] - min(figure[where] for figure in figures[:-1]) < 12, "The memory grows")
 
 
 def main():
