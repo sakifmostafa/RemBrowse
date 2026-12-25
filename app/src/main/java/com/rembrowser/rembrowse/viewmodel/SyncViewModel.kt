@@ -537,7 +537,8 @@ class SyncViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Sync failed", e)
+                // Its text may quote the server's address, or what was in a code
+                Log.w(TAG, "Sync failed: ${e.javaClass.name}")
                 _uiState.update { it.copy(isBusy = false, error = "That didn't work on this device.") }
             }
         }

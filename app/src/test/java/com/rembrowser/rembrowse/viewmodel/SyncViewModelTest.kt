@@ -30,6 +30,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 private class FakeBrowser : SyncedBrowser {
     override val uiState = MutableStateFlow(BrowserUiState())
@@ -415,6 +416,18 @@ class SyncViewModelTest {
         b.sync.turnOff()
         settle()
         assertFalse(b.state.isOn)
+    }
+
+    @Test
+    fun whatGoesWrongIsLoggedWithoutWhatItSays() = runTest {
+        val a = Device(backgroundScope, this, "Laptop", serverAt = { address, _ -> error("No way to $address") })
+        ShadowLog.clear()
+        a.sync.setUp("sync.example.com", FakeSyncServer.KEY, "")
+        settle()
+        assertEquals("That didn't work on this device.", a.state.error)
+        val logged = ShadowLog.getLogs().map { "${it.msg} ${it.throwable}" }
+        assertTrue("$logged", logged.any { "Sync failed" in it && "IllegalStateException" in it })
+        assertTrue("$logged", logged.none { "sync.example.com" in it })
     }
 
     /** Against the real server: SYNC_TEST_SERVER=http://127.0.0.1:8475 SYNC_TEST_KEY=…, skipped without. */
