@@ -38,6 +38,8 @@ import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.PermissionRequest
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.PrintPreview
+import com.rembrowser.rembrowse.model.ReaderState
+import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SiteDataNotice
@@ -153,6 +155,11 @@ class BrowserViewModel(
     private val _siteDataNotice = MutableStateFlow<SiteDataNotice?>(null)
     val siteDataNotice: StateFlow<SiteDataNotice?> = _siteDataNotice.asStateFlow()
     private var siteDataNoticeSerial = 0L
+
+    /** Counts the times the reader found no article after all; null once the note about it is gone. */
+    private val _readerFailure = MutableStateFlow<Long?>(null)
+    val readerFailure: StateFlow<Long?> = _readerFailure.asStateFlow()
+    private var readerFailureSerial = 0L
 
     /** When the print screen last closed (null: never), so a page cannot reopen it at once. */
     private var printPreviewClosedAt: Long? = null
@@ -364,6 +371,12 @@ class BrowserViewModel(
         override fun onZoomRequested(tabId: String, change: ZoomChange) {
             // Only a page on screen can have the pointer over it
             if (_uiState.value.paneIndexOf(tabId) >= 0) zoomPage(change, tabId)
+        }
+
+        override fun onReaderChanged(tabId: String, state: ReaderState) = setReaderState(tabId, state)
+
+        override fun onReaderFailed(tabId: String) {
+            if (_uiState.value.paneIndexOf(tabId) >= 0) _readerFailure.value = ++readerFailureSerial
         }
 
         override fun onSiteIconsDeclared(tabId: String, pageUrl: String, icons: List<DeclaredSiteIcon>) {
@@ -1190,8 +1203,15 @@ class BrowserViewModel(
      * [BACK_ANSWER_WAIT_MS] holds Back up no longer: the next press goes back without asking it.
      * The toolbar's arrow, `Alt+Left`, the page menu and the touchpad's swipe go back at once, as
      * on a desktop.
+     *
+     * With the reader open, each of them closes it, and the page it covers is not asked.
      */
     fun goBack(paneIndex: Int = _uiState.value.activePaneIndex, pageFirst: Boolean = false) {
+        val shown = _uiState.value.tabForPane(paneIndex)
+        if (shown?.showsReader == true) {
+            closeReader(shown.id)
+            return
+        }
         if (pageFirst) {
             offerBackToPage(paneIndex)
             return
@@ -1689,6 +1709,39 @@ class BrowserViewModel(
         val others = state.settings.siteZoom - site
         val sites = if (next == standard) others else others + (site to next)
         setZoomLevels(standard, sites.entries.toList().takeLast(PageZoom.MAX_SITES).associate { it.toPair() })
+    }
+
+    /** Shows the article in the active tab alone, or its page again; nothing on a page that isn't one. */
+    fun toggleReader() {
+        val tab = _uiState.value.activeTab ?: return
+        when (tab.reader) {
+            ReaderState.NONE -> Unit
+            ReaderState.AVAILABLE -> engine.openReader(tab.id, _uiState.value.settings.reader)
+            ReaderState.OPENING, ReaderState.OPEN -> closeReader(tab.id)
+        }
+    }
+
+    fun closeReader(tabId: String) {
+        engine.closeReader(tabId)
+        // At once, so a second Back goes back in the page; the page says the same a moment later
+        setReaderState(tabId, ReaderState.AVAILABLE)
+    }
+
+    private fun setReaderState(tabId: String, reader: ReaderState) {
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { if (it.id == tabId) it.copy(reader = reader) else it })
+        }
+    }
+
+    /** How the reader shows articles from now on, those open included. */
+    fun setReaderStyle(style: ReaderStyle) {
+        _uiState.update { it.copy(settings = it.settings.copy(reader = style)) }
+        engine.setReaderStyle(style)
+        persistCurrentState()
+    }
+
+    fun dismissReaderFailure() {
+        _readerFailure.value = null
     }
 
     /** The zoom for every site without one of its own. A site already at it stops having its own. */

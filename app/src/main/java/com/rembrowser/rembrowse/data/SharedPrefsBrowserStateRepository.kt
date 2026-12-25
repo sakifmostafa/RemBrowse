@@ -13,6 +13,10 @@ import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PageZoom
+import com.rembrowser.rembrowse.model.ReaderFont
+import com.rembrowser.rembrowse.model.ReaderStyle
+import com.rembrowser.rembrowse.model.ReaderTheme
+import com.rembrowser.rembrowse.model.ReaderWidth
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SearchEngine
@@ -168,6 +172,12 @@ class SharedPrefsBrowserStateRepository(
                     put("homePage", state.settings.homePage.name)
                     put("customHomePageUrl", state.settings.customHomePageUrl)
                     put("pageZoom", state.settings.pageZoom)
+                    put("reader", JSONObject().apply {
+                        put("size", state.settings.reader.size)
+                        put("font", state.settings.reader.font.name)
+                        put("width", state.settings.reader.width.name)
+                        put("theme", state.settings.reader.theme.name)
+                    })
                     // An array, not an object by site: the order says which were set longest ago
                     put("siteZoom", JSONArray().apply {
                         state.settings.siteZoom.forEach { (site, percent) ->
@@ -288,7 +298,8 @@ class SharedPrefsBrowserStateRepository(
                     // Saved only after it passed the check, but read back through it all the same
                     customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty(),
                     pageZoom = PageZoom.levelOrNull(settingsObj.optInt("pageZoom")) ?: defaults.pageZoom,
-                    siteZoom = decodeSiteZoom(settingsObj.optJSONArray("siteZoom"))
+                    siteZoom = decodeSiteZoom(settingsObj.optJSONArray("siteZoom")),
+                    reader = decodeReaderStyle(settingsObj.optJSONObject("reader"))
                 )
             }
 
@@ -306,6 +317,18 @@ class SharedPrefsBrowserStateRepository(
                 // dropped the same way, and the layout is rebuilt from the fields above.
                 layout = root.optJSONObject("layout")?.let { decodeLayout(it, depth = 0) },
                 desktopSiteSetForDevice = settingsObj?.optBoolean(KEY_DESKTOP_SITE_SET_FOR_DEVICE, false) ?: false
+            )
+        }
+
+        /** The reader view's look; a part that is missing or makes no sense is the usual one. */
+        private fun decodeReaderStyle(saved: JSONObject?): ReaderStyle {
+            val usual = ReaderStyle()
+            if (saved == null) return usual
+            return ReaderStyle(
+                size = ReaderStyle.sizeOrNull(saved.optInt("size")) ?: usual.size,
+                font = ReaderFont.entries.firstOrNull { it.name == saved.optString("font") } ?: usual.font,
+                width = ReaderWidth.entries.firstOrNull { it.name == saved.optString("width") } ?: usual.width,
+                theme = ReaderTheme.entries.firstOrNull { it.name == saved.optString("theme") } ?: usual.theme
             )
         }
 

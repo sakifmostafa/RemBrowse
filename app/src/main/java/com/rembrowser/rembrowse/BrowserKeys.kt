@@ -381,6 +381,10 @@ internal class BrowserKeys(
             BrowserShortcut.ZOOM_IN -> zoom(ZoomChange.LARGER)
             BrowserShortcut.ZOOM_OUT -> zoom(ZoomChange.SMALLER)
             BrowserShortcut.ZOOM_RESET -> zoom(ZoomChange.RESET)
+            BrowserShortcut.READER_VIEW -> {
+                chrome.showTabSwitcher = false
+                browser.toggleReader()
+            }
         }
     }
 

@@ -106,6 +106,17 @@ GeckoView has no zoom for a page, only `setFontSizeFactor` (text alone, every pa
 * Ctrl and the wheel come from the extension's content script (`zoomWheel.js`), which looks at the event after the page has had it. Gecko turns them into a chrome event for the front end, which GeckoView has nobody to hear.
 * Whole-page screenshots and `pageMenu.js`'s touch places multiply by `devicePixelRatio`, which includes the zoom, so they needed no change.
 
+### Reader view
+
+A built-in extension, `reader-view@rembrowse` (`assets/extensions/reader_view/`), shows an article in its page's own document: the page's elements are hidden and the article is put in a shadow root beside them. A page of the reader's own (as Firefox's `about:reader`) would need rights the site doesn't have, and every user of a tab's address (the bar, bookmarks, history, sync, Continue On, a restart) would have to know about it. This way the article has the site's rights and no others, and find, zoom, printing, the page menu and screenshots work on it unchanged.
+
+* **Finding articles.** `reader.js` runs Mozilla's `isProbablyReaderable` in idle time after the page has loaded, again a little later for pages that build themselves, and when a web app changes its address. It stops as soon as it has seen enough text. Only a readable page opens a port to the app (`GeckoReaderView`), which sets `BrowserTab.reader`; the port closes with the page and the state goes back to `NONE`. That function is bundled (`readability-readerable.js`, Apache-2.0), because a content script can't import the engine's copy.
+* **Extracting.** Only when asked: the page is serialised and sent to the extension's background page, whose `addon_child` experiment API (`articleParser.js`) hands it to the engine's own `ReaderWorker`, a worker with Readability. Neither the page's thread nor its process does the work, and Readability is as new as the engine. The module's path (`moz-src:///toolkit/components/reader/`) is the engine's own business: check it when GeckoView is updated. If it moves, the reader says that there is no article.
+* **The article is untrusted.** Readability is no sanitiser. `sanitize.js` parses its result in an inert document and builds a new tree from a list of elements and attributes; whatever isn't listed (scripts, handlers, styles, forms, frames, SVG) is not copied. Links may be http, https, mailto and tel; pictures http, https and inline bitmaps.
+* **The controls** (`ReaderControlsOverlay`) are the app's, so the page can neither press nor imitate them. The look is `BrowserSettings.reader`.
+* **Desktop site on a phone** lays every page out 980px wide, whatever its viewport tag says, so the reader enlarges the article by as much as the page is shrunk.
+* **Back** closes the reader first (`BrowserViewModel.goBack`, and `canNavigateBack` is true meanwhile).
+
 ### Split view
 
 The layout is a tree (`model/PaneLayout.kt`): a `PaneNode` is either a `Leaf(tabId)` or a `Split(ROW | COLUMN, ratio, first, second)`, with at most four leaves. Pane indices are the leaves in reading order. `BrowserUiState.layout` is the source of truth; `paneTabIds` and `paneCount` are derived from it, and `layoutMode` is the preset the tree matches, or null for a custom shape. Presets (`LayoutMode`, the Split menu, `Ctrl+1`–`5`) build trees; `SPLIT_1_2` is `Split(ROW, Leaf, Split(COLUMN, Leaf, Leaf))`. Each split's ratio is clamped to 0.2–0.8, and `PaneNode.sanitized()` drops closed tabs, duplicates and anything past four panes, so a restored or edited tree is always valid.

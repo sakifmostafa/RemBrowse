@@ -262,6 +262,15 @@ class FakeSessionHandle(
         listener.onZoomRequested(tabId, change)
     }
 
+    /** The page's own script says whether the reader can show it, or does. */
+    fun simulateReader(state: com.rembrowser.rembrowse.model.ReaderState) {
+        listener.onReaderChanged(tabId, state)
+    }
+
+    fun simulateReaderFailed() {
+        listener.onReaderFailed(tabId)
+    }
+
     fun simulateNewTab(url: String) {
         listener.onNewTabRequested(url, tabId)
     }
@@ -347,6 +356,23 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun setPageZoom(standard: Int, sites: Map<String, Int>) {
         pageZoom = standard to sites
+    }
+
+    /** The tabs asked to show their article, with its look, and those asked to show the page again. */
+    val readersOpened = mutableListOf<Pair<String, com.rembrowser.rembrowse.model.ReaderStyle>>()
+    val readersClosed = mutableListOf<String>()
+    var readersStyle: com.rembrowser.rembrowse.model.ReaderStyle? = null
+
+    override fun openReader(tabId: String, style: com.rembrowser.rembrowse.model.ReaderStyle) {
+        readersOpened += tabId to style
+    }
+
+    override fun closeReader(tabId: String) {
+        readersClosed += tabId
+    }
+
+    override fun setReaderStyle(style: com.rembrowser.rembrowse.model.ReaderStyle) {
+        readersStyle = style
     }
 
     /**

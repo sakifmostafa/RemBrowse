@@ -77,6 +77,14 @@ The page is laid out again at the new size, so its text still fits the window. T
 
 In a terminal tab, the same keys change the terminal's text size.
 
+### Reader view
+
+On a page that is an article, a small page icon appears at the end of the address bar. Click it, press `Ctrl + Alt + R` or `F9`, or use **More → Reader view**, and the article is shown alone: its title, author, text and pictures, without menus, adverts and videos.
+
+The **text** button in the corner of the page changes the text size, the font (serif or sans), the width of the text on a wide window, and the colours: light, sepia, dark, or **Auto**, which is light or dark as RemBrowse is. Your choices are kept for every article. **Back**, the **×** beside it, or the address bar's button shows the page again, where you left it.
+
+The address stays the article's own, so bookmarks, history and sharing work as usual, and links, find in page, zoom, printing and screenshots work on the article. Reloading the page leaves the reader. RemBrowse goes by a quick look at the page, so now and then the button is missing on an article, or there is no article behind it; then it says so and the page stays.
+
 ### Address suggestions
 
 Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
@@ -450,6 +458,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `Ctrl + F` | Find in page (Esc closes it) |
 | `Ctrl + P` | Print or save as PDF |
 | `Ctrl + Plus` / `Ctrl + Minus` / `Ctrl + 0` | Zoom in / out / back to the usual size (also `Ctrl` + mouse wheel) |
+| `Ctrl + Alt + R` or `F9` | Reader view, on articles |
 | `Ctrl + Alt + S` | Screenshot to the clipboard (drag an area, click a page, or `P` for the whole page) |
 | `Ctrl + click` / middle click | Open a link in a background tab (`Ctrl + Shift + click`: in front) |
 | `F3` / `Shift + F3` | Next / previous match |

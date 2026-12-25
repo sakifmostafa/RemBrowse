@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
@@ -126,6 +127,7 @@ import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.ui.theme.RemDimens
@@ -205,6 +207,8 @@ fun BrowserTopBar(
     onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> },
     /** The active page larger or smaller, from the menu's zoom row. */
     onZoom: (ZoomChange) -> Unit = {},
+    /** Shows the active page's article alone, or the page again; offered on articles. */
+    onToggleReader: () -> Unit = {},
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -260,6 +264,10 @@ fun BrowserTopBar(
             if (uiState.settings.showHomeButton) HomeButton(onHome = onHome)
         }
 
+        val reader = activeTab?.takeIf { it.isWebPage && !uiState.isAddressBarFocused }?.reader ?: ReaderState.NONE
+        // The reader's button lies over the address bar's end, not in it: the bar's rounded shape
+        // is lower than a finger needs
+        Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
         AddressPill(
             activeTab = activeTab,
             input = uiState.addressBarInput,
@@ -276,10 +284,11 @@ fun BrowserTopBar(
             compact = compact,
             onNavigateTo = onNavigateTo,
             onSelectTab = onSelectTab,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 4.dp)
+            endRoom = if (reader == ReaderState.NONE) 0.dp else ReaderButtonRoom,
+            modifier = Modifier.fillMaxWidth()
         )
+            if (reader != ReaderState.NONE) ReaderButton(state = reader, onClick = onToggleReader)
+        }
 
         val bookmarked = uiState.isActiveTabBookmarked
         if (compact) {
@@ -327,6 +336,8 @@ fun BrowserTopBar(
                 onPrint = onPrint,
                 zoomPercent = activeTab?.takeIf { it.isWebPage }?.let { uiState.settings.zoomFor(it.url) } ?: uiState.settings.pageZoom,
                 onZoom = onZoom,
+                reader = activeTab?.takeIf { it.isWebPage }?.reader ?: ReaderState.NONE,
+                onToggleReader = onToggleReader,
                 onShare = onShare,
                 onSendToDevice = onSendToDevice,
                 onShowOtherDevices = onShowOtherDevices,
@@ -458,7 +469,9 @@ private fun AddressPill(
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
-    onSelectTab: (String) -> Unit = {}
+    onSelectTab: (String) -> Unit = {},
+    /** Kept free at the end, for a button lying there. */
+    endRoom: Dp = 0.dp
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -586,7 +599,7 @@ private fun AddressPill(
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
-            .padding(start = AddressPillPadding, end = AddressPillPadding),
+            .padding(start = AddressPillPadding, end = maxOf(AddressPillPadding, endRoom)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
@@ -765,6 +778,9 @@ private fun AddressPill(
 /** Space inside the address bar's ends, before its icon and after its text. */
 private val AddressPillPadding = 14.dp
 
+/** The room the reader's button takes at the address bar's end. */
+private val ReaderButtonRoom = 48.dp
+
 /** How far apart two clicks may be and still be a double click; Compose's own figure for text. */
 private val DoubleClickSlop = 50.dp
 
@@ -940,6 +956,8 @@ private fun MoreMenu(
     onPrint: () -> Unit,
     zoomPercent: Int,
     onZoom: (ZoomChange) -> Unit,
+    reader: ReaderState,
+    onToggleReader: () -> Unit,
     onShare: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
@@ -1045,6 +1063,16 @@ private fun MoreMenu(
             modifier = Modifier.testTag("menu_find_in_page")
         )
         ZoomMenuRow(percent = zoomPercent, enabled = pageActionsEnabled, onZoom = onZoom)
+        // Only on articles, as its button in the address bar
+        if (reader != ReaderState.NONE) {
+            RemCheckableMenuItem(
+                text = { Text("Reader view") },
+                checked = reader == ReaderState.OPEN,
+                onCheckedChange = { run(onToggleReader)() },
+                leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ChromeReaderMode) },
+                modifier = Modifier.testTag("menu_reader")
+            )
+        }
         RemMenuItem(
             text = { Text("Print…") },
             leadingIcon = { MenuIcon(Icons.Outlined.Print) },

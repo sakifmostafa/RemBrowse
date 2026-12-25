@@ -46,7 +46,10 @@ enum class BrowserShortcut {
     /** The page larger or smaller, or back to the usual size; in a terminal, its text. */
     ZOOM_IN,
     ZOOM_OUT,
-    ZOOM_RESET
+    ZOOM_RESET,
+
+    /** The article alone, or its page again (F9, or Ctrl+Alt+R as many laptops have no F keys). */
+    READER_VIEW
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -142,6 +145,7 @@ object KeyboardShortcuts {
             ShortcutHelp("Zoom in", KeyEvent.KEYCODE_EQUALS, shortcut = BrowserShortcut.ZOOM_IN),
             ShortcutHelp("Zoom out", KeyEvent.KEYCODE_MINUS, shortcut = BrowserShortcut.ZOOM_OUT),
             ShortcutHelp("Reset zoom", KeyEvent.KEYCODE_0, shortcut = BrowserShortcut.ZOOM_RESET),
+            ShortcutHelp("Reader view", KeyEvent.KEYCODE_R, alt = true, shortcut = BrowserShortcut.READER_VIEW),
             ShortcutHelp("Bookmark this page", KeyEvent.KEYCODE_D, shortcut = BrowserShortcut.TOGGLE_BOOKMARK),
             ShortcutHelp("Take screenshot", KeyEvent.KEYCODE_S, alt = true, shortcut = BrowserShortcut.SCREENSHOT)
         ),
@@ -288,6 +292,9 @@ object KeyboardShortcuts {
         if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F5) {
             return BrowserShortcut.RELOAD
         }
+
+        if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F9) return BrowserShortcut.READER_VIEW
+        if (ctrl && alt && !shift && keyCode == KeyEvent.KEYCODE_R) return BrowserShortcut.READER_VIEW
 
         if (!ctrl && !alt && keyCode == KeyEvent.KEYCODE_F3) {
             return if (shift) BrowserShortcut.FIND_PREVIOUS else BrowserShortcut.FIND_NEXT

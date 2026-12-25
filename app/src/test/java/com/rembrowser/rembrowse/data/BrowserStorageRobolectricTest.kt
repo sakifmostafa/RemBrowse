@@ -14,6 +14,10 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PersistedBrowserState
+import com.rembrowser.rembrowse.model.ReaderFont
+import com.rembrowser.rembrowse.model.ReaderStyle
+import com.rembrowser.rembrowse.model.ReaderTheme
+import com.rembrowser.rembrowse.model.ReaderWidth
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.model.SplitRatios
@@ -251,6 +255,19 @@ class BrowserStorageRobolectricTest {
         )
         assertEquals("https://example.com/start", repository.loadState().settings.customHomePageUrl)
         assertEquals(BrowserTab.NEW_TAB_URL, repository.loadState().settings.homePageUrl)
+    }
+
+    @Test
+    fun readerStyle_isSaved_andAPartThatMakesNoSenseIsTheUsualOne() {
+        saveRawSettings("""{"accent":"GREEN"}""")
+        assertEquals("Saved by an older version", ReaderStyle(), repository.loadState().settings.reader)
+
+        val chosen = ReaderStyle(24, ReaderFont.SANS, ReaderWidth.WIDE, ReaderTheme.SEPIA)
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(reader = chosen)))
+        assertEquals(chosen, repository.loadState().settings.reader)
+
+        saveRawSettings("""{"reader":{"size":900,"font":"COMIC","theme":"DARK"}}""")
+        assertEquals(ReaderStyle(theme = ReaderTheme.DARK), repository.loadState().settings.reader)
     }
 
     @Test

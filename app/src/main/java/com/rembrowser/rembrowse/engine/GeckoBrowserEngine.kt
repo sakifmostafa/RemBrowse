@@ -21,6 +21,7 @@ import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PromptOption
+import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SiteIcons
@@ -456,6 +457,8 @@ class GeckoBrowserEngine(
 
     private val pageZoom = GeckoPageZoom(runtime)
 
+    private val readerView = GeckoReaderView()
+
     /** Tells context menus apart, so the same menu asked for twice opens twice. */
     private var contextMenuSerial = 0L
 
@@ -467,6 +470,7 @@ class GeckoBrowserEngine(
         GeckoPagePrinter.clearLeftoverPrintFiles(appContext)
         installPageMenuHelper()
         pageZoom.install(onReady = { sessions.values.forEach(::listenForZoom) })
+        readerView.install(runtime, onReady = { sessions.values.forEach(::listenForArticles) })
         sitePermissions.start()
     }
 
@@ -516,6 +520,7 @@ class GeckoBrowserEngine(
         installDelegates(geckoSession, handle, listener)
         listenForPageMenus(handle)
         listenForZoom(handle)
+        listenForArticles(handle)
         sessions[tabId] = handle
         onGeckoSessionCreated?.invoke(geckoSession)
 
@@ -897,6 +902,16 @@ class GeckoBrowserEngine(
 
     override fun setPageZoom(standard: Int, sites: Map<String, Int>) = runOnMain { pageZoom.setLevels(standard, sites) }
 
+    private fun listenForArticles(handle: GeckoSessionHandle) = runOnMain {
+        readerView.listenTo(handle.session, handle.tabId, handle.listener)
+    }
+
+    override fun openReader(tabId: String, style: ReaderStyle) = runOnMain { readerView.open(tabId, style) }
+
+    override fun closeReader(tabId: String) = runOnMain { readerView.close(tabId) }
+
+    override fun setReaderStyle(style: ReaderStyle) = runOnMain { readerView.setStyle(style) }
+
     override fun getSession(tabId: String): BrowserSessionHandle? = sessions[tabId]
 
     /** Told about each tab's session as it is created, after its own delegates (see ExtensionTabControl). */
@@ -972,6 +987,7 @@ class GeckoBrowserEngine(
                 owner.releaseSession()
             }
             sitePermissions.onSessionClosed(handle)
+            readerView.forget(tabId, handle.listener)
             handle.close()
         }
     }

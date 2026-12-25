@@ -3,6 +3,10 @@ package com.rembrowser.rembrowse.engine
 import com.rembrowser.rembrowse.data.ClipboardImages
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.PageZoom
+import com.rembrowser.rembrowse.model.ReaderFont
+import com.rembrowser.rembrowse.model.ReaderStyle
+import com.rembrowser.rembrowse.model.ReaderTheme
+import com.rembrowser.rembrowse.model.ReaderWidth
 import com.rembrowser.rembrowse.model.ZoomChange
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,6 +109,53 @@ class BuiltInExtensionAssetsTest {
     }
 
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
+
+    // --- Reader view ---
+
+    private val readerDir = File(assets, READER_VIEW_EXTENSION_URI.removePrefix("resource://android/assets/"))
+    private val readerManifest by lazy { JSONObject(File(readerDir, "manifest.json").readText()) }
+
+    @Test
+    fun readerView_isBundledUnderItsId_withEveryFileItNames() {
+        assertTrue(READER_VIEW_EXTENSION_URI.endsWith("/"))
+        assertEquals(
+            READER_VIEW_EXTENSION_ID,
+            readerManifest.getJSONObject("browser_specific_settings").getJSONObject("gecko").getString("id")
+        )
+        val api = readerManifest.getJSONObject("experiment_apis").getJSONObject("articleParser")
+        val content = readerManifest.getJSONArray("content_scripts").getJSONObject(0)
+        val named = content.getJSONArray("js").strings() +
+            readerManifest.getJSONObject("background").getJSONArray("scripts").strings() +
+            listOf(api.getString("schema"), api.getJSONObject("child").getString("script"))
+        named.forEach { assertTrue("Missing $it", File(readerDir, it).isFile) }
+        assertEquals("Frames have no reader", false, content.optBoolean("all_frames"))
+        assertTrue(File(readerDir, "reader.js").readText().contains("const NATIVE_APP = \"$READER_VIEW_NATIVE_APP\""))
+    }
+
+    @Test
+    fun readerView_buildsArticlesWithoutMarkupStrings() {
+        // The article reaches the page only as elements made one by one from the list in sanitize.js
+        val scripts = listOf("reader.js", "sanitize.js", "style.js").map { File(readerDir, it).readText() }
+        listOf("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "importNode").forEach { way ->
+            scripts.forEach { assertFalse(way, it.contains(way)) }
+        }
+    }
+
+    @Test
+    fun readerView_licenceIsInTheApp() {
+        assertTrue(File(assets, "licenses/THIRD-PARTY-NOTICES.txt").readText().contains("readability-readerable.js"))
+        assertTrue(File(readerDir, "readability-readerable.js").readText().contains("Licensed under the Apache License"))
+    }
+
+    @Test
+    fun readerView_knowsEveryLookTheAppSends() {
+        val style = File(readerDir, "style.js").readText()
+        val names = ReaderTheme.entries + ReaderFont.entries + ReaderWidth.entries
+        names.forEach { assertTrue(it.name, style.contains("\"${it.name.lowercase()}\"")) }
+        val sizes = Regex("""SIZES = \{ min: (\d+), max: (\d+) }""").find(style)!!.groupValues.drop(1).map(String::toInt)
+        assertTrue(ReaderStyle.SIZES.all { it in sizes[0]..sizes[1] })
+        assertEquals("sepia", GeckoReaderView.styleMessage(ReaderStyle(theme = ReaderTheme.SEPIA)).getString("theme"))
+    }
 
     // --- Page zoom ---
 

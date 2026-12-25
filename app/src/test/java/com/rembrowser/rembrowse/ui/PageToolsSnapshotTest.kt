@@ -18,6 +18,7 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
@@ -40,7 +41,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Renders what works on the page open (its zoom) on a phone-sized window to PNG files for design
+ * Renders what works on the page open (its zoom, the reader view) on a phone-sized window to PNG files for design
  * review, like [UiSnapshotTest]. Skipped unless a target directory is given:
  * `./gradlew testDebugUnitTest -Prembrowse.screenshots=build/ui-screenshots`
  */
@@ -110,5 +111,28 @@ class PageToolsSnapshotTest {
         launch(dark = false)
         composeRule.onNodeWithTag("forget_site_zoom").performScrollTo()
         save("zoom-settings-light")
+    }
+
+    private fun openReader() = composeRule.runOnUiThread {
+        engine.sessions.values.last().simulateReader(ReaderState.OPEN)
+    }
+
+    @Test
+    fun readerControls() {
+        browserVm.navigatePane(0, "https://example.com/story")
+        launch(dark = true)
+        openReader()
+        composeRule.onNodeWithTag("reader_style").performClick()
+        save("reader-controls-dark")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun readerControlsOnALaptop() {
+        browserVm.navigatePane(0, "https://example.com/story")
+        launch(dark = false)
+        openReader()
+        composeRule.onNodeWithTag("reader_style").performClick()
+        save("reader-controls-wide-light")
     }
 }

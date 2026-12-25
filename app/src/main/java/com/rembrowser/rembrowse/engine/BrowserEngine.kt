@@ -13,6 +13,8 @@ import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
+import com.rembrowser.rembrowse.model.ReaderState
+import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.ZoomChange
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.StateFlow
@@ -142,6 +144,12 @@ interface SessionEventListener {
     /** Ctrl and the mouse wheel over [tabId]'s page, which left it to the browser, ask for [change]. */
     fun onZoomRequested(tabId: String, change: ZoomChange) {}
 
+    /** What the reader view can do with [tabId]'s page changed to [state]. */
+    fun onReaderChanged(tabId: String, state: ReaderState) {}
+
+    /** The reader was asked for in [tabId], but its page has no article after all. */
+    fun onReaderFailed(tabId: String) {}
+
     /**
      * The page at [pageUrl], in [tabId], names [icons] for itself (`<link rel="icon">` and
      * `apple-touch-icon`): raster icons at addresses the icon client may fetch, never empty.
@@ -242,6 +250,15 @@ interface BrowserEngine {
      * tab open. The pages see a smaller or larger window, as with a desktop browser's zoom.
      */
     fun setPageZoom(standard: Int, sites: Map<String, Int>) {}
+
+    /** Shows the article of [tabId]'s page alone, in the page's place, looking like [style]. */
+    fun openReader(tabId: String, style: ReaderStyle) {}
+
+    /** Shows [tabId]'s page as it is again. */
+    fun closeReader(tabId: String) {}
+
+    /** Changes the look of every article open in the reader. */
+    fun setReaderStyle(style: ReaderStyle) {}
 
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {

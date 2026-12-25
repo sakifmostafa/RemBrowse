@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Add
@@ -91,6 +92,7 @@ import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
@@ -126,6 +128,8 @@ import com.rembrowser.rembrowse.ui.components.FocusBeforeCapture
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
 import com.rembrowser.rembrowse.ui.components.ScreenshotNoticeBar
+import com.rembrowser.rembrowse.ui.components.ReaderControlsOverlay
+import com.rembrowser.rembrowse.ui.components.ReaderFailureBar
 import com.rembrowser.rembrowse.ui.components.SiteDataNoticeBar
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.rememberReduceMotion
@@ -479,6 +483,7 @@ fun RemBrowseScreen(
     val pageMenu by browserViewModel.pageMenu.collectAsStateWithLifecycle()
     val printPreview by browserViewModel.printPreview.collectAsStateWithLifecycle()
     val siteDataNotice by browserViewModel.siteDataNotice.collectAsStateWithLifecycle()
+    val readerFailure by browserViewModel.readerFailure.collectAsStateWithLifecycle()
     val permissionRequests by browserViewModel.permissionRequests.collectAsStateWithLifecycle()
     val sitePermissions by browserViewModel.sitePermissions.collectAsStateWithLifecycle()
     val sitePermissionActions = remember(browserViewModel) {
@@ -885,6 +890,7 @@ fun RemBrowseScreen(
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
                         onClearSiteData = browserViewModel::clearSiteData,
                         onZoom = { change -> browserViewModel.zoomPage(change) },
+                        onToggleReader = browserViewModel::toggleReader,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
@@ -969,6 +975,16 @@ fun RemBrowseScreen(
                                     findBarOpen = findInPage?.tabId == tab.id,
                                     onAnswer = browserViewModel::answerPermission,
                                     onReturnFocus = chrome::focusContent
+                                )
+                                ReaderControlsOverlay(
+                                    tab = tab,
+                                    style = browserState.settings.reader,
+                                    compact = compact,
+                                    onStyleChange = browserViewModel::setReaderStyle,
+                                    onClose = {
+                                        browserViewModel.closeReader(tab.id)
+                                        chrome.focusContent()
+                                    }
                                 )
                                 FindInPageOverlay(tabId = tab.id, find = findInPage, actions = findActions)
                                 PageContextMenuOverlay(
@@ -1071,6 +1087,7 @@ fun RemBrowseScreen(
                 )
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
+                ReaderFailureBar(failure = readerFailure, onDismiss = browserViewModel::dismissReaderFailure)
                 SyncNoticeBar(
                     notice = syncNotice,
                     onShow = { tabId ->
@@ -1231,6 +1248,14 @@ fun RemBrowseScreen(
             },
             PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
             PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
+            PaletteCommand(
+                "reader",
+                if (browserState.activeTab?.showsReader == true) "Close reader view" else "Reader view",
+                Icons.AutoMirrored.Outlined.ChromeReaderMode,
+                "Ctrl+Alt+R",
+                keywords = listOf("article"),
+                action = browserViewModel::toggleReader
+            ).takeIf { browserState.activeTab?.let { it.isWebPage && it.reader != ReaderState.NONE } == true },
             sharePage?.let { share ->
                 PaletteCommand("share", "Share page…", Icons.Outlined.Share, keywords = listOf("send", "link"), promotable = false, action = share)
             },

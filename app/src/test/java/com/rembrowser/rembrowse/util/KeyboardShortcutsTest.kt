@@ -60,7 +60,7 @@ class KeyboardShortcutsTest {
         assertNull("Plain typing", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_T, ctrl = false))
         assertNull("Ctrl+Shift+N", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true, shift = true))
         assertNull("Ctrl+N", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true))
-        assertNull("Ctrl+Alt+R", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_R, ctrl = true, alt = true))
+        assertNull("Ctrl+Alt+E", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_E, ctrl = true, alt = true))
         assertNull("Meta+L", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_L, ctrl = true, meta = true))
         assertNull("Plain arrow keys scroll the page", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false))
         assertNull("Unmapped Ctrl key", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_C, ctrl = true))
@@ -356,6 +356,15 @@ class KeyboardShortcutsTest {
     }
 
     @Test
+    fun readerView_hasAnFKeyAndOneForLaptopsWithout_andLeavesBothToAShell() {
+        assertEquals(BrowserShortcut.READER_VIEW, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F9, ctrl = false))
+        assertEquals(BrowserShortcut.READER_VIEW, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_R, ctrl = true, alt = true))
+        assertEquals(BrowserShortcut.RELOAD, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_R, ctrl = true))
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F9, ctrl = false, inTerminal = true))
+        assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_R, ctrl = true, alt = true, inTerminal = true))
+    }
+
+    @Test
     fun zoomKeys_workOnTheRowAndTheNumberPad_inATerminalToo() {
         for (inTerminal in listOf(false, true)) {
             fun key(code: Int, shift: Boolean = false, alt: Boolean = false, ctrl: Boolean = true) =
@@ -451,7 +460,7 @@ class KeyboardShortcutsTest {
         val leftOut = KeyboardShortcuts.HELP_GROUPS.flatMap { it.second }.filter { it.shortcut !in listed }
         assertEquals(
             listOf(
-                "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Bookmark this page", "Single pane", "Side by side",
+                "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Reader view", "Bookmark this page", "Single pane", "Side by side",
                 "Stacked", "Grid", "One left, two right", "History", "Downloads"
             ),
             leftOut.map { it.label }

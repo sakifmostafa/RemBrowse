@@ -227,7 +227,9 @@ data class BrowserSettings(
      * The sites with a zoom of their own, by [PageZoom.siteOf], the one set last at the end. A site
      * set back to [pageZoom] is not in it, and follows it from then on.
      */
-    val siteZoom: Map<String, Int> = emptyMap()
+    val siteZoom: Map<String, Int> = emptyMap(),
+    /** How the reader view shows articles. */
+    val reader: ReaderStyle = ReaderStyle()
 ) {
     /** The zoom the page at [url] is shown at. */
     fun zoomFor(url: String): Int = PageZoom.siteOf(url)?.let(siteZoom::get) ?: pageZoom
@@ -302,7 +304,9 @@ data class BrowserTab(
      * it and shows that tab again, as closing a popup window would (and as Chrome does). Not
      * saved: after a restart the tab is an ordinary one.
      */
-    val openerTabId: String? = null
+    val openerTabId: String? = null,
+    /** Whether its page is an article the reader view can show, or shows now. */
+    val reader: ReaderState = ReaderState.NONE
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
@@ -325,6 +329,10 @@ data class BrowserTab(
     /** True when the tab shows a page from the web (not the start page or an internal page). */
     val isWebPage: Boolean
         get() = !isNewTabPage && !isInternalPage
+
+    /** True while the reader view shows the article of its page in the page's place. */
+    val showsReader: Boolean
+        get() = isWebPage && reader == ReaderState.OPEN
 
     /** Title to show in the tab rail, pane headers and tab lists. Never blank. */
     val displayTitle: String
@@ -434,10 +442,11 @@ data class BrowserUiState(
     /**
      * Whether Back can do something in [tab]: go back in its history, or, for a tab a page
      * opened (a link with target=_blank, window.open), close it and show the tab that opened it.
+     * With the reader open, Back closes it and shows the page as it is.
      */
     fun canNavigateBack(tab: BrowserTab?): Boolean {
         tab ?: return false
-        if (tab.canGoBack) return true
+        if (tab.canGoBack || tab.showsReader) return true
         val opener = tab.openerTabId ?: return false
         return tab.openedByPage && tabs.any { it.id == opener }
     }
