@@ -195,7 +195,6 @@ private fun SuggestionsBar(suggestions: LoginSuggestions, actions: PagePasswordA
                     .weight(1f, fill = false)
                     .heightIn(max = if (isInsecure) SuggestionsMaxHeight + InsecureNoteHeight else SuggestionsMaxHeight)
                     .guardedBy(guard)
-                    .followingPresses(guard)
                     .verticalScroll(scroll)
             ) {
                 // Not in the title above, where very large text would leave no room for what there is to choose
@@ -357,8 +356,7 @@ private fun OfferCard(
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .guardedBy(guard)
-                    .followingPresses(guard),
+                    .guardedBy(guard),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
