@@ -6,6 +6,7 @@ import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.sync.BookmarkRecords
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.DeviceDocument
+import com.rembrowser.rembrowse.sync.KindsPlace
 import com.rembrowser.rembrowse.sync.PairingCode
 import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncAddress
@@ -16,8 +17,11 @@ import com.rembrowser.rembrowse.sync.SyncException
 import com.rembrowser.rembrowse.sync.SyncKeys
 import com.rembrowser.rembrowse.sync.SyncMemory
 import com.rembrowser.rembrowse.sync.SyncRoom
+import com.rembrowser.rembrowse.sync.SyncRound
 import com.rembrowser.rembrowse.sync.SyncServer
 import com.rembrowser.rembrowse.sync.SyncStore
+import com.rembrowser.rembrowse.sync.SyncedKind
+import com.rembrowser.rembrowse.sync.SyncedKinds
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.sync.asSyncedPages
 import com.rembrowser.rembrowse.sync.syncedPage
@@ -26,6 +30,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +63,9 @@ data class SyncUiState(
     val deviceName: String = "",
     val syncBookmarks: Boolean = true,
     val shareTabs: Boolean = true,
+    /** The names of the [SyncedKind]s that are on, and what keeps some of them from being synced. */
+    val kinds: Set<String> = emptySet(),
+    val problems: Map<String, String> = emptyMap(),
     val devices: List<SyncedDevice> = emptyList(),
     val lastSyncedMillis: Long? = null,
     /** Something the user asked for is being done: turning sync on, making a code. */
@@ -103,7 +112,9 @@ class SyncViewModel(
     private val defaultDeviceName: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = SyncCrypto::newId,
-    private val worker: CoroutineDispatcher = Dispatchers.IO
+    private val worker: CoroutineDispatcher = Dispatchers.IO,
+    /** What else can be kept the same, each when the user turns it on. */
+    private val kinds: List<SyncedKind> = emptyList()
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -113,7 +124,9 @@ class SyncViewModel(
     private var noticeSerial = 0L
 
     /** While sync is on: where and as whom. */
-    private class Session(val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys)
+    private class Session(val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys) {
+        val place = KindsPlace(server, room, config.deviceId)
+    }
 
     private var session: Session? = null
     private var memory = SyncMemory()
@@ -132,6 +145,7 @@ class SyncViewModel(
     private val sentTexts = mutableMapOf<String, String>()
     private val sending = Mutex()
     private val changed = Channel<Unit>(Channel.CONFLATED)
+    private val kindDocs = SyncedKinds(kinds, clock, worker, ::sendIn)
 
     /** This device's document without its tabs as last sent, and when tabs last were. */
     private var sentWithoutTabs: String? = null
@@ -141,6 +155,9 @@ class SyncViewModel(
 
     /** A newer window has taken over: this one syncs and saves no more. */
     private var isOver = false
+
+    /** Of what syncs, so that nothing under way changes what the newer window has loaded. */
+    private val untilOver = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private var pairingJob: Job? = null
     private var withdrawPairing: (suspend () -> Unit)? = null
 
@@ -162,6 +179,7 @@ class SyncViewModel(
             _uiState.update { it.copy(error = "This device's sync key couldn't be read. Turn sync off, then add the device again.") }
         } else {
             session = sessionOf(config, keys)
+            kindDocs.turnTo(config.rounds)
             noteBookmarks()
             runWhileShown()
         }
@@ -177,6 +195,7 @@ class SyncViewModel(
         scope.launch {
             browser.uiState.map { it.tabs.asSyncedPages() }.distinctUntilChanged().collect { changed.trySend(Unit) }
         }
+        for (kind in kinds) scope.launch { kind.changes.collect { changed.trySend(Unit) } }
     }
 
     fun setWindowShown(shown: Boolean) {
@@ -189,7 +208,7 @@ class SyncViewModel(
             running = null
             // The last changes, while Android still lets the app run
             val current = session ?: return
-            scope.launch { trying { send(current) } }
+            untilOver.launch { trying { send(current) } }
         }
     }
 
@@ -202,13 +221,14 @@ class SyncViewModel(
         session = null
         running?.cancel()
         running = null
+        untilOver.cancel()
         store.flush()
     }
 
     private fun runWhileShown() {
         val current = session ?: return
         if (!isShown || running?.isActive == true) return
-        running = scope.launch {
+        running = untilOver.launch {
             launch { receiveForGood(current) }
             launch {
                 for (change in changed) {
@@ -243,23 +263,24 @@ class SyncViewModel(
     /** Runs [work] and shows how it went. Returns whether it did. */
     private suspend fun trying(work: suspend () -> Unit): Boolean = try {
         work()
-        _uiState.update { it.copy(lastSyncedMillis = clock(), error = if (it.isBusy) it.error else null) }
+        _uiState.update { it.copy(lastSyncedMillis = clock(), error = if (it.isBusy) it.error else null, problems = kindDocs.problems) }
         true
     } catch (e: SyncException) {
-        _uiState.update { if (it.isOn) it.copy(error = e.message) else it }
+        _uiState.update { if (it.isOn) it.copy(error = e.message, problems = kindDocs.problems) else it }
         false
     }
 
     private class News(val devices: Map<String, DeviceDocument>, val bookmarks: Map<String, BookmarkRecords>)
 
     private suspend fun receive(current: Session, waitSeconds: Int) {
-        val changes = current.server.changes(current.room.name, since, serverDocs.size, waitSeconds)
+        val from = since
+        val changes = current.server.changes(current.room.name, from, serverDocs.size, waitSeconds)
         val own = current.config.deviceId
         val news = withContext(worker) {
             val devices = mutableMapOf<String, DeviceDocument>()
             val bookmarks = mutableMapOf<String, BookmarkRecords>()
             for ((id, sealed) in changes.docs) {
-                if (SyncDocs.deviceOf(id) == own) continue
+                if (SyncDocs.deviceOf(id) == own || SyncDocs.kindOf(id) !in OPENED_HERE) continue
                 // Not the server's own making, or it wouldn't open
                 val json = current.room.open(id, sealed)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (json == null || json.optInt("v") > DeviceDocument.VERSION) {
@@ -283,10 +304,12 @@ class SyncViewModel(
         bookmarkDocs.keys.retainAll(changes.ids)
         // Gone from the server (set up anew, say): they are sent again
         sentTexts.keys.retainAll(changes.ids)
+        kindDocs.take(changes, isAll = from == 0L, own)
         if (current.config.syncBookmarks) bringTogether()
         forgetFetchedPages()
         openSentPages(own)
         showDevices()
+        kindDocs.bringTogether(current.place)
     }
 
     private fun here() = browser.uiState.value.let { BookmarkShelfContent(it.bookmarks, it.bookmarkFolders) }
@@ -407,6 +430,7 @@ class SyncViewModel(
                 }
             }
         }
+        if (session === current) kindDocs.send(current.place, serverDocs, isShown)
     }
 
     /**
@@ -416,13 +440,13 @@ class SyncViewModel(
     private fun waitWithTabs(): Boolean {
         val left = tabsSentAt + TABS_GAP_MS - clock()
         if (!isShown || left !in 1..TABS_GAP_MS) return false
-        if (tabsLater?.isActive != true) {
-            tabsLater = scope.launch {
-                delay(left)
-                changed.trySend(Unit)
-            }
-        }
+        if (tabsLater?.isActive != true) tabsLater = sendIn(left)
         return true
+    }
+
+    private fun sendIn(millis: Long): Job = untilOver.launch {
+        delay(millis)
+        changed.trySend(Unit)
     }
 
     private fun remember(new: SyncMemory) {
@@ -450,7 +474,9 @@ class SyncViewModel(
             address = config.address,
             deviceName = config.deviceName,
             syncBookmarks = config.syncBookmarks,
-            shareTabs = config.shareTabs
+            shareTabs = config.shareTabs,
+            kinds = config.rounds.keys,
+            problems = kindDocs.problems
         )
     }
 
@@ -531,12 +557,28 @@ class SyncViewModel(
         since = 0
         serverDocs.clear()
         sentWithoutTabs = null
+        kindDocs.turnTo(emptyMap())
     }
 
-    /** Turns sync off here and takes this device's documents off the server. Its bookmarks stay. */
+    /**
+     * The documents a device may have on the server, in the order they are to be deleted: it is
+     * listed on the others, to be removed there, until all the rest is gone.
+     */
+    private fun docsOf(deviceId: String): Collection<String> {
+        val kinds = listOf(SyncDocs.BOOKMARKS) + kinds.map { it.name } + SyncDocs.DEVICE
+        // And those of a later version
+        val others = serverDocs.filter { SyncDocs.deviceOf(it) == deviceId && SyncDocs.kindOf(it) !in kinds }
+        return others + kinds.map { SyncDocs.name(deviceId, it) }
+    }
+
+    private suspend fun deleteAll(docs: Collection<String>, from: Session) =
+        docs.forEach { from.server.delete(from.room.name, it) }
+
+    /** Turns sync off here and takes this device's documents off the server. What it has stays. */
     fun turnOff() = doing {
         val old = session
         val config = old?.config
+        val docs = old?.let { docsOf(it.config.deviceId) }.orEmpty()
         closePairing()
         session = null
         startOver()
@@ -550,11 +592,7 @@ class SyncViewModel(
         if (old != null) {
             try {
                 // After a send under way, which would put them back
-                sending.withLock {
-                    for (kind in listOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)) {
-                        old.server.delete(old.room.name, SyncDocs.name(old.config.deviceId, kind))
-                    }
-                }
+                sending.withLock { deleteAll(docs, old) }
             } catch (_: SyncException) {
                 throw SyncException("Sync is off. The server couldn't be reached, so your other devices still list this one: remove it there.")
             }
@@ -564,9 +602,7 @@ class SyncViewModel(
     /** Takes a device that is no longer used off the server. One that still syncs comes back. */
     fun removeDevice(deviceId: String) = doing {
         val current = session ?: return@doing
-        for (kind in listOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)) {
-            current.server.delete(current.room.name, SyncDocs.name(deviceId, kind))
-        }
+        deleteAll(docsOf(deviceId), current)
         deviceDocs.keys.removeAll { SyncDocs.deviceOf(it) == deviceId }
         showDevices()
     }
@@ -574,6 +610,15 @@ class SyncViewModel(
     fun setSyncBookmarks(on: Boolean) = change { it.copy(syncBookmarks = on) }
 
     fun setShareTabs(on: Boolean) = change { it.copy(shareTabs = on) }
+
+    /** Turns the [SyncedKind] of that [name] on or off on this device. */
+    fun setSynced(name: String, on: Boolean) = change { config ->
+        when {
+            on == name in config.rounds -> config
+            on -> config.copy(rounds = config.rounds + (name to SyncRound(newId(), clock())))
+            else -> config.copy(rounds = config.rounds - name)
+        }
+    }
 
     private fun change(edit: (SyncConfig) -> SyncConfig) {
         val old = session ?: return
@@ -584,6 +629,7 @@ class SyncViewModel(
         running = null
         sentWithoutTabs = null
         session = Session(config, old.server, old.room, old.keys)
+        if (kindDocs.turnTo(config.rounds)) since = 0
         store.saveConfig(config)
         show(config)
         runWhileShown()
@@ -608,7 +654,7 @@ class SyncViewModel(
             return
         }
         remember(memory.copy(sent = kept + SentPage(newId(), deviceId, page, now)))
-        scope.launch {
+        untilOver.launch {
             val works = trying { send(current) }
             if (works) say("Sent to ${device.name}")
             else say("Not sent yet. It goes to ${device.name} once the sync server answers.", isError = true)
@@ -648,6 +694,8 @@ class SyncViewModel(
     }
 
     private companion object {
+        /** The kinds of documents read in here; the others are the [SyncedKind]s'. */
+        val OPENED_HERE = setOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)
         const val SECRET = "sync"
         const val SEND_DELAY_MS = 3_000L
         const val TABS_GAP_MS = 15_000L

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.sync.SyncAddress
+import com.rembrowser.rembrowse.sync.SyncDocs
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.SyncNotice
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
@@ -66,6 +67,7 @@ class SyncActions(
     val onSyncNow: () -> Unit = {},
     val onSetSyncBookmarks: (Boolean) -> Unit = {},
     val onSetShareTabs: (Boolean) -> Unit = {},
+    val onSetSynced: (kind: String, on: Boolean) -> Unit = { _, _ -> },
     val onShowPairingCode: () -> Unit = {},
     val onClosePairing: () -> Unit = {},
     val onRemoveDevice: (deviceId: String) -> Unit = {},
@@ -73,6 +75,11 @@ class SyncActions(
 )
 
 private enum class SyncStart { FIRST, ADD }
+
+/** What is only synced once it is turned on here, by the name of its [com.rembrowser.rembrowse.sync.SyncedKind]. */
+private enum class KindRow(val kind: String, val title: String, val description: String) {
+    READING_LIST(SyncDocs.READING_LIST, "Reading list", "The same pages to read later on every device")
+}
 
 /** How many of a device's tabs are listed before Show all. */
 private const val TABS_SHOWN = 5
@@ -84,8 +91,8 @@ private const val TABS_SHOWN = 5
 @Composable
 fun SyncSettingsSection(state: SyncUiState, actions: SyncActions) {
     Text(
-        text = "Keeps your bookmarks the same on your phone and laptop, shows the pages open on each, and sends pages between them. " +
-            "It goes through a sync server you run yourself, encrypted so that not even the server can read it. " +
+        text = "Keeps your bookmarks and reading list the same on your phone and laptop, shows the pages open on each, and sends pages " +
+            "between them. It goes through a sync server you run yourself, encrypted so that not even the server can read it. " +
             "History, passwords and terminal hosts are never synced.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -243,21 +250,34 @@ private fun SyncOn(state: SyncUiState, actions: SyncActions) {
         }
     }
     SettingsRows {
+        val count = KindRow.entries.size + 2
         SwitchRow(
             title = "Bookmarks",
             description = "The same bookmarks and folders on every device",
             checked = state.syncBookmarks,
             onCheckedChange = actions.onSetSyncBookmarks,
             testTag = "sync_bookmarks",
-            place = RowPlace(0, 2)
+            place = RowPlace(0, count)
         )
+        KindRow.entries.forEach { row ->
+            val problem = state.problems[row.kind]
+            SwitchRow(
+                title = row.title,
+                description = problem?.let { "Not synced: $it" } ?: row.description,
+                checked = row.kind in state.kinds,
+                onCheckedChange = { actions.onSetSynced(row.kind, it) },
+                testTag = "sync_${row.kind}",
+                isError = problem != null,
+                place = RowPlace(row.ordinal + 1, count)
+            )
+        }
         SwitchRow(
             title = "Open tabs",
             description = "Your other devices can see the pages open here",
             checked = state.shareTabs,
             onCheckedChange = actions.onSetShareTabs,
             testTag = "sync_tabs",
-            place = RowPlace(1, 2)
+            place = RowPlace(count - 1, count)
         )
     }
 
@@ -285,7 +305,7 @@ private fun SyncOn(state: SyncUiState, actions: SyncActions) {
         AlertDialog(
             onDismissRequest = { turningOff = false },
             title = { Text("Turn off sync?") },
-            text = { Text("This device stops syncing and its data is deleted from the server. The bookmarks here stay.") },
+            text = { Text("This device stops syncing and its data is deleted from the server. What you have on it stays.") },
             confirmButton = {
                 PrimaryDialogButton("Turn off", modifier = Modifier.testTag("sync_turn_off_confirm")) {
                     turningOff = false
@@ -367,7 +387,7 @@ private fun PairingDialog(code: String, address: String, onClose: () -> Unit) {
                         .semantics { contentDescription = "Code: " + code.replace("-", "").toList().joinToString(" ") }
                         .testTag("sync_pairing_code")
                 )
-                Text("Whoever types it gets your bookmarks and open tabs, so show it to nobody else.")
+                Text("Whoever types it gets everything your devices sync, so show it to nobody else.")
             }
         },
         confirmButton = { PrimaryDialogButton("Done", onClick = onClose) }

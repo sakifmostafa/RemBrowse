@@ -16,6 +16,9 @@ class FakeSyncServer {
     /** How long the answer to a document sent takes, which has arrived by then. */
     var putDelay = 0L
 
+    /** Why a document isn't taken, by its name; null for one that is. */
+    var refuses: (docId: String) -> SyncException? = { null }
+
     fun at(key: String?) = object : SyncServer {
         private fun check(open: Boolean = false) {
             if (isDown) throw SyncException("down", isTransient = true)
@@ -38,7 +41,7 @@ class FakeSyncServer {
             }
         }
 
-        override suspend fun put(room: String, docId: String, sealed: ByteArray) { check(); puts++; docs["$room/$docId"] = ++seq to sealed; delay(putDelay) }
+        override suspend fun put(room: String, docId: String, sealed: ByteArray) { check(); refuses(docId)?.let { throw it }; puts++; docs["$room/$docId"] = ++seq to sealed; delay(putDelay) }
         override suspend fun delete(room: String, docId: String) { check(); docs -= "$room/$docId" }
         override suspend fun offerPairing(slot: String, sealed: ByteArray) { check(); pairs[slot] = sealed }
         override suspend fun withdrawPairing(slot: String) { check(); pairs -= slot }

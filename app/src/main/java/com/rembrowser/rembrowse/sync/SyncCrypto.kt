@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.sync
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -54,9 +55,19 @@ internal class SyncRoom(secret: ByteArray) {
     val name: String = SyncCrypto.derive(secret, "room").copyOf(16).toHexString()
     private val key = SealingKey(SyncCrypto.derive(secret, "documents"))
 
+    /**
+     * The [SyncedKind]s' documents have a key of their own: 0.17.0 opens every document there is
+     * before it looks at its name, and has no use for what is in these.
+     */
+    private val kindsKey = SealingKey(SyncCrypto.derive(secret, "kinds"))
+
     fun seal(docId: String, text: String): ByteArray = key.seal(SyncCrypto.zip(text), "$name/$docId")
 
     fun open(docId: String, sealed: ByteArray): String? = key.open(sealed, "$name/$docId")?.let(SyncCrypto::unzip)
+
+    fun sealKind(docId: String, plain: ByteArray): ByteArray = kindsKey.seal(plain, "$name/$docId")
+
+    fun openKind(docId: String, sealed: ByteArray): ByteArray? = kindsKey.open(sealed, "$name/$docId")
 }
 
 /** A one-time code a new device is added with: where on the server it finds the secret, and what opens it. */
@@ -108,8 +119,13 @@ internal object SyncCrypto {
     private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
-    fun zip(text: String): ByteArray =
-        ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
+    /** Tells whether something is what it was, without keeping it. */
+    fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    fun zip(text: String): ByteArray = zip(text.toByteArray())
+
+    fun zip(bytes: ByteArray): ByteArray =
+        ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
 
     /** Null for what isn't zipped text, or is more than any document holds. */
     fun unzip(bytes: ByteArray): String? = runCatching {
@@ -119,5 +135,6 @@ internal object SyncCrypto {
         }
     }.getOrNull()
 
-    private const val MAX_PLAIN = 8 * 1024 * 1024
+    /** The most a document holds before it is zipped: devices read no more. */
+    const val MAX_PLAIN = 8 * 1024 * 1024
 }

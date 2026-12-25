@@ -95,7 +95,7 @@ The address stays the article's own, so bookmarks, history and sharing work as u
 
 The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read (not from a private tab); the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
 
-The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
+The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device unless you turn it on in **Settings → Sync** (see [What is synced](#what-is-synced)). When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, so that the page can be removed from your other devices too.
 
 ### A page on the Home screen
 
@@ -369,11 +369,24 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
-* **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
+* **Sync** — keeps your bookmarks and their folders the same on all your devices, and your reading list if you like, and shows the tabs open on the others. See [What is synced](#what-is-synced). It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. **Turn off sync** takes what this device sent off the server; what you have on the device stays.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
 Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+
+### What is synced
+
+**Settings → Sync** has a switch for each of these, and each device has its own:
+
+* **Bookmarks** and **Open tabs** are on from the start.
+* **Reading list** is off until you turn it on. Every device then has the same pages, read or unread as you last left them. A page saved on two devices is there once.
+
+Turning something on removes nothing: what one of your devices has, all of them get, also what you removed on one of them while it was off. From then on, what you change or remove on one device changes on the others. If two devices changed the same thing before they heard from each other, the later change counts.
+
+Turning something off takes what this device sent of it off the server. What you have on the device stays, and your other devices go on without it. If one of them can't be synced, for example because the server is full, its switch says why, and the others go on.
+
+A device that still has RemBrowse 0.17 goes on syncing bookmarks and tabs only. History, passwords, terminal hosts and keys are never synced.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 

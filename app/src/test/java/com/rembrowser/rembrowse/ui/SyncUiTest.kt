@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,14 +27,17 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.fakes.FakeReadingListStore
 import com.rembrowser.rembrowse.fakes.FakeSyncServer
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.DeviceDocument
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
+import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncConfig
+import com.rembrowser.rembrowse.sync.SyncException
 import com.rembrowser.rembrowse.sync.SyncKeys
 import com.rembrowser.rembrowse.sync.SyncRoom
 import com.rembrowser.rembrowse.sync.SyncedPage
@@ -41,6 +46,7 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -72,6 +78,7 @@ class SyncUiTest {
     private val secret = ByteArray(32) { 7 }
     private lateinit var browser: BrowserViewModel
     private lateinit var sync: SyncViewModel
+    private val readingList = ReadingListViewModel(FakeReadingListStore())
 
     @After
     fun tearDown() = uiScope.cancel()
@@ -94,7 +101,8 @@ class SyncUiTest {
             browser,
             InMemorySyncStore(if (on) SyncConfig("https://sync.example.com", "bbbbbbbbbbbbbbbb", "Googlebook") else null),
             InMemorySecretStore().apply { put("sync", SyncKeys(FakeSyncServer.KEY, secret).encode()) },
-            { _, key -> server.at(key) }, uiScope, isPhone = false, defaultDeviceName = "Googlebook", worker = Dispatchers.Unconfined
+            { _, key -> server.at(key) }, uiScope, isPhone = false, defaultDeviceName = "Googlebook", worker = Dispatchers.Unconfined,
+            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced, worker = Dispatchers.Unconfined))
         )
         composeRule.runOnUiThread { sync.setWindowShown(true) }
         composeRule.setContent {
@@ -182,6 +190,35 @@ class SyncUiTest {
         composeRule.onNodeWithText("News 1").performScrollTo().performClick()
         settle(1)
         assertTrue(browser.uiState.value.activeTab!!.url == "https://site1.example/page")
+    }
+
+    @Test
+    fun eachKindIsTurnedOnByItself_andSaysWhatIsWrongWithIt() {
+        readingList.add("https://en.wikipedia.org/wiki/Tide", "Tide")
+        launch(on = true)
+        openSettings()
+        val row = composeRule.onNodeWithTag("sync_readinglist")
+        row.performScrollTo().assertIsOff()
+        composeRule.onNodeWithTag("sync_bookmarks").assertIsOn()
+        assertTrue(server.docs.keys.none { it.endsWith("-readinglist") })
+        picture("kinds")
+
+        row.performClick()
+        settle()
+        row.assertIsOn()
+        assertTrue(server.docs.keys.any { it.endsWith("/bbbbbbbbbbbbbbbb-readinglist") })
+
+        server.refuses = { if (it.endsWith("-readinglist")) SyncException("There is more to sync than the server takes.") else null }
+        composeRule.runOnUiThread { readingList.add("https://example.com/", "Example") }
+        settle()
+        composeRule.onNodeWithText("Not synced: There is more to sync than the server takes.").assertExists()
+        picture("kinds-problem")
+
+        row.performClick()
+        settle()
+        row.assertIsOff()
+        assertTrue(server.docs.keys.none { it.endsWith("-readinglist") })
+        assertEquals(2, readingList.entries.value.size)
     }
 
     @Test

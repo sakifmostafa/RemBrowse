@@ -39,6 +39,8 @@ class ReadingListStoreTest {
         val content = ReadingListContent(entries, listOf(ReadingListRemoval("c", 7_000)))
         store().save(content)
         assertEquals(content, store().load())
+        store().save(content.copy(syncRound = "r"))
+        assertEquals("r", store().load().syncRound)
     }
 
     @Test

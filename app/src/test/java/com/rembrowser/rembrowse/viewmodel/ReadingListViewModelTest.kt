@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.viewmodel
 import com.rembrowser.rembrowse.fakes.FakeReadingListStore
 import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListNotice.Kind
+import com.rembrowser.rembrowse.model.ReadingListRemoval
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -133,5 +134,29 @@ class ReadingListViewModelTest {
         val later = viewModel()
         later.setRead(later.entries.value.single().id, true)
         assertEquals(listOf("id2"), store.saved.removals.map { it.id })
+    }
+
+    @Test
+    fun removals_areLeftToTheOtherDevicesNews_whileTheListIsSynced() {
+        addThree()
+        list.applySynced(list.content.value.copy(syncRound = "r"))
+        list.remove(id("a"))
+        now += ReadingListContent.KEEP_REMOVALS_MS + 10
+        val later = viewModel()
+        later.setRead(later.entries.value.first().id, true)
+        assertEquals(listOf("id1"), store.saved.removals.map { it.id })
+    }
+
+    @Test
+    fun aPageRemovedElsewhere_canStillBeBroughtBackHere() {
+        addThree()
+        val gone = id("b")
+        list.remove(gone)
+        // Another device had removed it a little later
+        val removals = listOf(ReadingListRemoval(gone, 500))
+        list.applySynced(list.content.value.copy(removals = removals, syncRound = "r"))
+        list.undoRemove()
+        assertTrue(list.entries.value.first { it.id == gone }.changedAtMillis > 500)
+        assertTrue(store.saved.removals.isEmpty())
     }
 }

@@ -526,6 +526,7 @@ fun RemBrowseScreen(
                 onSyncNow = sync::syncNow,
                 onSetSyncBookmarks = sync::setSyncBookmarks,
                 onSetShareTabs = sync::setShareTabs,
+                onSetSynced = sync::setSynced,
                 onShowPairingCode = sync::showPairingCode,
                 onClosePairing = sync::closePairing,
                 onRemoveDevice = sync::removeDevice,

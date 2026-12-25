@@ -14,8 +14,16 @@ data class SyncConfig(
     val deviceId: String,
     val deviceName: String,
     val syncBookmarks: Boolean = true,
-    val shareTabs: Boolean = true
+    val shareTabs: Boolean = true,
+    /** The [SyncedKind]s that are on, by name. */
+    val rounds: Map<String, SyncRound> = emptyMap()
 )
+
+/**
+ * The time a [SyncedKind] is on, from being turned on to being turned off. Each has an [id] of its
+ * own, by which what is stored here is known to be of an earlier one, and the time it began.
+ */
+data class SyncRound(val id: String, val since: Long)
 
 /** What this device knows of what is synced. [records] is null until it has synced its bookmarks once. */
 data class SyncMemory(
@@ -59,13 +67,32 @@ class SharedPrefsSyncStore(
 
     override fun loadConfig(): SyncConfig? {
         val address = prefs.getString("address", null) ?: return null
+        val deviceId = prefs.getString("deviceId", null) ?: return null
         return SyncConfig(
             address = address,
-            deviceId = prefs.getString("deviceId", null) ?: return null,
+            deviceId = deviceId,
             deviceName = prefs.getString("deviceName", null).orEmpty(),
             syncBookmarks = prefs.getBoolean("syncBookmarks", true),
-            shareTabs = prefs.getBoolean("shareTabs", true)
+            shareTabs = prefs.getBoolean("shareTabs", true),
+            rounds = loadRounds(deviceId)
         )
+    }
+
+    /**
+     * Only this device id's: 0.17.0 leaves them behind when it turns sync off, and nothing may be
+     * synced with other devices because it once was with some.
+     */
+    private fun loadRounds(deviceId: String): Map<String, SyncRound> {
+        val json = prefs.getString("kinds", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val rounds = json?.takeIf { it.optString("device") == deviceId }?.optJSONObject("rounds") ?: return emptyMap()
+        return rounds.keys().asSequence().mapNotNull { kind ->
+            val round = rounds.optJSONObject(kind) ?: return@mapNotNull null
+            round.optString("id").takeIf { it.isNotEmpty() }?.let { kind to SyncRound(it, round.optLong("since")) }
+        }.toMap()
+    }
+
+    private fun toJson(rounds: Map<String, SyncRound>) = JSONObject().apply {
+        rounds.forEach { (kind, round) -> put(kind, JSONObject().put("id", round.id).put("since", round.since)) }
     }
 
     override fun saveConfig(config: SyncConfig?) {
@@ -73,12 +100,14 @@ class SharedPrefsSyncStore(
             if (config == null) {
                 remove("address")
                 remove("deviceId")
+                remove("kinds")
             } else {
                 putString("address", config.address)
                 putString("deviceId", config.deviceId)
                 putString("deviceName", config.deviceName)
                 putBoolean("syncBookmarks", config.syncBookmarks)
                 putBoolean("shareTabs", config.shareTabs)
+                putString("kinds", JSONObject().put("device", config.deviceId).put("rounds", toJson(config.rounds)).toString())
             }
         }
     }

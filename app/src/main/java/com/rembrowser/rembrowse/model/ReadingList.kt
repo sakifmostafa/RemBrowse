@@ -2,7 +2,7 @@ package com.rembrowser.rembrowse.model
 
 /**
  * A page saved to read later. [id] never changes, and [changedAtMillis] is when anything about the
- * entry last did, so that two devices' lists can be brought together one day.
+ * entry last did, by which two devices' lists are brought together (ReadingListSync).
  *
  * @param addedAtMillis when it was saved, or saved again after it was read.
  */
@@ -20,11 +20,13 @@ data class ReadingListRemoval(val id: String, val removedAtMillis: Long)
 
 /**
  * The reading list as it is stored. The removals are for bringing it together with another
- * device's one day: without them, a page removed here would come back from there.
+ * device's: without them, a page removed here would come back from there.
  */
 data class ReadingListContent(
     val entries: List<ReadingListEntry> = emptyList(),
-    val removals: List<ReadingListRemoval> = emptyList()
+    val removals: List<ReadingListRemoval> = emptyList(),
+    /** The round of syncing (SyncConfig.rounds) in which it was last brought together, or null if it never was. */
+    val syncRound: String? = null
 ) {
     /** Without the entry [id], and with a note that it was removed. */
     fun without(id: String, now: Long): ReadingListContent {
@@ -41,8 +43,12 @@ data class ReadingListContent(
         removals = removals.filterNot { it.id == entry.id }
     )
 
-    /** Without the removals so old that every device in use has heard of them. */
+    /**
+     * Without the removals so old that every device in use has heard of them. A list that is synced
+     * keeps them until it is next brought together: only then is it known whether one still has the page.
+     */
     fun withoutOldRemovals(now: Long): ReadingListContent {
+        if (syncRound != null) return this
         val kept = removals.filter { it.removedAtMillis >= now - KEEP_REMOVALS_MS }
         return if (kept.size == removals.size) this else copy(removals = kept)
     }

@@ -123,6 +123,7 @@ import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.sync.HttpSyncServer
+import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -385,7 +386,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             serverAt = { address, key -> HttpSyncServer(address, key, syncClient) },
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
-            defaultDeviceName = Build.MODEL
+            defaultDeviceName = Build.MODEL,
+            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced))
         )
         app.openSync = sync
         translation = TranslationViewModel(

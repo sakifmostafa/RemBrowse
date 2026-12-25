@@ -17,10 +17,12 @@ class ReadingListViewModel(
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    /** With the removals, which nothing on screen shows. */
-    private var content = store.load().withoutOldRemovals(clock())
+    private val _content = MutableStateFlow(store.load().withoutOldRemovals(clock()))
 
-    private val _entries = MutableStateFlow(content.entries.inReadingOrder())
+    /** With the removals, which nothing on screen shows. */
+    val content: StateFlow<ReadingListContent> = _content.asStateFlow()
+
+    private val _entries = MutableStateFlow(content.value.entries.inReadingOrder())
 
     /** Unread first; see [inReadingOrder]. */
     val entries: StateFlow<List<ReadingListEntry>> = _entries.asStateFlow()
@@ -47,19 +49,19 @@ class ReadingListViewModel(
             changedAtMillis = changeAfter(known.changedAtMillis, now),
             read = false
         ) ?: ReadingListEntry(id = idGenerator(), url = url, title = name, addedAtMillis = now)
-        set(content.with(entry))
+        set(content.value.with(entry))
         show(ReadingListNotice.Kind.ADDED)
     }
 
     fun setRead(id: String, read: Boolean) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
         if (entry.read == read) return
-        set(content.with(entry.copy(read = read, changedAtMillis = changeAfter(entry.changedAtMillis, clock()))))
+        set(content.value.with(entry.copy(read = read, changedAtMillis = changeAfter(entry.changedAtMillis, clock()))))
     }
 
     fun remove(id: String) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
-        set(content.without(id, clock()))
+        set(content.value.without(id, clock()))
         show(ReadingListNotice.Kind.REMOVED)
         removed = entry
     }
@@ -69,8 +71,8 @@ class ReadingListViewModel(
         val entry = removed ?: return
         dismissNotice()
         if (_entries.value.any { it.url == entry.url }) return
-        val removedAt = content.removals.firstOrNull { it.id == entry.id }?.removedAtMillis ?: entry.changedAtMillis
-        set(content.with(entry.copy(changedAtMillis = changeAfter(removedAt, clock()))))
+        val removedAt = content.value.removals.firstOrNull { it.id == entry.id }?.removedAtMillis ?: entry.changedAtMillis
+        set(content.value.with(entry.copy(changedAtMillis = changeAfter(removedAt, clock()))))
     }
 
     fun dismissNotice() {
@@ -83,8 +85,12 @@ class ReadingListViewModel(
         _notice.value = ReadingListNotice(kind, ++noticeSerial)
     }
 
+    /** Shows and keeps [synced]: [content] brought together with the other devices'. */
+    fun applySynced(synced: ReadingListContent) = set(synced)
+
     private fun set(changed: ReadingListContent) {
-        content = changed.withoutOldRemovals(clock()).copy(entries = changed.entries.inReadingOrder())
+        val content = changed.withoutOldRemovals(clock()).copy(entries = changed.entries.inReadingOrder())
+        _content.value = content
         _entries.value = content.entries
         store.save(content)
     }
