@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -107,6 +108,7 @@ import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
+import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
@@ -170,6 +172,8 @@ import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncNoticeBar
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.ui.components.TabDragGhost
+import com.rembrowser.rembrowse.ui.components.TabGroupEdit
+import com.rembrowser.rembrowse.ui.components.TabGroupEditor
 import com.rembrowser.rembrowse.ui.components.TabDragState
 import com.rembrowser.rembrowse.ui.components.TabRail
 import com.rembrowser.rembrowse.ui.components.TabRailScrim
@@ -177,6 +181,7 @@ import com.rembrowser.rembrowse.ui.components.TabSwitcher
 import com.rembrowser.rembrowse.ui.components.TerminalPage
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
+import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -307,6 +312,9 @@ class BrowserChromeState {
 
     /** The screenshot overlay (Ctrl+Alt+S) and the notice after it. */
     val screenCapture = ScreenCaptureState()
+
+    /** A tab or a group being dragged from the rail. */
+    val tabDrag = TabDragState()
 
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
@@ -468,7 +476,7 @@ fun RemBrowseScreen(
     // Back leaves it before doing anything else.
     val fullscreen = browserState.fullscreenTabId != null
     BackHandler(enabled = fullscreen, onBack = browserViewModel::exitFullscreen)
-    val tabDrag = remember { TabDragState() }
+    val tabDrag = chrome.tabDrag
 
     val openNewTab = {
         browserViewModel.openNewTab()
@@ -491,6 +499,9 @@ fun RemBrowseScreen(
         browserState.activeTabId?.let { browserViewModel.closeTab(it) }
         Unit
     }
+    // The group being made, named or recoloured, for the dialog at the end
+    var tabGroupEdit by remember { mutableStateOf<TabGroupEdit?>(null) }
+    val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard) { tabGroupEdit = it }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
         browserViewModel.openSettings(section)
@@ -692,10 +703,13 @@ fun RemBrowseScreen(
     // Whether the keyboard's focus is in the tab rail, read when the rail opens over the page
     val railHasFocus = remember { booleanArrayOf(false) }
 
-    // A tab picked up from the rail over the page: the rail steps back to its icons, so every pane
-    // shows for the drop. The tile under the pointer stays, and so does the drag.
-    LaunchedEffect(tabDrag.draggedTabId) {
-        if (tabDrag.draggedTabId != null) chrome.closeTabRailOverlay()
+    // A tab dragged off the rail over the page: the rail steps back to its icons, so every pane
+    // shows for the drop. The tile it was picked up by stays, and so does the drag. While the tab is
+    // over the rail it may be on its way to another place there, and the rail stays as it is.
+    LaunchedEffect(tabDrag) {
+        snapshotFlow { tabDrag.draggedTabId != null && !tabDrag.isOverRail }.collect { offTheRail ->
+            if (offTheRail) chrome.closeTabRailOverlay()
+        }
     }
     val openFindInPage = {
         chrome.showTabSwitcher = false
@@ -879,6 +893,7 @@ fun RemBrowseScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .keepsHeldKeyInPlace()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
             .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
@@ -1001,6 +1016,7 @@ fun RemBrowseScreen(
                         openExtensions()
                     },
                     extensionButtons = extensionButtons,
+                    groupActions = tabGroupActions,
                     modifier = Modifier
                         .zIndex(1f)
                         .onFocusChanged { railHasFocus[0] = it.hasFocus }
@@ -1247,6 +1263,7 @@ fun RemBrowseScreen(
                                 onDismiss = closeTabSwitcher,
                                 onSearchFocusChange = { chrome.isTabSearchFocused = it },
                                 searchFocusRequests = chrome.tabSearchFocusRequests,
+                                groupActions = tabGroupActions,
                                 modifier = (if (compact) Modifier else Modifier.padding(end = 6.dp, bottom = 6.dp))
                                     // Over the panes: a click on the screenshot overlay there takes the switcher
                                     .reportCaptureRegion(chrome.screenCapture, CaptureRegions.TAB_SWITCHER, layer = 1)
@@ -1342,7 +1359,7 @@ fun RemBrowseScreen(
             }
         }
 
-        TabDragGhost(dragState = tabDrag, tabs = browserState.tabs)
+        TabDragGhost(dragState = tabDrag, tabs = browserState.tabs, groups = browserState.tabGroups)
 
         extensionsState.activePopup?.takeUnless { pictureInPicture }?.let { popup ->
             // A dialog of its own for each popup: one opened in place of another gets its own
@@ -1572,7 +1589,7 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        )
+        ) + tabGroupCommands(browserState, tabGroupActions)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -1626,6 +1643,18 @@ fun RemBrowseScreen(
             },
             onEnterTaken = { chrome.swallowNextEnterUp = true },
             onDismiss = chrome::closeGoToAddress
+        )
+    }
+
+    tabGroupEdit?.let { edit ->
+        TabGroupEditor(
+            edit = edit,
+            content = browserState.groupedTabs,
+            onCreate = browserViewModel::createTabGroup,
+            onRename = browserViewModel::renameTabGroup,
+            onRecolour = browserViewModel::setTabGroupColor,
+            onDismiss = { tabGroupEdit = null },
+            onEnterTaken = { chrome.swallowNextEnterUp = true }
         )
     }
 

@@ -82,6 +82,12 @@ data class PaletteCommand(
      * text matches them, but never put first, so Enter on a typed word can't run them.
      */
     val promotable: Boolean = true,
+    /**
+     * The only words that put it first, for a label full of everyday ones: "add" and Enter is a
+     * search, not "Add tab to new group…". One of several words ("new group") is typed whole or
+     * from its start. Null when the label's own words do.
+     */
+    val promotedBy: List<String>? = null,
     /** False for commands Go to address leaves out: they would open it again or drop what was typed. */
     val inGoToAddress: Boolean = true,
     val action: () -> Unit
@@ -427,7 +433,8 @@ internal fun buildPaletteResults(
  * the label, 1 a whole keyword word, 2 the start of a label word (3 letters or more), 3 the start
  * of a keyword word (4 letters or more, so "con" and "she" don't find console and shell). Text with
  * spaces counts only as the start of the label (0 when it is the whole label). Fewer than three
- * letters never name a command.
+ * letters never name a command. For a command with words of its own ([PaletteCommand.promotedBy])
+ * those stand for the label and its words; its whole label counts all the same.
  */
 private fun promotionRank(command: PaletteCommand, needle: String): Int? {
     val typed = needle.lowercase()
@@ -435,20 +442,22 @@ private fun promotionRank(command: PaletteCommand, needle: String): Int? {
     if (typed.any { it.isWhitespace() }) {
         val typedWords = words(typed).joinToString(" ")
         val label = labelWords.joinToString(" ")
+        val phrases = command.promotedBy?.filter { ' ' in it } ?: listOf(label)
         return when {
-            label == typedWords -> 0
-            typedWords.length >= MIN_PREFIX_LENGTH && label.startsWith(typedWords) -> 2
+            typedWords == label || typedWords in phrases -> 0
+            typedWords.length >= MIN_PREFIX_LENGTH && phrases.any { it.startsWith(typedWords) } -> 2
             else -> null
         }
     }
     // Two letters are too little to mean a command: "to" and "in" are words of "Switch to tab…" and
     // "Find in page", but someone typing them is searching
     if (typed.length < MIN_PREFIX_LENGTH) return null
+    val namedBy = command.promotedBy?.filter { ' ' !in it } ?: labelWords
     val keywordWords = command.keywords.flatMap(::words)
     return when {
-        typed in labelWords -> 0
+        typed in namedBy -> 0
         typed in keywordWords -> 1
-        labelWords.any { it.startsWith(typed) } -> 2
+        namedBy.any { it.startsWith(typed) } -> 2
         typed.length >= MIN_KEYWORD_PREFIX_LENGTH && keywordWords.any { it.startsWith(typed) } -> 3
         else -> null
     }

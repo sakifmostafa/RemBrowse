@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.ClosedTab
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroupColors
+import com.rembrowser.rembrowse.model.TabGroups
 import java.util.concurrent.Executor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,12 +58,20 @@ class SharedPrefsClosedTabStore(
 
     private fun toJson(tabs: List<ClosedTab>): String = JSONArray(
         tabs.map { tab ->
-            JSONObject()
+            val json = JSONObject()
                 .put("id", tab.id)
                 .put("url", tab.url)
                 .put("title", tab.title)
                 .put("index", tab.index)
                 .put("desktop", tab.desktopMode)
+            // Keys of their own, which an older version doesn't look for
+            tab.group?.let { group ->
+                json.put("group", group.id)
+                    .put("groupName", group.name)
+                    .put("groupColor", group.colorKey)
+                    .put("groupIndex", tab.groupIndex)
+            }
+            json
         }
     ).toString()
 
@@ -73,7 +84,19 @@ class SharedPrefsClosedTabStore(
             url = url,
             title = json.optString("title"),
             index = json.optInt("index").coerceAtLeast(0),
-            desktopMode = json.optBoolean("desktop", true)
+            desktopMode = json.optBoolean("desktop", true),
+            group = parseGroup(json),
+            groupIndex = json.optInt("groupIndex").coerceAtLeast(0)
+        )
+    }
+
+    /** The group a closed tab was in, or null. Its id is enough to go back into it; without the rest it is nameless and grey. */
+    private fun parseGroup(json: JSONObject): TabGroup? {
+        val id = json.optString("group").takeIf { it.isNotBlank() } ?: return null
+        return TabGroup(
+            id = id,
+            name = TabGroups.groupName(json.optString("groupName")),
+            colorKey = json.optString("groupColor").ifBlank { TabGroupColors.DEFAULT }
         )
     }
 

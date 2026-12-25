@@ -7,6 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.rembrowser.rembrowse.model.AccentColor
+import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.ui.components.CaptureScrimAlpha
 import com.rembrowser.rembrowse.ui.components.RailScrimAlpha
 import com.rembrowser.rembrowse.ui.components.floatingRailEdge
@@ -15,6 +16,7 @@ import com.rembrowser.rembrowse.ui.components.noticeFocusRing
 import com.rembrowser.rembrowse.ui.components.outlinedButtonBorderColor
 import com.rembrowser.rembrowse.ui.components.outlinedButtonContentColor
 import com.rembrowser.rembrowse.ui.components.pinnedShelfColors
+import com.rembrowser.rembrowse.ui.components.tabGroupTones
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -117,6 +119,31 @@ open class ThemeContrastTest {
                 "$name selection on $surfaceName is ${"%.2f".format(strongest)}:1, needs 3.0:1",
                 strongest >= 3.0
             )
+        }
+    }
+
+    @Test
+    fun tabGroups_theirLettersRead_andTheirLinesAndChipsShow_inEveryColour() = forEveryTheme { name, c ->
+        for (key in TabGroupColors.keys) {
+            val tones = tabGroupTones(key, c)
+            assertContrast("$name $key letter on its chip", tones.onContainer, tones.container, 4.5)
+            // The chip of a group a tab is dragged to, and the tick in the colour picker
+            assertContrast("$name $key letter on its lit chip", tones.onLine, tones.line, 4.5)
+            // Beside the tabs on the rail and in the tab switcher; the picker's circles
+            val behindLines = mapOf(
+                "the rail" to c.background,
+                "the tab switcher" to c.surfaceContainerLowest,
+                "the dialog" to c.surfaceContainerHigh,
+                "the chosen cell" to c.secondaryContainer
+            )
+            behindLines.forEach { (where, surface) -> assertContrast("$name $key line on $where", tones.line, surface, 3.0) }
+            // A chip has a fill and an edge in the line's colour: one of them stands out in the menus,
+            // on the heading a tab is dragged to, and on a card found by a search, the active one too
+            val behindChips = behindLines + mapOf("a menu" to c.surface, "the active tab's card" to c.primaryContainer)
+            behindChips.forEach { (where, surface) ->
+                val strongest = maxOf(contrast(tones.container, surface), contrast(tones.line, surface))
+                assertTrue("$name $key chip on $where is ${"%.2f".format(strongest)}:1, needs 3.0:1", strongest >= 3.0)
+            }
         }
     }
 

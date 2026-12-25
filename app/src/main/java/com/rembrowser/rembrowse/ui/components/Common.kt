@@ -100,6 +100,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -842,6 +849,7 @@ fun RemDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier
+            .ignoresHeldKey()
             .widthIn(min = 220.dp)
             .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow) else Modifier),
         offset = offset,
@@ -854,6 +862,28 @@ fun RemDropdownMenu(
         content = content
     )
 }
+
+/**
+ * Keeps a held Enter with what it was pressed on. A row uses none of the key's repeats, and an Enter
+ * nobody used moves the focus inside what has it (Compose's AndroidComposeView.onKeyEvent): from a
+ * tab to its close button, which the next repeat pressed and letting go clicked. For the outermost
+ * container, which hears of a key only when the page, terminal or field with the focus left it.
+ */
+internal fun Modifier.keepsHeldKeyInPlace(): Modifier = onKeyEvent { it.isHeldPress() }
+
+/**
+ * Keeps the key that opened a menu, still held, from choosing in it. Holding Enter on a tab opens
+ * its menu; the menu is a window of its own, takes the focus, and gets the key's repeats and its
+ * release. Compose's clickables take the first repeat they see for a press, so letting go chose the
+ * first row: Close tab.
+ */
+private fun Modifier.ignoresHeldKey(): Modifier = onPreviewKeyEvent { it.isHeldPress() }
+
+/** A repeat of a held key that presses what has the focus. */
+private fun KeyEvent.isHeldPress(): Boolean =
+    type == KeyEventType.KeyDown && nativeKeyEvent.repeatCount > 0 && key in PressingKeys
+
+private val PressingKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter)
 
 /**
  * A menu row's padding: Material 3 Expressive's, 12dp above and below the text, at the usual font
