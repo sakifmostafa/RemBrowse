@@ -111,20 +111,23 @@ internal class GeckoTabMedia(
         }
     }
 
-    /** The page's process ended, and what it played with it; a dead page reports nothing. */
+    /**
+     * The page's process ended, and what it played with it; a dead page reports nothing. The mute
+     * went too. It is made again once the engine reports media in the page that follows
+     * ([onActivated]), and only then is the tab called muted: until then it may be heard.
+     */
     fun onPageGone() {
         controls = null
         pageFullscreen = false
         fullscreenReported = false
         fullscreenVideo = null
-        set(if (muted) muteOnly() else null)
+        set(null)
     }
 
     fun perform(command: MediaCommand) {
         if (command is MediaCommand.Mute) {
             muted = command.muted
-            val media = current
-            set(if (media?.presence == MediaPresence.MUTE_ONLY && !muted) null else media?.copy(muted = muted))
+            set(current?.copy(muted = muted))
         }
         val controls = controls ?: return
         when (command) {
@@ -147,8 +150,6 @@ internal class GeckoTabMedia(
             MediaCommand.FocusBack -> controls.notifySystemAudioFocusChange(MediaSession.SYSTEM_AUDIO_FOCUS_GAIN)
         }
     }
-
-    private fun muteOnly() = TabMedia(muted = true, isPrivate = isPrivate, presence = MediaPresence.MUTE_ONLY)
 
     /** Only for media the engine still controls: a late report must not bring back what has ended. */
     private inline fun change(to: (TabMedia) -> TabMedia) {

@@ -139,6 +139,8 @@ class TabMediaTest {
         val video = playing.copy(fullscreenVideo = VideoSize(1920, 1080))
         val media = mapOf("video" to video, "music" to playing)
         assertNull(ShrinkableVideo.of(null, null, media))
+        val ended = video.copy(playing = false, presence = MediaPresence.ENDED)
+        assertEquals(true, ShrinkableVideo.of("video", null, mapOf("video" to ended))?.ended)
         assertNull("Fullscreen, but no video", ShrinkableVideo.of("music", null, media))
         assertEquals(ShrinkableVideo("video", true, VideoSize(1920, 1080)), ShrinkableVideo.of("video", null, media))
         assertEquals("music", ShrinkableVideo.of("video", "music", media)?.tabId)

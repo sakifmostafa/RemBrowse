@@ -45,6 +45,8 @@ class MediaPlaybackTest {
         }
 
         var awake = false
+        var sounding = true
+        override fun isSounding() = sounding
 
         override fun stayAwake(awake: Boolean) {
             check(this.awake != awake) { "Taken or let go of twice" }
@@ -55,10 +57,16 @@ class MediaPlaybackTest {
     private val output = FakeOutput()
     private val timers = mutableListOf<() -> Unit>()
     private var waited = 0L
+    private var soundCheck: (() -> Unit)? = null
     private val playback = MediaPlayback(output, after = { millis, block ->
-        waited = millis
-        timers += block;
-        { timers -= block }
+        if (millis == MediaPlayback.SOUND_CHECK_MILLIS) {
+            soundCheck = block;
+            { soundCheck = null }
+        } else {
+            waited = millis
+            timers += block;
+            { timers -= block }
+        }
     })
     private val tabs = linkedMapOf<String, MediaTab>()
     private val sent = mutableListOf<Pair<String, MediaCommand>>()
@@ -75,8 +83,7 @@ class MediaPlaybackTest {
     private fun pause(tabId: String) = media(tabId, TabMedia(playing = false, title = "Song $tabId"))
 
     /** The engine has let go of it: the track is over, or the page goes elsewhere. */
-    private fun end(tabId: String, presence: MediaPresence = MediaPresence.ENDED) =
-        media(tabId, TabMedia(muted = presence == MediaPresence.MUTE_ONLY, presence = presence))
+    private fun end(tabId: String) = media(tabId, TabMedia(presence = MediaPresence.ENDED))
 
     private fun close(tabId: String) {
         tabs -= tabId
@@ -140,12 +147,14 @@ class MediaPlaybackTest {
         end("a")
         assertEquals("What just played", "Song a", output.shown?.title)
         assertEquals(false, output.shown?.playing)
+        assertEquals("So no Play is offered", true, output.shown?.ended)
         assertTrue("The next one has to load, screen off or not", output.awake)
         assertEquals(MediaPlayback.ENDED_FOR_MILLIS, waited)
 
         play("a")
         assertTrue(timers.isEmpty())
         assertEquals(true, output.shown?.playing)
+        assertEquals(false, output.shown?.ended)
 
         end("a")
         timers.single().invoke()
@@ -153,14 +162,50 @@ class MediaPlaybackTest {
         assertFalse(output.awake || output.hasRequest)
     }
 
+    private fun checkSound(times: Int) = repeat(times) { soundCheck!!.invoke() }
+
+    /** Without a position, as a live stream may be: only the sound counts. */
     @Test
-    fun closedCrashedOrStopped_nothingIsWaitedFor() {
+    fun aStreamThatWentSilent_letsTheDeviceSleep_untilItIsHeardAgain() {
+        play("radio")
+        checkSound(MediaPlayback.SILENT_CHECKS * 10)
+        assertTrue("Heard all night, it is kept going", output.awake)
+
+        output.sounding = false
+        checkSound(MediaPlayback.SILENT_CHECKS - 1)
+        assertTrue("It may only be loading", output.awake)
+        // A page trying again is no sound yet
+        end("radio")
+        play("radio")
+        checkSound(1)
+        assertFalse(output.awake)
+        assertEquals("The controls stay", true, output.shown?.playing)
+
+        output.sounding = true
+        checkSound(1)
+        assertTrue(output.awake)
+
+        pause("radio")
+        assertFalse(output.awake)
+        assertNull("Nothing left to check", soundCheck)
+    }
+
+    @Test
+    fun playedAgainByTheUserAfterASilence_itGetsItsTimeAgain() {
+        output.sounding = false
+        play("radio")
+        checkSound(MediaPlayback.SILENT_CHECKS)
+        assertFalse(output.awake)
+        pause("radio")
+        play("radio")
+        assertTrue(output.awake)
+    }
+
+    @Test
+    fun closedOrStopped_nothingIsWaitedFor() {
         play("a")
         close("a")
         assertNull("Closed", output.shown)
-        play("a")
-        end("a", MediaPresence.MUTE_ONLY)
-        assertNull("Crashed, and it was muted", output.shown)
         play("a")
         playback.command(MediaCommand.Stop)
         end("a")

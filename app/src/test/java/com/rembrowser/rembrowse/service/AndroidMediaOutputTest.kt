@@ -149,6 +149,10 @@ class AndroidMediaOutputTest {
         assertEquals(0L, state.actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS)
         assertEquals(60_000L, AndroidMediaOutput.metadataOf(now, null).getLong(MediaMetadata.METADATA_KEY_DURATION))
 
+        // Once over there is nothing to play: the engine wouldn't answer
+        val ended = AndroidMediaOutput.stateOf(now.copy(playing = false, ended = true))
+        assertEquals(PlaybackState.ACTION_STOP, ended.actions)
+
         // A live stream has no end to show
         val live = now.copy(position = MediaPosition(Double.POSITIVE_INFINITY, 5.0, 1.0, 10))
         assertFalse(AndroidMediaOutput.metadataOf(live, null).containsKey(MediaMetadata.METADATA_KEY_DURATION))

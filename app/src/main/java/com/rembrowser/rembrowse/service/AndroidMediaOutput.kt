@@ -22,7 +22,6 @@ import com.rembrowser.rembrowse.MainActivity
 import com.rembrowser.rembrowse.R
 import com.rembrowser.rembrowse.model.MediaAction
 import com.rembrowser.rembrowse.model.MediaCommand
-import com.rembrowser.rembrowse.model.MediaPosition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -118,9 +117,12 @@ internal class AndroidMediaOutput(
             .apply { setReferenceCounted(false) }
     }
 
-    // For as long as something plays, which may be all night; let go of soon after it ends
+    // For as long as something can be heard, which may be all night (see MediaPlayback.updateAwake)
     @SuppressLint("WakelockTimeout")
     override fun stayAwake(awake: Boolean) = if (awake) wakeLock.acquire() else wakeLock.release()
+
+    // Of any app, but while RemBrowse has the sound the others are quiet
+    override fun isSounding(): Boolean = audio.isMusicActive
 
     /** A media key pressed in the browser's own window, where the page would take it; false without controls. */
     fun mediaKey(event: KeyEvent): Boolean = session?.controller?.dispatchMediaButtonEvent(event) == true
@@ -200,7 +202,7 @@ internal class AndroidMediaOutput(
 
         internal fun stateOf(now: NowPlaying): PlaybackState {
             val state = if (now.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-            val builder = PlaybackState.Builder().setActions(actionsOf(now.actions, now.position))
+            val builder = PlaybackState.Builder().setActions(actionsOf(now))
             val at = now.position?.takeIf { it.position.isFinite() }
             return if (at == null) {
                 builder.setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
@@ -209,7 +211,9 @@ internal class AndroidMediaOutput(
             }.build()
         }
 
-        private fun actionsOf(actions: Set<MediaAction>, position: MediaPosition?): Long {
+        private fun actionsOf(now: NowPlaying): Long {
+            if (now.ended) return PlaybackState.ACTION_STOP
+            val actions = now.actions
             // Always there: a page that names nothing can still be paused and played
             var bits = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_STOP
@@ -217,7 +221,7 @@ internal class AndroidMediaOutput(
             if (MediaAction.PREVIOUS in actions) bits = bits or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             if (MediaAction.SEEK_FORWARD in actions) bits = bits or PlaybackState.ACTION_FAST_FORWARD
             if (MediaAction.SEEK_BACKWARD in actions) bits = bits or PlaybackState.ACTION_REWIND
-            if (MediaAction.SEEK_TO in actions && position != null) bits = bits or PlaybackState.ACTION_SEEK_TO
+            if (MediaAction.SEEK_TO in actions && now.position != null) bits = bits or PlaybackState.ACTION_SEEK_TO
             return bits
         }
     }

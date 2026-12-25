@@ -23,10 +23,7 @@ enum class MediaPresence {
     CONTROLLED,
 
     /** It ended, or its page went elsewhere. The next track may be on its way. */
-    ENDED,
-
-    /** Its page is gone, and only the user's mute is left. */
-    MUTE_ONLY
+    ENDED
 }
 
 /** The sound or video in a tab's page that can be controlled, as the page describes it. */
@@ -82,7 +79,9 @@ enum class VideoNotice(val message: String) {
 data class ShrinkableVideo(
     val tabId: String,
     val playing: Boolean,
-    val size: VideoSize?
+    val size: VideoSize?,
+    /** It is over: the engine has nothing left to play again. */
+    val ended: Boolean = false
 ) {
     /** Width to height as Android accepts it for the window: between 1:2.39 and 2.39:1; 16:9 when not known. */
     val shape: Pair<Int, Int>
@@ -109,7 +108,7 @@ data class ShrinkableVideo(
             }
             val video = media[fullscreenTabId] ?: return null
             val size = video.fullscreenVideo ?: return null
-            return ShrinkableVideo(fullscreenTabId!!, video.playing, size)
+            return ShrinkableVideo(fullscreenTabId!!, video.playing, size, ended = video.presence == MediaPresence.ENDED)
         }
     }
 }

@@ -102,13 +102,16 @@ class GeckoTabMediaTest {
     }
 
     @Test
-    fun aMutedTabWhosePageIsGone_staysMuted_untilUnmuted() {
+    fun afterACrash_aTabIsCalledMutedOnlyOnceItIsAgain() {
         media.onActivated(session, controls)
         media.perform(MediaCommand.Mute(true))
         media.onPageGone()
-        assertEquals(TabMedia(muted = true, presence = MediaPresence.MUTE_ONLY), reported)
-        media.perform(MediaCommand.Mute(false))
-        assertNull(reported)
+        assertNull("The page that follows may be heard", reported)
+
+        val reopened = Controls(session)
+        media.onActivated(session, reopened)
+        assertEquals(listOf("mute true"), reopened.calls)
+        assertTrue(reported!!.muted)
     }
 
     @Test

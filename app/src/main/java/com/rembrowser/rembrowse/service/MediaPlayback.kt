@@ -21,7 +21,9 @@ data class NowPlaying(
     val pageUrl: String?,
     val playing: Boolean,
     val actions: Set<MediaAction>,
-    val position: MediaPosition?
+    val position: MediaPosition?,
+    /** It is over, and there is nothing left to play or pause. */
+    val ended: Boolean = false
 ) {
     companion object {
         /** All that is said of a private tab, on a lock screen others can see. */
@@ -38,7 +40,8 @@ data class NowPlaying(
                 pageUrl = tab.pageUrl.takeUnless { media.isPrivate },
                 playing = media.playing,
                 actions = media.actions,
-                position = media.position
+                position = media.position,
+                ended = media.presence == MediaPresence.ENDED
             )
         }
     }
@@ -63,6 +66,9 @@ interface MediaPlaybackOutput {
      * what began to play on screen, not for the next track.
      */
     fun stayAwake(awake: Boolean)
+
+    /** Whether sound is coming out now. */
+    fun isSounding(): Boolean
 }
 
 /**
@@ -149,6 +155,8 @@ class MediaPlayback(
     private var mayPlayInBackground = true
     private var callOffHiding: (() -> Unit)? = null
     private var staysAwake = false
+    private var silentChecks = 0
+    private var callOffChecks: (() -> Unit)? = null
     private var hiding: Hiding? = null
 
     private data class Hiding(val tabId: String, val ended: Boolean)
@@ -162,8 +170,7 @@ class MediaPlayback(
 
     private fun setTabs(now: List<MediaTab>) {
         val before = tabs
-        // Of a page that is gone there is nothing to control
-        tabs = now.filter { it.media.presence != MediaPresence.MUTE_ONLY }.associateBy { it.tabId }
+        tabs = now.associateBy { it.tabId }
         began.keys.retainAll(tabs.keys)
         quieted.retainAll(tabs.keys)
         interrupted.retainAll(tabs.keys)
@@ -271,11 +278,7 @@ class MediaPlayback(
         }
 
         val shown = began.maxByOrNull { it.value }?.key?.let(tabs::get)
-        val awake = playing.isNotEmpty() || shown?.media?.presence == MediaPresence.ENDED
-        if (staysAwake != awake) {
-            staysAwake = awake
-            output.stayAwake(awake)
-        }
+        updateAwake(playing.isNotEmpty() || shown?.media?.presence == MediaPresence.ENDED)
         if (shown == null) {
             hideLater(null)
             if (current != null) {
@@ -288,11 +291,40 @@ class MediaPlayback(
         hideLater(Hiding(shown.tabId, ended).takeUnless { it.tabId in playing || it.tabId in interrupted })
         // Its page may be another one already, which isn't what played
         val now = current?.takeIf { ended && it.tabId == shown.tabId }
-            ?.copy(playing = false, actions = emptySet(), position = shown.media.position)
+            ?.copy(playing = false, actions = emptySet(), position = shown.media.position, ended = true)
             ?: NowPlaying.of(shown)
         if (now == current) return
         current = now
         output.show(now)
+    }
+
+    /**
+     * "Playing" only means not paused: a radio stream that lost its connection says so all night.
+     * So the processor is let go of after [SILENT_CHECKS] checks without any sound, and kept awake
+     * again when a check hears some. Positions wouldn't do, as a live stream may report none. The
+     * checks go on meanwhile, but wake nothing: they wait while the device sleeps, and while there
+     * is sound Android keeps it awake.
+     */
+    private fun updateAwake(wanted: Boolean) {
+        if (!wanted) {
+            callOffChecks?.invoke()
+            callOffChecks = null
+            silentChecks = 0
+        } else if (callOffChecks == null) {
+            checkSoundLater()
+        }
+        val awake = wanted && silentChecks < SILENT_CHECKS
+        if (staysAwake == awake) return
+        staysAwake = awake
+        output.stayAwake(awake)
+    }
+
+    private fun checkSoundLater() {
+        callOffChecks = after(SOUND_CHECK_MILLIS) {
+            silentChecks = if (output.isSounding()) 0 else silentChecks + 1
+            checkSoundLater()
+            updateAwake(wanted = true)
+        }
     }
 
     private fun updateFocus() {
@@ -337,5 +369,9 @@ class MediaPlayback(
 
         /** How long they wait for something to follow what ended. */
         const val ENDED_FOR_MILLIS = 60_000L
+
+        /** How often it is checked that what plays can be heard, and how many silent checks are too many. */
+        const val SOUND_CHECK_MILLIS = 50_000L
+        const val SILENT_CHECKS = 6
     }
 }

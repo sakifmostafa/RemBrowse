@@ -143,13 +143,13 @@ internal class ActivityPictureInPictureWindow(private val activity: ComponentAct
         activity.moveTaskToBack(false)
     }
 
-    private fun paramsFor(video: ShrinkableVideo?): PictureInPictureParams {
+    internal fun paramsFor(video: ShrinkableVideo?): PictureInPictureParams {
         val params = PictureInPictureParams.Builder()
             // Only what plays: a paused video is left behind, as in other apps
             .setAutoEnterEnabled(video?.playing == true)
         if (video != null) {
             val (width, height) = video.shape
-            params.setAspectRatio(Rational(width, height)).setActions(listOf(playOrPause(video)))
+            params.setAspectRatio(Rational(width, height)).setActions(if (video.ended) emptyList() else listOf(playOrPause(video)))
         }
         return params.build()
     }
