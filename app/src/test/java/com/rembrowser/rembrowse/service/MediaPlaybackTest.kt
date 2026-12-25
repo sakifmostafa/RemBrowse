@@ -1,0 +1,286 @@
+package com.rembrowser.rembrowse.service
+
+import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.TabMedia
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Which tab the media controls belong to, how long they stay, and who has the sound. */
+class MediaPlaybackTest {
+
+    private class FakeOutput : MediaPlaybackOutput {
+        var shown: NowPlaying? = null
+        var showCount = 0
+        var answer = FocusAnswer.GRANTED
+        var requests = 0
+        var hasRequest = false
+        var watching = false
+
+        override fun show(now: NowPlaying) {
+            shown = now
+            showCount++
+        }
+
+        override fun hide() {
+            shown = null
+        }
+
+        override fun requestFocus(): FocusAnswer {
+            requests++
+            hasRequest = answer != FocusAnswer.REFUSED
+            return answer
+        }
+
+        override fun abandonFocus() {
+            hasRequest = false
+        }
+
+        override fun watchHeadphones(watch: Boolean) {
+            check(watching != watch) { "Registered or let go of twice" }
+            watching = watch
+        }
+    }
+
+    private val output = FakeOutput()
+    private val timers = mutableListOf<() -> Unit>()
+    private val playback = MediaPlayback(output, after = { millis, block ->
+        assertEquals(MediaPlayback.PAUSED_FOR_MILLIS, millis)
+        timers += block;
+        { timers -= block }
+    })
+    private val tabs = linkedMapOf<String, MediaTab>()
+    private val sent = mutableListOf<Pair<String, MediaCommand>>()
+
+
+    init {
+        playback.send = { tabId, command -> sent += tabId to command }
+    }
+
+    private fun report() = playback.setTabs(tabs.values.toList())
+
+    private fun media(tabId: String, media: TabMedia) {
+        tabs[tabId] = MediaTab(tabId, media, pageTitle = "Page $tabId", pageUrl = "https://$tabId.example/watch")
+        report()
+    }
+
+    private fun play(tabId: String) = media(tabId, TabMedia(playing = true, title = "Song $tabId"))
+    private fun pause(tabId: String) = media(tabId, TabMedia(playing = false, title = "Song $tabId"))
+
+    private fun close(tabId: String) {
+        tabs -= tabId
+        report()
+    }
+
+    @Test
+    fun nothingShows_andNoSoundIsAskedFor_untilSomethingPlays() {
+        pause("a")
+        assertNull(output.shown)
+        assertEquals(0, output.requests)
+        assertFalse(output.watching)
+
+        play("a")
+        assertEquals("Song a", output.shown?.title)
+        assertEquals("a.example", output.shown?.subtitle)
+        assertTrue(output.hasRequest && output.watching)
+    }
+
+    @Test
+    fun theControlsBelongToTheTabThatLastBeganToPlay_andFallBackWhenItCloses() {
+        play("a")
+        play("b")
+        assertEquals("b", output.shown?.tabId)
+        // More news of the first one, which plays on, doesn't take them back
+        media("a", TabMedia(playing = true, title = "Next song"))
+        assertEquals("b", output.shown?.tabId)
+
+        playback.command(MediaCommand.Next)
+        assertEquals("b" to MediaCommand.Next, sent.single())
+
+        close("b")
+        assertEquals("a", output.shown?.tabId)
+        close("a")
+        assertNull(output.shown)
+        assertFalse(output.hasRequest || output.watching)
+    }
+
+    @Test
+    fun pausedControlsStayAWhile_thenGo_andPlayingAgainCallsThatOff() {
+        play("a")
+        pause("a")
+        assertEquals(false, output.shown?.playing)
+        assertFalse("Another app may have the sound", output.hasRequest)
+
+        play("a")
+        assertTrue("The wait was called off", timers.isEmpty())
+        pause("a")
+        timers.single().invoke()
+        assertNull(output.shown)
+        // And it can come back
+        play("a")
+        assertEquals("a", output.shown?.tabId)
+    }
+
+    @Test
+    fun whenThePausedOneGoes_theTabStillPlayingGetsTheControls() {
+        play("a")
+        play("b")
+        pause("b")
+        assertEquals("b", output.shown?.tabId)
+        timers.single().invoke()
+        assertEquals("a", output.shown?.tabId)
+    }
+
+    @Test
+    fun aCallPausesWhatPlays_andItGoesOnAfter() {
+        play("a")
+        playback.focusLost(forNow = true)
+        assertEquals("a" to MediaCommand.FocusLost(forNow = true), sent.last())
+        pause("a")
+        assertTrue("The request stands, to hear when the call ends", output.hasRequest)
+        assertTrue("However long the call, the controls stay", timers.isEmpty())
+
+        playback.focusBack()
+        assertEquals("a" to MediaCommand.FocusBack, sent.last())
+        play("a")
+        assertEquals("Not asked for twice", 1, output.requests)
+    }
+
+    @Test
+    fun pausedByTheUserDuringACall_itStaysPaused() {
+        play("a")
+        playback.focusLost(forNow = true)
+        pause("a")
+        playback.command(MediaCommand.Pause)
+        assertFalse(output.hasRequest)
+        sent.clear()
+        playback.focusBack()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun aPageThatDoesntGoOnAfterACall_givesTheSoundUpWithItsControls() {
+        play("a")
+        playback.focusLost(forNow = true)
+        pause("a")
+        playback.focusBack()
+        timers.single().invoke()
+        assertNull(output.shown)
+        assertFalse(output.hasRequest)
+    }
+
+    @Test
+    fun anotherAppStartingToPlay_pausesForGood() {
+        play("a")
+        playback.focusLost(forNow = false)
+        assertEquals("a" to MediaCommand.FocusLost(forNow = false), sent.last())
+        pause("a")
+        playback.focusBack()
+        assertEquals("Nothing goes on by itself", 1, sent.size)
+
+        // Playing again takes the sound back
+        play("a")
+        assertEquals(2, output.requests)
+    }
+
+    @Test
+    fun startedDuringACall_itWaitsForTheCallToEnd() {
+        output.answer = FocusAnswer.LATER
+        play("a")
+        assertEquals("a" to MediaCommand.FocusLost(forNow = true), sent.single())
+        pause("a")
+        playback.focusBack()
+        assertEquals("a" to MediaCommand.FocusBack, sent.last())
+    }
+
+    @Test
+    fun refusedTheSound_itPauses_andDoesntAskAgainUntilPlayed() {
+        output.answer = FocusAnswer.REFUSED
+        play("a")
+        assertEquals("a" to MediaCommand.FocusLost(forNow = false), sent.single())
+        pause("a")
+        assertEquals(1, output.requests)
+    }
+
+    @Test
+    fun headphonesUnplugged_pausesEveryTabThatPlays_andOnlyThose() {
+        play("a")
+        play("b")
+        pause("c")
+        playback.headphonesUnplugged()
+        assertEquals(setOf("a" to MediaCommand.Pause, "b" to MediaCommand.Pause), sent.toSet())
+        assertFalse(output.watching)
+    }
+
+    @Test
+    fun withPlayingInTheBackgroundOff_leavingPausesIt_andTheControlsGo() {
+        playback.setMayPlayInBackground(false)
+        play("a")
+        assertEquals("On screen it has its controls", "a", output.shown?.tabId)
+
+        playback.setWindowShown(false)
+        assertEquals("a" to MediaCommand.Pause, sent.single())
+        assertNull(output.shown)
+        pause("a")
+
+        // Nor can the page start again by itself
+        play("a")
+        assertEquals(2, sent.size)
+        assertNull(output.shown)
+    }
+
+    @Test
+    fun comingBackShowsTheControlsAgain_asAndroidMayHaveRefusedThemMeanwhile() {
+        play("a")
+        playback.setWindowShown(false)
+        val before = output.showCount
+        playback.setWindowShown(true)
+        assertEquals(before + 1, output.showCount)
+    }
+
+    @Test
+    fun aMutedTabHasNoClaimToTheSound() {
+        media("a", TabMedia(playing = true, muted = true))
+        assertNull(output.shown)
+        assertEquals(0, output.requests)
+        // Muted while it plays, it gives the sound up
+        play("b")
+        media("b", TabMedia(playing = true, muted = true))
+        assertFalse(output.hasRequest)
+    }
+
+    @Test
+    fun swipedAway_everythingStops() {
+        play("a")
+        play("b")
+        playback.dismissed()
+        assertEquals(2, sent.count { it.second == MediaCommand.Pause })
+        assertNull(output.shown)
+    }
+
+    @Test
+    fun aPrivateTabSaysNothingOfItself() {
+        tabs["p"] = MediaTab(
+            "p",
+            TabMedia(playing = true, title = "Secret", artist = "Someone", artworkUrl = "https://secret.example/a.png", isPrivate = true),
+            pageTitle = "Secret page",
+            pageUrl = "https://secret.example/"
+        )
+        report()
+        val shown = output.shown!!
+        assertEquals(NowPlaying.PRIVATE_TITLE, shown.title)
+        assertEquals("", shown.subtitle)
+        assertNull(shown.artworkUrl)
+        assertNull(shown.pageUrl)
+        assertFalse(shown.toString().contains("secret", ignoreCase = true))
+    }
+
+    @Test
+    fun withoutATitleOfItsOwn_thePagesTitleIsShown() {
+        media("a", TabMedia(playing = true, artist = "Band"))
+        assertEquals("Page a", output.shown?.title)
+        assertEquals("Band · a.example", output.shown?.subtitle)
+    }
+}

@@ -7,12 +7,14 @@ import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
 import com.rembrowser.rembrowse.model.ExtensionPopupState
 import com.rembrowser.rembrowse.model.InstalledExtension
+import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
+import com.rembrowser.rembrowse.model.TabMedia
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.StateFlow
 
@@ -115,6 +117,9 @@ interface SessionEventListener {
     /** The page in [tabId] started or stopped using the camera or microphone (a call, a recording). */
     fun onRecordingChanged(tabId: String, recording: Boolean) {}
 
+    /** What the page in [tabId] plays that can be controlled has changed, or, as null, is gone. */
+    fun onMediaChanged(tabId: String, media: TabMedia?) {}
+
     /**
      * Which of CAMERA and MICROPHONE the page in [tabId] is capturing now (none when it stopped),
      * and the origin of that page as the tab last committed to it (null if unknown): the site
@@ -196,6 +201,9 @@ interface BrowserSessionHandle {
 
     /** Takes the page out of fullscreen, as its own exit button or Esc would. */
     fun exitFullScreen() {}
+
+    /** Has the page's sound or video do as told; nothing while it has none. */
+    fun performMedia(command: MediaCommand) {}
 
     /** Opens the print dialog for the page (which can also save it as a PDF). */
     fun print() {}

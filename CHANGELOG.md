@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Controls for music and videos, and picture-in-picture.** What a page plays can be paused, skipped and moved through from the notification shade, the lock screen, a headset or the keyboard's media keys, and it plays on while you use other apps (Settings → Tabs → **Keep playing in the background**, on by default). It pauses for a phone call and when headphones are unplugged. A small speaker on the rail and in the tab switcher shows which tabs make sound, and a tab's menu has **Mute tab**. A video playing in fullscreen shrinks into a small window when you leave RemBrowse, and **Picture-in-picture** in a video's right-click menu does the same for any other. A private tab is never named on the lock screen.
+
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security

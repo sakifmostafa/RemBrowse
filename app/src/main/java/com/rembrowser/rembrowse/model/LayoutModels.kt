@@ -186,6 +186,11 @@ data class BrowserSettings(
      * default: running pages unseen costs battery.
      */
     val keepPagesRunningInBackground: Boolean = false,
+    /**
+     * A page playing music or a video goes on while RemBrowse is in the background, with a
+     * foreground service and its controls; every other page pauses. Off, it is paused.
+     */
+    val keepPlayingInBackground: Boolean = true,
     /** Record the pages visited in the browsing history. Turning it off keeps what is there. */
     val keepHistory: Boolean = true,
     /** How pages reach the screen; see [PageRendering]. Pages that are open switch at once. */
@@ -398,7 +403,9 @@ data class BrowserUiState(
     /** Page dialogs (alert/confirm/prompt/select/auth) waiting for an answer, oldest first. */
     val pendingPrompts: List<PagePrompt> = emptyList(),
     /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
-    val fullscreenTabId: String? = null
+    val fullscreenTabId: String? = null,
+    /** The tabs making sound or muted by the user, for the rail and the tab switcher. */
+    val tabSounds: Map<String, TabSound> = emptyMap()
 ) {
     /** The web page to offer on the user's other devices: the one in front, unless Settings says no. */
     val pageToContinue: String?
@@ -473,7 +480,8 @@ fun BrowserUiState.forTabRail(): BrowserUiState = BrowserUiState(
     tabs = tabs.withoutProgress(),
     activePaneIndex = activePaneIndex,
     bookmarks = bookmarks,
-    bookmarkFolders = bookmarkFolders
+    bookmarkFolders = bookmarkFolders,
+    tabSounds = tabSounds
 )
 
 /** What the grid of panes and each pane in it read: of the tabs, only the ones in a pane. */

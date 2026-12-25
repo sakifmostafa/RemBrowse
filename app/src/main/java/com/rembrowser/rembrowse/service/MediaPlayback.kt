@@ -1,0 +1,276 @@
+package com.rembrowser.rembrowse.service
+
+import com.rembrowser.rembrowse.model.MediaAction
+import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.MediaPosition
+import com.rembrowser.rembrowse.model.TabMedia
+import com.rembrowser.rembrowse.util.UrlResolver
+
+/** A tab with media, and the page it is on. */
+data class MediaTab(val tabId: String, val media: TabMedia, val pageTitle: String, val pageUrl: String)
+
+/** What the notification, the lock screen and media keys show and control. */
+data class NowPlaying(
+    val tabId: String,
+    val title: String,
+    /** The artist and the site; blank for a private tab. */
+    val subtitle: String,
+    val artworkUrl: String?,
+    /** The page that names [artworkUrl]. */
+    val pageUrl: String?,
+    val playing: Boolean,
+    val actions: Set<MediaAction>,
+    val position: MediaPosition?
+) {
+    companion object {
+        /** All that is said of a private tab, on a lock screen others can see. */
+        const val PRIVATE_TITLE = "Private tab"
+
+        fun of(tab: MediaTab): NowPlaying {
+            val media = tab.media
+            val site = UrlResolver.extractDisplayHost(tab.pageUrl)
+            return NowPlaying(
+                tabId = tab.tabId,
+                title = if (media.isPrivate) PRIVATE_TITLE else media.title.ifBlank { tab.pageTitle }.ifBlank { site },
+                subtitle = if (media.isPrivate) "" else listOf(media.artist, site).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                artworkUrl = media.artworkUrl.takeUnless { media.isPrivate },
+                pageUrl = tab.pageUrl.takeUnless { media.isPrivate },
+                playing = media.playing,
+                actions = media.actions,
+                position = media.position
+            )
+        }
+    }
+}
+
+/** Android's answer to a request for audio focus. [LATER]: during a call, say; it is given after. */
+enum class FocusAnswer { GRANTED, LATER, REFUSED }
+
+/** The Android side of [MediaPlayback], behind an interface for the tests. */
+interface MediaPlaybackOutput {
+    /** Shows or updates the controls, and starts the service behind them unless it runs. */
+    fun show(now: NowPlaying)
+    fun hide()
+    fun requestFocus(): FocusAnswer
+    fun abandonFocus()
+
+    /** Whether to listen for headphones being unplugged. */
+    fun watchHeadphones(watch: Boolean)
+}
+
+/**
+ * Where everything about media outside the browser's window comes together: which tab the
+ * controls belong to, when the foreground service runs, and who has the sound. One per process
+ * ([com.rembrowser.rembrowse.RemBrowseApplication]). GeckoView does none of this itself: it
+ * neither asks for audio focus nor notices headphones being unplugged.
+ *
+ * - The controls belong to the tab that last began to play. While it is paused they stay for
+ *   [PAUSED_FOR_MILLIS], and the service with them: without it Android would freeze the app, and
+ *   Play would do nothing.
+ * - Something short that wants the sound (a notification) lowers it: Android does that by itself
+ *   for an app that doesn't ask to be told.
+ *
+ * Main thread only.
+ */
+class MediaPlayback(
+    private val output: MediaPlaybackOutput,
+    /** Runs a block after some milliseconds; what it returns calls that off. */
+    private val after: (millis: Long, block: () -> Unit) -> (() -> Unit)
+) {
+    /** Hands a command to a tab's page. Set by whoever owns the tabs. */
+    var send: ((tabId: String, command: MediaCommand) -> Unit)? = null
+
+    private var tabs: Map<String, MediaTab> = emptyMap()
+
+    /** When each tab last began to play, as a count that only rises. */
+    private val began = mutableMapOf<String, Long>()
+    private var beganCount = 0L
+
+    /** Tabs told to be quiet whose page hasn't said yet that it is: they no longer count as playing. */
+    private val quieted = mutableSetOf<String>()
+
+    /** Tabs paused for a call or the like, to go on after it. */
+    private val interrupted = mutableSetOf<String>()
+
+    private var hasFocus = false
+    private var awaitsFocus = false
+    private var watchesHeadphones = false
+    private var windowShown = true
+    private var mayPlayInBackground = true
+    private var callOffHiding: (() -> Unit)? = null
+    private var hidingFor: String? = null
+
+    /** What the controls show; null while there are none. */
+    var current: NowPlaying? = null
+        private set
+
+    private fun plays(tab: MediaTab) = tab.media.audible && tab.tabId !in quieted
+    private fun playing() = tabs.values.filter(::plays).map { it.tabId }
+
+    /** Every tab with media, as it is now. */
+    fun setTabs(now: List<MediaTab>) {
+        val before = tabs
+        tabs = now.associateBy { it.tabId }
+        began.keys.retainAll(tabs.keys)
+        quieted.retainAll(tabs.keys)
+        interrupted.retainAll(tabs.keys)
+        for (tab in now) {
+            if (!tab.media.playing) quieted -= tab.tabId
+            if (plays(tab) && before[tab.tabId]?.media?.audible != true) {
+                began[tab.tabId] = ++beganCount
+                interrupted -= tab.tabId
+            }
+        }
+        // A page may start something by itself while the window is away
+        if (!windowShown && !mayPlayInBackground) stopAll() else update()
+    }
+
+    /** Settings → Tabs: whether media plays on while the window is away. */
+    fun setMayPlayInBackground(allowed: Boolean) {
+        mayPlayInBackground = allowed
+        if (!allowed && !windowShown) stopAll()
+    }
+
+    fun setWindowShown(shown: Boolean) {
+        windowShown = shown
+        if (shown) {
+            // Android refuses the service while the window is away: this starts it after all
+            current?.let(output::show)
+        } else if (!mayPlayInBackground) {
+            stopAll()
+        }
+    }
+
+    /** From the notification, the lock screen, a headset or the keyboard, for the tab shown there. */
+    fun command(command: MediaCommand) {
+        val tabId = current?.tabId ?: return
+        command(tabId, command)
+        if (command == MediaCommand.Stop) {
+            began -= tabId
+            update()
+        }
+    }
+
+    fun command(tabId: String, command: MediaCommand) {
+        when (command) {
+            MediaCommand.Play -> quieted -= tabId
+            MediaCommand.Pause, MediaCommand.Stop -> interrupted -= tabId
+            else -> Unit
+        }
+        send?.invoke(tabId, command)
+        update()
+    }
+
+    fun toggle(tabId: String) {
+        val playing = tabs[tabId]?.media?.playing ?: return
+        command(tabId, if (playing) MediaCommand.Pause else MediaCommand.Play)
+    }
+
+    /** The notification was swiped away: what plays stops, as nothing is left to control it with. */
+    fun dismissed() = stopAll()
+
+    /** The sound would come out of the speaker instead: everything pauses. */
+    fun headphonesUnplugged() {
+        quiet(MediaCommand.Pause)
+        update()
+    }
+
+    fun focusLost(forNow: Boolean) {
+        hasFocus = false
+        awaitsFocus = forNow
+        if (!forNow) interrupted.clear()
+        val paused = quiet(MediaCommand.FocusLost(forNow))
+        if (forNow) interrupted += paused
+        update()
+    }
+
+    fun focusBack() {
+        hasFocus = true
+        awaitsFocus = false
+        val resuming = interrupted.toList()
+        interrupted.clear()
+        quieted -= resuming.toSet()
+        resuming.forEach { send?.invoke(it, MediaCommand.FocusBack) }
+        // Kept for the pages to go on with; should none do so, it is given up with the controls
+        if (resuming.isEmpty()) update() else hideLater(current?.tabId)
+    }
+
+    private fun quiet(command: MediaCommand): List<String> {
+        val playing = playing()
+        quieted += playing
+        playing.forEach { send?.invoke(it, command) }
+        return playing
+    }
+
+    private fun stopAll() {
+        quiet(MediaCommand.Pause)
+        interrupted.clear()
+        began.clear()
+        update()
+    }
+
+    private fun update() {
+        updateFocus()
+        val playing = playing()
+        if (watchesHeadphones != playing.isNotEmpty()) {
+            watchesHeadphones = playing.isNotEmpty()
+            output.watchHeadphones(watchesHeadphones)
+        }
+
+        val shown = began.maxByOrNull { it.value }?.key?.let(tabs::get)
+        if (shown == null) {
+            hideLater(null)
+            if (current != null) {
+                current = null
+                output.hide()
+            }
+            return
+        }
+        hideLater(shown.tabId.takeUnless { it in playing || it in interrupted })
+        val now = NowPlaying.of(shown)
+        if (now == current) return
+        current = now
+        output.show(now)
+    }
+
+    private fun updateFocus() {
+        if (playing().isNotEmpty()) {
+            if (hasFocus) return
+            when (output.requestFocus()) {
+                FocusAnswer.GRANTED -> {
+                    hasFocus = true
+                    awaitsFocus = false
+                }
+                FocusAnswer.LATER -> {
+                    awaitsFocus = true
+                    interrupted += quiet(MediaCommand.FocusLost(forNow = true))
+                }
+                FocusAnswer.REFUSED -> quiet(MediaCommand.FocusLost(forNow = false))
+            }
+        } else if ((hasFocus || awaitsFocus) && interrupted.isEmpty()) {
+            hasFocus = false
+            awaitsFocus = false
+            output.abandonFocus()
+        }
+    }
+
+    /** Takes the controls away a while after [tabId], the tab they show, was paused; null calls it off. */
+    private fun hideLater(tabId: String?) {
+        if (tabId == hidingFor) return
+        callOffHiding?.invoke()
+        hidingFor = tabId
+        callOffHiding = tabId?.let {
+            after(PAUSED_FOR_MILLIS) {
+                hidingFor = null
+                callOffHiding = null
+                began.keys.retainAll((playing() + interrupted).toSet())
+                update()
+            }
+        }
+    }
+
+    companion object {
+        /** How long the controls of something paused stay. */
+        const val PAUSED_FOR_MILLIS = 5 * 60_000L
+    }
+}

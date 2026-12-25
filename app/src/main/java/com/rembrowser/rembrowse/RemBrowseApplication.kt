@@ -1,6 +1,9 @@
 package com.rembrowser.rembrowse
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import coil3.ImageLoader
@@ -17,12 +20,16 @@ import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
+import com.rembrowser.rembrowse.engine.MediaArtwork
 import com.rembrowser.rembrowse.engine.iconImageLoader
+import com.rembrowser.rembrowse.service.AndroidMediaOutput
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
+import com.rembrowser.rembrowse.service.MediaPlayback
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import java.io.IOException
+import kotlinx.coroutines.MainScope
 import okhttp3.OkHttp
 import org.mozilla.geckoview.GeckoRuntime
 
@@ -71,6 +78,26 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
      */
     val backgroundKeepAlive: BackgroundKeepAlive by lazy { BackgroundKeepAlive(KeepAliveService.control(this)) }
 
+    private val mediaOutput by lazy {
+        val artwork = MediaArtwork(engineFetch())
+        AndroidMediaOutput(this, MainScope(), artwork::load) { mediaPlayback }
+    }
+
+    /**
+     * What pages play, outside the browser's window: the media controls, playing on in the
+     * background and audio focus (see the class). One for the process, as its service is.
+     */
+    val mediaPlayback: MediaPlayback by lazy {
+        val main = Handler(Looper.getMainLooper())
+        MediaPlayback(mediaOutput, after = { millis, block ->
+            main.postDelayed(block, millis);
+            { main.removeCallbacks(block) }
+        })
+    }
+
+    /** Gives a media key to the media controls; false when there are none. */
+    fun onMediaKey(event: KeyEvent): Boolean = mediaOutput.mediaKey(event)
+
     override fun onCreate() {
         super.onCreate()
         // OkHttp's list of public suffixes is an Android asset read through this context. AndroidX
@@ -97,9 +124,11 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
      * too, can never create a runtime through it.
      */
     override fun newImageLoader(context: PlatformContext): ImageLoader =
-        iconImageLoader(context, GeckoEngineFetch {
-            if (runtimeOnce.isInitialized()) geckoRuntime else throw IOException("The engine isn't running")
-        })
+        iconImageLoader(context, engineFetch())
+
+    private fun engineFetch() = GeckoEngineFetch {
+        if (runtimeOnce.isInitialized()) geckoRuntime else throw IOException("The engine isn't running")
+    }
 }
 
 /**

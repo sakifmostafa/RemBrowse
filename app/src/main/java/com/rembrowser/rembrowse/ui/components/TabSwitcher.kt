@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 
 /**
@@ -84,6 +85,8 @@ fun TabSwitcher(
     modifier: Modifier = Modifier,
     /** "Close other tabs" in a card's menu. */
     onCloseOtherTabs: (String) -> Unit = {},
+    /** "Mute tab" and "Unmute tab", in the menu of a tab with sound. */
+    onSetTabMuted: (tabId: String, muted: Boolean) -> Unit = { _, _ -> },
     onSearchFocusChange: (Boolean) -> Unit = {},
     /** Raised to put the keyboard back in the search field (after the screenshot overlay took it). */
     searchFocusRequests: Int = 0
@@ -190,7 +193,9 @@ fun TabSwitcher(
                         isActive = tab.id == uiState.activeTabId,
                         onSelect = { onSelectTab(tab.id) },
                         onClose = { onCloseTab(tab.id) },
-                        onCloseOthers = { onCloseOtherTabs(tab.id) }
+                        onCloseOthers = { onCloseOtherTabs(tab.id) },
+                        sound = uiState.tabSounds[tab.id],
+                        onSetMuted = { muted -> onSetTabMuted(tab.id, muted) }
                     )
                 }
             }
@@ -275,7 +280,9 @@ private fun TabCard(
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
-    onCloseOthers: () -> Unit
+    onCloseOthers: () -> Unit,
+    sound: TabSound?,
+    onSetMuted: (Boolean) -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
     Box {
@@ -284,9 +291,20 @@ private fun TabCard(
             isActive = isActive,
             onSelect = onSelect,
             onClose = onClose,
-            onOpenMenu = { showMenu = true }
+            onOpenMenu = { showMenu = true },
+            sound = sound
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            if (sound != null) {
+                MuteTabMenuItem(
+                    sound = sound,
+                    onSetMuted = {
+                        showMenu = false
+                        onSetMuted(it)
+                    },
+                    testTag = "switcher_menu_mute_${tab.id}"
+                )
+            }
             RemMenuItem(
                 text = { Text("Close tab") },
                 trailingIcon = { ShortcutHint("Ctrl+W") },
@@ -314,7 +332,8 @@ private fun TabCardContent(
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenMenu: () -> Unit,
+    sound: TabSound?
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
@@ -355,6 +374,10 @@ private fun TabCardContent(
             modifier = Modifier.padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (sound != null) {
+                TabSoundIcon(sound, Modifier.testTag("switcher_sound_${tab.id}"))
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             Text(
                 text = tab.displayTitle,
                 style = MaterialTheme.typography.labelLarge,

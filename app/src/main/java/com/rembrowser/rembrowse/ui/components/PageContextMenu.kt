@@ -34,10 +34,12 @@ fun BoxScope.PageContextMenuOverlay(
     canSplit: Boolean,
     isBookmarked: Boolean,
     onAction: (PageMenuAction) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Whether the device has picture-in-picture, for a video. */
+    canShrinkVideo: Boolean = false
 ) {
     if (menu == null || menu.tabId != tab.id) return
-    val sections = pageMenuSections(menu, tab, canSplit)
+    val sections = pageMenuSections(menu, tab, canSplit, canShrinkVideo)
     if (sections.isEmpty()) return
 
     // A new right click is a new menu, at its own place
@@ -85,6 +87,7 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
         PageMenuAction.SHARE_LINK -> "Share link…"
         PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> "Open $media in new tab"
         PageMenuAction.SAVE_MEDIA -> "Save $media"
+        PageMenuAction.PICTURE_IN_PICTURE -> "Picture-in-picture"
         PageMenuAction.COPY_IMAGE -> "Copy image"
         PageMenuAction.COPY_MEDIA_ADDRESS -> "Copy $media address"
         PageMenuAction.BACK -> "Back"
