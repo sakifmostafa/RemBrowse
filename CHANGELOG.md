@@ -23,6 +23,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ### Changed
 * **Page tools in the More menu.** Print, Take screenshot, Share page, Desktop site, Send to your device and Clear cookies and site data are now under **More → Page tools**, with the new Translate page, Add to reading list and Copy clean link, so the menu stays short. Their keyboard shortcuts are the same, and on a phone Share stays at the top of the menu.
+* **Room for the on-screen keyboard is made at once.** RemBrowse followed the keyboard's slide and laid everything out again on every frame, the page too. Now it does so once, when the keyboard starts to come or go.
 
 ### Fixed
 * **Holding Enter on a tab no longer closes it.** The tab's menu opens and stays open; before, the key went on to the tab's close button, or to Close tab in the menu, and pressed that. In the tab switcher, in History and in the bookmarks list, holding Enter now opens the tab or the page, where it closed or removed it.
