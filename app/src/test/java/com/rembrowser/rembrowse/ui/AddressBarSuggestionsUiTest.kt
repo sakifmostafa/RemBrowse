@@ -64,6 +64,7 @@ class AddressBarSuggestionsUiTest {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val engine = FakeBrowserEngine()
     private val browserVm = BrowserViewModel(engine, FakeBrowserStateRepository())
+    private val chrome = BrowserChromeState()
     private val extVm = ExtensionsViewModel(FakeExtensionManager(), FakeAmoApiClient(), uiScope)
     private val downloadsVm = DownloadsViewModel(
         storage = FakeDownloadStorage(),
@@ -86,6 +87,7 @@ class AddressBarSuggestionsUiTest {
                         browserViewModel = browserVm,
                         extensionsViewModel = extVm,
                         downloadsViewModel = downloadsVm,
+                        chrome = chrome,
                         versionName = "test",
                         onPickLocalXpi = {},
                         paneViewport = { _, modifier -> Box(modifier) },
@@ -410,6 +412,48 @@ class AddressBarSuggestionsUiTest {
             assertEquals("$framesBetween frames after", "exam", browserVm.uiState.value.addressBarInput)
             assertStillTyping("exam", listed = true)
         }
+    }
+
+    /**
+     * In a narrow window the bar shows the site by itself, with the caret at its end. A field that gets
+     * the focus looks for its caret in the text as it was last laid out, and Compose ended the app where
+     * that was a shorter one: a page that goes on to another site just as Ctrl+L or a new tab asks for
+     * the keyboard, or as the keyboard falls to the bar with the page gone from under it.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-keysexposed-qwerty")
+    fun theKeyboardComesToTheBar_justAsItShowsALongerSite() {
+        val (first, second) = launchWithTwoTabs()
+        lateinit var startPage: String
+        composeRule.runOnUiThread { startPage = browserVm.openNewTab() }
+        val asked: List<Pair<String, () -> Unit>> = listOf(
+            "Ctrl+L" to { chrome.focusAddressBar() },
+            "a new tab" to { browserVm.openNewTab() },
+            "a start page" to { browserVm.selectTab(startPage) }
+        )
+        for (framesBetween in 0..3) for ((what, ask) in asked) for (from in listOf("a page", "a start page")) {
+            if (framesBetween == 0 && from == what) continue // There and back in one frame is nothing
+            composeRule.runOnUiThread {
+                engine.sessions.getValue(second).simulatePageLoad("https://a.co/", "Short")
+                browserVm.selectTab(if (from == "a page") second else startPage)
+                chrome.focusContent()
+            }
+            composeRule.waitForIdle()
+            composeRule.mainClock.autoAdvance = false
+            composeRule.runOnUiThread {
+                engine.sessions.getValue(second).simulatePageLoad("https://much-longer.example/", "Long")
+                browserVm.selectTab(second)
+            }
+            repeat(framesBetween) { frame() }
+            composeRule.runOnUiThread(ask)
+            repeat(6) { frame() }
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertTrue("From $from, $framesBetween frames before $what", browserVm.uiState.value.isAddressBarFocused)
+        }
+        composeRule.runOnUiThread { browserVm.selectTab(first) }
+        composeRule.waitForIdle()
+        field().assertTextEquals("example.com")
     }
 
     /** What a press selects it still selects once the bar has begun anew. */

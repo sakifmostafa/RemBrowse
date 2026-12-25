@@ -76,6 +76,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -553,7 +554,7 @@ private fun AddressPill(
     // caret: to the start, for the site and not the tail of its path; to the end of a site shown
     // by itself, as the end is what says whose it is. (Never to the end of a whole address: the
     // page chooses that.)
-    fun unfocused(text: String) = TextFieldValue(text, if (site != null) TextRange(text.length) else TextRange.Zero)
+    fun unfocused(text: String) = TextFieldValue(text)
     var value by remember { mutableStateOf(unfocused(shown)) }
     // A bar that begins anew lets go of the old text here and not in the effect below, a frame later:
     // the first letter typed in a new tab would be added to it. It stays the same state, which the
@@ -562,6 +563,11 @@ private fun AddressPill(
     if (begun != starts) {
         begun = starts
         value = unfocused(shown)
+    }
+    // To the end only in the frame after the site has come: a field that gets the focus looks for its
+    // caret in the text as last laid out, and where that was shorter Compose ended the app
+    SideEffect {
+        if (!site.isNullOrEmpty() && value == unfocused(site)) value = value.copy(selection = TextRange(site.length))
     }
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
@@ -602,7 +608,7 @@ private fun AddressPill(
         val moved = value.copy(selection = TextRange(site.length - 1))
         value = moved
         withFrameNanos { }
-        if (value == moved) value = unfocused(site)
+        if (value == moved) value = value.copy(selection = TextRange(site.length))
     }
 
     // Focus selects the whole address, as in desktop browsers, but only once the press that gave
