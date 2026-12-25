@@ -690,6 +690,23 @@ class RemBrowseUiTest {
         assertEquals("https://mozilla.org", browserVm.uiState.value.activeTab?.url)
     }
 
+    /** The switcher isn't shown over a fullscreen page: its command did nothing one could see. */
+    @Test
+    fun commandPalette_switchToTab_leavesFullscreen() {
+        launch()
+        val tab = browserVm.uiState.value.activeTabId!!
+        loadPage(tab, "https://video.example/", "Video")
+        composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateFullScreen(true) }
+
+        composeRule.runOnUiThread { chrome.showCommandPalette = true }
+        composeRule.onNodeWithTag("command_palette_input").performTextInput("switch to tab")
+        composeRule.onNodeWithTag("palette_switch_tab").performClick()
+
+        composeRule.onNodeWithTag("tab_switcher").assertIsDisplayed()
+        assertNull(browserVm.uiState.value.fullscreenTabId)
+        assertEquals("The page is told", 1, engine.sessions.getValue(tab).exitFullScreenCount)
+    }
+
     @Test
     fun commandPalette_showsTheNewTerminalShortcut() {
         launch()

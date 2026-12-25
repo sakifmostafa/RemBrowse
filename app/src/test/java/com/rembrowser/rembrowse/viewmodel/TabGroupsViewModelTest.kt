@@ -189,7 +189,7 @@ class TabGroupsViewModelTest {
             "Ctrl+Tab" to { viewModel.selectAdjacentTab(1) },
             "the palette" to { viewModel.selectTab("b") },
             "a notification" to { viewModel.showTabForSite(page("b")) },
-            "the media controls" to { viewModel.showPlayingTab("b") },
+            "the media controls" to { viewModel.showTab("b") },
             "its bookmark" to { viewModel.openBookmark(page("b")) }
         )
         ways.forEach { (way, select) ->

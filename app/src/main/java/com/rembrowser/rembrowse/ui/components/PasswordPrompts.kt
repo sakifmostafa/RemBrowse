@@ -144,6 +144,8 @@ private fun SuggestionsBar(suggestions: LoginSuggestions, actions: PagePasswordA
     val colors = MaterialTheme.colorScheme
     // A page can guess when the bar comes up, and have the user tap where a row will be
     val guard = rememberActionGuard(suggestions.field, reduceMotion)
+    // In a very low pane it lies over the card at the top
+    NotesItsGoing()
     val marked = suggestions.logins.getOrNull(suggestions.marked)
     val isInsecure = suggestions.field.origin.startsWith("http://")
     val scroll = remember(suggestions.field) { ScrollState(0) }

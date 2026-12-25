@@ -845,7 +845,10 @@ fun RemDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
-    if (expanded) LocalOpenMenus.current?.NoteOne()
+    if (expanded) {
+        LocalOpenMenus.current?.NoteOne()
+        NotesItsGoing()
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -1255,6 +1258,7 @@ internal fun NoticeSnackbar(
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    NotesItsGoing()
     // The accent is meant for the normal surfaces; on the inverse one the ring takes the inverse accent
     CompositionLocalProvider(
         LocalFocusRingColor provides colors.inversePrimary,

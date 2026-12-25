@@ -159,6 +159,7 @@ internal fun AddressBarSuggestionsPopup(
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val position = remember(density, anchorInset) { BelowAnchor(density, anchorInset) }
+    NotesItsGoing()
     Popup(
         popupPositionProvider = position,
         onDismissRequest = onDismiss,

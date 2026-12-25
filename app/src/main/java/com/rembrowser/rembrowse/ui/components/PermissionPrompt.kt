@@ -408,6 +408,25 @@ internal val LocalPanePresses = staticCompositionLocalOf<PanePresses?> { null }
 /** Whether something in the same window lies over the panes and their cards: the tab switcher, or the rail opened over the page. */
 internal val LocalPanesCovered = compositionLocalOf { false }
 
+/**
+ * Counts what has gone from over the panes without having taken the window's focus: the address
+ * bar's list or menu, a notice at the bottom of the window, Android's toolbar for selected text. A
+ * card beside one can be answered meanwhile, so none is [LocalPanesCovered]. But the second tap of
+ * a double tap that closes it lands on what was behind, and an [ActionGuard] has to wait anew.
+ */
+internal object GoneFromPanes {
+    var count = 0
+        private set
+
+    fun note() {
+        count++
+    }
+}
+
+/** Counts what calls this once it has gone; see [GoneFromPanes]. */
+@Composable
+internal fun NotesItsGoing() = DisposableEffect(Unit) { onDispose(GoneFromPanes::note) }
+
 /** Tells [presses] of each finger, mouse button or pen that goes down here, and takes none of them. */
 internal fun Modifier.tellsOfPresses(presses: PanePresses): Modifier = pointerInput(presses) {
     awaitPointerEventScope {
@@ -421,7 +440,8 @@ internal fun Modifier.tellsOfPresses(presses: PanePresses): Modifier = pointerIn
  * The [ActionGuard] of what is asked about [subject], which waits anew for each. While it is still
  * [appearing] (fading in) the wait doesn't begin, nor while something lies in front of it: another
  * window, or what [LocalPanesCovered] tells of. A page can put its own list or question there, and
- * the second tap of a double tap that closes it lands on what was behind. The actions take
+ * the second tap of a double tap that closes it lands on what was behind. So it begins again when
+ * something without the focus has gone from there, too ([GoneFromPanes]). The actions take
  * [guardedBy], and each asks [ActionGuard.takesTap] first.
  */
 @Composable
@@ -486,6 +506,7 @@ internal fun Modifier.guardedBy(guard: ActionGuard): Modifier = this
  * find bar opening above the card, the pane resized, a fullscreen page ending, the answers wrapping
  * differently) starts the wait again, so answers that jump under the pointer cannot be hit at once.
  * Where they are is looked at after layout, on every frame the window draws, and at the tap itself.
+ * So is whether something has gone from in front of them that took no focus ([GoneFromPanes]).
  *
  * So does any press in the pane while they wait ([PanePresses]), on the page beside the card too:
  * a page that has the user tap as fast as they can knows about where the answers come up, and one
@@ -523,6 +544,9 @@ internal class ActionGuard(
     private var waitStartedAt: Rect? = null
     private var wait: Job? = null
 
+    /** How much had gone from over the panes when the wait began. */
+    private var goneBefore = 0
+
     /** Where the answers are in the window now, or null before they are laid out. */
     private val bounds: Rect?
         get() = coordinates?.takeIf { it.isAttached }?.boundsInWindow()
@@ -552,11 +576,14 @@ internal class ActionGuard(
         checkPosition()
     }
 
-    /** Starts the wait again if the answers moved since it began. */
+    /** Starts the wait again if the answers moved since it began, or something went from in front of them. */
     fun checkPosition() {
         val from = waitStartedAt ?: return
         val now = bounds ?: return
-        if (from.movedBeyond(now, slackPx)) restart()
+        // A press going on began beside what has gone, so it was meant for the answers
+        val hasGone = GoneFromPanes.count != goneBefore && press == null
+        goneBefore = GoneFromPanes.count
+        if (hasGone || from.movedBeyond(now, slackPx)) restart()
     }
 
     /** Whether the press going on now may answer as it ends; null while there is none. */
@@ -608,6 +635,7 @@ internal class ActionGuard(
     private fun restart() {
         if (press != null) press = false
         waitStartedAt = bounds ?: Rect.Zero
+        goneBefore = GoneFromPanes.count
         // At once, not in the coroutine: a tap in this same frame must already be ignored
         armed = false
         wait?.cancel()

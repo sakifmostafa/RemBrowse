@@ -376,6 +376,8 @@ class BrowserChromeState {
         showTabSwitcher = false
         showCommandPalette = false
         showGoToAddress = false
+        pageToSend = null
+        pageForHomeScreen = null
         closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
@@ -516,6 +518,13 @@ fun RemBrowseScreen(
     // Back leaves it before doing anything else.
     val fullscreen = browserState.fullscreenTabId != null
     BackHandler(enabled = fullscreen, onBack = browserViewModel::exitFullscreen)
+    // What was open over the panes goes: under the page nobody sees it, but it would count as in
+    // front of what the page asks (LocalPanesCovered), and Back would close it first
+    LaunchedEffect(fullscreen) {
+        if (!fullscreen) return@LaunchedEffect
+        chrome.showTabSwitcher = false
+        chrome.closeTabRailOverlay(giveFocusBack = false)
+    }
     val tabDrag = chrome.tabDrag
 
     val openNewTab = {
@@ -1425,8 +1434,7 @@ fun RemBrowseScreen(
                     notice = syncNotice,
                     onShow = { tabId ->
                         syncViewModel?.dismissNotice()
-                        browserViewModel.selectTab(tabId)
-                        chrome.makeWayForPage()
+                        if (browserViewModel.showTab(tabId) != null) chrome.makeWayForPage()
                     },
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
@@ -1552,6 +1560,7 @@ fun RemBrowseScreen(
                 chrome.toggleGoToAddress()
             },
             PaletteCommand("switch_tab", "Switch to tab…", Icons.Outlined.Tab, keywords = listOf("tabs")) {
+                browserViewModel.exitFullscreen()
                 chrome.showTabSwitcher = true
             },
             PaletteCommand(

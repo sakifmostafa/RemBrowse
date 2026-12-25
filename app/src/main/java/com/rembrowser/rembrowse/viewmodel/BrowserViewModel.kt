@@ -961,7 +961,6 @@ class BrowserViewModel(
         val current = _uiState.value
         val replaced = current.activeTab
         val layout = current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tab.id)
-        if (current.fullscreenTabId != null) exitFullscreen()
         val withTab = TabGroups.reopen(current.groupedTabs, tab, closed.index, group, closed.groupIndex)
         applyLayout(_uiState.value.withGroupedTabs(withTab), layout, tab.id)
         // Saved as open first, as closing puts it on the list first: if the app dies between the
@@ -1367,21 +1366,17 @@ class BrowserViewModel(
         val match = isWanted.firstNotNullOfOrNull { isIt ->
             tabs.filter(isIt).maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
         }
-        val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
         if (match == null) return openNewTab(url)
         selectTab(match.id)
         return match.id
     }
 
     /**
-     * Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page
-     * gives way. Returns the tab, or null when it has been closed since.
+     * Brings [tabId] to the front, as its media controls were tapped, or the notice of a page sent
+     * from another device. Returns the tab, or null when it has been closed since.
      */
-    fun showPlayingTab(tabId: String): String? {
-        val state = _uiState.value
-        if (state.tabs.none { it.id == tabId }) return null
-        if (state.fullscreenTabId != null && state.fullscreenTabId != tabId) exitFullscreen()
+    fun showTab(tabId: String): String? {
+        if (_uiState.value.tabs.none { it.id == tabId }) return null
         selectTab(tabId)
         return tabId
     }
@@ -1927,8 +1922,6 @@ class BrowserViewModel(
             return
         }
         val state = _uiState.value
-        val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId != match.id) exitFullscreen()
         if (match.id != state.activeTabId) {
             selectTab(match.id)
         } else if (PageAddress.of(match.url)?.isSamePageAs(bookmark) != true) {
