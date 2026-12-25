@@ -344,10 +344,12 @@ class BrowserViewModel(
         override fun onFullScreenChanged(tabId: String, fullScreen: Boolean) {
             if (!fullScreen) {
                 _uiState.update { if (it.fullscreenTabId == tabId) it.copy(fullscreenTabId = null) else it }
-            } else if (_uiState.value.paneIndexOf(tabId) >= 0) {
+            } else if (_uiState.value.activeTabId == tabId) {
                 _uiState.update { it.copy(fullscreenTabId = tabId) }
             } else {
-                // A page nobody can see has no business taking over the window
+                // Only the tab in front takes the window, and the keyboard with it. A page in a pane
+                // behind can ask seconds after it was clicked, when a terminal is being typed into
+                // beside it, and one nobody can see has no business with either.
                 engine.getSession(tabId)?.exitFullScreen()
             }
             // The panes behind a fullscreen page pause, and wake again when it ends
@@ -863,7 +865,11 @@ class BrowserViewModel(
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
         val layout = current.layout.replaceTab(replacedTabId, newTab.id)
         when {
-            openedByPage -> leavingTypingAlone { applyLayout(withNewTab, layout, newTab.id) }
+            // A pane behind doesn't come to the front by itself: what is typed in the one there,
+            // a password for a terminal perhaps, would go on in the page's new tab
+            openedByPage -> leavingTypingAlone {
+                applyLayout(withNewTab, layout, newTab.id.takeIf { targetPane == current.activePaneIndex })
+            }
             // At once, not when the window comes to it: the first letters may follow within a frame
             url == null -> applyLayout(withNewTab.withAddressBarFor(newTab), layout, newTab.id)
             else -> applyLayout(withNewTab, layout, newTab.id)
@@ -1524,7 +1530,7 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane.
+     * opener's pane. A pane behind doesn't come to the front by it.
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
@@ -1533,7 +1539,11 @@ class BrowserViewModel(
         val pane = state.paneIndexOf(tabId)
         if (opener != null && pane >= 0) {
             val openerPane = state.paneIndexOf(opener)
-            if (openerPane < 0) assignTabToPane(pane, opener) else if (pane == state.activePaneIndex) focusPane(openerPane)
+            val isInFront = pane == state.activePaneIndex
+            when {
+                openerPane < 0 -> applyLayout(state, state.layout.replaceTab(tabId, opener), opener.takeIf { isInFront })
+                isInFront -> focusPane(openerPane)
+            }
         }
         closeTab(tabId, remember)
     }
@@ -2746,9 +2756,9 @@ class BrowserViewModel(
     private fun syncSessions() {
         val state = _uiState.value
         val visibleIds = state.visibleTabIds.toSet()
-        // Fullscreen ends with the tab, or when its pane goes on to show something else
+        // Fullscreen ends with the tab, or when another one comes to the front
         val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId !in visibleIds) {
+        if (fullscreenId != null && fullscreenId != state.activeTabId) {
             engine.getSession(fullscreenId)?.exitFullScreen()
             _uiState.update { it.copy(fullscreenTabId = null) }
         }

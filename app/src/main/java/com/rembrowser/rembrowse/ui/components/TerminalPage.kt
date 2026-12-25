@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.ui.components
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -116,13 +118,15 @@ private val TerminalForeground get() = Color(TerminalTheme.FOREGROUND)
  * A terminal tab: a new one offers the saved hosts and a field for any `user@host`; once a server
  * is chosen it shows the terminal, with what the connection needs from the user on top of it.
  *
- * @param isActive the tab's pane has focus: a connected terminal then takes the keyboard.
+ * @param isInFront the tab is in the pane in front: a new one's field then takes the keyboard.
+ * @param isActive so it is, and no address is being typed: a connected terminal takes it, or its question.
  * @param onChooseTarget a server was chosen in a new terminal: the tab's address follows.
  */
 @Composable
 fun TerminalPage(
     tab: BrowserTab,
     terminal: TerminalViewModel,
+    isInFront: Boolean,
     isActive: Boolean,
     onChooseTarget: (TerminalTarget) -> Unit,
     onOpenSettings: () -> Unit,
@@ -146,6 +150,7 @@ fun TerminalPage(
     if (target == TerminalTarget.Picker && status == TerminalStatus.Idle) {
         Box(modifier = modifier.testTag("terminal_page")) {
             HostPicker(
+                isInFront = isInFront,
                 hosts = state.hosts,
                 onConnect = { chosen ->
                     onChooseTarget(chosen)
@@ -237,6 +242,7 @@ fun TerminalPage(
                 onAnswer = connection::answerHostKey
             )
             is TerminalStatus.NeedsPassword -> PasswordCard(
+                isActive = isActive,
                 status = current,
                 username = savedHost?.username ?: (target as? TerminalTarget.Address)?.username,
                 onAnswer = connection::answerPassword
@@ -296,14 +302,35 @@ fun TerminalPage(
     }
 }
 
+/**
+ * With a physical keyboard the field of [focus] has it whenever the pane is given it, after the tab
+ * switcher, say. (Without one, that would bring up the on-screen keyboard unasked.)
+ */
+@Composable
+private fun TakesPaneKeyboard(focus: FocusRequester) {
+    val paneKeyboard = LocalPaneKeyboard.current
+    if (paneKeyboard == null || LocalConfiguration.current.keyboard != Configuration.KEYBOARD_QWERTY) return
+    DisposableEffect(paneKeyboard, focus) {
+        val take: () -> Unit = { runCatching { focus.requestFocus() } }
+        paneKeyboard.taker = take
+        onDispose { if (paneKeyboard.taker === take) paneKeyboard.taker = null }
+    }
+}
+
 /** A new terminal: the saved hosts, and a field for any server. */
 @Composable
-private fun HostPicker(hosts: List<SshHost>, onConnect: (TerminalTarget) -> Unit, onOpenSettings: () -> Unit) {
+private fun HostPicker(
+    isInFront: Boolean,
+    hosts: List<SshHost>,
+    onConnect: (TerminalTarget) -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     var address by remember { mutableStateOf("") }
     val parsed = TerminalUrls.parseAddress(address)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (isInFront) runCatching { focus.requestFocus() } }
+    TakesPaneKeyboard(focus)
 
     Surface(color = colors.surfaceContainerLowest, contentColor = colors.onSurface, modifier = Modifier.fillMaxSize()) {
         Box(contentAlignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -538,11 +565,18 @@ private fun Fingerprint(label: String, fingerprint: String) {
 }
 
 @Composable
-private fun BoxScope.PasswordCard(status: TerminalStatus.NeedsPassword, username: String?, onAnswer: (String?, Boolean) -> Unit) {
+private fun BoxScope.PasswordCard(
+    isActive: Boolean,
+    status: TerminalStatus.NeedsPassword,
+    username: String?,
+    onAnswer: (String?, Boolean) -> Unit
+) {
     var password by remember(status) { mutableStateOf("") }
     var remember by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(status) { runCatching { focus.requestFocus() } }
+    // It can come up at any time: what is being typed elsewhere is not for it
+    LaunchedEffect(status) { if (isActive) runCatching { focus.requestFocus() } }
+    TakesPaneKeyboard(focus)
     CenterCard(testTag = "terminal_password") {
         CardBadge(Icons.Outlined.Lock)
         CardTitle(username?.let { "Password for $it" } ?: "Password")

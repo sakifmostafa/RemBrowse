@@ -134,6 +134,14 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
     }
 
+    @Test
+    fun aStartInSettings_givesItTheKeyboard() {
+        browserVm.openSettings()
+        launch()
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+    }
+
     /** The first control of a phone's window is the address bar, the right one without a page. */
     @Test
     fun aStartWithoutAPage_leavesTheKeyboardToTheAddressBar() {
@@ -153,6 +161,19 @@ class CompactWindowUiTest {
 
         assertTrue(browserVm.uiState.value.activeTab!!.isNewTabPage)
         composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
+    }
+
+    /** They fill the pane as a page does, and Page Down scrolls them. */
+    @Test
+    fun settingsAfterAPage_haveTheKeyboard() {
+        browserVm.openSettings()
+        val settings = browserVm.uiState.value.activeTabId!!
+        browserVm.openNewTab("https://one.example/")
+        launch()
+
+        composeRule.runOnIdle { browserVm.selectTab(settings) }
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
     }
 
     @Test

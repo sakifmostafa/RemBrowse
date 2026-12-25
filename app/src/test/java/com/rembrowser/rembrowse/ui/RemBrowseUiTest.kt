@@ -1358,8 +1358,8 @@ class RemBrowseUiTest {
         val layout = browserVm.uiState.value.layout
         val window = composeRule.onRoot().getUnclippedBoundsInRoot()
         val redditPane = composeRule.onNodeWithTag("browser_pane_0").getUnclippedBoundsInRoot()
-        composeRule.onNodeWithTag("tab_bar_item_$youtube").performClick()
-        assertEquals(1, browserVm.uiState.value.activePaneIndex)
+        composeRule.onNodeWithTag("tab_bar_item_$reddit").performClick()
+        assertEquals(0, browserVm.uiState.value.activePaneIndex)
 
         // The video in the left pane goes fullscreen
         composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
@@ -1387,7 +1387,7 @@ class RemBrowseUiTest {
         assertEquals(1, engine.sessions.getValue(reddit).exitFullScreenCount)
         assertNull(browserVm.uiState.value.fullscreenTabId)
         assertEquals("Same layout, same sizes", layout, browserVm.uiState.value.layout)
-        assertEquals("Same focus", youtube, browserVm.uiState.value.activeTabId)
+        assertEquals("Same focus", reddit, browserVm.uiState.value.activeTabId)
         composeRule.onNodeWithTag("tab_rail").assertIsDisplayed()
         composeRule.onNodeWithTag("omnibox_input").assertIsDisplayed()
         composeRule.onNodeWithTag("split_divider_vertical").assertIsDisplayed()
@@ -1397,6 +1397,7 @@ class RemBrowseUiTest {
         assertEquals(redditPane, composeRule.onNodeWithTag("browser_pane_0").getUnclippedBoundsInRoot())
 
         // The page leaving by itself (Esc, its own button) does the same
+        composeRule.onNodeWithTag("tab_bar_item_$youtube").performClick()
         composeRule.runOnUiThread { engine.sessions.getValue(youtube).simulateFullScreen(true) }
         composeRule.onNodeWithTag("tab_rail").assertDoesNotExist()
         composeRule.onNodeWithText("Viewport:https://reddit.com/").assertDoesNotExist()
@@ -1465,7 +1466,10 @@ class RemBrowseUiTest {
         assertEquals(1, youtubeViews)
 
         // Both pages lie behind the window, where this app does not decide which is on top
-        composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
+        composeRule.runOnUiThread {
+            browserVm.focusPane(0)
+            engine.sessions.getValue(reddit).simulateFullScreen(true)
+        }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Viewport:https://reddit.com/").assertIsDisplayed()
@@ -1493,8 +1497,12 @@ class RemBrowseUiTest {
         }
         val reddit = browserVm.uiState.value.paneTabIds.first()
 
-        composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
+        composeRule.runOnUiThread {
+            browserVm.focusPane(0)
+            engine.sessions.getValue(reddit).simulateFullScreen(true)
+        }
         composeRule.waitForIdle()
+        assertEquals(reddit, browserVm.uiState.value.fullscreenTabId)
         composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(false) }
         composeRule.waitForIdle()
 

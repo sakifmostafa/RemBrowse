@@ -327,7 +327,7 @@ On a phone-sized window there is no rail to drag from, but any layout is shown, 
 
 A page's fullscreen button (a video's, for example) gives it the whole screen: the rail, the toolbar, the other panes and Android's status and navigation bars are hidden. On a Googlebook with Android 15 or newer, a RemBrowse window that is not already full-screen is enlarged to fill the screen, and returns to its size afterwards. Swipe from the edge of the screen to see the system bars for a moment.
 
-To leave, press **Back** or **Esc**, or the page's own button. The split comes back exactly as it was.
+To leave, press **Back** or **Esc**, or the page's own button. The split comes back exactly as it was. Going to another tab, with `Ctrl+Tab` say, ends fullscreen too.
 
 ### Picture-in-picture
 

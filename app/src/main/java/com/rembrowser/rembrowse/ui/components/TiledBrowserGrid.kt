@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -103,11 +104,19 @@ class ContentFocus {
     /** The focus of the pane in front, whichever pane that is. */
     internal val pane = FocusRequester()
 
-    /** Asked for: the pane takes the keyboard from whatever has it, and gives it to its page. */
-    internal var requested by mutableStateOf(false)
+    /** How often it was asked for: the pane takes the keyboard from whatever has it, and gives it to its page. */
+    internal var requests by mutableIntStateOf(0)
+        private set
 
-    /** The pane was left with the keyboard: its page gets it, if nothing has asked for it since. */
-    internal var fellBack by mutableStateOf(false)
+    /** How many of the [requests] are done with, or were taken back. */
+    private var settled = 0
+
+    internal val isRequested: Boolean
+        get() = settled != requests
+
+    /** How often the pane was left with the keyboard: its page gets it, if nothing has asked for it since. */
+    internal var fallBacks by mutableIntStateOf(0)
+        private set
 
     /** Whether the keyboard is in one of the panes, whichever it is. */
     internal var inPanes = false
@@ -115,16 +124,25 @@ class ContentFocus {
     /** Whether nothing in the window has the keyboard. */
     internal var isNowhere by mutableStateOf(false)
 
+    internal fun request() {
+        requests++
+    }
+
+    /** What was asked for is done, or something else is to have the keyboard after all. */
+    internal fun settle() {
+        settled = requests
+    }
+
     /**
      * For when what had the keyboard is gone and nothing has asked for it: another tab was chosen
      * with a key, the page's tab was closed, a card over the page was answered.
      */
     internal fun fallBack() {
-        if (pane.requestFocus(FocusDirection.Enter)) fellBack = true
+        if (pane.requestFocus(FocusDirection.Enter)) fallBacks++
     }
 }
 
-/** What in a pane takes the keyboard when the pane is given it, besides a web page: a terminal's screen. */
+/** What in a pane takes the keyboard when the pane is given it, besides a web page: a terminal's screen or a field of its. */
 internal class PaneKeyboard {
     var taker: (() -> Unit)? = null
 }
@@ -143,6 +161,9 @@ internal val LocalKeyboardShare = staticCompositionLocalOf<() -> Float> { { 0f }
 private class FocusInPane {
     var self = false
     var within = false
+
+    /** Whether it is with what the pane shows, not with the pane itself or a bar or card over it. */
+    var page = false
 
     /** Whether a press here has brought the pane to the front just now. */
     var isPressed = false
@@ -396,20 +417,21 @@ private fun BrowserPane(
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
     // corners are painted over it instead, in the colour of the chrome around the pane.
     val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
-    LaunchedEffect(contentFocus.requested, contentFocus.fellBack, showsWebContent, isActive, hidden) {
+    LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden) {
         if (!isActive || hidden) return@LaunchedEffect
         // A pane that comes to the front takes the keyboard along if it was in another one, and by a
         // press from anywhere: an address half typed was for the other one, too. (A page's or a
         // terminal's view, or a field here, has taken it itself by now.)
         val comesAlong = (contentFocus.inPanes || focusNow.isPressed) && !focusNow.within
         focusNow.isPressed = false
-        if (contentFocus.requested || comesAlong) paneFocus.requestFocus()
+        // What the pane shows keeps it, if it is there already: to lose it and get it back closes a
+        // page's open list and ends a terminal's selection
+        if ((contentFocus.isRequested && !focusNow.page) || comesAlong) paneFocus.requestFocus()
         // Also when the pane was left with it, and when it had no page yet to give it to
         if (focusNow.self) {
             if (showsWebContent) onFocusWebContent(tab.id) else keyboard.taker?.invoke()
         }
-        contentFocus.requested = false
-        contentFocus.fellBack = false
+        contentFocus.settle()
     }
 
     Box(
@@ -454,22 +476,23 @@ private fun BrowserPane(
             }
             .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier.testTag("browser_pane_$paneIndex"))
     ) {
+        val whole = Modifier.onFocusChanged { focusNow.page = it.hasFocus }.fillMaxSize()
         when {
-            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = Modifier.fillMaxSize())
-            tab.isNewTabPage -> NewTabPage(modifier = Modifier.fillMaxSize())
+            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = whole)
+            tab.isNewTabPage -> NewTabPage(modifier = whole)
             // RemBrowse's own pages (Settings) are native too; no web view is created for them
             tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
-                internalPage(tab, Modifier.fillMaxSize())
+                internalPage(tab, whole)
             }
             tab.crashed -> CrashedPane(
                 onReload = { onReloadPane(paneIndex) },
-                modifier = Modifier.fillMaxSize()
+                modifier = whole
             )
             // Pages behind the window are stacked by the system, not by this box: one under
             // a fullscreen page could show through it, so it gives its view up for the while
             hidden && pageBehindWindow -> Unit
             else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
-                paneViewport(tab, Modifier.fillMaxSize())
+                paneViewport(tab, whole)
             }
         }
 

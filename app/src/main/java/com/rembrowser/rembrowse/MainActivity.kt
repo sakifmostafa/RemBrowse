@@ -782,6 +782,8 @@ class MainActivity : ComponentActivity() {
                                                     keyboardShare = { if (engine.isMovingOn(tab.id)) 0f else shareOfPane() }
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
+                                                    // As a press does
+                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::selectTab) }
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },
