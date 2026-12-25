@@ -86,6 +86,9 @@ open class ThemeContrastTest {
         assertContrast("$name onPrimary on primary", c.onPrimary, c.primary, 4.5)
         assertContrast("$name error on surface", c.error, c.surface, 4.5)
         assertContrast("$name error on background", c.error, c.background, 4.5)
+        // An error in a dialog, and the button of one that deletes something
+        assertContrast("$name error on surfaceContainerHigh", c.error, c.surfaceContainerHigh, 4.5)
+        assertContrast("$name onError on error", c.onError, c.error, 4.5)
         assertContrast("$name onErrorContainer on errorContainer", c.onErrorContainer, c.errorContainer, 4.5)
     }
 

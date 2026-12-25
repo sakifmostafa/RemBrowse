@@ -5,6 +5,7 @@ import android.view.ViewTreeObserver
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -21,6 +22,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -74,6 +77,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -88,6 +93,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -151,17 +157,43 @@ fun BoxScope.PermissionPromptOverlay(
     if (request != null) shown = request
     val reduceMotion = rememberReduceMotion()
 
+    PaneCardOverlay(visible = request != null, findBarOpen = findBarOpen, reduceMotion = reduceMotion) { cardModifier, _ ->
+        shown?.let { current ->
+            PermissionPromptCard(
+                request = current,
+                onAnswer = onAnswer,
+                onReturnFocus = onReturnFocus,
+                reduceMotion = reduceMotion,
+                modifier = cardModifier
+            )
+        }
+    }
+}
+
+/**
+ * The place of a card that asks the user something about the page in this pane, and how it comes
+ * and goes there (see [PermissionPromptOverlay]). [card] takes the modifier that gives it its width,
+ * and the height there is for it.
+ */
+@Composable
+internal fun BoxScope.PaneCardOverlay(
+    visible: Boolean,
+    findBarOpen: Boolean,
+    reduceMotion: Boolean,
+    card: @Composable AnimatedVisibilityScope.(modifier: Modifier, room: Dp) -> Unit
+) {
     BoxWithConstraints(modifier = Modifier.matchParentSize()) {
         // Beside the find bar only if both fit at full width; the card never changes width
         val besideFindBar = !findBarOpen ||
             maxWidth >= FindBarInset * 2 + PromptMaxWidth + PromptGap + FindBarMaxWidth
+        val restsAt = if (besideFindBar) FindBarInset else FindBarInset + FindBarHeight + PromptGap
         val top by animateDpAsState(
-            targetValue = if (besideFindBar) FindBarInset else FindBarInset + FindBarHeight + PromptGap,
+            targetValue = restsAt,
             animationSpec = if (reduceMotion) snap() else RemMotion.defaultSpatial(),
             label = "permissionPromptTop"
         )
         AnimatedVisibility(
-            visible = request != null,
+            visible = visible,
             enter = if (reduceMotion) {
                 EnterTransition.None
             } else {
@@ -177,15 +209,10 @@ fun BoxScope.PermissionPromptOverlay(
                 .offset { IntOffset(0, top.roundToPx()) }
                 .padding(horizontal = FindBarInset)
         ) {
-            shown?.let { current ->
-                PermissionPromptCard(
-                    request = current,
-                    onAnswer = onAnswer,
-                    onReturnFocus = onReturnFocus,
-                    reduceMotion = reduceMotion,
-                    modifier = Modifier.width(min(PromptMaxWidth, maxWidth - FindBarInset * 2).coerceAtLeast(0.dp))
-                )
-            }
+            card(
+                Modifier.width(min(PromptMaxWidth, maxWidth - FindBarInset * 2).coerceAtLeast(0.dp)),
+                (maxHeight - restsAt - FindBarInset).coerceAtLeast(0.dp)
+            )
         }
     }
 }
@@ -270,25 +297,7 @@ private fun PromptContent(
 
     // Each request's answers ignore taps until they have been on screen, in one place, for
     // PermissionActionDelayMillis (see ActionGuard)
-    val scope = rememberCoroutineScope()
-    val slackPx = with(LocalDensity.current) { ActionsMoveSlack.toPx() }
-    val readySpec = RemMotion.fastEffects<Float>()
-    val guard = remember(request.id) { ActionGuard(scope, reduceMotion, slackPx, readySpec) }
-    LaunchedEffect(guard, appearing) { if (!appearing) guard.onAppeared() }
-    // Every frame the window draws, the answers are looked for where they are now: a move of
-    // something around them (the card sliding below the find bar) is not reported otherwise
-    val view = LocalView.current
-    DisposableEffect(guard, view) {
-        val observer = view.viewTreeObserver
-        val onPreDraw = ViewTreeObserver.OnPreDrawListener {
-            guard.checkPosition()
-            true
-        }
-        observer.addOnPreDrawListener(onPreDraw)
-        onDispose {
-            (observer.takeIf { it.isAlive } ?: view.viewTreeObserver).removeOnPreDrawListener(onPreDraw)
-        }
-    }
+    val guard = rememberActionGuard(request.id, reduceMotion, appearing)
     val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesInput()) onAnswer(given) }
 
     Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp)) {
@@ -347,12 +356,7 @@ private fun PromptContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(end = 8.dp)
-                .onGloballyPositioned { guard.onPlaced(it) }
-                .drawWithContent {
-                    drawContent()
-                    guard.onDrawn()
-                }
-                .graphicsLayer { alpha = guard.displayAlpha },
+                .guardedBy(guard),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -376,6 +380,57 @@ private fun PromptContent(
 }
 
 /**
+ * The [ActionGuard] of what is asked about [subject], which waits anew for each. While it is still
+ * [appearing] (fading in) the wait doesn't begin. The actions take [guardedBy], and each asks
+ * [ActionGuard.takesInput] first.
+ */
+@Composable
+internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing: Boolean = false): ActionGuard {
+    val scope = rememberCoroutineScope()
+    val slackPx = with(LocalDensity.current) { ActionsMoveSlack.toPx() }
+    val readySpec = RemMotion.fastEffects<Float>()
+    val guard = remember(subject) { ActionGuard(scope, reduceMotion, slackPx, readySpec) }
+    LaunchedEffect(guard, appearing) { if (!appearing) guard.onAppeared() }
+    // Every frame the window draws, the answers are looked for where they are now: a move of
+    // something around them (the card sliding below the find bar) is not reported otherwise
+    val view = LocalView.current
+    DisposableEffect(guard, view) {
+        val observer = view.viewTreeObserver
+        val onPreDraw = ViewTreeObserver.OnPreDrawListener {
+            guard.checkPosition()
+            true
+        }
+        observer.addOnPreDrawListener(onPreDraw)
+        onDispose {
+            (observer.takeIf { it.isAlive } ?: view.viewTreeObserver).removeOnPreDrawListener(onPreDraw)
+        }
+    }
+    return guard
+}
+
+/** Tells [guard] where these actions are drawn, and dims them while it holds them back. */
+internal fun Modifier.guardedBy(guard: ActionGuard): Modifier = this
+    .onGloballyPositioned { guard.onPlaced(it) }
+    .drawWithContent {
+        drawContent()
+        guard.onDrawn()
+    }
+    .graphicsLayer { alpha = guard.displayAlpha }
+
+/** Tells [guard] when a press on these actions begins and ends, which [ActionGuard.takesTap] needs to know. */
+internal fun Modifier.followingPresses(guard: ActionGuard): Modifier = pointerInput(guard) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        guard.onPress()
+        // In the last pass: the action hears of the release before that
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+        } while (event.changes.any { it.pressed })
+        guard.onRelease()
+    }
+}
+
+/**
  * Keeps a request's answers from taking a tap or click aimed at something else (click-jacking):
  * they ignore input until they have been drawn, fully faded in, and left in the same place on
  * screen for [PermissionActionDelayMillis]. Drawn, not composed: a card can be composed some
@@ -388,7 +443,7 @@ private fun PromptContent(
  * once they are. The wait is real time, whatever the system's animation speed.
  */
 @Stable
-private class ActionGuard(
+internal class ActionGuard(
     private val scope: CoroutineScope,
     private val reduceMotion: Boolean,
     private val slackPx: Float,
@@ -449,7 +504,31 @@ private class ActionGuard(
         return armed
     }
 
+    /** Whether the press going on now may answer as it ends; null while there is none (see [followingPresses]). */
+    private var press: Boolean? = null
+
+    fun onPress() {
+        press = takesInput()
+    }
+
+    fun onRelease() {
+        press = null
+    }
+
+    /**
+     * Like [takesInput], and more careful with a page that can guess when the answers come up. A
+     * press counts as it ends, so it must have begun after the wait, too: the user may be holding on
+     * to something in the page. And one that comes too early starts the wait again, or one of several
+     * fast taps in the same place would get through right after it.
+     */
+    fun takesTap(): Boolean {
+        val takes = takesInput() && press != false
+        if (!takes && waitStartedAt != null) restart()
+        return takes
+    }
+
     private fun restart() {
+        if (press != null) press = false
         waitStartedAt = bounds ?: Rect.Zero
         // At once, not in the coroutine: a tap in this same frame must already be ignored
         armed = false

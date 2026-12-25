@@ -94,6 +94,13 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     val isInDoubt: Boolean
         get() = mayBeBack || mayBeLeft
 
+    /**
+     * The site of the page on screen, or null when that isn't certain or it is no web page. Not
+     * [address], which can be where the tab is only on its way to: saved passwords go by this.
+     */
+    val originOnScreen: String?
+        get() = if (isInDoubt || isGone) null else SiteOrigins.originOf(shown)
+
     /** Whether the page on screen is known to have come over a connection verified as secure. */
     val isSecure: Boolean
         get() = isSaidSecure && !isInDoubt

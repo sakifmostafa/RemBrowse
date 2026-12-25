@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Menu
@@ -109,6 +110,7 @@ import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
+import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
@@ -131,8 +133,14 @@ import com.rembrowser.rembrowse.ui.components.HistoryActions
 import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
 import com.rembrowser.rembrowse.ui.components.HomeScreenNoticeBar
 import com.rembrowser.rembrowse.ui.components.PageContextMenuOverlay
+import com.rembrowser.rembrowse.ui.components.PasswordNoticeBar
+import com.rembrowser.rembrowse.ui.components.PasswordOfferOverlay
+import com.rembrowser.rembrowse.ui.components.PasswordSettingsSection
+import com.rembrowser.rembrowse.ui.components.PasswordSuggestionsOverlay
 import com.rembrowser.rembrowse.ui.components.PermissionPromptOverlay
+import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SitePermissionActions
+import com.rembrowser.rembrowse.ui.components.PagePasswordActions
 import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
@@ -178,7 +186,9 @@ import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
+import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import com.rembrowser.rembrowse.viewmodel.TranslateButton
@@ -366,6 +376,9 @@ fun RemBrowseScreen(
     syncViewModel: SyncViewModel? = null,
     /** Translating pages; null leaves it out. */
     translationViewModel: TranslationViewModel? = null,
+    /** Saved passwords on pages, and Settings → Passwords; either null leaves both out. */
+    passwordsViewModel: PasswordsViewModel? = null,
+    savedPasswordsViewModel: SavedPasswordsViewModel? = null,
     /** Pages saved to read later; null leaves them out. */
     readingListViewModel: ReadingListViewModel? = null,
     /** Pages on the Home screen; null leaves them out. */
@@ -540,6 +553,25 @@ fun RemBrowseScreen(
             )
         } ?: TranslationActions()
     }
+    val passwords = passwordsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val passwordActions = remember(passwordsViewModel) {
+        passwordsViewModel?.let {
+            PagePasswordActions(
+                onChoose = it::choose,
+                onCloseSuggestions = it::closeSuggestions,
+                onSave = it::save,
+                onNeverSave = it::neverSave,
+                onNotNow = it::notNow
+            )
+        } ?: PagePasswordActions()
+    }
+    val passwordFiles = rememberPasswordFilePicker(savedPasswordsViewModel)
+    val passwordSettings: (@Composable () -> Unit)? =
+        if (passwordsViewModel != null && savedPasswordsViewModel != null) {
+            { PasswordSettingsSection(passwordsViewModel, savedPasswordsViewModel, passwordFiles) }
+        } else {
+            null
+        }
     val terminalActions = remember(terminalViewModel) {
         terminalViewModel?.let { terminal ->
             TerminalSettingsActions(
@@ -566,6 +598,7 @@ fun RemBrowseScreen(
     val openDownloads = { openSettings(SettingsSection.DOWNLOADS) }
     val openHistory = { openSettings(SettingsSection.HISTORY) }
     val openSitePermissions = { openSettings(SettingsSection.SITE_PERMISSIONS) }
+    val openPasswords = { openSettings(SettingsSection.PASSWORDS) }
     val history by browserViewModel.history.collectAsStateWithLifecycle()
     val findInPage by browserViewModel.findInPage.collectAsStateWithLifecycle()
     val pageMenu by browserViewModel.pageMenu.collectAsStateWithLifecycle()
@@ -1121,7 +1154,8 @@ fun RemBrowseScreen(
                                     translation = translation,
                                     translationActions = translationActions,
                                     sitePermissions = sitePermissions,
-                                    sitePermissionActions = sitePermissionActions
+                                    sitePermissionActions = sitePermissionActions,
+                                    passwords = passwordSettings
                                 )
                                 }
                             },
@@ -1136,6 +1170,17 @@ fun RemBrowseScreen(
                                     findBarOpen = findInPage?.tabId == tab.id,
                                     onAnswer = browserViewModel::answerPermission,
                                     onReturnFocus = chrome::focusContent
+                                )
+                                // In the same place, so it waits for the page's questions
+                                PasswordOfferOverlay(
+                                    offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
+                                    findBarOpen = findInPage?.tabId == tab.id,
+                                    actions = passwordActions,
+                                    onReturnFocus = chrome::focusContent
+                                )
+                                PasswordSuggestionsOverlay(
+                                    suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
+                                    actions = passwordActions
                                 )
                                 ReaderControlsOverlay(
                                     tab = tab,
@@ -1282,6 +1327,7 @@ fun RemBrowseScreen(
                 )
                 TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
                 HomeScreenNoticeBar(result = homeScreenResult, onDismiss = { homeScreenResult = null })
+                PasswordNoticeBar(notice = passwords?.notice, onDismiss = { passwordsViewModel?.dismissNotice() })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,
@@ -1506,6 +1552,14 @@ fun RemBrowseScreen(
             PaletteCommand("downloads", "Downloads", Icons.Outlined.FileDownload, "Ctrl+J", keywords = listOf("files"), action = openDownloads),
             PaletteCommand("extensions", "Extensions", Icons.Outlined.Extension, keywords = listOf("addons"), action = openExtensions),
             PaletteCommand("site_permissions", "Site permissions", Icons.Outlined.Tune, action = openSitePermissions),
+            if (passwordSettings != null) {
+                PaletteCommand(
+                    "passwords", "Passwords", Icons.Outlined.Key,
+                    keywords = listOf("logins", "sign in", "username"), action = openPasswords
+                )
+            } else {
+                null
+            },
             // As in the More menu: only worth offering when there is a keyboard to press them on
             if (hasKeyboard) {
                 PaletteCommand(
@@ -1576,6 +1630,9 @@ fun RemBrowseScreen(
     }
 
     translation?.takeIf { it.dialog != null }?.let { TranslateDialog(state = it, actions = translationActions) }
+
+    // Here, not in the section: two panes can both show it
+    savedPasswordsViewModel?.takeUnless { pictureInPicture }?.let { SavedPasswordDialogs(it) }
 
     chrome.pageToSend?.let { page ->
         SendToDeviceDialog(

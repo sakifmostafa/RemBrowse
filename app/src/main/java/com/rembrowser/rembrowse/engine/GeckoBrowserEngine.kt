@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.ExperimentalGeckoViewApi
 import org.mozilla.geckoview.GeckoResult
@@ -536,7 +537,13 @@ class GeckoBrowserEngine(
     // to every site ("No listener for GeckoView:ContentPermission")
     private val sitePermissions = GeckoSitePermissions(appContext, sitePermissionStore, androidPermissions)
 
+    private val loginForms = GeckoPagePasswords()
+
+    /** Sign-in forms on the pages in these sessions. */
+    val pagePasswords: PagePasswords get() = loginForms
+
     init {
+        loginForms.connect(runtime)
         GeckoPagePrinter.clearLeftoverPrintFiles(appContext)
         installPageMenuHelper()
         pageZoom.install(onReady = { sessions.values.forEach(::listenForZoom) })
@@ -648,6 +655,7 @@ class GeckoBrowserEngine(
             context = appContext,
             uploads = uploads,
             page = handle.page,
+            loginForms = loginForms,
             onStayed = {
                 handle.page.stayed()?.let(handle::reportStayed)
                 pageTranslator.onStayed(tabId)
@@ -677,6 +685,7 @@ class GeckoBrowserEngine(
                 }
                 sitePermissions.onLocationChange(handle, url, perms)
                 pageTranslator.onLocationChange(tabId, url)
+                loginForms.onLocationChange(tabId, url)
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -829,6 +838,7 @@ class GeckoBrowserEngine(
             private fun onPageGone() {
                 sitePermissions.onPageGone(handle)
                 pageTranslator.onPageGone(tabId)
+                loginForms.onPageGone(tabId)
                 handle.media.onPageGone()
                 videoWindow.onSourceClosed(geckoSession)
                 listener.onRecordingChanged(tabId, false)
@@ -1106,6 +1116,7 @@ class GeckoBrowserEngine(
             }
             sitePermissions.onSessionClosed(handle)
             pageTranslator.forget(tabId)
+            loginForms.forget(tabId)
             readerView.forget(tabId, handle.listener)
             handle.close()
             onSessionClosed?.invoke(handle.session)
@@ -1116,6 +1127,7 @@ class GeckoBrowserEngine(
     override fun closeAll() {
         val allIds = sessions.keys.toList()
         allIds.forEach { releaseSession(it) }
+        runOnMain { loginForms.disconnect(runtime) }
         // The process may live on without a window
         deletePrivateUploads()
     }
@@ -1380,6 +1392,8 @@ class GeckoBrowserEngine(
                 .javaScriptEnabled(true)
                 .doubleTapZoomingEnabled(true)
                 .inputAutoZoomEnabled(false)
+                // No page gets a password before the user has chosen it for a field (see GeckoPagePasswords)
+                .loginAutofillEnabled(false)
                 // Page console output can contain private data; keep it out of release logcat.
                 .consoleOutput(BuildConfig.DEBUG)
                 .build()
@@ -1462,6 +1476,7 @@ private class GeckoPagePrompts(
     private val context: Context,
     private val uploads: UploadCache,
     private val page: TabPage,
+    private val loginForms: GeckoPagePasswords,
     /** The user was asked whether to leave the page, and stays. */
     private val onStayed: () -> Unit,
     /** The page isn't loaded again, as that would send its form once more. */
@@ -1751,6 +1766,17 @@ private class GeckoPagePrompts(
             onDismiss = { completer.complete { prompt.dismiss() } }
         )
     }
+
+    override fun onLoginSelect(
+        session: GeckoSession,
+        request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>
+    ): GeckoResult<PromptDelegate.PromptResponse> = loginForms.onLoginSelect(tabId, page, request)
+
+    override fun onLoginSave(
+        session: GeckoSession,
+        request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>
+    ): GeckoResult<PromptDelegate.PromptResponse> =
+        loginForms.onLoginSave(tabId, isPrivate = session.settings.usePrivateMode, request = request)
 
     /** A page's Share button. The page is told whether an app was chosen, and not which. */
     override fun onSharePrompt(
