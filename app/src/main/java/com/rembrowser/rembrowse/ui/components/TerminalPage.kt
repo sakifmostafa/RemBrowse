@@ -126,7 +126,8 @@ private val TerminalForeground get() = Color(TerminalTheme.FOREGROUND)
  * is chosen it shows the terminal, with what the connection needs from the user on top of it.
  *
  * @param isInFront the tab is in the pane in front: a new one's field then takes the keyboard.
- * @param isActive so it is, and no address is being typed: a connected terminal takes it, or its question.
+ * @param isActive so it is, no address is being typed and nothing lies over the panes, such as the
+ *   tab switcher with its search: a connected terminal takes it, or its question.
  * @param onChooseTarget a server was chosen in a new terminal: the tab's address follows.
  */
 @Composable

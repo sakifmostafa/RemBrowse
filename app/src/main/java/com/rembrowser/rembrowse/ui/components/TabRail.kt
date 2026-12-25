@@ -1578,7 +1578,7 @@ internal fun RailTile(
                                 .focusRequester(trailingFocus)
                                 .onFocusChanged { trailingFocused = it.hasFocus }
                         ) {
-                            trailing?.invoke()
+                            trailing()
                         }
                     }
                 }

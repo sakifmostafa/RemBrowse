@@ -321,13 +321,15 @@ class BrowserViewModel(
             if (isInternalUrl(url)) return
             val state = _uiState.value
             val opener = state.tabs.firstOrNull { it.id == openerTabId }
-            if (opener != null && opener.workspaceId != state.workspaceId) {
-                // Nobody is looking at that page: its tab opens beside it, and the view stays
+            val openerPane = opener?.let { state.paneIndexOf(it.id) }
+            if (opener != null && openerPane == -1) {
+                // Nobody is looking at that page, which is in a tab behind or in another workspace: it
+                // can do this seconds after it was clicked. Its tab opens beside it, and what is on
+                // screen stays there, with the keyboard: a terminal's password may be half typed.
                 openTabInBackground(url, opener.id, isPrivate, backToOpener = true)
                 return
             }
-            val openerPane = opener?.let { state.paneIndexOf(it.id) }?.takeIf { it >= 0 }
-            val tabId = openNewTab(
+            openNewTab(
                 url = url,
                 assignToPane = openerPane ?: state.activePaneIndex,
                 desktopMode = opener?.desktopMode,

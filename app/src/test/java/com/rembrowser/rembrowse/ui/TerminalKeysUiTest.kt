@@ -263,6 +263,21 @@ class TerminalKeysUiTest {
         assertEquals("Connected anew", 2, connector.shells.size)
     }
 
+    @Test
+    fun afterTheAddressBar_enterStillReconnects() {
+        launch()
+        connectedTerminal().end("Connection lost")
+        val terminal = terminalVm.session(browserVm.uiState.value.activeTabId!!)
+        waitFor { terminal.status.value is TerminalStatus.Disconnected }
+        composeRule.onNodeWithTag("omnibox_input").requestFocus()
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.isAddressBarFocused)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        press(KeyEvent.KEYCODE_ENTER)
+        waitFor { terminal.status.value is TerminalStatus.Connected }
+        assertEquals("Connected anew", 2, connector.shells.size)
+    }
+
     private fun onScreen(change: () -> Unit) {
         composeRule.runOnUiThread { change() }
         composeRule.waitForIdle()
@@ -292,6 +307,28 @@ class TerminalKeysUiTest {
         press(KeyEvent.KEYCODE_B)
         onScreen { engine.sessions.getValue(popup).simulateCloseRequest() }
         assertEquals(page, browserVm.uiState.value.paneTabIds[1])
+        press(KeyEvent.KEYCODE_C)
+
+        waitFor { shell.typed().length >= 3 }
+        assertEquals("abc", shell.typed())
+    }
+
+    /** Nor a page whose tab was left for the terminal's. */
+    @Test
+    fun aPageInATabBehind_opensAndClosesATab_withoutTakingTheKeyboard() {
+        launch()
+        onScreen { browserVm.navigatePane(0, "https://page.example/") }
+        val page = browserVm.uiState.value.activeTabId!!
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+
+        press(KeyEvent.KEYCODE_A)
+        onScreen { engine.sessions.getValue(page).simulateNewTab("https://popup.example/") }
+        val popup = browserVm.uiState.value.tabs.single { it.openerTabId == page }.id
+        assertEquals("The terminal stays", terminal, browserVm.uiState.value.activeTabId)
+        press(KeyEvent.KEYCODE_B)
+        onScreen { engine.sessions.getValue(popup).simulateCloseRequest() }
+        assertEquals(terminal, browserVm.uiState.value.activeTabId)
         press(KeyEvent.KEYCODE_C)
 
         waitFor { shell.typed().length >= 3 }
@@ -355,6 +392,38 @@ class TerminalKeysUiTest {
         field.assertIsNotFocused()
         onScreen { browserVm.focusPane(0) }
         field.assertIsFocused()
+    }
+
+    /** What is typed into its search went on into the password, or into the shell. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun theTabSwitchersSearch_keepsTheKeyboard_whileTheTerminalBehindItAsksForAPasswordAndConnects() {
+        launch()
+        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = null)
+        val target = TerminalTarget.SavedHost(host.id)
+        var tab = ""
+        onScreen { tab = browserVm.openTerminal(target) }
+        onScreen { chrome.showTabSwitcher = true }
+        val search = composeRule.onNodeWithTag("switcher_search")
+        search.assertIsFocused()
+
+        onScreen { terminalVm.connect(tab, target) }
+        waitFor { composeRule.onAllNodesWithTag("terminal_password_field").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+        search.assertIsFocused()
+
+        press(KeyEvent.KEYCODE_ESCAPE)
+        composeRule.onNodeWithTag("terminal_password_field").assertIsFocused()
+
+        onScreen { chrome.showTabSwitcher = true }
+        search.assertIsFocused()
+        onScreen { terminalVm.session(tab).answerPassword("secret") }
+        waitFor { terminalVm.session(tab).status.value is TerminalStatus.Connected }
+        composeRule.waitForIdle()
+        search.assertIsFocused()
+
+        press(KeyEvent.KEYCODE_ESCAPE)
+        waitFor { focus() is TerminalScreenView }
     }
 
     /** Side by side shows a tab that was out of sight: the page in front keeps the keyboard. */

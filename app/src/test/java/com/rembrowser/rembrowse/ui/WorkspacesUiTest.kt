@@ -1051,14 +1051,14 @@ class WorkspacesUiTest {
         assertEquals(at, bounds("switcher_tab_a9"))
     }
 
-    /** However many come before it, and with some of those in sight. */
+    /** However many come before it, and with the one before it in sight as well as the next. */
     @Test
     @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
     fun onAPhone_theSwitcherOpensAtTheTabInFront_inEachWorkspace_andAgainAfterASearch() {
         fun many(name: String, inFront: Int) = (1..40).joinToString(" ") { "$name$it" + if (it == inFront) "!" else "" }
         launch(">${many("a", 21)} | ${many("c", 31)}")
         openSwitcher()
-        for (id in listOf("a19", "a21", "a23")) card(id).assertIsDisplayed()
+        for (id in listOf("a20", "a21", "a22")) card(id).assertIsDisplayed()
         card("a1").assertDoesNotExist()
 
         find("page")
@@ -1074,18 +1074,18 @@ class WorkspacesUiTest {
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
-    fun onAPhone_withFewTabs_theSwitcherShowsThemAllFromTheTop() {
-        launch(">a! b c")
+    fun onAPhone_withNoMoreTabsThanFit_theSwitcherShowsThemFromTheTop() {
+        launch(">a! b")
         openSwitcher()
         val at = bounds("switcher_tab_a")
         composeRule.runOnUiThread {
             chrome.showTabSwitcher = false
-            browserVm.selectTab("c")
+            browserVm.selectTab("b")
         }
         composeRule.waitForIdle()
         openSwitcher()
         assertEquals(at, bounds("switcher_tab_a"))
-        card("c").assertIsDisplayed()
+        card("b").assertIsDisplayed()
     }
 
     /** What a search found is one list for all of them: it starts at its top, and isn't where the tabs go on from. */
