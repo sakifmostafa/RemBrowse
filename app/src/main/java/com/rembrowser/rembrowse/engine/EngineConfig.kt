@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Fifteen preferences:
+ * Sixteen preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
@@ -31,6 +31,11 @@ import java.io.File
  * unsealed and for a month, of the sites that were signed in to: it starts that along with a storage
  * delegate for logins (`GeckoViewStartup.sys.mjs`), only to pick which sites get a process of their
  * own, which here all do. See [GeckoPagePasswords].
+ *
+ * **What is typed into forms isn't kept** ([FORM_HISTORY_PREF] off), on every device. The engine
+ * notes the text fields of every form that is sent (no passwords, card numbers or private tabs),
+ * unsealed and for half a year, to suggest them the next time. GeckoView can't show those
+ * suggestions, so it would all be kept for nothing. [deleteFormHistory] deletes what is there.
  *
  * **Nothing over http before the user agrees** ([HTTP_BACKGROUND_REQUEST_PREF] off), on every
  * device. It matters with secure connections only (see the preference).
@@ -135,6 +140,9 @@ internal object EngineConfig {
         "fission.highValue.login.monitor"
     )
 
+    /** Whether the engine keeps what is sent in the text fields of forms (on by default; see above). */
+    const val FORM_HISTORY_PREF = "browser.formfill.enable"
+
     /** Gecko on Android suspends every background tab outright (on by default; see above). */
     const val SUSPEND_INACTIVE_PREF = "dom.suspend_inactive.enabled"
 
@@ -157,6 +165,9 @@ internal object EngineConfig {
     const val LARGE_SCREEN_DP = 600
 
     private const val FILE_NAME = "geckoview-config.yaml"
+
+    /** In the engine's profile: the database, what SQLite keeps beside it, and the engine's copy of a damaged one. */
+    private val FORM_HISTORY_FILES = listOf("", "-wal", "-shm", "-journal", ".corrupt").map { "formhistory.sqlite$it" }
 
     /**
      * The desktop viewport width to use on a device whose smallest screen side is
@@ -183,6 +194,7 @@ internal object EngineConfig {
         put(TELEMETRY_UPLOAD_PREF, false)
         put(MEDIA_CONTROL_TIMER_PREF, false)
         LOGIN_PREFS.forEach { put(it, false) }
+        put(FORM_HISTORY_PREF, false)
         put(HTTP_BACKGROUND_REQUEST_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
@@ -238,6 +250,15 @@ internal object EngineConfig {
             runCatching { file.delete() }
             null
         }
+    }
+
+    /**
+     * Deletes what the engine noted of forms while [FORM_HISTORY_PREF] was still on, up to 0.17.0.
+     * Only before the engine starts, which can have the file open. [filesDir] is the app's.
+     */
+    fun deleteFormHistory(filesDir: File) {
+        val profiles = File(filesDir, "mozilla").listFiles().orEmpty()
+        profiles.forEach { profile -> FORM_HISTORY_FILES.forEach { File(profile, it).delete() } }
     }
 
     /** Parses [file] exactly as GeckoView will, and returns the preferences it found. */
