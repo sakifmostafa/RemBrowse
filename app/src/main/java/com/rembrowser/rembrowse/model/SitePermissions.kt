@@ -144,6 +144,10 @@ object SiteOrigins {
         return if (port == null || port == usualPort) "$scheme://$host" else "$scheme://$host:$port"
     }
 
+    /** The host of [url] as it is written there, or null where [originOf] has no origin. */
+    fun hostIn(url: String): String? =
+        if (originOf(url) == null) null else webAddress.matchEntire(url.trim())?.let { it.groupValues[2] }
+
     /**
      * The site of [url]: its scheme and registrable domain (one label below the public suffix),
      * without a port, as Gecko's `Services.eTLD.getSite` gives it and as Gecko keys storage access

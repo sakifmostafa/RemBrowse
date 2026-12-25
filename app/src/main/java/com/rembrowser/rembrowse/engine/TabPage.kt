@@ -109,6 +109,16 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     /** What is on its way since a page started loading; null once it has come, or nothing will. */
     private var coming: Coming? = null
 
+    /** The address that failed to load last, which the page that says so has as its own. */
+    private var failedAddress: String? = null
+
+    /** Whether the page the engine reported last only says that its address couldn't be loaded. */
+    private var isErrorPage = false
+
+    /** Whether all there is of the page at the tab's address is that it couldn't be loaded. */
+    val isOnErrorPage: Boolean
+        get() = isErrorPage && isAtAddress
+
     /** Whether the engine reported an address since then: another than [named] was, the same, or none (null). */
     private var isRenamed: Boolean? = null
 
@@ -182,12 +192,20 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     }
 
     /**
-     * Something failed to load. If it is the page that was coming, one that says so comes in its
+     * [url] failed to load. If it is the page that was coming, one that says so comes in its
      * place, but only after [stopped]. It may as well be a frame, or an address the engine refuses.
      */
-    fun failed() {
-        if (coming != null) coming = Coming.ERROR_PAGE
+    fun failed(url: String) {
+        if (coming == null) return
+        coming = Coming.ERROR_PAGE
+        failedAddress = url
     }
+
+    /**
+     * Whether the title the app has is that of the page at [url]. It isn't while that page is still
+     * to come, nor when what came only says that it couldn't be loaded.
+     */
+    fun isTitled(url: String): Boolean = url == named && !isErrorPage
 
     /** The user agreed to leave the page shown. */
     fun agreedToLeave() {
@@ -221,7 +239,12 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         recent -= url
         recent += url
         if (recent.size > MAX_RECENT) recent -= recent.first()
-        isRenamed = url != named || isRenamed == true
+        // Not by [coming] alone: what failed may be a frame of a page that came all the same. An error
+        // page is loaded again when its shortcut is opened; a page would lose what was typed there.
+        val wasErrorPage = isErrorPage
+        isErrorPage = coming == Coming.ERROR_PAGE && failedAddress?.let { isOnePage(it, url) } == true
+        // The page itself, after the one that said it couldn't be loaded, is another at the same address
+        isRenamed = url != named || isRenamed == true || wasErrorPage && !isErrorPage
         named = url
         // Not mayBeLeft: a page still there can move within itself. A new one is [secured] next.
         mayBeBack = false
@@ -279,6 +302,8 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     fun stayed(): String? {
         moves = 0
         mayBeLeft = false
+        // Asked again for the page that says what failed, which doesn't come now
+        failedAddress = null
         return stillThere()
     }
 
@@ -411,6 +436,13 @@ private fun SessionState.at(index: Int, withPage: Boolean = true): SessionState 
     val history = toString()?.let { JSONObject(it).optJSONObject("history") } ?: return this
     // The engine counts from 1
     return SessionState.fromString(JSONObject().put("history", history.put("index", index + 1)).toString()) ?: this
+}
+
+/** The engine names the host of an address that failed in ASCII, and that of a page as the address bar shows it. */
+private fun isOnePage(one: String, other: String): Boolean {
+    fun String.onSite() = substringBefore('#').substringAfter("://").dropWhile { it !in "/?" }
+    val origin = SiteOrigins.originOf(one) ?: return one == other
+    return origin == SiteOrigins.originOf(other) && one.onSite() == other.onSite()
 }
 
 private val USER_INFO = Regex("^([a-z][a-z0-9+.-]*://)[^/?#]*@", RegexOption.IGNORE_CASE)

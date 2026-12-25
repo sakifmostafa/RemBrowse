@@ -158,6 +158,41 @@ class UrlResolverTest {
     }
 
     @Test
+    fun aSite_isFoundInAddressesUriCannotRead() {
+        listOf(
+            "https://example.com/a|b", "https://www.example.com/a?q={x}", "https://example.com/a?x=1^2",
+            "https://example.com/a[1]", "https://example.com/s?f[0]=x|y", "https://ann:secret@example.com/a|b"
+        ).forEach {
+            assertEquals(it, "example.com", UrlResolver.extractDisplayHost(it))
+            assertEquals(it, "E", UrlResolver.monogram(it))
+        }
+        assertEquals("https://example.com/favicon.ico", UrlResolver.faviconUrl("https://example.com/a|b"))
+        assertEquals("http://example.com:8080/favicon.ico", UrlResolver.faviconUrl("http://example.com:8080/a|b"))
+
+        // As it is written, so that its letter is its own; asked for in ASCII
+        assertEquals("b\u00fccher.de", UrlResolver.extractDisplayHost("https://www.b\u00fccher.de/a"))
+        assertEquals("B", UrlResolver.monogram("https://b\u00fccher.de/a"))
+        assertEquals("https://xn--bcher-kva.de/favicon.ico", UrlResolver.faviconUrl("https://b\u00fccher.de/a"))
+        assertEquals("M", UrlResolver.monogram("https://my_shop.example/"))
+        assertEquals("https://my_shop.example/favicon.ico", UrlResolver.faviconUrl("https://my_shop.example/"))
+    }
+
+    @Test
+    fun aBackslashInAnAddress_doesNotPassItOffAsAnotherSites() {
+        val address = "https://a.example\\@b.example/"
+        assertEquals("a.example", UrlResolver.extractDisplayHost(address))
+        assertEquals("https://a.example/favicon.ico", UrlResolver.faviconUrl(address))
+    }
+
+    @Test
+    fun whatHasNoSite_isShownAsItIs() {
+        listOf("https://", "https:///a|b", "mailto:ann@example.com", "some words", "data:text/html,a|b").forEach {
+            assertEquals(it, UrlResolver.extractDisplayHost(it))
+            assertEquals(it, null, UrlResolver.faviconUrl(it))
+        }
+    }
+
+    @Test
     fun resolveShared_findsTheAddressAmongTheWords() {
         listOf(
             "https://example.com/a?b=c#d" to "https://example.com/a?b=c#d",

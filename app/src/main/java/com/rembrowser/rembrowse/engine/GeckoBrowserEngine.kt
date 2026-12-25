@@ -189,6 +189,11 @@ class GeckoSessionHandle(
         }
     }
 
+    override val isOnErrorPage: Boolean
+        get() = page.isOnErrorPage
+
+    override fun isTitled(url: String): Boolean = page.isTitled(url)
+
     override fun stop() {
         runOnMain { if (session.isOpen) session.stop() }
     }
@@ -699,8 +704,8 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: WebRequestError
             ): GeckoResult<String>? {
-                handle.page.failed()
                 val failed = uri.orEmpty()
+                handle.page.failed(failed)
                 // An upgraded address asked for again fails like any other: see HttpsUpgrades
                 if (error.code == WebRequestError.ERROR_HTTPS_ONLY ||
                     httpsOnly && HttpsUpgrades.couldBeForWantOfHttps(error.code) && upgrades.wasUpgraded(tabId, failed)

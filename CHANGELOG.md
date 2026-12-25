@@ -16,12 +16,15 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **Page zoom.** `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` (also on the number pad), `Ctrl` with the mouse wheel, and **Zoom** in the More menu make a page larger or smaller, from 50% to 200%. The page is laid out again at that size, as in a desktop browser. RemBrowse remembers the zoom of each site; Settings → Appearance has the one for all the others. In a terminal the same keys change the text size.
 * **Reader view.** On an article, a button in the address bar (`Ctrl + Alt + R` or `F9`, and in the More menu) shows the title, the author, the text and the pictures alone. Choose the text size, serif or sans, the width, and light, sepia or dark; RemBrowse remembers them. Back, or the button again, shows the page. The address stays the article's own for bookmarks, history and sharing.
 * **Reading list.** Save a page (**More → Page tools → Add to reading list**) or a link (from its menu) to read later. The list is beside the bookmarks, unread pages first. Opening a page marks it as read, and a page you remove can be brought back with **Undo**. It keeps addresses and titles only, on the device.
+* **Add to Home screen.** **More → Page tools → Add to Home screen…** adds the page you are on to your Home screen, with its site's icon and a name you can change. Opening it shows the tab that has the page, or opens it in a new one. It is a way to the page in RemBrowse, not an app of its own.
 
 ### Changed
 * **Page tools in the More menu.** Print, Take screenshot, Share page, Desktop site, Send to your device and Clear cookies and site data are now under **More → Page tools**, with the new Translate page, Add to reading list and Copy clean link, so the menu stays short. Their keyboard shortcuts are the same, and on a phone Share stays at the top of the menu.
 
 ### Fixed
 * **The mouse in a split.** When the mouse went over quickly from one page to the other, that page could stop hearing it: the wheel didn't scroll it, nothing reacted under the pointer, and the first click on it was lost. The same happened with a terminal beside a page.
+* **Reopened from the recent apps** after Back closed it, RemBrowse no longer opens the link once more that had started it.
+* **More sites have their icon.** Pages with a character such as `|` or `{` in their address, and sites with a name like bücher.de, had none, and showed an H for "https" as their letter.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

@@ -229,6 +229,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         onAnswered = { id -> browser.resolvePrompt(id) }
     )
 
+    /** Pages on the Home screen. */
+    val homeScreen = HomeScreenShortcuts(application) { browser.declaredSiteIcons.value }
+
     /** Fetches pictures and other media from pages to save (the page menu's Save image). */
     private val mediaFetcher: GeckoMediaFetcher
 
@@ -606,8 +609,9 @@ class MainActivity : ComponentActivity() {
         val extensionManager = holder.extensionManager
 
         // Only for a fresh launch: a re-created activity still carries the original intent and
-        // would otherwise open the same link again.
-        if (savedInstanceState == null) {
+        // would otherwise open the same link again. So would one that Back had closed, opened from
+        // Recents: Android sends the intent that started it once more.
+        if (savedInstanceState == null && !intent.isSentAgain) {
             handleIncomingIntent(intent)
         }
         offerPageElsewhere()
@@ -711,6 +715,7 @@ class MainActivity : ComponentActivity() {
                             syncViewModel = holder.sync,
                             translationViewModel = holder.translation,
                             readingListViewModel = holder.readingList,
+                            homeScreen = holder.homeScreen,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },
@@ -1264,6 +1269,11 @@ class MainActivity : ComponentActivity() {
             holder.browser.openNewTab(url = page)
             return
         }
+        HomeScreenShortcuts.urlIn(intent)?.let { page ->
+            chrome.showTabSwitcher = false
+            holder.browser.showTabForPage(page)
+            return
+        }
         if (intent?.action != Intent.ACTION_VIEW) return
         val dataUrl = intent.dataString?.trim().orEmpty()
         // Any app can send this activity a VIEW intent. Only ordinary web links are accepted;
@@ -1296,6 +1306,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/**
+ * Whether Android sends this intent once more, to open a window from Recents that had been closed.
+ * What it asks for was done when it first came: the user may have closed that page since.
+ */
+internal val Intent?.isSentAgain: Boolean
+    get() = this != null && flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
 /** The page view of a video shown by itself (see GeckoVideoWindow). A texture, which shrinks with its window. */
 @Composable

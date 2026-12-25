@@ -108,17 +108,16 @@ object UrlResolver {
         if (trimmed.startsWith("about:", ignoreCase = true)) {
             return trimmed
         }
-        return try {
-            val host = URI(trimmed).host
-            if (!host.isNullOrBlank()) {
-                host.removePrefix("www.")
-            } else {
-                trimmed
-            }
-        } catch (_: Exception) {
-            trimmed
-        }
+        val host = uriWithHost(trimmed)?.host ?: SiteOrigins.hostIn(withSlashes(trimmed))
+        return host?.removePrefix("www.") ?: trimmed
     }
+
+    /** [address] as a URI, or null where URI finds no host: for bücher.de, my_shop.example, or with a `|` in the path. */
+    private fun uriWithHost(address: String): URI? =
+        runCatching { URI(address) }.getOrNull()?.takeUnless { it.host.isNullOrBlank() }
+
+    /** A backslash is a slash to the engine, so the site of `https://a.example\@b.example/` is a.example. */
+    private fun withSlashes(address: String): String = address.replace('\\', '/')
 
     /**
      * What an unfocused address bar shows for [url]: the full address, minus the bare trailing
@@ -148,14 +147,9 @@ object UrlResolver {
     /** Conventional icon location for a site, or null for pages that are not on the web. */
     fun faviconUrl(url: String): String? {
         if (!isWebUrl(url)) return null
-        return try {
-            val uri = URI(url.trim())
-            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
-            val port = if (uri.port > 0) ":${uri.port}" else ""
-            "${uri.scheme.lowercase()}://$host$port/favicon.ico"
-        } catch (_: Exception) {
-            null
-        }
+        val uri = uriWithHost(url.trim()) ?: return SiteOrigins.originOf(withSlashes(url))?.let { "$it/favicon.ico" }
+        val port = if (uri.port > 0) ":${uri.port}" else ""
+        return "${uri.scheme.lowercase()}://${uri.host}$port/favicon.ico"
     }
 
     /**

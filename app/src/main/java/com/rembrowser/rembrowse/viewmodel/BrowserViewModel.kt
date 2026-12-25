@@ -32,6 +32,7 @@ import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
+import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
 import com.rembrowser.rembrowse.model.PageContextMenu
@@ -1245,10 +1246,38 @@ class BrowserViewModel(
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
+        return showTabOr(url) { SiteOrigins.originOf(it.url) == origin }
+    }
+
+    /**
+     * Shows the tab that is at [url] already, as for that page's shortcut on the Home screen, or
+     * opens it in a new one, as [showTabForSite] does for a site. A page that couldn't be loaded
+     * the last time, without a connection say, is loaded again; any other stays as it is.
+     */
+    fun showTabForPage(url: String): String? {
+        val address = HomeScreenPage.addressIn(url) ?: return null
+        val tabId = showTabOr(address) { HomeScreenPage.isAt(it.url, address) }
+        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.reload()
+        return tabId
+    }
+
+    /**
+     * The page in [tabId] for the Home screen, or null when there is none to put there. Its site
+     * stands in for the tab's title where that isn't this page's own: it is still the last page's
+     * while an address typed is loading, and an error page's when it couldn't be loaded.
+     */
+    fun pageForHomeScreen(tabId: String): HomeScreenPage? {
+        val state = _uiState.value
+        val tab = state.tabs.firstOrNull { it.id == tabId } ?: return null
+        val isTitled = engine.getSession(tabId)?.isTitled(tab.url) ?: true
+        return HomeScreenPage.of(if (isTitled) tab else tab.copy(title = ""), state.settings.cleanSharedLinks)
+    }
+
+    private fun showTabOr(url: String, isWanted: (BrowserTab) -> Boolean): String {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
         val match = state.tabs
-            .filter { it.isWebPage && !it.isPrivate && SiteOrigins.originOf(it.url) == origin }
+            .filter { it.isWebPage && !it.isPrivate && isWanted(it) }
             .maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
         val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
