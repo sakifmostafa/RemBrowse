@@ -142,9 +142,9 @@ private class BelowAnchor(private val density: Density, private val anchorInset:
  * The suggestions under the address bar, drawn as Go to address draws its rows. Placed in the
  * address bar's layout, which it opens under. It never takes focus, so the field keeps its caret,
  * selection and on-screen keyboard while it is open and the arrow keys and Enter reach the field.
- * Taps outside it don't close it: on a phone, every tap on the on-screen keyboard counts as one,
- * and the list would flicker with each letter. It goes when the field loses focus instead (a
- * tap on the page), or on Esc.
+ * It doesn't close by itself for a tap outside it: on a phone, every tap on the on-screen keyboard
+ * counts as one, and the list would flicker with each letter. The bar closes it when the field loses
+ * focus (a tap on the page), for a press anywhere else in the window ([AddressBarPresses]), and on Esc.
  */
 @Composable
 internal fun AddressBarSuggestionsPopup(

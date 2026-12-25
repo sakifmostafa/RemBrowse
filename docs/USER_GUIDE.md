@@ -112,7 +112,7 @@ It is there for web pages only, not in private tabs, and not when your Home scre
 Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
 
 * **Down** and **Up** move the highlight. Past either end it goes back to your typed text. **Enter** opens the highlighted row, or, with none highlighted, goes where the typed text goes. Selecting a row with the mouse, the touchpad or a finger does the same.
-* The first **Esc** closes the list and keeps your text; a second one abandons the edit. The list also closes when the address bar loses focus, and returns when you type again.
+* The first **Esc** closes the list and keeps your text; a second one abandons the edit. A click or a tap anywhere else in the window closes the list too, and it returns when you type again.
 * It opens only after you change the text: clicking into the bar shows nothing. Nothing is offered for empty text.
 * There are up to 8 rows, 5 in a narrow window, and fewer when the on-screen keyboard leaves little room (never fewer than 2). The list is as wide as the address bar, or 480 dp where the window has room, and stays inside the window.
 * The list never takes focus, so the caret, the selection and the keyboard stay as they were.

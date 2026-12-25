@@ -136,6 +136,9 @@ internal val LocalPaneKeyboard = staticCompositionLocalOf<PaneKeyboard?> { null 
 private class FocusInPane {
     var self = false
     var within = false
+
+    /** Whether a press here has brought the pane to the front just now. */
+    var isPressed = false
 }
 
 /**
@@ -384,9 +387,11 @@ private fun BrowserPane(
     val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
     LaunchedEffect(contentFocus.requested, contentFocus.fellBack, showsWebContent, isActive, hidden) {
         if (!isActive || hidden) return@LaunchedEffect
-        // A pane that comes to the front takes the keyboard along if it was in another one (a page's
-        // or a terminal's view, or a field here, has taken it itself by now)
-        val comesAlong = contentFocus.inPanes && !focusNow.within
+        // A pane that comes to the front takes the keyboard along if it was in another one, and by a
+        // press from anywhere: an address half typed was for the other one, too. (A page's or a
+        // terminal's view, or a field here, has taken it itself by now.)
+        val comesAlong = (contentFocus.inPanes || focusNow.isPressed) && !focusNow.within
+        focusNow.isPressed = false
         if (contentFocus.requested || comesAlong) paneFocus.requestFocus()
         // Also when the pane was left with it, and when it had no page yet to give it to
         if (focusNow.self) {
@@ -429,6 +434,7 @@ private fun BrowserPane(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (activatesPane(event.type)) {
+                                focusNow.isPressed = true
                                 latestOnFocusPane(paneIndex)
                             }
                         }

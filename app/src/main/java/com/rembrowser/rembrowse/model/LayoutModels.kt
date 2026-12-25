@@ -456,6 +456,12 @@ data class BrowserUiState(
     val bookmarkFolders: List<BookmarkFolder> = emptyList(),
     val addressBarInput: String = "",
     val isAddressBarFocused: Boolean = false,
+    /**
+     * How often the address bar began anew while it may have had the keyboard: what was being typed
+     * in it was for the tab before. It keeps what is typed to itself otherwise, whatever
+     * [addressBarInput] says, since that says so a moment late.
+     */
+    val addressBarStarts: Int = 0,
     val settings: BrowserSettings = BrowserSettings(),
     /** Page dialogs (alert/confirm/prompt/select/auth) waiting for an answer, oldest first. */
     val pendingPrompts: List<PagePrompt> = emptyList(),
@@ -576,6 +582,7 @@ fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     bookmarks = bookmarks,
     addressBarInput = addressBarInput,
     isAddressBarFocused = isAddressBarFocused,
+    addressBarStarts = addressBarStarts,
     settings = settings,
     privateZoom = privateZoom
 )

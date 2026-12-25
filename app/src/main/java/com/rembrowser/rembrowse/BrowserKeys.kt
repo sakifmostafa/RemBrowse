@@ -385,18 +385,9 @@ internal class BrowserKeys(
             BrowserShortcut.TOGGLE_BOOKMARK -> browser.toggleBookmarkForActiveTab()
             BrowserShortcut.COMMAND_PALETTE -> chrome.showCommandPalette = true
             BrowserShortcut.GO_TO_ADDRESS -> chrome.toggleGoToAddress()
-            BrowserShortcut.OPEN_SETTINGS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings()
-            }
-            BrowserShortcut.OPEN_DOWNLOADS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.DOWNLOADS)
-            }
-            BrowserShortcut.OPEN_HISTORY -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.HISTORY)
-            }
+            BrowserShortcut.OPEN_SETTINGS -> openSettings(null)
+            BrowserShortcut.OPEN_DOWNLOADS -> openSettings(SettingsSection.DOWNLOADS)
+            BrowserShortcut.OPEN_HISTORY -> openSettings(SettingsSection.HISTORY)
             BrowserShortcut.TOGGLE_SPLIT_VIEW -> if (browser.uiState.value.isSplit) {
                 browser.setLayoutMode(LayoutMode.SINGLE_1X1)
             } else {
@@ -435,6 +426,13 @@ internal class BrowserKeys(
                 browser.toggleReader()
             }
         }
+    }
+
+    private fun openSettings(section: SettingsSection?) {
+        chrome.showTabSwitcher = false
+        // An address half typed was for the tab before
+        if (browser.uiState.value.isAddressBarFocused) chrome.focusContent()
+        browser.openSettings(section)
     }
 
     private fun zoom(change: ZoomChange) {

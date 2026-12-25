@@ -119,8 +119,10 @@ import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.pageMenuCopyText
+import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
+import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
@@ -311,6 +313,9 @@ class BrowserChromeState {
     }
 
     val addressBarFocusRequester = FocusRequester()
+
+    /** Tells the address bar of presses elsewhere in the window. */
+    internal val addressBarPresses = AddressBarPresses()
 
     internal var addressFocusRequests by mutableIntStateOf(0)
         private set
@@ -539,6 +544,8 @@ fun RemBrowseScreen(
     val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard) { tabGroupEdit = it }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
+        // An address half typed was for the tab before
+        if (browserViewModel.uiState.value.isAddressBarFocused) chrome.focusContent()
         browserViewModel.openSettings(section)
     }
     val openExtensions = {
@@ -952,6 +959,7 @@ fun RemBrowseScreen(
             }
             .onFocusChanged { chrome.contentFocus.isNowhere = !it.hasFocus }
             .focusGroup()
+            .tellsOfPresses(chrome.addressBarPresses)
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
             .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(contentInsets()))
@@ -1107,6 +1115,7 @@ fun RemBrowseScreen(
                         compact = compact,
                         installedExtensions = extensionsState.installedExtensions,
                         addressBarFocusRequester = chrome.addressBarFocusRequester,
+                        addressBarPresses = chrome.addressBarPresses,
                         onAddressBarChange = browserViewModel::onAddressBarChange,
                         onAddressBarFocusChange = browserViewModel::onAddressBarFocusChange,
                         onSubmitAddressBar = {

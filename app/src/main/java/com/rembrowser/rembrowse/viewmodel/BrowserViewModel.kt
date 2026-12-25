@@ -833,7 +833,12 @@ class BrowserViewModel(
         // that asked for it, or else the tab it replaces on screen.
         val replacedTabId = current.paneTabIds[targetPane]
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
-        applyLayout(withNewTab, current.layout.replaceTab(replacedTabId, newTab.id), newTab.id)
+        applyLayout(
+            // The user asked for an empty one: an address half typed was for the tab before
+            if (url == null) withNewTab.copy(addressBarInput = "", addressBarStarts = current.addressBarStarts + 1) else withNewTab,
+            current.layout.replaceTab(replacedTabId, newTab.id),
+            newTab.id
+        )
         return newTab.id
     }
 
