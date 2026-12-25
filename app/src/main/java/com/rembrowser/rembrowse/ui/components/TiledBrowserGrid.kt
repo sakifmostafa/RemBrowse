@@ -132,6 +132,13 @@ internal class PaneKeyboard {
 /** The [PaneKeyboard] of the pane around this; null outside of one. */
 internal val LocalPaneKeyboard = staticCompositionLocalOf<PaneKeyboard?> { null }
 
+/**
+ * What part of the height the on-screen keyboard takes from the window comes off the pane around
+ * this, asked when the pane has its new size. In fullscreen that is none: the page has the whole
+ * window, and the keyboard lies over it until it is gone.
+ */
+internal val LocalKeyboardShare = staticCompositionLocalOf<() -> Float> { { 0f } }
+
 /** Whether the keyboard is with a pane itself, and whether it is there or with anything in the pane. */
 private class FocusInPane {
     var self = false
@@ -247,6 +254,7 @@ fun TiledBrowserGrid(
                     framed = framed,
                     isSplit = isSplit && !fullscreen,
                     hidden = fullscreen && !fillsWindow,
+                    keyboardShare = if (fullscreen) 0f else uiState.layout.heightShareOf(placement.tabId),
                     onFocusPane = onFocusPane,
                     onReloadPane = onReloadPane,
                     contentFocus = contentFocus,
@@ -353,6 +361,8 @@ private fun BrowserPane(
     isSplit: Boolean,
     /** Covered by a fullscreen page: kept alive, but not there for pointer, keyboard or reader. */
     hidden: Boolean,
+    /** See [LocalKeyboardShare]. */
+    keyboardShare: Float,
     onFocusPane: (Int) -> Unit,
     onReloadPane: (Int) -> Unit,
     contentFocus: ContentFocus,
@@ -372,6 +382,7 @@ private fun BrowserPane(
         label = "paneBorder"
     )
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
+    val latestKeyboardShare by rememberUpdatedState(keyboardShare)
     val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
@@ -457,7 +468,9 @@ private fun BrowserPane(
             // Pages behind the window are stacked by the system, not by this box: one under
             // a fullscreen page could show through it, so it gives its view up for the while
             hidden && pageBehindWindow -> Unit
-            else -> paneViewport(tab, Modifier.fillMaxSize())
+            else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
+                paneViewport(tab, Modifier.fillMaxSize())
+            }
         }
 
         // Over the start page too, when Back or Forward leads from there to a page

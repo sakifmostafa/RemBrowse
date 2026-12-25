@@ -117,10 +117,32 @@ class PaneGeckoView(
     @Volatile
     private var pageInput: ComposingAwareInputConnection? = null
 
-    /** The page takes in the on-screen keyboard's height when its own size changes, so it hears of it first. */
+    /**
+     * What part of the height the on-screen keyboard takes from the window comes off this view, asked
+     * each time the view gets a new size: all of it in the only pane, less in one of a stack. None as
+     * long as nobody says: a page is then laid out for the size its view has.
+     */
+    var keyboardShare: () -> Float = { 0f }
+
+    /**
+     * Tells the page how much of this view's height the on-screen keyboard has. The page takes it in
+     * when its size next changes, and when it is laid out for the first time.
+     */
+    fun tellPageOfKeyboard() = tellKeyboardHeight(keyboardShare())
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        tellKeyboardHeight()
+        tellPageOfKeyboard()
         super.onSizeChanged(w, h, oldw, oldh)
+    }
+
+    /**
+     * GeckoView would tell the page of the keyboard itself: of all of it, whatever this view loses,
+     * and also while the page is being left. And not for long: each view puts its listener on the
+     * window in the place of the last one's, and takes away whichever is there when it goes.
+     */
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        removeWindowInsetsListener("KEYBOARD_WINDOW_INSETS_LISTENER")
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {

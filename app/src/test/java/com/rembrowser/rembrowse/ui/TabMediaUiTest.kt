@@ -37,12 +37,14 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.VideoNotice
 import com.rembrowser.rembrowse.ui.components.ContentFocus
+import com.rembrowser.rembrowse.ui.components.LocalKeyboardShare
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -242,6 +244,53 @@ class TabMediaUiTest {
         engine.sessions.getValue(left).simulateFullScreen(false)
         composeRule.waitForIdle()
         assertEquals(before, sizes[right])
+    }
+
+    /** A page is laid out for what its view has and what the on-screen keyboard has taken from it. */
+    @Test
+    fun aPane_saysHowMuchOfTheKeyboardsHeightItLoses() {
+        browserVm.openNewTab("https://one.example/")
+        val shares = mutableMapOf<String, () -> Float>()
+        composeRule.setContent {
+            val state by browserVm.uiState.collectAsState()
+            TiledBrowserGrid(
+                uiState = state,
+                compact = false,
+                onFocusPane = {},
+                onResizeSplit = { _, _ -> },
+                onCommitSplit = {},
+                onResetSplit = {},
+                onReloadPane = {},
+                contentFocus = remember { ContentFocus() },
+                onFocusWebContent = {},
+                internalPage = { _, _ -> },
+                paneViewport = { tab, modifier ->
+                    shares[tab.id] = LocalKeyboardShare.current
+                    Box(modifier.fillMaxSize())
+                }
+            )
+        }
+        fun shareOf(tab: String): Float {
+            composeRule.waitForIdle()
+            return shares.getValue(tab)()
+        }
+        val one = browserVm.uiState.value.paneTabIds.single()
+        assertEquals("The only pane", 1f, shareOf(one), 0f)
+
+        browserVm.splitCurrentTab(currentOnLeft = true)
+        browserVm.navigatePane(1, "https://two.example/")
+        val two = browserVm.uiState.value.paneTabIds[1]
+        assertEquals("Side by side", listOf(1f, 1f), listOf(shareOf(one), shareOf(two)))
+
+        browserVm.setLayoutMode(LayoutMode.SPLIT_2X1)
+        browserVm.setSplitRatio("", 0.7f)
+        assertEquals("Stacked, above", 0.7f, shareOf(one), 0.001f)
+        assertEquals("Stacked, below", 0.3f, shareOf(two), 0.001f)
+
+        engine.sessions.getValue(two).simulateFullScreen(true)
+        assertEquals("A page that has the whole window", 0f, shareOf(two), 0f)
+        engine.sessions.getValue(two).simulateFullScreen(false)
+        assertEquals("And no longer", 0.3f, shareOf(two), 0.001f)
     }
 
     @Test

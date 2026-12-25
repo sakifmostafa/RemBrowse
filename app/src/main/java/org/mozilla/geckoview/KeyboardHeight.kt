@@ -4,21 +4,22 @@
 package org.mozilla.geckoview
 
 import androidx.annotation.UiThread
-import androidx.core.view.OnApplyWindowInsetsListener
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat.Type
+import kotlin.math.roundToInt
 
 /**
- * Tells the page in this view how much of the window the on-screen keyboard has now. The page takes
- * it in when its size next changes.
- *
- * GeckoView does this itself when the window's insets change, but not for long: each puts its
- * listener on the window in the place of the last one's, and takes away whichever is there when it
- * goes, so after a change of tabs none is left.
+ * Tells the page in this view how much of its height the view has lost to the on-screen keyboard:
+ * [share] of what the keyboard takes from the window. The engine lays the page out for that much
+ * more than the view has, and takes it in when the size of the view next changes.
  */
 @UiThread
-fun GeckoView.tellKeyboardHeight() {
-    val listener: OnApplyWindowInsetsListener = mDisplay
-    ViewCompat.getRootWindowInsets(this)?.let { listener.onApplyWindowInsets(this, it) }
+fun GeckoView.tellKeyboardHeight(share: Float) {
+    val insets = ViewCompat.getRootWindowInsets(this) ?: return
+    // Behind the keyboard are Android's own bars, which the window keeps clear of anyway
+    val bars = insets.getInsets(Type.systemBars() or Type.displayCutout()).bottom
+    val taken = (insets.getInsets(Type.ime()).bottom - bars).coerceAtLeast(0)
+    session?.onKeyboardHeight((taken * share).roundToInt())
 }
 
 /** Tells the page in this session that no on-screen keyboard is up. */

@@ -110,6 +110,7 @@ import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
+import com.rembrowser.rembrowse.ui.components.LocalKeyboardShare
 import com.rembrowser.rembrowse.ui.components.PrivateTyping
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.WHOLE_PAGE_THUMBNAIL_ASPECT
@@ -753,6 +754,7 @@ class MainActivity : ComponentActivity() {
                                 // once, when the view is created
                                 val rendering = settings.pageRendering
                                 val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
+                                val shareOfPane = LocalKeyboardShare.current
                                 key(rendering) {
                                     val geckoViewHolder = remember { arrayOfNulls<GeckoView>(1) }
                                     val swipeArrow = remember { SwipeIndicatorState() }
@@ -777,6 +779,7 @@ class MainActivity : ComponentActivity() {
                                                     coverUntilFirstPaint(pageBackground)
                                                     geckoViewHolder[0] = this
                                                     paneViewTabs[this] = tab.id
+                                                    keyboardShare = { if (engine.isMovingOn(tab.id)) 0f else shareOfPane() }
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
                                                     engine.attachSessionToView(tab.id, this)

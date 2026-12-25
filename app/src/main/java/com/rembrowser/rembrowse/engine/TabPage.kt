@@ -106,6 +106,13 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         get() = mayBeBack || mayBeLeft
 
     /**
+     * Whether the tab may be about to leave the page on screen: the user sent it elsewhere, or
+     * another page is on its way. That page can still be used meanwhile, and stay after all.
+     */
+    val isMovingOn: Boolean
+        get() = isSent || moves > 0 || coming != null || isInDoubt
+
+    /**
      * The site of the page on screen, or null when that isn't certain or it is no web page. Not
      * [address], which can be where the tab is only on its way to: saved passwords go by this.
      */
