@@ -131,7 +131,7 @@ class PrivateAndClosedTabsUiTest {
         assertTrue(browserVm.uiState.value.activeTab!!.isPrivate)
         composeRule.onNodeWithTag("private_tab_page").assertIsDisplayed()
         composeRule.onNodeWithText("can still see what you do", substring = true).assertIsDisplayed()
-        composeRule.onNode(hasText("Private") and hasAnyAncestor(hasTestTag("address_pill"))).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("private_mark") and hasContentDescription("Private tab")).assertIsDisplayed()
         save("phone-start-page")
     }
 
@@ -140,17 +140,58 @@ class PrivateAndClosedTabsUiTest {
         val id = openPage("https://secret.example/a/long/address", "Secret page", isPrivate = true)
         browserVm.closeTab(browserVm.uiState.value.tabs.first().id)
         launch(dark = false)
-        composeRule.onNode(hasText("Private") and hasAnyAncestor(hasTestTag("address_pill"))).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("private_mark") and hasContentDescription("Private tab")).assertIsDisplayed()
         save("phone-page-light")
 
         composeRule.onNodeWithTag("omnibox_input").performClick()
-        // The word gives its room to the address being typed; the sign keeps its name
         composeRule.onNode(hasTestTag("private_mark") and hasContentDescription("Private tab")).assertIsDisplayed()
         save("phone-typing-light")
 
         composeRule.onNodeWithTag("tab_switcher_button").performClick()
         save("phone-switcher-light")
         composeRule.onNode(hasTestTag("switcher_tab_$id") and hasText("Private")).assertIsDisplayed()
+    }
+
+    @Test
+    fun phone_aLongSite_hasNearlyTheRoomOfAnOrdinaryTab_andShowsItsEnd() = checkLongSite("100")
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE, fontScale = 1.5f)
+    fun phone_aLongSite_at150_hasNearlyTheRoomOfAnOrdinaryTab_andShowsItsEnd() = checkLongSite("150")
+
+    private fun checkLongSite(font: String) {
+        openPage("https://$LONG_SITE.com/", "Open")
+        launch(dark = false)
+        val ordinary = composeRule.onNodeWithTag("omnibox_input").getUnclippedBoundsInRoot()
+        save("phone-long-site-$font-ordinary")
+        val id = openPage("https://$LONG_SITE.com/", "Secret", isPrivate = true)
+        composeRule.waitForIdle()
+        val inPrivate = composeRule.onNodeWithTag("omnibox_input").getUnclippedBoundsInRoot()
+        save("phone-long-site-$font-private")
+        // The sign's own 16dp, and no more
+        assertTrue("$ordinary, private $inPrivate", inPrivate.right - inPrivate.left >= ordinary.right - ordinary.left - 17.dp)
+
+        // Two sites that differ only at their ends look different there: the ends are on screen
+        val com = endOfAddress()
+        assertTrue("the picture is steady", com.sameAs(endOfAddress()))
+        composeRule.runOnUiThread { engine.sessions.getValue(id).simulatePageLoad("https://$LONG_SITE.org/", "Secret") }
+        assertFalse(com.sameAs(endOfAddress()))
+        // Nor was any of the end cut when the field got narrower: a fresh look at the site is the same
+        composeRule.runOnUiThread { engine.sessions.getValue(id).simulatePageLoad("https://$LONG_SITE.com/", "Secret") }
+        assertTrue(com.sameAs(endOfAddress()))
+    }
+
+    /** What the last 24dp of the address bar's text field show. */
+    private fun endOfAddress(): Bitmap {
+        composeRule.waitForIdle()
+        val bounds = composeRule.onNodeWithTag("omnibox_input").getUnclippedBoundsInRoot()
+        val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        return with(composeRule.density) {
+            val width = 24.dp.roundToPx()
+            Bitmap.createBitmap(
+                screen, bounds.right.roundToPx() - width, bounds.top.roundToPx(), width, (bounds.bottom - bounds.top).roundToPx()
+            )
+        }
     }
 
     @Test
@@ -162,6 +203,7 @@ class PrivateAndClosedTabsUiTest {
         launch()
         composeRule.onNode(hasTestTag("tab_bar_item_$id") and hasContentDescription("Secret page, private")).assertIsDisplayed()
         save("laptop-rail")
+        composeRule.onNode(hasText("Private") and hasAnyAncestor(hasTestTag("address_pill"))).assertIsDisplayed()
         composeRule.runOnUiThread { browserVm.setTabRailExpanded(true) }
         composeRule.onNodeWithText("Private · Secret page").assertIsDisplayed()
         save("laptop-rail-expanded")
@@ -253,5 +295,6 @@ class PrivateAndClosedTabsUiTest {
     }
 }
 
+private const val LONG_SITE = "a-rather-long-name.accounts.example"
 private const val PHONE = "w360dp-h640dp-port-xhdpi"
 private const val LAPTOP = "w1280dp-h800dp-land-xhdpi"

@@ -93,6 +93,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -490,6 +491,7 @@ private fun AddressPill(
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
+    var fieldWidth by remember { mutableStateOf(0) }
 
     LaunchedEffect(isFocused) {
         if (!isFocused) {
@@ -507,6 +509,16 @@ private fun AddressPill(
             // Focused (the short form giving way to the full address), the selection stays
             value = if (isFocused) value.withTextKeepingSelection(shown) else unfocused(shown)
         }
+    }
+
+    // A text field scrolls to its caret only when the caret moves, not when the field gets narrower
+    // (a private tab's sign beside it), which would cut the end of the site: move it and back
+    LaunchedEffect(fieldWidth) {
+        if (isFocused || site.isNullOrEmpty() || value.text != site) return@LaunchedEffect
+        val moved = value.copy(selection = TextRange(site.length - 1))
+        value = moved
+        withFrameNanos { }
+        if (value == moved) value = unfocused(site)
     }
 
     // Focus selects the whole address, as in desktop browsers, but only once the press that gave
@@ -588,12 +600,15 @@ private fun AddressPill(
             .padding(start = AddressPillPadding, end = AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (activeTab?.isPrivate == true) {
-            PrivateMark(showWord = !(compact && isFocused), color = colors.onSurface)
-            Spacer(modifier = Modifier.width(if (compact) 6.dp else 10.dp))
+        // On a phone the sign alone, closer to its neighbours: the room is the site's name's, which
+        // says where you are
+        val isPrivate = activeTab?.isPrivate == true
+        if (isPrivate) {
+            PrivateMark(showWord = !compact, color = colors.onSurface)
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 10.dp))
         }
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(if (isPrivate && compact) 6.dp else 10.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             // The TextFieldState BasicTextField replaces this one; moving to it is a change of its own
             @Suppress("DEPRECATION")
@@ -635,6 +650,7 @@ private fun AddressPill(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { fieldWidth = it.width }
                     .testTag("omnibox_input")
                     .semantics { contentDescription = "Address and search bar" }
                     .focusRequester(focusRequester)

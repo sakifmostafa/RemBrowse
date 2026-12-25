@@ -158,7 +158,7 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 
 ### Private tabs
 
-`Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher; the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too.
+`Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher (a phone's address bar shows the eye alone, to leave room for the site's name); the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too.
 
 * **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab. Private tabs don't come back after a restart.
 * **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.

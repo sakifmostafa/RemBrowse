@@ -98,8 +98,8 @@ internal fun PrivateBadged(modifier: Modifier = Modifier, content: @Composable (
 }
 
 /**
- * Says a tab is private: the sign and the word. With [showWord] off (a phone's address bar being
- * typed in, which needs the room) the sign alone, still named for screen readers. Not merged into
+ * Says a tab is private: the sign and the word. With [showWord] off (a phone's address bar,
+ * where the site's name needs the room) the sign alone, still named for screen readers. Not merged into
  * a node of its own, so that a tab's card is read out with it.
  */
 @Composable
