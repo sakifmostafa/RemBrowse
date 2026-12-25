@@ -148,6 +148,46 @@ class ReadingListViewModelTest {
     }
 
     @Test
+    fun whileTheListIsNotSynced_aRemovalIsNoted_forNobody() {
+        addThree()
+        list.remove(id("a"))
+        list.setSynced(false)
+        list.remove(id("b"))
+        assertEquals("What was removed before still counts", listOf("id1"), store.saved.removals.map { it.id })
+        list.undoRemove()
+        assertEquals(listOf("c", "b"), titles)
+        list.setSynced(true)
+        list.remove(id("c"))
+        assertEquals(listOf("id1", "id3"), store.saved.removals.map { it.id })
+    }
+
+    @Test
+    fun aPageSavedOnTwoDevices_isShownOnce_andRemovedAsOne() {
+        addThree()
+        val other = list.entries.value.first { it.id == id("a") }.copy(id = "other", title = "later", addedAtMillis = 50, changedAtMillis = 50)
+        list.applySynced(list.content.value.with(other))
+        assertEquals(listOf("later", "c", "b"), titles)
+        assertEquals("The other one is kept", 4, store.saved.entries.size)
+        assertEquals("The same after a restart", titles, viewModel().entries.value.map { it.title })
+        list.remove("other")
+        assertEquals(listOf("c", "b"), titles)
+        assertEquals(setOf("id1", "other"), store.saved.removals.map { it.id }.toSet())
+        list.undoRemove()
+        assertEquals(setOf("later", "c", "b"), store.saved.entries.map { it.title }.toSet())
+    }
+
+    @Test
+    fun aPageKeptByADeviceWhoseClockIsAhead_canStillBeRemoved() {
+        addThree()
+        val entry = list.entries.value.first { it.id == id("a") }.copy(keptAtMillis = 9_000)
+        list.applySynced(list.content.value.with(entry))
+        list.remove(entry.id)
+        assertEquals(listOf(ReadingListRemoval(entry.id, 9_001)), store.saved.removals)
+        list.undoRemove()
+        assertEquals(entry.copy(changedAtMillis = 9_002), list.entries.value.first { it.id == entry.id })
+    }
+
+    @Test
     fun aPageRemovedElsewhere_canStillBeBroughtBackHere() {
         addThree()
         val gone = id("b")

@@ -50,7 +50,7 @@ class HistorySync(
 
     override fun syncedWith(marker: Marker?) {
         this.marker = marker
-        removals.syncedWith(marker)
+        removals.syncedWith(marker, clock())
     }
 
     override suspend fun bringTogether(documents: List<KindDocument>, round: SyncRound) {
@@ -109,6 +109,8 @@ class HistorySync(
             here.marks.copy(syncRound = null).toJson().put("entries", entries.toJson()).toDocument()
         }
     }
+
+    override suspend fun hasAllItSent() = removals.marks.value.syncRound != null
 
     private companion object {
         /** One visit can have two titles: it was sent before the page's title had arrived. */

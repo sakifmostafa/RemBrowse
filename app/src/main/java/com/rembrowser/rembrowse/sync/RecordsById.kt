@@ -4,10 +4,25 @@ package com.rembrowser.rembrowse.sync
 internal const val KEEP_REMOVALS_MILLIS = 365L * 24 * 60 * 60 * 1000
 
 /**
- * Things that have an id, as one device knows them: those there are, and when others were removed.
+ * What a removal must be later than to count for a thing: when that last [changed], and when it was
+ * last [kept], which is when a device that had it joined the others (see [RecordRules.together]).
+ */
+internal data class ChangeTimes(val changed: Long, val kept: Long)
+
+/** That a thing was removed, as it was [upTo] these times: a later change to it still counts. Remembered since [at]. */
+internal data class Removal(val upTo: ChangeTimes, val at: Long) {
+    fun covers(times: ChangeTimes) = upTo.changed >= times.changed && upTo.kept >= times.kept
+
+    fun with(other: Removal) = Removal(
+        ChangeTimes(maxOf(upTo.changed, other.upTo.changed), maxOf(upTo.kept, other.upTo.kept)), at = maxOf(at, other.at)
+    )
+}
+
+/**
+ * Things that have an id, as one device knows them: those there are, and those that were removed.
  * One that is in neither this device has never heard of, which says nothing against it.
  */
-internal data class RecordsById<T : Any>(val live: Map<String, T>, val removed: Map<String, Long>)
+internal data class RecordsById<T : Any>(val live: Map<String, T>, val removed: Map<String, Removal>)
 
 /**
  * How a kind of thing is brought together by its ids. Of each the newest change counts, and being
@@ -15,57 +30,56 @@ internal data class RecordsById<T : Any>(val live: Map<String, T>, val removed: 
  * whatever order they hear from each other they end up the same.
  */
 internal abstract class RecordRules<T : Any> {
-    abstract fun changedAt(record: T): Long
+    abstract fun timesOf(record: T): ChangeTimes
 
-    /** [record] as if it had changed [at] this time, though it is the same. */
-    abstract fun touched(record: T, at: Long): T
+    /** [record], [ChangeTimes.kept] at this time or later. Nothing of what it says is any newer for that. */
+    abstract fun kept(record: T, at: Long): T
 
     /** What counts of two states of one thing, whichever of them is named first. */
     abstract fun newest(one: T, other: T): T
 
-    /** What only one thing can have, such as a page's address; null if others may have the same. */
-    abstract fun uniqueBy(record: T): Any?
+    /** What the user has only one of, such as the page at an address. */
+    abstract fun uniqueBy(record: T): Any
 
-    /** Which of the things that have the same [uniqueBy] stays: the greatest. No two are equal. */
+    /** Which of the things that have the same [uniqueBy] the user has: the greatest. No two are equal. */
     abstract val preference: Comparator<T>
+
+    /**
+     * What the user has of these [records]. Two devices that hadn't heard of each other may have saved
+     * the same thing, under an id each. Both are kept, and all devices show the same one. That may
+     * have been removed, or made into something else, on a device that is away, and then the other is
+     * all there is.
+     */
+    fun shown(records: Collection<T>): List<T> = records.groupBy(::uniqueBy).values.map { it.maxWith(preference) }
+
+    /** All of these [records] that are the same to the user as [one], which they remove or change. */
+    fun sameAs(one: T, records: Collection<T>): List<T> {
+        val unique = uniqueBy(one)
+        return records.filter { uniqueBy(it) == unique }
+    }
 
     /**
      * What this device has [here] together with what the [others] have.
      *
-     * The first time after this was turned on, the device is joining, as it does since [joiningSince],
-     * and nothing is removed for it on either side: what it removed before then stays on the others,
-     * and what they removed and it still has is back on all of them.
+     * The first time after this was turned on the device is joining. All that it has stays, or is
+     * back on all of them, whatever was removed until now: of some of that it may only hear later,
+     * so each thing says since when it is kept. What it says was removed itself does count for what
+     * the others have: nothing is noted while this is off, so that was when it was on before, and
+     * they may not have heard of it.
      */
-    fun together(here: RecordsById<T>, others: List<RecordsById<T>>, joiningSince: Long?, now: Long): RecordsById<T> {
-        val isJoining = joiningSince != null
-        val removed = LinkedHashMap(if (joiningSince == null) here.removed else here.removed.filterValues { it > joiningSince })
-        for (device in others) device.removed.forEach { (id, at) -> removed.merge(id, at, ::maxOf) }
+    fun together(here: RecordsById<T>, others: List<RecordsById<T>>, isJoining: Boolean, now: Long): RecordsById<T> {
+        val forgotten = now - KEEP_REMOVALS_MILLIS
+        val removed = LinkedHashMap(if (isJoining) here.removed.filterValues { it.at >= forgotten } else here.removed)
+        for (device in others) device.removed.forEach { (id, removal) -> removed.merge(id, removal, Removal::with) }
 
         val live = LinkedHashMap(here.live)
-        if (isJoining) {
-            live.replaceAll { id, record ->
-                val at = removed[id]
-                if (at != null && at >= changedAt(record)) touched(record, at + 1) else record
-            }
-        }
+        if (isJoining) live.replaceAll { id, record -> kept(record, maxOf(now, (removed[id]?.upTo?.kept ?: 0) + 1)) }
         for (device in others) device.live.forEach { (id, record) -> live.merge(id, record, ::newest) }
 
-        live.entries.removeAll { (id, record) -> removed[id].let { it != null && it >= changedAt(record) } }
+        live.entries.removeAll { (id, record) -> removed[id]?.covers(timesOf(record)) == true }
         removed.keys.removeAll(live.keys)
-
-        // The same thing under two ids, from two devices that hadn't heard of each other. The time is the earliest that
-        // removes it: were it a later one, or this device's, a change made to it elsewhere meanwhile would be lost
-        live.entries.groupBy({ uniqueBy(it.value) }, { it.key to it.value }).forEach { (shared, records) ->
-            if (shared == null || records.size == 1) return@forEach
-            val kept = records.maxWith { a, b -> preference.compare(a.second, b.second) }
-            for ((id, record) in records) if (id != kept.first) {
-                live -= id
-                removed[id] = changedAt(record) + 1
-            }
-        }
-
         // A device not used for longer than that still has what was removed, and would bring it back
-        removed.entries.removeAll { (id, at) -> at < now - KEEP_REMOVALS_MILLIS && others.none { id in it.live } }
+        removed.entries.removeAll { (id, removal) -> removal.at < forgotten && others.none { id in it.live } }
         return RecordsById(live, removed)
     }
 }

@@ -13,6 +13,9 @@ class FakeSyncServer {
     var isDown = false
     var puts = 0
 
+    /** How long it takes to answer what is new. */
+    var changesDelay = 0L
+
     /** How long the answer to a document sent takes, which has arrived by then. */
     var putDelay = 0L
 
@@ -27,6 +30,7 @@ class FakeSyncServer {
 
         override suspend fun changes(room: String, since: Long, count: Int, waitSeconds: Int): RoomChanges {
             check()
+            delay(changesDelay)
             var waited = 0
             while (true) {
                 val here = docs.filterKeys { it.startsWith("$room/") }.mapKeys { it.key.substringAfter('/') }

@@ -30,7 +30,7 @@ class ReadingListSyncTest {
     private companion object {
         const val KIND = SyncDocs.READING_LIST
         const val YEAR = 365L * 24 * 60 * 60 * 1000
-        val ROUND = SyncRound("r", since = 0)
+        val ROUND = SyncRound("r")
     }
 
     private fun address(name: String) = "https://$name.example/"
@@ -42,7 +42,7 @@ class ReadingListSyncTest {
         val device = devices.Device(name) {
             val opened = ReadingListViewModel(saved, clock = ::now)
             list = opened
-            listOf(ReadingListSync(opened.content, opened::applySynced, ::now, worker ?: this.worker))
+            listOf(ReadingListSync(opened, ::now, worker ?: this.worker))
         }
 
         fun add(name: String) = list.add("https://$name.example/", name)
@@ -152,6 +152,69 @@ class ReadingListSyncTest {
     }
 
     @Test
+    fun aRemovalTheOthersHaveNotHeardOfIsNotUndoneByTurningItOffAndOn() = runTest {
+        val (room, readers) = devices("Laptop", "Phone")
+        val (a, b) = readers
+        listOf("one", "two", "three").forEach(a::add)
+        room.join(a.device, b.device)
+        readers.forEach { it.device.turn(KIND) }
+        b.device.sync.setWindowShown(false)
+        a.remove("one")
+        room.settle()
+        a.device.turn(KIND, false)
+        a.device.restart()
+        room.settle()
+        a.device.turn(KIND)
+        b.device.sync.setWindowShown(true)
+        room.settle()
+        readers.forEach { assertEquals(setOf("two", "three"), it.titles) }
+
+        // What is removed while it is off is that device's own business, and says nothing about the others
+        b.device.sync.setWindowShown(false)
+        a.remove("two")
+        room.settle()
+        a.device.turn(KIND, false)
+        a.remove("three")
+        a.device.turn(KIND)
+        b.device.sync.setWindowShown(true)
+        room.settle()
+        readers.forEach { assertEquals(setOf("three"), it.titles) }
+    }
+
+    @Test
+    fun whatADeviceHasWhenItIsTurnedOnThereIsKept_alsoFromARemovalHeardOfLater() = runTest {
+        val (room, readers) = devices("Laptop", "Tablet", "Phone")
+        val (a, b, c) = readers
+        listOf("one", "two").forEach(a::add)
+        room.join(a.device, b.device, c.device)
+        readers.forEach { it.device.turn(KIND) }
+        b.device.turn(KIND, false)
+        c.device.sync.setWindowShown(false)
+        a.remove("one")
+        room.settle()
+        a.device.turn(KIND, false)
+        b.device.turn(KIND)
+        c.device.sync.setWindowShown(true)
+        room.settle()
+        // Only the phone can say by now that the tablet still had it, and has marked it as read
+        c.list.setRead(c.list.entries.value.first { it.title == "one" }.id, true)
+        b.device.sync.setWindowShown(false)
+        room.settle()
+        c.device.sync.removeDevice(b.device.id)
+        room.settle()
+        a.device.turn(KIND)
+        listOf(a, c).forEach { reader ->
+            assertEquals(setOf("one", "two"), reader.titles)
+            assertEquals(listOf("one"), reader.list.entries.value.filter { it.read }.map { it.title })
+        }
+        // One made after that counts
+        a.remove("one")
+        b.device.sync.setWindowShown(true)
+        room.settle()
+        readers.forEach { assertEquals(setOf("two"), it.titles) }
+    }
+
+    @Test
     fun itsOwnDocumentFromBeforeItWasTurnedOffBringsNothingBack() = runTest {
         val (room, readers) = devices("Laptop")
         val a = readers.single()
@@ -194,6 +257,28 @@ class ReadingListSyncTest {
     }
 
     @Test
+    fun ofAPageSavedOnTwoDevices_theOtherEntryIsThereIfTheNewestTurnsOutToBeGone() = runTest {
+        val (room, readers) = devices("Laptop", "Phone")
+        val (a, b) = readers
+        a.add("same")
+        room.settle(1_000)
+        b.add("same")
+        room.join(a.device, b.device)
+        b.device.turn(KIND)
+        // The phone can't say that it was removed there before the laptop joins with its own
+        room.server.isDown = true
+        b.remove("same")
+        b.device.sync.setWindowShown(false)
+        room.settle()
+        room.server.isDown = false
+        a.device.turn(KIND)
+        assertEquals(1, a.list.entries.value.size)
+        b.device.sync.setWindowShown(true)
+        room.settle(60_000)
+        readers.forEach { assertEquals(setOf("same"), it.titles) }
+    }
+
+    @Test
     fun aListThatIsLostComesBackFromTheOtherDevicesAndFromWhatThisOneSentLast() = runTest {
         val (room, readers) = devices("Laptop")
         val a = readers.single()
@@ -206,6 +291,21 @@ class ReadingListSyncTest {
         a.device.sync.setWindowShown(true)
         room.settle()
         assertEquals(setOf("one", "two"), a.titles)
+
+        // Turned off before it was back, what this one sent stays on the server
+        a.device.sync.setWindowShown(false)
+        a.saved.saved = ReadingListContent()
+        a.device.restart(isShown = false)
+        room.settle()
+        a.device.turn(KIND, false)
+        a.device.sync.setWindowShown(true)
+        room.settle()
+        assertTrue(a.titles.isEmpty())
+        assertNotNull(a.device.sealed(KIND))
+        a.device.turn(KIND)
+        assertEquals(setOf("one", "two"), a.titles)
+        a.device.turn(KIND, false)
+        assertNull(a.device.sealed(KIND))
     }
 
     @Test
@@ -406,16 +506,16 @@ class ReadingListSyncTest {
     /** Documents from elsewhere, told apart from what this device has. */
     private fun document(content: ReadingListContent) = runBlocking {
         val list = ReadingListViewModel(FakeReadingListStore(content.copy(syncRound = "r")), clock = { 0 })
-        val bytes = ReadingListSync(list.content, {}, { 0 }, Dispatchers.Unconfined).document(ROUND)!!
+        val bytes = ReadingListSync(list, { 0 }, Dispatchers.Unconfined).document(ROUND)!!
         KindDocument(isOwn = false) { bytes.copyOf() }
     }
 
     private fun entry(id: String, at: Long, name: String = id) = ReadingListEntry(id, address(name), name, at)
 
-    private fun together(here: ReadingListContent, vararg others: ReadingListContent, round: SyncRound = ROUND, now: Long = 0): ReadingListContent {
+    private fun together(here: ReadingListContent, vararg others: ReadingListContent, now: Long = 0): ReadingListContent {
         val list = ReadingListViewModel(FakeReadingListStore(here), clock = { now })
         runBlocking {
-            ReadingListSync(list.content, { list.applySynced(it) }, { now }, Dispatchers.Unconfined).bringTogether(others.map(::document), round)
+            ReadingListSync(list, { now }, Dispatchers.Unconfined).bringTogether(others.map(::document), ROUND)
         }
         return list.content.value
     }
@@ -449,14 +549,17 @@ class ReadingListSyncTest {
 
     @Test
     fun aDeviceThatJoinsHasAllItHad_alsoWhatWasRemovedElsewhereBefore() {
-        val mine = ReadingListContent(listOf(entry("a", 10), entry("b", 10)), listOf(ReadingListRemoval("c", 5)), "earlier")
+        val mine = ReadingListContent(listOf(entry("a", 10), entry("b", 10)), syncRound = "earlier")
         val others = ReadingListContent(listOf(entry("c", 1)), listOf(ReadingListRemoval("a", 50)))
-        val joined = together(mine, others, round = SyncRound("r", since = 6))
+        val joined = together(mine, others)
         assertEquals(setOf("a", "b", "c"), joined.entries.map { it.id }.toSet())
+        assertEquals("None of it is any newer", listOf(1L, 10L, 10L), joined.entries.map { it.changedAtMillis }.sorted())
         // On the others too
         assertEquals(setOf("a", "b", "c"), together(others.copy(syncRound = "r"), joined).entries.map { it.id }.toSet())
-        // But what it removed itself since is removed
-        assertEquals(setOf("a", "b"), together(mine, others, round = SyncRound("r", since = 4)).entries.map { it.id }.toSet())
+        // But what it removed itself, when it was on before, is removed: for a year
+        val removed = mine.copy(removals = listOf(ReadingListRemoval("c", 5)))
+        assertEquals(setOf("a", "b"), together(removed, others, now = YEAR + 5).entries.map { it.id }.toSet())
+        assertEquals(setOf("a", "b", "c"), together(removed, others, now = YEAR + 6).entries.map { it.id }.toSet())
         // And from then on what the others remove is
         assertEquals(setOf("b", "c"), together(joined, others.copy(removals = listOf(ReadingListRemoval("a", 60)))).entries.map { it.id }.toSet())
     }
@@ -467,7 +570,7 @@ class ReadingListSyncTest {
         fun with(document: ByteArray?): ReadingListContent {
             val list = ReadingListViewModel(FakeReadingListStore(here), clock = { 0 })
             runBlocking {
-                ReadingListSync(list.content, { list.applySynced(it) }, { 0 }, Dispatchers.Unconfined)
+                ReadingListSync(list, { 0 }, Dispatchers.Unconfined)
                     .bringTogether(listOf(KindDocument(isOwn = false) { document }), ROUND)
             }
             return list.content.value
@@ -480,55 +583,123 @@ class ReadingListSyncTest {
         assertTrue(with(SyncCrypto.zip("""{"v":1,"removals":[{"id":"a","at":99}],"later":1}""")).entries.isEmpty())
     }
 
+    /** What was done to an entry on any device, by the clock on the wall. */
+    private class Told(val url: String) {
+        var changedAt = 0L
+
+        /** When it was last removed on a device that had the list synced. */
+        var removedAt = 0L
+
+        /** When a device that had it last joined, with which it is back. */
+        var backAt = 0L
+
+        /** When each device that has it since last changed it, or joined with it. */
+        val sureOf = mutableMapOf<Int, Long>()
+        override fun toString() = "$url changed at $changedAt, removed at $removedAt, back at $backAt, sure of it $sureOf"
+    }
+
     /**
-     * Three devices with clocks minutes apart that change their lists, hear from each other in any
-     * order and also of older documents, are away for a while, and turn it off and on.
+     * Three devices that change their lists, hear from each other in any order and also of older
+     * documents, are away for a while, and turn it off for a while; half of the times with clocks that
+     * are minutes apart. What they end up with depends only on what was done to each entry and when.
      */
     @Test
     fun devicesAlwaysAgreeInTheEnd() = runBlocking {
         repeat(400) { seed ->
             val random = Random(seed)
             var time = SyncedDevices.START
-            val ahead = List(3) { random.nextLong(-10, 10) * 60_000 }
-            val rounds = Array(3) { SyncRound("round-$it", time) }
+            // How far one clock may be ahead of another
+            val apart = if (seed % 2 == 0) 0 else 20 * 60_000L
+            val ahead = List(3) { if (apart == 0L) 0 else random.nextLong(-apart / 2, apart / 2) }
+            val rounds = Array(3) { SyncRound("round-$it") }
+            val isOn = BooleanArray(3) { true }
+            val isJoining = BooleanArray(3) { true }
             var ids = 0
             val lists = List(3) { d -> ReadingListViewModel(FakeReadingListStore(), idGenerator = { "id${++ids}" }, clock = { time + ahead[d] }) }
-            val kinds = List(3) { d -> ReadingListSync(lists[d].content, { lists[d].applySynced(it) }, { time + ahead[d] }, Dispatchers.Unconfined) }
-            // Every document there ever was, the last being what the server has
+            val kinds = List(3) { d -> ReadingListSync(lists[d], { time + ahead[d] }, Dispatchers.Unconfined) }
+            // Every document there ever was, and those the server has
             val sent = List(3) { mutableListOf<ByteArray>() }
-            val removed = mutableSetOf<String>()
-            val added = mutableSetOf<String>()
+            val onServer = arrayOfNulls<ByteArray>(3)
+            val told = mutableMapOf<String, Told>()
+            // Whether the user sees them or not
+            fun idsOn(d: Int) = lists[d].content.value.entries.map { it.id }.toSet()
 
-            suspend fun send(d: Int) { kinds[d].document(rounds[d])?.let { sent[d] += it } }
-            suspend fun hear(d: Int, from: Iterable<Int>, last: Boolean) = kinds[d].bringTogether(
-                from.filter { it != d }.mapNotNull { other ->
-                    sent[other].let { if (last) it.lastOrNull() else it.randomOrNull(random) }?.let { KindDocument(false) { it.copyOf() } }
-                }, rounds[d]
-            )
+            suspend fun send(d: Int) { if (isOn[d]) kinds[d].document(rounds[d])?.let { sent[d] += it; onServer[d] = it } }
+            suspend fun hear(d: Int, from: Iterable<Int>, last: Boolean) {
+                val had = idsOn(d)
+                kinds[d].bringTogether(
+                    from.filter { it != d }.mapNotNull { other ->
+                        (if (last) onServer[other] else sent[other].randomOrNull(random))?.let { KindDocument(false) { it.copyOf() } }
+                    }, rounds[d]
+                )
+                if (!isJoining[d]) return
+                isJoining[d] = false
+                for (id in had) told.getValue(id).run { backAt = time; sureOf[d] = time }
+                assertTrue("One that joins loses none, seed $seed", idsOn(d).containsAll(had))
+            }
+
+            fun turn(d: Int, on: Boolean) {
+                isOn[d] = on
+                kinds[d].syncedWith(if (on) Marker { it } else null)
+                onServer[d] = null
+                if (on) rounds[d] = SyncRound("round-$d-$time")
+                isJoining[d] = on
+            }
+
+            fun changed(d: Int, id: String, url: String) = told.getOrPut(id) { Told(url) }.run { changedAt = time; sureOf[d] = time }
 
             repeat(60) {
-                time += random.nextLong(120_000)
+                time += random.nextLong(1, 120_000)
                 val d = random.nextInt(3)
                 val list = lists[d]
                 val entry = list.entries.value.randomOrNull(random)
                 when (random.nextInt(12)) {
-                    0, 1, 2 -> address("p${random.nextInt(10)}").let { list.add(it, "t${random.nextInt(3)}"); added += it }
-                    3 -> entry?.let { list.setRead(it.id, !it.read) }
-                    4, 5 -> entry?.let { list.remove(it.id); removed += it.url; if (random.nextInt(4) == 0) list.undoRemove() }
+                    0, 1, 2 -> {
+                        val url = address("p${random.nextInt(10)}")
+                        val before = list.entries.value
+                        list.add(url, "t${random.nextInt(3)}")
+                        if (list.entries.value != before) changed(d, list.entries.value.single { it.url == url }.id, url)
+                    }
+                    3 -> if (entry != null) {
+                        list.setRead(entry.id, !entry.read)
+                        changed(d, entry.id, entry.url)
+                    }
+                    4, 5 -> if (entry != null) {
+                        val had = idsOn(d)
+                        list.remove(entry.id)
+                        for (id in had - idsOn(d)) told.getValue(id).run {
+                            sureOf -= d
+                            if (isOn[d]) removedAt = time
+                        }
+                        if (random.nextInt(4) == 0) {
+                            time++
+                            list.undoRemove()
+                            changed(d, entry.id, entry.url)
+                        }
+                    }
                     6, 7 -> send(d)
-                    8, 9, 10 -> hear(d, (0..2).shuffled(random).take(1 + random.nextInt(2)), last = random.nextBoolean())
-                    // Turned off and on again
-                    else -> if (random.nextInt(4) == 0) rounds[d] = SyncRound("round-$d-$it", time + ahead[d])
+                    8, 9, 10 -> if (isOn[d]) hear(d, (0..2).shuffled(random).take(1 + random.nextInt(2)), last = random.nextBoolean())
+                    else -> if (random.nextBoolean()) turn(d, !isOn[d])
                 }
             }
+            val left = (0..2).flatMapTo(HashSet(), ::idsOn)
+            time++
+            for (d in 0..2) if (!isOn[d]) turn(d, true)
             repeat(4) { for (d in listOf(0, 1, 2).shuffled(random)) { hear(d, 0..2, last = true); send(d) } }
 
             fun state(d: Int) = lists[d].content.value.let { it.entries.toSet() to it.removals.toSet() }
             assertEquals("seed $seed", state(0), state(1))
             assertEquals("seed $seed", state(1), state(2))
-            val urls = lists[0].entries.value.map { it.url }
-            assertEquals("Each page once, seed $seed", urls.size, urls.toSet().size)
-            assertTrue("What nobody removed is there, seed $seed", urls.containsAll(added - removed))
+            for ((id, it) in told) {
+                val isRemoved = it.removedAt > maxOf(it.changedAt, it.backAt) + apart
+                if (isRemoved) assertFalse("It was removed, seed $seed: $it", id in idsOn(0))
+                // Where it was removed while that was off, it was for that device alone
+                val isThere = it.removedAt == 0L && id in left || it.sureOf.values.any { at -> at > it.removedAt + apart }
+                if (isThere) assertTrue("Lost, seed $seed: $it", id in idsOn(0))
+            }
+            val pages = lists[0].entries.value.map { it.url }
+            assertEquals("Each page once, seed $seed", pages.toSet().size, pages.size)
+            assertEquals("seed $seed", idsOn(0).map { told.getValue(it).url }.toSet(), pages.toSet())
             val before = lists.map { it.content.value }
             for (d in 0..2) hear(d, 0..2, last = true)
             lists.forEachIndexed { d, list -> assertTrue("It is over, seed $seed", list.content.value === before[d]) }

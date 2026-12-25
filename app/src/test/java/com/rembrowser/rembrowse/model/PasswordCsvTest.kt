@@ -98,6 +98,11 @@ class PasswordCsvTest {
         val content = read("url,username,password\nhttps://a.example/x,u,first\nhttps://a.example/y,u,second\nhttps://a.example,U,other")!!
         assertEquals(listOf(login("https://a.example", "u", "second"), login("https://a.example", "U", "other")), content.logins)
         assertEquals(1, content.leftOut)
+
+        // Without a user name another password may be another account's
+        val nameless = read("url,username,password\nhttps://a.example,,first\nhttps://a.example,,second\nhttps://a.example,,first")!!
+        assertEquals(listOf(login("https://a.example", "", "first"), login("https://a.example", "", "second")), nameless.logins)
+        assertEquals(1, nameless.leftOut)
     }
 
     @Test

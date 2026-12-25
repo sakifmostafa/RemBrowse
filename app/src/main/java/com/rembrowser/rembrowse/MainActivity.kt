@@ -124,6 +124,7 @@ import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.HttpSyncServer
+import com.rembrowser.rembrowse.sync.PasswordSync
 import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
@@ -257,7 +258,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      */
     val androidPermissions = ActivityPermissionBridge(application)
 
-    /** Asks for the device's screen lock, before Settings shows a saved password. */
+    /** Asks for the device's screen lock, before Settings shows a saved password or syncs them. */
     val screenLock = AndroidScreenLock(application)
 
     /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
@@ -388,7 +389,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             defaultDeviceName = Build.MODEL,
-            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced), HistorySync(browser))
+            kinds = listOf(ReadingListSync(readingList), HistorySync(browser), PasswordSync(app.passwordStore)),
+            lock = screenLock
         )
         app.openSync = sync
         translation = TranslationViewModel(

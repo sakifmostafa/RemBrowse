@@ -27,11 +27,11 @@ class SyncStoreTest {
 
     @Test
     fun whatIsTurnedOnIsStillOn() {
-        val on = config.copy(rounds = mapOf("readinglist" to SyncRound("aaaa", 1_000), "later" to SyncRound("bbbb", 2_000)))
+        val on = config.copy(rounds = mapOf("readinglist" to SyncRound("aaaa"), "later" to SyncRound("bbbb")))
         store().saveConfig(on)
         assertEquals(on, store().loadConfig())
         store().saveConfig(on.copy(rounds = on.rounds - "readinglist"))
-        assertEquals(mapOf("later" to SyncRound("bbbb", 2_000)), store().loadConfig()?.rounds)
+        assertEquals(mapOf("later" to SyncRound("bbbb")), store().loadConfig()?.rounds)
     }
 
     @Test
@@ -45,7 +45,7 @@ class SyncStoreTest {
 
     @Test
     fun whatWasOnWithOtherDevicesIsNotOnWithTheNextOnes() {
-        val on = config.copy(rounds = mapOf("readinglist" to SyncRound("aaaa", 1_000)))
+        val on = config.copy(rounds = mapOf("readinglist" to SyncRound("aaaa")))
         store().saveConfig(on)
         store().saveConfig(null)
         assertNull(store().loadConfig())

@@ -77,6 +77,7 @@ internal fun List<ReadingListEntry>.toJson(): JSONArray {
                 .put("addedAt", entry.addedAtMillis)
                 .put("changedAt", entry.changedAtMillis)
                 .put("read", entry.read)
+                .putOpt("keptAt", entry.keptAtMillis.takeIf { it > 0 })
         )
     }
     return array
@@ -110,6 +111,7 @@ private fun parseEntry(obj: JSONObject?): ReadingListEntry? {
         title = obj.optString("title"),
         addedAtMillis = addedAt,
         changedAtMillis = obj.optLong("changedAt", addedAt),
-        read = obj.optBoolean("read", false)
+        read = obj.optBoolean("read", false),
+        keptAtMillis = obj.optLong("keptAt", 0L)
     )
 }

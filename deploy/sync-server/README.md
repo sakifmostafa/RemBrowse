@@ -1,8 +1,9 @@
 # RemBrowse sync server
 
-Keeps your bookmarks, reading list and history the same on your phone and laptop, lets each show the
-tabs open on the other, and sends pages between them. You run it yourself; RemBrowse has no server of its own for
-this, and sync is off until you turn it on in **Settings → Sync**.
+Keeps your bookmarks, reading list, history and saved passwords the same on your phone and laptop,
+lets each show the tabs open on the other, and sends pages between them. You run it yourself;
+RemBrowse has no server of its own for this, and sync is off until you turn it on in
+**Settings → Sync**.
 
 It is one small file for Node.js 22 with nothing to install, and stores a few files on disk.
 
@@ -10,8 +11,9 @@ It is one small file for Node.js 22 with nothing to install, and stores a few fi
 
 Everything is encrypted on your devices with a secret the server never gets. The server sees
 random names, sizes, times, which kinds of things each device syncs and your devices' IP addresses,
-not your bookmarks, history, tabs or device names. It could withhold or delete what it holds, or hand out an
-older copy. Your devices each keep everything they sync, so the server needs no backup.
+not your bookmarks, history, passwords, tabs or device names. It could withhold or delete what it
+holds, or hand out an older copy. Your devices each keep everything they sync, so the server needs
+no backup.
 
 ## Start it
 
@@ -52,6 +54,9 @@ It answers on `127.0.0.1:8475`, this computer only. Then give your devices a way
 Removing a device in Settings only takes it off the list: it still knows the key and the secret.
 To lock it out, turn sync off on your other devices, put a new `SYNC_KEY` in `.env`, run
 `docker compose up -d`, and set sync up again. What you have stays on the devices.
+
+If your passwords were synced, change the important ones: whoever can get into the device may have
+them all.
 
 ## Tests
 

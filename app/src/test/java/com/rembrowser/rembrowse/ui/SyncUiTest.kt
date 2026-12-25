@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,21 +21,29 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.rembrowser.rembrowse.data.FakePasswordKey
 import com.rembrowser.rembrowse.data.InMemorySecretStore
+import com.rembrowser.rembrowse.data.PasswordFiles
+import com.rembrowser.rembrowse.data.PasswordStore
+import com.rembrowser.rembrowse.data.value
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.fakes.FakePagePasswords
 import com.rembrowser.rembrowse.fakes.FakeReadingListStore
 import com.rembrowser.rembrowse.fakes.FakeSyncServer
+import com.rembrowser.rembrowse.fakes.InMemoryPasswordSettingsStore
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.LoginWithPassword
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.DeviceDocument
 import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
+import com.rembrowser.rembrowse.sync.PasswordSync
 import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncConfig
@@ -47,7 +56,11 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
+import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
+import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -61,6 +74,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -74,6 +88,9 @@ class SyncUiTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val server = FakeSyncServer()
     private val secret = ByteArray(32) { 7 }
@@ -81,6 +98,8 @@ class SyncUiTest {
     private lateinit var browser: BrowserViewModel
     private lateinit var sync: SyncViewModel
     private val readingList = ReadingListViewModel(FakeReadingListStore())
+    private val passwords by lazy { PasswordStore(folder.root, FakePasswordKey()) }
+    private val lock = FakeScreenLock()
 
     @After
     fun tearDown() = uiScope.cancel()
@@ -105,9 +124,14 @@ class SyncUiTest {
             InMemorySecretStore().apply { put("sync", SyncKeys(FakeSyncServer.KEY, secret).encode()) },
             { _, key -> server.at(key) }, uiScope, isPhone = false, defaultDeviceName = "Googlebook", worker = Dispatchers.Unconfined,
             kinds = listOf(
-                ReadingListSync(readingList.content, readingList::applySynced, worker = Dispatchers.Unconfined),
-                HistorySync(browser, worker = Dispatchers.Unconfined)
-            )
+                ReadingListSync(readingList, worker = Dispatchers.Unconfined),
+                HistorySync(browser, worker = Dispatchers.Unconfined),
+                PasswordSync(passwords, worker = Dispatchers.Unconfined)
+            ),
+            lock = lock
+        )
+        val savedPasswords = SavedPasswordsViewModel(
+            passwords, lock, FakePasswordClipboard(), PasswordFiles(composeRule.activity.contentResolver), uiScope, Dispatchers.Unconfined
         )
         composeRule.runOnUiThread { sync.setWindowShown(true) }
         composeRule.setContent {
@@ -122,6 +146,10 @@ class SyncUiTest {
                         versionName = "0.17.0",
                         onPickLocalXpi = {},
                         syncViewModel = sync,
+                        passwordsViewModel = PasswordsViewModel(
+                            FakePagePasswords(), passwords, InMemoryPasswordSettingsStore(), uiScope, Dispatchers.Unconfined
+                        ),
+                        savedPasswordsViewModel = savedPasswords,
                         paneViewport = { tab, modifier ->
                             Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) { Text(tab.displayTitle) }
                         },
@@ -251,10 +279,111 @@ class SyncUiTest {
     }
 
     @Test
+    fun passwordsTakeTheScreenLock_andSettingsSaysWhereTheyAre() {
+        passwords.save(LoginWithPassword("https://shop.example", "alice", "hunter2")).value()
+        launch(on = true)
+        fun answerLock(isOpen: Boolean) {
+            composeRule.runOnUiThread { lock.answer(isOpen) }
+            settle()
+        }
+        openSettings()
+        val row = composeRule.onNodeWithTag("sync_passwords")
+        lock.isSet = false
+        row.performScrollTo().assertIsOff().performClick()
+        composeRule.onNodeWithText("Set up a screen lock first").assertExists()
+        picture("passwords-no-lock")
+        composeRule.onNodeWithText("OK").performClick()
+        composeRule.onNodeWithText("Set up a screen lock first").assertDoesNotExist()
+
+        lock.isSet = true
+        row.performClick()
+        answerLock(isOpen = false)
+        row.assertIsOff()
+        assertTrue(server.docs.keys.none { it.endsWith("-passwords") })
+        row.performClick()
+        answerLock(isOpen = true)
+        row.assertIsOn()
+        assertTrue(server.docs.keys.any { it.endsWith("/bbbbbbbbbbbbbbbb-passwords") })
+        picture("passwords")
+
+        composeRule.onNodeWithTag("sync_add_device").performScrollTo().performClick()
+        settle(1)
+        composeRule.onNodeWithTag("sync_pairing_code").assertDoesNotExist()
+        answerLock(isOpen = true)
+        composeRule.onNodeWithTag("sync_pairing_code").assertExists()
+        composeRule.onNodeWithText("your passwords too", substring = true).assertExists()
+        picture("passwords-code")
+        composeRule.onNodeWithText("Done").performClick()
+
+        composeRule.runOnUiThread { browser.openSettings(SettingsSection.PASSWORDS) }
+        settle(1)
+        composeRule.onNodeWithText("here and on the devices you sync them with", substring = true).performScrollTo()
+        picture("passwords-settings")
+        composeRule.onNodeWithTag("password_login_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("password_delete").performClick()
+        composeRule.onNodeWithText("It is also deleted on the devices you sync your passwords with.", substring = true).assertExists()
+        picture("passwords-delete")
+    }
+
+    @Test
+    fun beforeWhatMayBeTheOnlyCopyIsDeleted_itAsks() {
+        launch(on = true)
+        val phones = "${SyncRoom(secret).name}/aaaaaaaaaaaaaaaa"
+        openSettings()
+        composeRule.onNodeWithTag("sync_turn_off").performScrollTo().performClick()
+        settle(1)
+        composeRule.onNodeWithText("This device stops syncing and its data is deleted from the server. What you have on it stays.").assertExists()
+        picture("turn-off")
+        composeRule.onNodeWithTag("sync_question_cancel").performClick()
+        settle(1)
+        composeRule.onNodeWithText("This device: Googlebook").assertExists()
+
+        // The phone syncs what this device doesn't
+        server.docs["$phones-passwords"] = 901L to byteArrayOf(1)
+        server.docs["$phones-readinglist"] = 902L to byteArrayOf(1)
+        composeRule.runOnUiThread { sync.syncNow() }
+        settle()
+        fun remove() {
+            composeRule.onNodeWithContentDescription("Remove Pixel 9").performScrollTo().performClick()
+            settle(1)
+        }
+        remove()
+        composeRule.onNodeWithText("Remove Pixel 9?").assertExists()
+        composeRule.onNodeWithText("everything Pixel 9 has synced: reading list, passwords.", substring = true).assertExists()
+        picture("remove")
+        composeRule.onNodeWithTag("sync_question_cancel").performClick()
+        settle()
+        assertEquals(3, server.docs.keys.count { it.startsWith(phones) })
+        remove()
+        composeRule.onNodeWithTag("sync_question_confirm").performClick()
+        settle()
+        assertTrue(server.docs.keys.none { it.startsWith(phones) })
+        composeRule.onNodeWithTag("sync_question").assertDoesNotExist()
+        composeRule.onNodeWithText("Pixel 9").assertDoesNotExist()
+    }
+
+    @Test
+    fun withoutTheServer_turningOffSaysThatItCannotTell() {
+        server.isDown = true
+        launch(on = true)
+        openSettings()
+        composeRule.onNodeWithTag("sync_turn_off").performScrollTo().performClick()
+        settle(1)
+        composeRule.onNodeWithText("RemBrowse can't reach the server to see whether it has anything", substring = true).assertExists()
+        picture("turn-off-unsure")
+        composeRule.onNodeWithTag("sync_question_confirm").performClick()
+        settle()
+        composeRule.onNodeWithText("Sync is off. The server couldn't be reached", substring = true).assertExists()
+    }
+
+    @Test
     fun aCodeIsShownForAnotherDevice() {
         launch(on = true)
         openSettings()
         composeRule.onNodeWithTag("sync_add_device").performScrollTo().performClick()
+        settle(1)
+        composeRule.onNodeWithTag("sync_pairing_code").assertDoesNotExist()
+        composeRule.runOnUiThread { lock.answer(true) }
         settle(1)
         composeRule.onNodeWithTag("sync_pairing_code").assertExists()
         assertEquals(1, server.pairs.size)

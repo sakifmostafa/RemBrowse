@@ -51,10 +51,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.rembrowser.rembrowse.sync.SyncAddress
 import com.rembrowser.rembrowse.sync.SyncDocs
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.SyncNotice
+import com.rembrowser.rembrowse.viewmodel.SyncQuestion
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.SyncedDevice
 import kotlinx.coroutines.delay
@@ -70,7 +73,9 @@ class SyncActions(
     val onSetSynced: (kind: String, on: Boolean) -> Unit = { _, _ -> },
     val onShowPairingCode: () -> Unit = {},
     val onClosePairing: () -> Unit = {},
+    val onDismissScreenLockNote: () -> Unit = {},
     val onRemoveDevice: (deviceId: String) -> Unit = {},
+    val onAnswer: (Boolean) -> Unit = {},
     val onOpenPage: (url: String) -> Unit = {}
 )
 
@@ -79,7 +84,8 @@ private enum class SyncStart { FIRST, ADD }
 /** What is only synced once it is turned on here, by the name of its [com.rembrowser.rembrowse.sync.SyncedKind]. */
 private enum class KindRow(val kind: String, val title: String, val description: String) {
     READING_LIST(SyncDocs.READING_LIST, "Reading list", "The same pages to read later on every device"),
-    HISTORY(SyncDocs.HISTORY, "History", "The pages you visit, listed on every device")
+    HISTORY(SyncDocs.HISTORY, "History", "The pages you visit, listed on every device"),
+    PASSWORDS(SyncDocs.PASSWORDS, "Passwords", "The same saved passwords on every device")
 }
 
 /** How many of a device's tabs are listed before Show all. */
@@ -92,9 +98,9 @@ private const val TABS_SHOWN = 5
 @Composable
 fun SyncSettingsSection(state: SyncUiState, actions: SyncActions) {
     Text(
-        text = "Keeps your bookmarks, reading list and history the same on your phone and laptop, shows the pages open on each, and " +
-            "sends pages between them. It goes through a sync server you run yourself, encrypted so that not even the server can " +
-            "read it. Passwords and terminal hosts are never synced.",
+        text = "Keeps your bookmarks, reading list, history and passwords the same on your phone and laptop, shows the pages open on " +
+            "each, and sends pages between them. It goes through a sync server you run yourself, encrypted so that not even the " +
+            "server can read it. Terminal hosts are never synced.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -229,7 +235,6 @@ private fun HttpWarning(address: String?) {
 @Composable
 private fun SyncOn(state: SyncUiState, actions: SyncActions) {
     val colors = MaterialTheme.colorScheme
-    var turningOff by rememberSaveable { mutableStateOf(false) }
 
     GroupTitle("This device: ${state.deviceName}")
     Text(
@@ -246,7 +251,7 @@ private fun SyncOn(state: SyncUiState, actions: SyncActions) {
         modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
     ) {
         RemOutlinedButton(onClick = actions.onSyncNow, modifier = Modifier.testTag("sync_now")) { Text("Sync now") }
-        TextButton(onClick = { turningOff = true }, enabled = !state.isBusy, modifier = Modifier.testTag("sync_turn_off")) {
+        TextButton(onClick = actions.onTurnOff, enabled = !state.isBusy, modifier = Modifier.testTag("sync_turn_off")) {
             Text("Turn off sync")
         }
     }
@@ -301,21 +306,47 @@ private fun SyncOn(state: SyncUiState, actions: SyncActions) {
         state.devices.forEach { device -> DeviceCard(device, actions) }
     }
 
-    state.pairingCode?.let { PairingDialog(it, state.address.orEmpty(), actions.onClosePairing) }
-    if (turningOff) {
-        AlertDialog(
-            onDismissRequest = { turningOff = false },
-            title = { Text("Turn off sync?") },
-            text = { Text("This device stops syncing and its data is deleted from the server. What you have on it stays.") },
-            confirmButton = {
-                PrimaryDialogButton("Turn off", modifier = Modifier.testTag("sync_turn_off_confirm")) {
-                    turningOff = false
-                    actions.onTurnOff()
-                }
-            },
-            dismissButton = { TextButton(onClick = { turningOff = false }) { Text("Cancel") } }
-        )
+    state.pairingCode?.let {
+        PairingDialog(it, state.address.orEmpty(), withPasswords = SyncDocs.PASSWORDS in state.kinds, onClose = actions.onClosePairing)
     }
+    if (state.needsScreenLock) {
+        ScreenLockNote("syncs your passwords, or adds a device that gets them", onDismiss = actions.onDismissScreenLockNote)
+    }
+    state.question?.let { QuestionDialog(it, actions.onAnswer) }
+}
+
+@Composable
+private fun QuestionDialog(question: SyncQuestion, onAnswer: (Boolean) -> Unit) {
+    val isTurningOff = question is SyncQuestion.TurnOff
+    ConfirmDialog(
+        title = when (question) {
+            is SyncQuestion.TurnOff -> "Turn off sync?"
+            is SyncQuestion.Remove -> "Remove ${question.device.name}?"
+        },
+        text = listOfNotNull(
+            "This device stops syncing and its data is deleted from the server. What you have on it stays.".takeIf { isTurningOff },
+            ("RemBrowse can't reach the server to see whether it has anything that this device doesn't. " +
+                "If you aren't sure, cancel and try again later.").takeIf { question is SyncQuestion.TurnOff && question.isUnsure },
+            lossText(question).takeIf { question.kinds.isNotEmpty() }
+        ).joinToString("\n\n"),
+        confirmLabel = if (isTurningOff) "Turn off" else "Remove",
+        onConfirm = { onAnswer(true) },
+        onDismiss = { onAnswer(false) },
+        isDestructive = question.kinds.isNotEmpty(),
+        testTag = "sync_question"
+    )
+}
+
+/** What this device doesn't have of what is to be deleted. */
+private fun lossText(question: SyncQuestion): String {
+    val names = listOf(SyncDocs.BOOKMARKS to "bookmarks") + KindRow.entries.map { it.kind to it.title.lowercase() }
+    val lost = names.filter { (kind, _) -> kind in question.kinds }.joinToString { (_, name) -> name }
+    val whose = when (question) {
+        is SyncQuestion.TurnOff -> "it"
+        is SyncQuestion.Remove -> question.device.name
+    }
+    return "This device doesn't have everything $whose has synced: $lost. If no other device has it either, it is gone for good. " +
+        "To keep it, cancel and sync it to this device first."
 }
 
 @Composable
@@ -368,9 +399,11 @@ private fun DeviceCard(device: SyncedDevice, actions: SyncActions) {
 }
 
 @Composable
-private fun PairingDialog(code: String, address: String, onClose: () -> Unit) {
+private fun PairingDialog(code: String, address: String, withPasswords: Boolean, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
+        // Kept out of screenshots and the list of recent apps: the code is all it takes
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Add a device") },
         text = {
             Column(
@@ -388,7 +421,10 @@ private fun PairingDialog(code: String, address: String, onClose: () -> Unit) {
                         .semantics { contentDescription = "Code: " + code.replace("-", "").toList().joinToString(" ") }
                         .testTag("sync_pairing_code")
                 )
-                Text("Whoever types it gets everything your devices sync, so show it to nobody else.")
+                Text(
+                    "Whoever types it gets everything your devices sync, " +
+                        (if (withPasswords) "your passwords too, " else "") + "so show it to nobody else."
+                )
             }
         },
         confirmButton = { PrimaryDialogButton("Done", onClick = onClose) }

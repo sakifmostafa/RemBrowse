@@ -82,6 +82,7 @@ internal object SyncDocs {
     const val BOOKMARKS = "bookmarks"
     const val READING_LIST = "readinglist"
     const val HISTORY = "history"
+    const val PASSWORDS = "passwords"
     fun name(deviceId: String, kind: String) = "$deviceId-$kind"
     fun deviceOf(docId: String) = docId.substringBefore('-')
     fun kindOf(docId: String) = docId.substringAfter('-')

@@ -33,7 +33,7 @@ class ReadingListStoreTest {
     @Test
     fun everyPartOfAnEntry_loadsBack() {
         val entries = listOf(
-            ReadingListEntry("a", "https://one.example/", "One", addedAtMillis = 1_000, changedAtMillis = 5_000, read = true),
+            ReadingListEntry("a", "https://one.example/", "One", addedAtMillis = 1_000, changedAtMillis = 5_000, read = true, keptAtMillis = 9),
             ReadingListEntry("b", "https://two.example/", "", addedAtMillis = 2_000)
         )
         val content = ReadingListContent(entries, listOf(ReadingListRemoval("c", 7_000)))

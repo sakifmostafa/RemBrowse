@@ -6,6 +6,8 @@ import com.rembrowser.rembrowse.model.ReadingListContent.Companion.changeAfter
 import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.ReadingListNotice
 import com.rembrowser.rembrowse.model.inReadingOrder
+import com.rembrowser.rembrowse.sync.ReadingListRules
+import com.rembrowser.rembrowse.sync.SyncedReadingList
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,15 +18,15 @@ class ReadingListViewModel(
     private val store: ReadingListStore,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long = System::currentTimeMillis
-) {
+) : SyncedReadingList {
     private val _content = MutableStateFlow(store.load().withoutOldRemovals(clock()))
 
     /** With the removals, which nothing on screen shows. */
-    val content: StateFlow<ReadingListContent> = _content.asStateFlow()
+    override val content: StateFlow<ReadingListContent> = _content.asStateFlow()
 
-    private val _entries = MutableStateFlow(content.value.entries.inReadingOrder())
+    private val _entries = MutableStateFlow(shownOf(content.value))
 
-    /** Unread first; see [inReadingOrder]. */
+    /** Each page once, and unread first; see [inReadingOrder]. */
     val entries: StateFlow<List<ReadingListEntry>> = _entries.asStateFlow()
 
     private val _notice = MutableStateFlow<ReadingListNotice?>(null)
@@ -33,6 +35,9 @@ class ReadingListViewModel(
 
     /** The entry removed last, for as long as its note offers to bring it back. */
     private var removed: ReadingListEntry? = null
+
+    /** What is removed while the list isn't synced says nothing to the other devices. Until that is known it may be. */
+    private var isSynced = true
 
     /** Saves a page or a link. One that was read becomes unread again; one still unread stays as it is. */
     fun add(url: String, title: String?) {
@@ -61,7 +66,7 @@ class ReadingListViewModel(
 
     fun remove(id: String) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
-        set(content.value.without(id, clock()))
+        set(content.value.without(id, clock(), isNoted = isSynced))
         show(ReadingListNotice.Kind.REMOVED)
         removed = entry
     }
@@ -85,13 +90,18 @@ class ReadingListViewModel(
         _notice.value = ReadingListNotice(kind, ++noticeSerial)
     }
 
-    /** Shows and keeps [synced]: [content] brought together with the other devices'. */
-    fun applySynced(synced: ReadingListContent) = set(synced)
+    override fun setSynced(isSynced: Boolean) {
+        this.isSynced = isSynced
+    }
+
+    override fun applySynced(synced: ReadingListContent) = set(synced)
 
     private fun set(changed: ReadingListContent) {
         val content = changed.withoutOldRemovals(clock()).copy(entries = changed.entries.inReadingOrder())
         _content.value = content
-        _entries.value = content.entries
+        _entries.value = shownOf(content)
         store.save(content)
     }
+
+    private fun shownOf(content: ReadingListContent) = ReadingListRules.shown(content.entries).inReadingOrder()
 }

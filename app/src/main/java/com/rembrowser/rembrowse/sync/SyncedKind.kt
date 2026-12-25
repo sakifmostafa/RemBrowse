@@ -27,8 +27,14 @@ interface SyncedKind {
     val gapMillis: Long get() = 0
 
     /**
+     * Whether it takes the screen lock to turn this on, and to add a device while any has it on:
+     * whoever adds one gets all that is synced.
+     */
+    val isSecret: Boolean get() = false
+
+    /**
      * Told a moment after each start, and whenever it changes, whether this is on: with the
-     * [marker] of the devices it is synced with, or null.
+     * [marker] of the devices it is synced with, or null. While it is off, nothing is noted for them.
      */
     fun syncedWith(marker: Marker?) = Unit
 
@@ -47,6 +53,13 @@ interface SyncedKind {
      * done in this [round]. Throws a [SyncException] as that does.
      */
     suspend fun document(round: SyncRound): ByteArray?
+
+    /**
+     * Whether what is here has all that this device's document says. It hasn't if it can't be read,
+     * or was lost and is not yet back. The document may then be all there is left of it, and stays
+     * on the server though this was turned off.
+     */
+    suspend fun hasAllItSent(): Boolean
 }
 
 /** Makes marks that stand for a text where that must not be read. */
@@ -61,6 +74,10 @@ class KindDocument internal constructor(
     val isOwn: Boolean,
     private val opened: () -> ByteArray?
 ) {
+    /** Whether what it says is known by now. */
+    var isRead = false
+        internal set
+
     /** For the caller to wipe; null when it can't be opened. */
     fun open(): ByteArray? = opened()
 }
@@ -84,6 +101,7 @@ internal fun JSONObject.toDocument(): ByteArray {
 internal fun KindDocument.json(): JSONObject? = open()?.let(SyncCrypto::unzip)
     ?.let { runCatching { JSONObject(it) }.getOrNull() }
     ?.takeIf { it.optInt("v") in 1..DeviceDocument.VERSION }
+    ?.also { isRead = true }
 
 /** The same as the server's answer to a document that is too large. */
 internal const val TOO_MUCH = "There is more to sync than the server takes."

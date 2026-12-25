@@ -9,9 +9,10 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Notes what the user takes out of the history while it is synced, for [HistorySync] to have it
  * taken out on their other devices. While it isn't synced nothing is noted: it would only say that
- * there was something to take out. Main thread only.
+ * there was something to take out. What was noted before is kept, as a device that was away has not
+ * heard of it. Main thread only.
  */
-class HistoryRemovals(saved: HistoryMarks, private val save: (HistoryMarks) -> Unit) {
+class HistoryRemovals(private val saved: HistoryMarks, private val save: (HistoryMarks) -> Unit) {
     private val _marks = MutableStateFlow(saved)
     val marks: StateFlow<HistoryMarks> = _marks.asStateFlow()
 
@@ -60,10 +61,12 @@ class HistoryRemovals(saved: HistoryMarks, private val save: (HistoryMarks) -> U
     }
 
     /** Told a moment after each start whether the history is synced, and whenever that changes. */
-    internal fun syncedWith(marker: Marker?) {
+    internal fun syncedWith(marker: Marker?, now: Long) {
         this.marker = marker
         if (marker == null) {
-            set(HistoryMarks(syncRound = marks.value.syncRound))
+            // If it was cleared before this was known, it was cleared here alone
+            val noted = if (early != null) saved else marks.value
+            set(noted.copy(removed = noted.removed.filterValues { it >= now - KEEP_REMOVALS_MILLIS }))
         } else {
             early?.forEach { (url, at) -> note(url, at, marker) }
         }

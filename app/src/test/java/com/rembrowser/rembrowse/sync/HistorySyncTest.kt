@@ -32,7 +32,7 @@ class HistorySyncTest {
         const val KIND = SyncDocs.HISTORY
         const val MINUTE = 60_000L
         const val YEAR = 365L * 24 * 60 * MINUTE
-        val ROUND = SyncRound("r", since = 0)
+        val ROUND = SyncRound("r")
         fun address(name: String) = "https://$name.example/"
     }
 
@@ -279,22 +279,60 @@ class HistorySyncTest {
         room.settleAll()
         assertEquals(listOf("three"), b.pages)
 
+        val marks = b.saved.marks
+        assertEquals(1, marks.removed.size)
         b.device.turn(KIND, false)
         assertEquals(listOf("${a.device.id}-$KIND"), room.docs(KIND))
         assertEquals(listOf("three"), b.pages)
-        assertTrue(b.saved.marks.removed.isEmpty())
         b.remove("three")
         b.browser.clearHistory()
         b.visit("four")
-        assertEquals(0L, b.saved.marks.clearedAt)
-        assertTrue(b.saved.marks.removed.isEmpty())
+        assertEquals(marks, b.saved.marks)
+        // Nor in the moment after a start, when it isn't known yet
+        b.device.restart()
+        b.remove("four")
+        b.browser.clearHistory()
+        b.visit("four")
         room.settleAll()
+        assertEquals(marks, b.saved.marks)
         assertEquals(listOf("three"), a.pages)
 
         // What was taken out on this one alone comes back from the other
         b.device.turn(KIND)
         room.settleAll()
         visitors.forEach { assertEquals(listOf("four", "three"), it.pages) }
+    }
+
+    @Test
+    fun whatTheOthersHaveNotHeardOfIsNotBackAfterItWasTurnedOffAndOn() = runTest {
+        for (isCleared in listOf(false, true)) {
+            val (room, visitors) = devices("Laptop", "Phone")
+            val (a, b) = visitors
+            room.join(a.device, b.device)
+            visitors.forEach { it.device.turn(KIND) }
+            listOf("one", "two").forEach { a.visit(it); room.settle(1_000) }
+            room.settleAll()
+            b.device.sync.setWindowShown(false)
+            if (isCleared) a.browser.clearHistory() else a.remove("one")
+            room.settleAll()
+            a.device.turn(KIND, false)
+            a.device.restart()
+            room.settleAll()
+            a.device.turn(KIND)
+            b.device.sync.setWindowShown(true)
+            room.settleAll()
+            visitors.forEach { assertEquals(if (isCleared) emptyList() else listOf("two"), it.pages) }
+            visitors.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun marksOfAHistoryThatIsNoLongerSyncedGoAfterAYear() {
+        val removals = HistoryRemovals(HistoryMarks(7, removed("a" to 100, "b" to 200), "r")) {}
+        removals.syncedWith(null, now = YEAR + 100)
+        assertEquals(2, removals.marks.value.removed.size)
+        removals.syncedWith(null, now = YEAR + 101)
+        assertEquals(HistoryMarks(7, removed("b" to 200), "r"), removals.marks.value)
     }
 
     @Test
@@ -429,73 +467,101 @@ class HistorySyncTest {
     @Test
     fun aDocumentThatCannotBeReadIsLeftAlone() {
         val here = synced(entry("a", 10))
-        for (bytes in listOf(null, byteArrayOf(1, 2), SyncCrypto.zip("{}"), SyncCrypto.zip("""{"v":9,"clearedAt":99}"""), SyncCrypto.zip("""{"v":1,"entries":[3,{}],"removed":7}"""))) {
+        val others = listOf("{}", """{"v":9,"clearedAt":99}""", """{"v":1,"entries":[3,{}],"removed":7}""").map { SyncCrypto.zip(it) }
+        for (bytes in listOf(null, byteArrayOf(1, 2)) + others) {
             runBlocking { kindOf(here, 0).bringTogether(listOf(KindDocument(false) { bytes }), ROUND) }
             assertEquals(listOf(entry("a", 10)), here.history.value)
         }
     }
 
     /**
-     * Three devices with clocks minutes apart, each with the browser as the app has it: they visit
-     * and take out, hear from each other in any order and also of older documents, are away for a
-     * while, and turn it off and on.
+     * Three devices, each with the browser as the app has it: they visit and take out, hear from each
+     * other in any order and also of older documents, are away for a while, and turn it off for a
+     * while; half of the times with clocks that are minutes apart.
      */
     @Test
     fun devicesAlwaysAgreeInTheEnd() = runBlocking {
         repeat(150) { seed ->
             val random = Random(seed)
             var time = SyncedDevices.START
-            val ahead = List(3) { random.nextLong(-10, 10) * MINUTE }
-            val rounds = Array(3) { SyncRound("round-$it", time) }
+            // How far one clock may be ahead of another
+            val apart = if (seed % 2 == 0) 0 else 20 * MINUTE
+            val ahead = List(3) { if (apart == 0L) 0 else random.nextLong(-apart / 2, apart / 2) }
+            val rounds = Array(3) { SyncRound("round-$it") }
+            val isOn = BooleanArray(3) { true }
             val engines = List(3) { FakeBrowserEngine() }
             val browsers = List(3) { d ->
                 BrowserViewModel(engines[d], FakeBrowserStateRepository(), historyStore = Saved(), clock = { time + ahead[d] })
             }
             val kinds = List(3) { d -> HistorySync(browsers[d], { time + ahead[d] }, Dispatchers.Unconfined).also { it.syncedWith(room) } }
-            // Every document there ever was, the last being what the server has
+            // Every document there ever was, and those the server has
             val sent = List(3) { mutableListOf<ByteArray>() }
+            val onServer = arrayOfNulls<ByteArray>(3)
+            // By the clock on the wall: when a page was last visited, and last taken out on a device that had the history synced
+            val visited = mutableMapOf<String, Long>()
+            val gone = mutableMapOf<String, Long>()
 
-            suspend fun send(d: Int) { kinds[d].document(rounds[d])?.let { sent[d] += it } }
+            fun visit(d: Int, name: String, title: String) {
+                engines[d].sessions.getValue(browsers[d].uiState.value.activeTabId!!).simulatePageLoad(address(name), title)
+                visited[address(name)] = time
+                assertEquals("What was just opened is there, seed $seed", address(name), browsers[d].history.value.first().url)
+            }
+
+            suspend fun send(d: Int) { if (isOn[d]) kinds[d].document(rounds[d])?.let { sent[d] += it; onServer[d] = it } }
             suspend fun hear(d: Int, from: Iterable<Int>, last: Boolean) = kinds[d].bringTogether(
                 from.filter { it != d }.mapNotNull { other ->
-                    sent[other].let { if (last) it.lastOrNull() else it.randomOrNull(random) }?.let { KindDocument(false) { it.copyOf() } }
+                    (if (last) onServer[other] else sent[other].randomOrNull(random))?.let { KindDocument(false) { it.copyOf() } }
                 }, rounds[d]
             )
 
-            repeat(60) { step ->
-                time += random.nextLong(2 * MINUTE)
+            fun turn(d: Int, on: Boolean) {
+                isOn[d] = on
+                kinds[d].syncedWith(if (on) room else null)
+                onServer[d] = null
+                if (on) rounds[d] = SyncRound("round-$d-$time")
+            }
+
+            repeat(60) {
+                time += random.nextLong(1, 2 * MINUTE)
                 val d = random.nextInt(3)
                 val browser = browsers[d]
                 when (random.nextInt(14)) {
-                    0, 1, 2, 3 -> {
-                        val name = "p${random.nextInt(10)}"
-                        engines[d].sessions.getValue(browser.uiState.value.activeTabId!!).simulatePageLoad(address(name), "t${random.nextInt(3)}")
-                        assertEquals("What was just opened is there, seed $seed", address(name), browser.history.value.first().url)
+                    0, 1, 2, 3 -> visit(d, "p${random.nextInt(10)}", "t${random.nextInt(3)}")
+                    4, 5 -> browser.history.value.randomOrNull(random)?.let {
+                        browser.removeHistoryEntry(it.url)
+                        if (isOn[d]) gone[it.url] = time
                     }
-                    4, 5 -> browser.history.value.randomOrNull(random)?.let { browser.removeHistoryEntry(it.url) }
-                    6 -> if (random.nextInt(3) == 0) browser.clearHistory()
+                    6 -> if (random.nextInt(3) == 0) {
+                        browser.clearHistory()
+                        if (isOn[d]) visited.keys.forEach { gone[it] = time }
+                    }
                     7, 8 -> send(d)
-                    9, 10, 11, 12 -> hear(d, (0..2).shuffled(random).take(1 + random.nextInt(2)), last = random.nextBoolean())
-                    else -> if (random.nextInt(3) == 0) {
-                        kinds[d].syncedWith(null)
-                        if (random.nextBoolean()) browser.history.value.randomOrNull(random)?.let { browser.removeHistoryEntry(it.url) }
-                        rounds[d] = SyncRound("round-$d-$step", time + ahead[d])
-                        kinds[d].syncedWith(room)
-                    }
+                    9, 10, 11, 12 -> if (isOn[d]) hear(d, (0..2).shuffled(random).take(1 + random.nextInt(2)), last = random.nextBoolean())
+                    else -> if (random.nextBoolean()) turn(d, !isOn[d])
                 }
             }
+            for (d in 0..2) if (!isOn[d]) turn(d, true)
+            // Each page's last visit counts, unless one of them has it noted that it was taken out since
+            val marks = browsers.map { it.historyRemovals.marks.value }
+            val expected = browsers.flatMap { it.history.value }.groupBy { it.url }.mapValues { (_, entries) -> entries.maxOf { it.visitedAtMillis } }
+                .filter { (url, at) -> at > marks.maxOf { maxOf(it.clearedAt, it.removed[room.markOf(url)] ?: 0) } }
             repeat(4) { for (d in listOf(0, 1, 2).shuffled(random)) { hear(d, 0..2, last = true); send(d) } }
 
             fun state(d: Int) = browsers[d].history.value to browsers[d].historyRemovals.marks.value.copy(syncRound = null)
             assertEquals("seed $seed", state(0), state(1))
             assertEquals("seed $seed", state(1), state(2))
+            assertEquals("seed $seed", expected, browsers[0].history.value.associate { it.url to it.visitedAtMillis })
+            // By another clock, and a moment later than what it follows
+            for ((url, at) in gone) if (at > visited.getValue(url) + apart + (if (apart > 0) 1_000 else 0)) {
+                assertFalse("It was taken out, seed $seed", url in expected)
+            }
             val before = browsers.map { it.history.value }
             for (d in 0..2) hear(d, 0..2, last = true)
             browsers.forEachIndexed { d, browser -> assertTrue("It is over, seed $seed", browser.history.value === before[d]) }
 
             // A visit made after all that is on all of them, whatever the clocks say
             val name = "p${random.nextInt(10)}"
-            engines[0].sessions.getValue(browsers[0].uiState.value.activeTabId!!).simulatePageLoad(address(name), "last")
+            visit(0, name, "last")
             send(0)
             for (d in 1..2) {
                 hear(d, 0..0, last = true)

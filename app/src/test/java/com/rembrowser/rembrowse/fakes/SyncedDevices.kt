@@ -6,6 +6,8 @@ import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
 import com.rembrowser.rembrowse.sync.SyncedKind
+import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
+import com.rembrowser.rembrowse.viewmodel.ScreenLock
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncedBrowser
 import kotlinx.coroutines.CoroutineDispatcher
@@ -40,6 +42,7 @@ class SyncedDevices(private val test: TestScope) {
     inner class Device(
         val name: String,
         private val clockAhead: Long = 0,
+        private val lock: ScreenLock? = null,
         private val kinds: Device.() -> List<SyncedKind> = { emptyList() }
     ) {
         val browser = FakeSyncedBrowser()
@@ -55,7 +58,7 @@ class SyncedDevices(private val test: TestScope) {
 
         private fun start() = SyncViewModel(
             browser, store, secrets, { _, key -> server.at(key) }, test.backgroundScope, isPhone = false, defaultDeviceName = name,
-            clock = ::now, worker = worker, kinds = kinds()
+            clock = ::now, worker = worker, kinds = kinds(), lock = lock
         )
 
         /** Another window, or another start of RemBrowse. */
@@ -83,6 +86,7 @@ class SyncedDevices(private val test: TestScope) {
                 sync.setUp("sync.example.com", FakeSyncServer.KEY, "")
             } else {
                 first.sync.showPairingCode()
+                (first.lock as? FakeScreenLock)?.takeIf { it.isSet }?.answer()
                 settle(100)
                 sync.join("sync.example.com", checkNotNull(first.state.pairingCode) { "${first.state.error}" }, "")
             }

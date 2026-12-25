@@ -168,6 +168,7 @@ import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
 import com.rembrowser.rembrowse.ui.components.SettingsPage
 import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncNoticeBar
+import com.rembrowser.rembrowse.sync.SyncDocs
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.ui.components.TabDragGhost
 import com.rembrowser.rembrowse.ui.components.TabDragState
@@ -522,14 +523,16 @@ fun RemBrowseScreen(
             SyncActions(
                 onSetUp = sync::setUp,
                 onJoin = sync::join,
-                onTurnOff = sync::turnOff,
+                onTurnOff = sync::askToTurnOff,
                 onSyncNow = sync::syncNow,
                 onSetSyncBookmarks = sync::setSyncBookmarks,
                 onSetShareTabs = sync::setShareTabs,
                 onSetSynced = sync::setSynced,
                 onShowPairingCode = sync::showPairingCode,
                 onClosePairing = sync::closePairing,
-                onRemoveDevice = sync::removeDevice,
+                onDismissScreenLockNote = sync::dismissScreenLockNote,
+                onRemoveDevice = sync::askToRemove,
+                onAnswer = sync::answer,
                 onOpenPage = { url -> browserViewModel.openNewTab(url) }
             )
         } ?: SyncActions()
@@ -567,9 +570,10 @@ fun RemBrowseScreen(
         } ?: PagePasswordActions()
     }
     val passwordFiles = rememberPasswordFilePicker(savedPasswordsViewModel)
+    val syncsPasswords = syncState != null && SyncDocs.PASSWORDS in syncState.kinds
     val passwordSettings: (@Composable () -> Unit)? =
         if (passwordsViewModel != null && savedPasswordsViewModel != null) {
-            { PasswordSettingsSection(passwordsViewModel, savedPasswordsViewModel, passwordFiles) }
+            { PasswordSettingsSection(passwordsViewModel, savedPasswordsViewModel, passwordFiles, syncsPasswords) }
         } else {
             null
         }
@@ -1633,7 +1637,7 @@ fun RemBrowseScreen(
     translation?.takeIf { it.dialog != null }?.let { TranslateDialog(state = it, actions = translationActions) }
 
     // Here, not in the section: two panes can both show it
-    savedPasswordsViewModel?.takeUnless { pictureInPicture }?.let { SavedPasswordDialogs(it) }
+    savedPasswordsViewModel?.takeUnless { pictureInPicture }?.let { SavedPasswordDialogs(it, syncsPasswords) }
 
     chrome.pageToSend?.let { page ->
         SendToDeviceDialog(

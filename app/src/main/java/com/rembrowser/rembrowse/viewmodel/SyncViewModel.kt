@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val TAG = "Sync"
@@ -73,9 +74,24 @@ data class SyncUiState(
     /** What went wrong with that, or with syncing. */
     val error: String? = null,
     /** The code to type on a new device, while it can be used. */
-    val pairingCode: String? = null
+    val pairingCode: String? = null,
+    /** The user wanted something that needs a screen lock, and this device has none. */
+    val needsScreenLock: Boolean = false,
+    val question: SyncQuestion? = null
 ) {
     val isOn: Boolean get() = address != null
+}
+
+/**
+ * What the user is asked before a device's documents are deleted. Of [kinds] this device doesn't
+ * have all that they say: they may be the only copy, as of what was on a phone that broke.
+ */
+sealed interface SyncQuestion {
+    val kinds: Set<String>
+
+    /** With [isUnsure] there may be more: the server couldn't be asked what it has. */
+    data class TurnOff(override val kinds: Set<String>, val isUnsure: Boolean = false) : SyncQuestion
+    data class Remove(val device: SyncedDevice, override val kinds: Set<String>) : SyncQuestion
 }
 
 /** A few words on a page sent or arrived. [tabId] is the tab a page that arrived was opened in. */
@@ -114,7 +130,9 @@ class SyncViewModel(
     private val newId: () -> String = SyncCrypto::newId,
     private val worker: CoroutineDispatcher = Dispatchers.IO,
     /** What else can be kept the same, each when the user turns it on. */
-    private val kinds: List<SyncedKind> = emptyList()
+    private val kinds: List<SyncedKind> = emptyList(),
+    /** What a [SyncedKind.isSecret] asks for. */
+    private val lock: ScreenLock? = null
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -146,6 +164,7 @@ class SyncViewModel(
     private val sending = Mutex()
     private val changed = Channel<Unit>(Channel.CONFLATED)
     private val kindDocs = SyncedKinds(kinds, clock, worker, ::sendIn)
+    private val secretKinds = kinds.filter { it.isSecret }.mapTo(HashSet()) { it.name }
 
     /** This device's document without its tabs as last sent, and when tabs last were. */
     private var sentWithoutTabs: String? = null
@@ -180,7 +199,12 @@ class SyncViewModel(
         show(config)
         val keys = loaded.second
         if (keys == null) {
-            _uiState.update { it.copy(error = "This device's sync key couldn't be read. Turn sync off, then add the device again.") }
+            // Nothing is synced. Settings would say that what is deleted goes from the other devices too, and
+            // that passwords that are lost come back
+            kindDocs.turnTo(emptyMap(), room = null)
+            _uiState.update {
+                it.copy(kinds = emptySet(), error = "This device's sync key couldn't be read. Turn sync off, then add the device again.")
+            }
         } else {
             session = sessionOf(config, keys)
             kindDocs.turnTo(config.rounds, session?.room)
@@ -272,6 +296,18 @@ class SyncViewModel(
     } catch (e: SyncException) {
         _uiState.update { if (it.isOn) it.copy(error = e.message, problems = kindDocs.problems) else it }
         false
+    }
+
+    /** Has all that the server has by now brought together with what is here. Throws if it can't be asked. */
+    private suspend fun hearNews(current: Session) {
+        // The answer to a request that is waiting could come after this one's, and be older
+        running?.cancel()
+        running = null
+        try {
+            receive(current, waitSeconds = 0)
+        } finally {
+            runWhileShown()
+        }
     }
 
     private class News(val devices: Map<String, DeviceDocument>, val bookmarks: Map<String, BookmarkRecords>)
@@ -578,6 +614,49 @@ class SyncViewModel(
     private suspend fun deleteAll(docs: Collection<String>, from: Session) =
         docs.forEach { from.server.delete(from.room.name, it) }
 
+    /** Asks whether to turn sync off. */
+    fun askToTurnOff() = doing {
+        val current = session
+        // Right after a start it isn't known yet what the server has of this device
+        val isUnsure = current != null && since == 0L && !canHearNews(current)
+        val lost = current?.let {
+            val own = it.config.deviceId
+            val mayBeThere = if (isUnsure) it.config.rounds.keys.map { kind -> SyncDocs.name(own, kind) } else emptyList()
+            kindDocs.notAllHere(own, isOwn = true, serverDocs + mayBeThere)
+        }
+        _uiState.update { if (it.isOn) it.copy(question = SyncQuestion.TurnOff(lost.orEmpty(), isUnsure)) else it }
+    }
+
+    private suspend fun canHearNews(current: Session): Boolean = try {
+        withTimeoutOrNull(ASK_MS) { hearNews(current) } != null
+    } catch (_: SyncException) {
+        false
+    }
+
+    /** Removes a device that is no longer used, but asks first if this one doesn't have all that it synced. */
+    fun askToRemove(deviceId: String) = doing {
+        val current = session ?: return@doing
+        // What it sent last may not have been heard here yet
+        hearNews(current)
+        val device = _uiState.value.devices.firstOrNull { it.id == deviceId }
+        if (device == null || session !== current) return@doing
+        val bookmarks = SyncDocs.name(deviceId, SyncDocs.BOOKMARKS)
+        val hasBookmarks = current.config.syncBookmarks && memory.records != null && bookmarks in bookmarkDocs
+        val lost = kindDocs.notAllHere(deviceId, isOwn = false, serverDocs.toSet()) +
+            if (bookmarks in serverDocs && !hasBookmarks) setOf(SyncDocs.BOOKMARKS) else emptySet()
+        if (lost.isEmpty()) remove(deviceId, current)
+        else _uiState.update { it.copy(question = SyncQuestion.Remove(device, lost)) }
+    }
+
+    fun answer(isYes: Boolean) {
+        val question = _uiState.value.question ?: return
+        _uiState.update { it.copy(question = null) }
+        if (isYes) when (question) {
+            is SyncQuestion.TurnOff -> turnOff()
+            is SyncQuestion.Remove -> removeDevice(question.device.id)
+        }
+    }
+
     /** Turns sync off here and takes this device's documents off the server. What it has stays. */
     fun turnOff() = doing {
         val old = session
@@ -604,8 +683,9 @@ class SyncViewModel(
     }
 
     /** Takes a device that is no longer used off the server. One that still syncs comes back. */
-    fun removeDevice(deviceId: String) = doing {
-        val current = session ?: return@doing
+    fun removeDevice(deviceId: String) = doing { session?.let { remove(deviceId, it) } }
+
+    private suspend fun remove(deviceId: String, current: Session) {
         deleteAll(docsOf(deviceId), current)
         deviceDocs.keys.removeAll { SyncDocs.deviceOf(it) == deviceId }
         showDevices()
@@ -616,10 +696,23 @@ class SyncViewModel(
     fun setShareTabs(on: Boolean) = change { it.copy(shareTabs = on) }
 
     /** Turns the [SyncedKind] of that [name] on or off on this device. */
-    fun setSynced(name: String, on: Boolean) = change { config ->
+    fun setSynced(name: String, on: Boolean) {
+        if (!on || name !in secretKinds) return turn(name, on)
+        // Without one, whoever holds the device could do it
+        if (lock?.isSet != true) return _uiState.update { it.copy(needsScreenLock = true) }
+        lock.ask("Sync your passwords") { isOpen ->
+            if (isOpen) {
+                // It may have been shown while there was no screen lock, and whoever has it would get them now
+                closePairing()
+                turn(name, true)
+            }
+        }
+    }
+
+    private fun turn(name: String, on: Boolean) = change { config ->
         when {
             on == name in config.rounds -> config
-            on -> config.copy(rounds = config.rounds + (name to SyncRound(newId(), clock())))
+            on -> config.copy(rounds = config.rounds + (name to SyncRound(newId())))
             else -> config.copy(rounds = config.rounds - name)
         }
     }
@@ -665,14 +758,32 @@ class SyncViewModel(
         }
     }
 
-    /** Shows a code for a new device, for as long as the server keeps it. */
-    fun showPairingCode() = doing {
-        val current = session ?: return@doing
+    fun dismissScreenLockNote() = _uiState.update { it.copy(needsScreenLock = false) }
+
+    /**
+     * Shows a code for a new device, which gets all that is synced. So it takes the screen lock, and
+     * not only while there are passwords in it: whoever has this device in hand could remove the ones
+     * that sync them, add their own, and get the passwords as soon as one of those is back.
+     */
+    fun showPairingCode() {
+        if (lock?.isSet == true) return lock.ask("Add a device") { isOpen -> if (isOpen) doing { offerPairing() } }
+        doing {
+            val current = session ?: return@doing
+            // Any device's will do, and one may have turned them on just now
+            val docs = current.server.changes(current.room.name, since, serverDocs.size, 0).ids
+            val isSecret = secretKinds.any { it in current.config.rounds } || docs.any { SyncDocs.kindOf(it) in secretKinds }
+            if (isSecret) _uiState.update { it.copy(needsScreenLock = true) } else offerPairing()
+        }
+    }
+
+    /** Has the server keep a code for a new device, and shows it for as long. */
+    private suspend fun offerPairing() {
+        val current = session ?: return
         closePairing()
         val code = PairingCode.make()
         val pairing = withContext(worker) { PairingCode.of(code)!! }
         current.server.offerPairing(pairing.slot, pairing.seal(current.keys.encode()))
-        if (session !== current) return@doing
+        if (session !== current) return
         _uiState.update { it.copy(pairingCode = code) }
         withdrawPairing = { current.server.withdrawPairing(pairing.slot) }
         pairingJob = scope.launch {
@@ -707,6 +818,9 @@ class SyncViewModel(
         const val MIN_ROUND_MS = 1_000L
         const val FIRST_PAUSE_MS = 5_000L
         const val MAX_PAUSE_MS = 5 * 60_000L
+
+        /** How long a question to the user waits for the server. */
+        const val ASK_MS = 5_000L
         const val PAIRING_MS = 10 * 60_000L
         const val MAX_SENT = 50
         const val MAX_OPENED = 500

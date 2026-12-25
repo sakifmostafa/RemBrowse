@@ -21,9 +21,9 @@ data class SyncConfig(
 
 /**
  * The time a [SyncedKind] is on, from being turned on to being turned off. Each has an [id] of its
- * own, by which what is stored here is known to be of an earlier one, and the time it began.
+ * own, by which what is stored here is known to be of an earlier one.
  */
-data class SyncRound(val id: String, val since: Long)
+data class SyncRound(val id: String)
 
 /** What this device knows of what is synced. [records] is null until it has synced its bookmarks once. */
 data class SyncMemory(
@@ -85,14 +85,7 @@ class SharedPrefsSyncStore(
     private fun loadRounds(deviceId: String): Map<String, SyncRound> {
         val json = prefs.getString("kinds", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val rounds = json?.takeIf { it.optString("device") == deviceId }?.optJSONObject("rounds") ?: return emptyMap()
-        return rounds.keys().asSequence().mapNotNull { kind ->
-            val round = rounds.optJSONObject(kind) ?: return@mapNotNull null
-            round.optString("id").takeIf { it.isNotEmpty() }?.let { kind to SyncRound(it, round.optLong("since")) }
-        }.toMap()
-    }
-
-    private fun toJson(rounds: Map<String, SyncRound>) = JSONObject().apply {
-        rounds.forEach { (kind, round) -> put(kind, JSONObject().put("id", round.id).put("since", round.since)) }
+        return rounds.keys().asSequence().associateWith { kind -> SyncRound(rounds.optString(kind)) }.filterValues { it.id.isNotEmpty() }
     }
 
     override fun saveConfig(config: SyncConfig?) {
@@ -107,7 +100,8 @@ class SharedPrefsSyncStore(
                 putString("deviceName", config.deviceName)
                 putBoolean("syncBookmarks", config.syncBookmarks)
                 putBoolean("shareTabs", config.shareTabs)
-                putString("kinds", JSONObject().put("device", config.deviceId).put("rounds", toJson(config.rounds)).toString())
+                val rounds = JSONObject(config.rounds.mapValues { it.value.id })
+                putString("kinds", JSONObject().put("device", config.deviceId).put("rounds", rounds).toString())
             }
         }
     }

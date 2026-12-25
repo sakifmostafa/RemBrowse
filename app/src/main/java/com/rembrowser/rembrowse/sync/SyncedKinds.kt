@@ -34,8 +34,9 @@ internal class SyncedKinds(
         /** Whether [arrived] has all there were. */
         var isComplete = false
 
-        /** The other devices' documents that were last brought together with what is here. */
+        /** The other devices' documents that were last brought together with what is here, and which of them say nothing to this version. */
         var together: Map<String, ByteArray>? = null
+        var unread = emptySet<String>()
         var notTogether: String? = null
 
         /** What this device's document said when it was sent, as a digest; null if the server may have another. */
@@ -45,6 +46,8 @@ internal class SyncedKinds(
         var later: Job? = null
         var refused: Refused? = null
         var notSent: String? = null
+
+        fun hasAllOf(id: String) = id !in unread && together?.get(id)?.contentEquals(arrived[id]) == true
     }
 
     /** What the server didn't take, as a digest: it isn't sent again and again. */
@@ -85,6 +88,15 @@ internal class SyncedKinds(
         }
     }
 
+    /**
+     * The names of the kinds of which the device [deviceId] has a document among the [known], and
+     * this device not all that it says, as far as it can tell.
+     */
+    suspend fun notAllHere(deviceId: String, isOwn: Boolean, known: Set<String>): Set<String> = kinds.filter { kind ->
+        val id = SyncDocs.name(deviceId, kind.name)
+        id in known && !(kind.hasAllItSent() && (isOwn || states[kind.name]?.hasAllOf(id) == true))
+    }.mapTo(LinkedHashSet()) { it.name }
+
     suspend fun bringTogether(place: KindsPlace) = working.withLock {
         for (kind in kinds) states[kind.name]?.let { bringTogether(kind, it, place) }
     }
@@ -96,15 +108,16 @@ internal class SyncedKinds(
         val others = state.arrived.filterKeys { id -> SyncDocs.deviceOf(id).let { it != place.deviceId && it in devices } }
         if (state.together?.isSameAs(others) == true) return
         val own = SyncDocs.name(place.deviceId, kind.name)
-        val documents = state.arrived.filterKeys { it in others || it == own }.map { (id, sealed) ->
+        val documents = state.arrived.filterKeys { it in others || it == own }.mapValues { (id, sealed) ->
             KindDocument(isOwn = id == own) {
                 place.room.openKind(id, sealed) ?: null.also { Log.w(TAG, "A document can't be opened: ${kind.name}") }
             }
         }
         state.together = null
         state.notTogether = try {
-            kind.bringTogether(documents, state.round)
+            kind.bringTogether(documents.values.toList(), state.round)
             state.together = others
+            state.unread = documents.filterValues { !it.isRead }.keys
             null
         } catch (e: SyncException) {
             e.message
@@ -122,7 +135,7 @@ internal class SyncedKinds(
             if (state != null) {
                 send(kind, state, place, isShown)
                 if (state.sent != null) known += id
-            } else if (id in known) {
+            } else if (id in known && kind.hasAllItSent()) {
                 place.server.delete(place.room.name, id)
                 known -= id
             }
