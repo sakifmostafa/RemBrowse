@@ -4,14 +4,23 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
@@ -26,6 +35,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -39,12 +49,22 @@ import kotlinx.coroutines.launch
  * [evidence] is what the right answer hangs on, a server's key for one. It comes after the question
  * and stays in sight as well, so that nobody answers without having seen it, except where that
  * would leave next to nothing of the question.
+ *
+ * @param question made only once the room for it is known: what asks for the focus of a field in it
+ * belongs in it as well.
+ * @param contentPadding the space around them. It scrolls as well, so that in a low card a finger
+ * can start anywhere, and the text has all of its height.
+ * @param spacing between the parts of the question.
+ * @param questionMaxHeight what the question takes at most above the answers, however much room there is.
  */
 @Composable
 internal fun AnswersInSight(
     question: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     evidence: (@Composable () -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    spacing: Dp = 0.dp,
+    questionMaxHeight: Dp = Dp.Infinity,
     answers: @Composable () -> Unit
 ) {
     // All of these are always there, though only one has anything to scroll: a field with the focus
@@ -54,6 +74,11 @@ internal fun AnswersInSight(
     val scroll = rememberScrollState()
     val questionFocus = remember { FocusRequester() }
     val line = lineToRead()
+    val direction = LocalLayoutDirection.current
+    val sides = Modifier.padding(
+        start = contentPadding.calculateStartPadding(direction),
+        end = contentPadding.calculateEndPadding(direction)
+    )
     val text: @Composable () -> Unit = {
         Column(
             Modifier
@@ -61,6 +86,9 @@ internal fun AnswersInSight(
                 .focusGroup()
                 .linesWhereCut(questionScroll)
                 .verticalScroll(questionScroll)
+                .then(sides)
+                .padding(top = contentPadding.calculateTopPadding()),
+            verticalArrangement = Arrangement.spacedBy(spacing)
         ) { question() }
     }
     StaysInSight(
@@ -68,24 +96,28 @@ internal fun AnswersInSight(
             if (evidence == null) {
                 text()
             } else {
-                StaysInSight(
-                    above = text,
-                    enoughAbove = line * 2,
-                    scroll = evidenceScroll,
-                    modifier = Modifier.linesWhereCut(evidenceScroll)
-                ) { Box { evidence() } }
+                StaysInSight(above = text, enoughAbove = line * 2, scroll = evidenceScroll) { Box(sides) { evidence() } }
             }
         },
         enoughAbove = enoughToRead(),
         scroll = scroll,
-        modifier = modifier
-    ) { Box(Modifier.scrollsByKeys(questionFocus, questionScroll, evidenceScroll, scroll)) { answers() } }
+        modifier = modifier,
+        mostAbove = questionMaxHeight
+    ) {
+        Box(
+            Modifier
+                .scrollsByKeys(questionFocus, questionScroll, evidenceScroll, scroll)
+                .then(sides)
+                .padding(bottom = contentPadding.calculateBottomPadding())
+        ) { answers() }
+    }
 }
 
 /**
- * [below] in full, and [above], which scrolls by itself, in the room that is left. If that is less
- * than [enoughAbove], both are there in full and [scroll] together. Either is a single layout. With
- * a [modifier] that fills the height, [below] is at the bottom.
+ * [below] in full, and [above], which scrolls by itself, in the room that is left, or in
+ * [mostAbove] of it. If the room is less than [enoughAbove], both are there in full and [scroll]
+ * together. Either is a single layout. With a [modifier] that fills the height, [below] is at the
+ * bottom.
  */
 @Composable
 internal fun StaysInSight(
@@ -93,6 +125,7 @@ internal fun StaysInSight(
     enoughAbove: Dp,
     scroll: ScrollState,
     modifier: Modifier = Modifier,
+    mostAbove: Dp = Dp.Infinity,
     below: @Composable () -> Unit
 ) {
     BoxWithConstraints(modifier) {
@@ -103,13 +136,12 @@ internal fun StaysInSight(
                 above()
                 below()
             },
-            modifier = Modifier.verticalScroll(scroll)
+            modifier = Modifier.linesWhereCut(scroll).verticalScroll(scroll)
         ) { (abovePart, belowPart), constraints ->
             val bottom = belowPart.measure(constraints.copy(minHeight = 0))
             val room = height - bottom.height
-            val top = abovePart.measure(
-                constraints.copy(minHeight = 0, maxHeight = if (room >= enoughAbove.roundToPx()) minOf(room, NO_LIMIT) else NO_LIMIT)
-            )
+            val most = if (room >= enoughAbove.roundToPx()) minOf(room, mostAbove.roundToPx(), NO_LIMIT) else NO_LIMIT
+            val top = abovePart.measure(constraints.copy(minHeight = 0, maxHeight = most))
             val both = maxOf(top.height + bottom.height, filled)
             layout(maxOf(top.width, bottom.width), both) {
                 top.placeRelative(0, 0)
@@ -160,10 +192,26 @@ internal fun Modifier.scrollsByKeys(text: FocusRequester, vararg scrolls: Scroll
     }
 }
 
-/** A line along the edge of what [scroll] scrolls where there is more behind it. */
+/**
+ * Brings this in sight as [news] comes or changes: with the answers in sight wherever the text is
+ * scrolled to, what came of pressing one can appear where nobody looks. null is no news.
+ */
+@Composable
+internal fun Modifier.comesInSight(news: Any?): Modifier {
+    val inView = remember { BringIntoViewRequester() }
+    LaunchedEffect(news) {
+        if (news == null) return@LaunchedEffect
+        // It has its place from the next frame on
+        withFrameNanos { }
+        inView.bringIntoView()
+    }
+    return bringIntoViewRequester(inView)
+}
+
+/** A line along the edge of what [scroll] scrolls where there is more behind it. Often nothing else tells of that. */
 @Composable
 internal fun Modifier.linesWhereCut(scroll: ScrollState): Modifier {
-    val color = MaterialTheme.colorScheme.outlineVariant
+    val color = MaterialTheme.colorScheme.outline
     return drawWithContent {
         drawContent()
         val width = 1.dp.toPx()

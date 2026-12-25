@@ -1,13 +1,22 @@
 package com.rembrowser.rembrowse.ui
 
+import android.app.Application
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -19,10 +28,23 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import com.rembrowser.rembrowse.HomeScreenShortcuts
+import com.rembrowser.rembrowse.data.FakePasswordKey
+import com.rembrowser.rembrowse.data.PasswordFiles
+import com.rembrowser.rembrowse.data.PasswordStore
+import com.rembrowser.rembrowse.engine.EngineFetch
+import com.rembrowser.rembrowse.engine.LoginField
+import com.rembrowser.rembrowse.engine.iconImageLoader
+import com.rembrowser.rembrowse.fakes.FakePagePasswords
+import com.rembrowser.rembrowse.fakes.InMemoryPasswordSettingsStore
 import com.rembrowser.rembrowse.fakes.InterfaceWindow
 import com.rembrowser.rembrowse.fakes.WindowInFront
 import com.rembrowser.rembrowse.model.BookmarkFolder
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.CustomSearchEngine
 import com.rembrowser.rembrowse.model.DateTimeKind
 import com.rembrowser.rembrowse.model.DateTimeRequest
@@ -30,15 +52,21 @@ import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DownloadedLanguage
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
 import com.rembrowser.rembrowse.model.ExtensionsUiState
+import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.InstalledExtension
+import com.rembrowser.rembrowse.model.LoginWithPassword
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PermissionRequest
 import com.rembrowser.rembrowse.model.PrintPreview
 import com.rembrowser.rembrowse.model.PromptOption
+import com.rembrowser.rembrowse.model.SaveOffer
+import com.rembrowser.rembrowse.model.SavedLogin
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.SshKeyInfo
+import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
@@ -53,16 +81,25 @@ import com.rembrowser.rembrowse.ui.components.FolderEditorMode
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
 import com.rembrowser.rembrowse.ui.components.HistoryActions
 import com.rembrowser.rembrowse.ui.components.HistoryPanel
+import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
+import com.rembrowser.rembrowse.ui.components.PagePasswordActions
 import com.rembrowser.rembrowse.ui.components.PagePromptDialog
+import com.rembrowser.rembrowse.ui.components.PasswordFilePicker
+import com.rembrowser.rembrowse.ui.components.PasswordOfferOverlay
+import com.rembrowser.rembrowse.ui.components.PasswordSettingsSection
+import com.rembrowser.rembrowse.ui.components.PasswordSuggestionsOverlay
 import com.rembrowser.rembrowse.ui.components.PdfPreviewDocument
 import com.rembrowser.rembrowse.ui.components.PdfPreviewInfo
 import com.rembrowser.rembrowse.ui.components.PermissionPromptOverlay
 import com.rembrowser.rembrowse.ui.components.PrintScreen
 import com.rembrowser.rembrowse.ui.components.ReadingListSection
+import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SearchEngineDialog
 import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
 import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncSettingsSection
+import com.rembrowser.rembrowse.ui.components.TabGroupEdit
+import com.rembrowser.rembrowse.ui.components.TabGroupEditor
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsSection
 import com.rembrowser.rembrowse.ui.components.TranslateDialog
@@ -70,16 +107,32 @@ import com.rembrowser.rembrowse.ui.components.TranslationActions
 import com.rembrowser.rembrowse.ui.components.TranslationSettingsSection
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.DownloadedLanguages
+import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
+import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
+import com.rembrowser.rembrowse.viewmodel.LoginOffer
+import com.rembrowser.rembrowse.viewmodel.LoginSuggestions
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
+import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.SyncedDevice
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
 import com.rembrowser.rembrowse.viewmodel.TranslateDialogState
 import com.rembrowser.rembrowse.viewmodel.TranslationUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.WebResponse
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -98,18 +151,41 @@ class LowWindowsUiTest {
 
     @get:Rule
     val composeRule = createEmptyComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val front = WindowInFront(composeRule)
+    private val app: Application = ApplicationProvider.getApplicationContext()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @OptIn(DelicateCoilApi::class)
+    @Before
+    fun setUp() {
+        val noIcons = EngineFetch { request, _ -> WebResponse.Builder(request.uri).statusCode(404).build() }
+        SingletonImageLoader.setUnsafe(iconImageLoader(app, noIcons))
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @After
+    fun tearDown() {
+        scope.cancel()
+        SingletonImageLoader.reset()
+    }
 
     /**
-     * Something shown by [content], once [press] was pressed and brought [news], with buttons
-     * called [answers] to answer it. In a window lower than [otherBelow], in dp, it is another thing.
+     * Something shown by [content], once [press] was pressed and [then] done, which brought [news],
+     * with buttons called [answers] to answer it. In a window lower than [otherBelow], in dp, it is
+     * another thing. [givesWay] goes where there is no room for all.
      */
     private class Shown(
         val name: String,
         vararg val answers: String,
         val press: SemanticsMatcher? = null,
+        val then: WindowInFront.() -> Unit = {},
         val news: String? = null,
         val otherBelow: Int = 0,
+        val givesWay: Set<String> = emptySet(),
         val content: @Composable () -> Unit
     )
 
@@ -131,6 +207,18 @@ class LowWindowsUiTest {
     @Test
     fun aSmallPhoneSideways_withLargeText() = check("w640dp-h%ddp-xhdpi", 360, percent = 110, fontScale = 2f)
 
+    /** For design review: with room for all of it, at the sizes at either end and at 100%, there also on a phone. */
+    @Test
+    fun inPictures() {
+        assumeTrue("Pass -Prembrowse.screenshots=<dir> to render them", System.getProperty("rembrowse.screenshots") != null)
+        val laptop = "w1280dp-h800dp-mdpi"
+        for ((window, percent) in listOf(laptop to 80, laptop to 100, laptop to 150, "w360dp-h640dp-xhdpi" to 100)) {
+            for (shown in everything) {
+                show(shown, window, percent, fontScale = 1f) { front.picture("${shown.name}-${window.substringBefore("dp")}-at-$percent") }
+            }
+        }
+    }
+
     private fun check(window: String, height: Int, percent: Int, fontScale: Float) {
         val wrong = mutableListOf<String>()
         for (shown in everything) {
@@ -138,7 +226,7 @@ class LowWindowsUiTest {
             val wanted = show(shown, window.format(if (height < change) change - 1 else 4000), percent, fontScale) { front.sizes() }
             show(shown, window.format(height), percent, fontScale) {
                 front.picture("${shown.name}-${window.substringBefore("dp")}-${fontScale.toInt()}")
-                front.faults(shown.answers.toList(), wanted, shown.news).mapTo(wrong) { "${shown.name}: $it" }
+                front.faults(shown.answers.toList(), wanted - shown.givesWay, shown.news).mapTo(wrong) { "${shown.name}: $it" }
             }
         }
         assertEquals("", wrong.joinToString("\n"))
@@ -147,7 +235,7 @@ class LowWindowsUiTest {
     private fun <T> show(shown: Shown, window: String, percent: Int, fontScale: Float, look: () -> T): T {
         RuntimeEnvironment.setQualifiers(window)
         RuntimeEnvironment.setFontScale(fontScale)
-        val interfaceWindow = InterfaceWindow(percent) { RemBrowseTheme { shown.content() } }
+        val interfaceWindow = InterfaceWindow(percent) { RemBrowseTheme(darkTheme = percent != 80) { shown.content() } }
         try {
             front.settle()
             shown.press?.let {
@@ -158,6 +246,7 @@ class LowWindowsUiTest {
                 button.performClick()
                 front.settle()
             }
+            front.apply(shown.then)
             return look()
         } finally {
             interfaceWindow.close()
@@ -182,9 +271,11 @@ class LowWindowsUiTest {
         "k", "Harbour laptop", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ8n1s0mE2kYvQ4cT7uW9xZ3bN5dF6gH1jK2lM4pR8sT Harbour laptop",
         "SHA256:cdvxaIN6RP+t0WZSOrRvWO69Dj2Sd3N/aAjUkR2+gfg", 0
     )
+    private val notAKey = "That isn't a private key. Paste the whole file, from \"-----BEGIN\" to \"-----END … KEY-----\"."
     private val terminalActions = TerminalSettingsActions(
         onSaveHost = { _, _, _ -> }, onDeleteHost = {}, onConnectHost = {}, onGenerateKey = { key },
-        onImportKey = { _, _, _ -> Result.success(key) }, onDeleteKey = {}, onForgetKnownHost = {}, onSetFontSize = {}
+        onImportKey = { _, _, _ -> Result.failure(IllegalArgumentException(notAKey)) },
+        onDeleteKey = {}, onForgetKnownHost = {}, onSetFontSize = {}
     )
     private val terminal = settings {
         TerminalSettingsSection(TerminalUiState(hosts = listOf(SshHost("h", "Harbour", "harbour.example", username = "me")), keys = listOf(key)), terminalActions)
@@ -195,18 +286,80 @@ class LowWindowsUiTest {
         SyncSettingsSection(SyncUiState(address = "https://sync.example.com", deviceName = "Phone", pairingCode = pairingCode), SyncActions())
     }
 
-    private fun permission(vararg kinds: SitePermissionKind, onceToo: Boolean, findBarOpen: Boolean = false): @Composable () -> Unit = {
-        // About where the toolbar and the rail leave the page
-        Box(Modifier.fillMaxSize().padding(start = 56.dp, top = 56.dp)) {
-            PermissionPromptOverlay(
-                request = PermissionRequest(
-                    "p", "t", "https://tide-tables.example.com", "tide-tables.harbour-office.example.com", kinds.toSet(),
-                    embeddedHost = "accounts.harbour-office.example.org", offersAllowOnce = onceToo
-                ),
-                findBarOpen = findBarOpen,
-                onAnswer = { _, _ -> }
-            )
+    /** A card over a page, which has about the room that the toolbar and the rail leave it. */
+    private fun overPage(card: @Composable BoxScope.() -> Unit): @Composable () -> Unit =
+        { Box(Modifier.fillMaxSize().padding(start = 56.dp, top = 56.dp), content = card) }
+
+    private fun permission(vararg kinds: SitePermissionKind, onceToo: Boolean, findBarOpen: Boolean = false) = overPage {
+        PermissionPromptOverlay(
+            request = PermissionRequest(
+                "p", "t", "https://tide-tables.example.com", "tide-tables.harbour-office.example.com", kinds.toSet(),
+                embeddedHost = "accounts.harbour-office.example.org", offersAllowOnce = onceToo
+            ),
+            findBarOpen = findBarOpen,
+            onAnswer = { _, _ -> }
+        )
+    }
+
+    private val harbour = "https://accounts.members.harbour-office-of-the-northern-islands.example.org"
+    private val username = "harbour.master@northern-islands.example.org"
+
+    private fun offer(what: SaveOffer, username: String = this.username) = overPage {
+        PasswordOfferOverlay(LoginOffer(1, "t", harbour, username, what), findBarOpen = false, PagePasswordActions())
+    }
+
+    private fun suggestions(origin: String) = overPage {
+        val logins = listOf(username, "bob", "").mapIndexed { i, name -> SavedLogin("$i", origin, name, changedMillis = 0) }
+        PasswordSuggestionsOverlay(LoginSuggestions(LoginField("t", origin), logins), PagePasswordActions())
+    }
+
+    /** Settings → Passwords with two saved, and what [then] opens with one. A screen lock, if there is one, is opened when asked for. */
+    private fun passwords(
+        hasLock: Boolean = true,
+        isLost: Boolean = false,
+        then: SavedPasswordsViewModel.(SavedLogin) -> Unit = {}
+    ): @Composable () -> Unit = {
+        val files = LocalContext.current.contentResolver
+        val onPages = remember {
+            val store = PasswordStore(folder.newFolder(), FakePasswordKey())
+            PasswordsViewModel(FakePagePasswords(), store, InMemoryPasswordSettingsStore(), scope, Dispatchers.Unconfined)
         }
+        val lock = remember { FakeScreenLock(hasLock) }
+        val saved = remember {
+            val key = FakePasswordKey()
+            val store = PasswordStore(folder.newFolder(), key)
+            store.save(LoginWithPassword(harbour, username, "Tr0ub4dor&3"))
+            store.save(LoginWithPassword(harbour, "bob", "hunter2"))
+            if (isLost) key.delete()
+            SavedPasswordsViewModel(store, lock, FakePasswordClipboard(), PasswordFiles(files), scope, Dispatchers.Unconfined)
+        }
+        settings { PasswordSettingsSection(onPages, saved, PasswordFilePicker({}, {})) }()
+        SavedPasswordDialogs(saved)
+        LaunchedEffect(saved) {
+            saved.uiState.value.list?.logins?.first { it.username == username }?.let { saved.then(it) }
+            if (lock.asked.isNotEmpty()) lock.answer()
+        }
+    }
+
+    private val importedFile = Uri.parse("content://files/passwords.csv")
+    private val importedText = "url,username,password\n$harbour,$username,changed\nhttps://new.example,x,y\nandroid://app,x,y\n"
+
+    private fun homeScreen(isThere: Boolean) = @Composable {
+        val page = HomeScreenPage("https://tide-tables.example.com/${if (isThere) "tides" else "charts"}", "Tide tables for the coming week")
+        val homeScreen = remember {
+            if (isThere) {
+                val shortcut = ShortcutInfo.Builder(app, page.shortcutId).setShortLabel(page.name).setIntent(Intent(Intent.ACTION_VIEW)).build()
+                app.getSystemService(ShortcutManager::class.java).requestPinShortcut(shortcut, null)
+            }
+            HomeScreenShortcuts(app) { emptyMap() }
+        }
+        HomeScreenDialog(page, homeScreen, onDone = {}, onEnterTaken = {}, onDismiss = {})
+    }
+
+    private fun group(edit: TabGroupEdit): @Composable () -> Unit = {
+        val tab = BrowserTab(id = "t", url = "https://tide-tables.example.com/", title = "Tide tables")
+        val tabs = GroupedTabs(listOf(tab, tab.copy(id = "u", groupId = "g")), listOf(TabGroup("g", "Harbour", "blue")))
+        TabGroupEditor(edit, tabs, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {})
     }
 
     private class NoDocument : PdfPreviewDocument(File("none.pdf")) {
@@ -218,6 +371,8 @@ class LowWindowsUiTest {
         override fun close() = Unit
     }
 
+    /** In the place of a print's pages. */
+    private val preview = setOf("Couldn't show a preview", "You can still save this page as a PDF or print it.")
     private val print: @Composable () -> Unit = {
         PrintScreen(
             preview = PrintPreview("t", "none.pdf", "Tide tables for the coming week, with charts", "https://tide-tables.example.com/", serial = 1),
@@ -304,16 +459,56 @@ class LowWindowsUiTest {
         },
         Shown("go to address") { GoToAddressDialog("https://tide-tables.example.com/", emptyList(), emptyList(), compact = false, onNavigate = {}, onNavigateInNewTab = {}, onSelectTab = {}, onDismiss = {}) },
         Shown("command palette") { CommandPalette(emptyList(), emptyList(), onNavigate = {}, onSelectTab = {}, onDismiss = {}) },
-        Shown("print", content = print),
-        Shown("print, not saved", press = hasText("Save as PDF") and hasClickAction(),
+        Shown("print", givesWay = preview, content = print),
+        Shown("print, not saved", press = hasText("Save as PDF") and hasClickAction(), givesWay = preview,
             news = "Couldn't save the PDF to Downloads. Try again, or use Print… to save it from Android's print options.", content = print),
         Shown("add host", "Save", "Cancel", press = hasTestTag("terminal_add_host"), content = terminal),
         Shown("generate key", "Generate", "Cancel", press = hasTestTag("terminal_generate_key"), content = terminal),
         Shown("import key", "Import", "Cancel", press = hasTestTag("terminal_import_key"), content = terminal),
+        Shown("import key, not one", "Import", "Cancel", press = hasTestTag("terminal_import_key"), then = {
+            type("import_key", "ssh-ed25519 AAAA")
+            press("import_confirm")
+        }, news = notAKey, content = terminal),
         Shown("public key", "Copy", "Done", press = hasTestTag("terminal_key_k"), content = terminal),
         Shown("camera and microphone", "Block", "Allow this time", "Allow",
             content = permission(SitePermissionKind.CAMERA, SitePermissionKind.MICROPHONE, onceToo = true)),
         Shown("cookies, below the find bar", "Block", "Allow",
-            content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true))
+            content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true)),
+        Shown("save password", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save)),
+        Shown("save password, may be a code", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save, username = "")),
+        Shown("update password", "Never for this site", "Not now", "Update",
+            content = offer(SaveOffer.Update(SavedLogin("a", harbour, username, 0), sameAs = SavedLogin("b", harbour, "bob", 0)))),
+        Shown("password for which account", "Never for this site", "Not now", "Save",
+            content = offer(SaveOffer.Which(listOf(SavedLogin("a", harbour, username, 0), SavedLogin("b", harbour, "bob", 0))), username = "")),
+        Shown("use a password", "Close (Esc)", news = username, content = suggestions(harbour)),
+        Shown("use a password on an insecure page", "Close (Esc)", content = suggestions("http://192.168.1.20")),
+        Shown("saved password", "Delete", "Edit", content = passwords { open(it) }),
+        Shown("edit password", "Save", content = passwords {
+            open(it)
+            startEditing()
+        }),
+        Shown("edit password, name taken", "Save", then = {
+            type("password_edit_username", "bob")
+            press("password_edit_save")
+        }, news = "Another password for this site has that username already.", content = passwords {
+            open(it)
+            startEditing()
+        }),
+        Shown("delete password", "Delete", "Cancel", press = hasTestTag("password_delete"), content = passwords { open(it) }),
+        Shown("import passwords", "Import", "Cancel", content = passwords {
+            shadowOf(app.contentResolver).registerInputStream(importedFile, importedText.byteInputStream())
+            readImport(importedFile)
+        }),
+        Shown("start again without passwords", "Start again", "Cancel", press = hasTestTag("password_start_again"),
+            content = passwords(isLost = true)),
+        Shown("no screen lock", "OK", content = passwords(hasLock = false) {
+            open(it)
+            show()
+        }),
+        Shown("add to Home screen", "Add", content = homeScreen(isThere = false)),
+        Shown("rename on Home screen", "Rename", content = homeScreen(isThere = true)),
+        Shown("new group", "Create", "Cancel", content = group(TabGroupEdit.New("t"))),
+        Shown("rename group", "Rename", "Cancel", content = group(TabGroupEdit.Rename("g"))),
+        Shown("group colour", "Save", "Cancel", content = group(TabGroupEdit.Recolour("g")))
     )
 }

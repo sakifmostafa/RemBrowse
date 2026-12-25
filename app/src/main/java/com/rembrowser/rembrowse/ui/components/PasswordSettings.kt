@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -409,13 +407,8 @@ private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: 
     val clipboard = LocalClipboardManager.current
     var deletes by remember { mutableStateOf(false) }
     RemDialog(title = "Saved password", onDismiss = saved::close, maxWidth = 440.dp, testTag = "password_dialog", isSecret = true) {
-        Column(
-            modifier = Modifier
-                .sensitiveContent()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 8.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        val space = PaddingValues(start = 20.dp, end = 8.dp, bottom = 12.dp)
+        AnswersInSight(modifier = Modifier.sensitiveContent(), contentPadding = space, spacing = 8.dp, question = {
             // Whole, however long: the end of a site's name says whose it is
             Field("Site", siteName(login.origin))
             Field("Username", usernameLabel(login)) {
@@ -440,8 +433,9 @@ private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: 
                 CopyButton("Copy password", testTag = "password_copy", onClick = saved::copy)
             }
             login.changedMillis?.let { Quiet(withFullStop("Last changed ${lastCheckedText(it)}")) }
-            Message(state.message, testTag = "password_dialog_message")
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp)) {
+            Message(state.message, testTag = "password_dialog_message", modifier = Modifier.comesInSight(state.message))
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, end = 12.dp)) {
                 TextButton(
                     onClick = { deletes = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -509,13 +503,8 @@ private fun EditLoginDialog(login: SavedLogin, message: String?, saved: SavedPas
         isSecret = true
     ) {
         KeepFromAutofill()
-        Column(
-            modifier = Modifier
-                .sensitiveContent()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val space = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)
+        AnswersInSight(modifier = Modifier.sensitiveContent(), contentPadding = space, spacing = 12.dp, question = {
             Text(siteName(login.origin))
             OutlinedTextField(
                 value = username,
@@ -546,15 +535,17 @@ private fun EditLoginDialog(login: SavedLogin, message: String?, saved: SavedPas
                 keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth().notForAutofill().testTag("password_edit_password")
             )
-            Message(message, testTag = "password_edit_message", isError = true)
-            PrimaryDialogButton(
-                "Save",
-                onClick = save,
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .heightIn(min = 48.dp)
-                    .testTag("password_edit_save")
-            )
+            Message(message, testTag = "password_edit_message", modifier = Modifier.comesInSight(message), isError = true)
+        }) {
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                PrimaryDialogButton(
+                    "Save",
+                    onClick = save,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("password_edit_save")
+                )
+            }
         }
     }
 }
@@ -621,7 +612,7 @@ private fun ConfirmDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.widthIn(max = ConfirmMaxWidth).testTag(testTag),
         title = { Text(title) },
-        text = { Text(text, color = colors.onSurfaceVariant, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        text = { Text(text, color = colors.onSurfaceVariant) },
         confirmButton = {
             Button(
                 onClick = onConfirm,
@@ -647,12 +638,12 @@ private fun Quiet(text: String) {
 
 /** What came of something. In place while there is nothing to say, so that a screen reader hears it change. */
 @Composable
-private fun Message(text: String?, testTag: String, isError: Boolean = false) {
+private fun Message(text: String?, testTag: String, modifier: Modifier = Modifier, isError: Boolean = false) {
     Text(
         text = text.orEmpty(),
         style = MaterialTheme.typography.bodyMedium,
         color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
+        modifier = modifier
             .padding(vertical = if (text == null) 0.dp else 8.dp)
             .heightIn(max = if (text == null) 0.dp else 400.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }

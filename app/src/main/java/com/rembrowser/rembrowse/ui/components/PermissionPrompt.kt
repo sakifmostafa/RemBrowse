@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -303,7 +304,7 @@ private fun PromptContent(
     val guard = rememberActionGuard(request.id, reduceMotion, appearing)
     val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesTap()) onAnswer(given) }
 
-    AnswersInSight(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp), question = {
+    AnswersInSight(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp), question = {
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier

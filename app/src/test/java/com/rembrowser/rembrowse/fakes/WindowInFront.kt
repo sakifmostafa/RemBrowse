@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.test.platform.app.InstrumentationRegistry
 import org.robolectric.shadows.ShadowLooper
@@ -33,6 +35,13 @@ internal class WindowInFront(
     private val roots get() = rootsIn(WindowInspector.getGlobalWindowViews().last())
     private val density get() = roots.first().density.density
     private fun dp(px: Float) = "${(px / density).toInt()} dp"
+
+    /** All that is looked at. */
+    private val whole: Rect
+        get() {
+            val nodes = roots.flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
+            return nodes.first { inside == null || it.config.getOrNull(SemanticsProperties.TestTag) == inside }.boundsInRoot
+        }
 
     private fun rootsIn(view: View): List<RootForTest> =
         listOfNotNull(view as? RootForTest) +
@@ -57,33 +66,53 @@ internal class WindowInFront(
         }.toMap()
     }
 
+    /** Presses what has this [tag]. */
+    fun press(tag: String) = act(tag) { config[SemanticsActions.OnClick].action!!() }
+
+    /** Has [text] in the field with this [tag] in the place of what is in it. */
+    fun type(tag: String, text: String) = act(tag) { config[SemanticsActions.SetText].action!!(AnnotatedString(text)) }
+
+    /** Without waiting for the window to be idle, as the rule's own ways to do it would ([settle]). */
+    private fun act(tag: String, act: SemanticsNode.() -> Unit) {
+        composeRule.runOnUiThread { parts().getValue(tag).act() }
+        settle()
+    }
+
     /** The size of every part, in a window with room for all of it. */
     fun sizes(): Map<String, Size> = parts().mapValues { it.value.size.toSize() }
 
     /**
      * What is wrong in this window with a question whose parts take [wanted] where there is room:
      * its [answers] have to be in sight at once and to stay there, [news] at once, and every part
-     * has to have its size and to be in sight, or to come there by scrolling.
+     * has to have its size and to be in sight, or to come there by scrolling, through more than a
+     * slit.
      */
     fun faults(answers: List<String>, wanted: Map<String, Size>, news: String? = null): List<String> {
         val faults = mutableListOf<String>()
         outOfSight(answers + listOfNotNull(news)).forEach { faults += "'$it' isn't in sight at first" }
         val parts = parts()
         (wanted.keys - parts.keys).forEach { faults += "'$it' is missing" }
+        val besides = linkedMapOf<String, MutableList<String>>()
+        val slits = linkedMapOf<String, MutableList<String>>()
+        // Two lines of text, unless they would take more than a third of what there is
+        val enough = minOf(with(roots.first().density) { 40.sp.toPx() }, whole.height / 3) - slack
         for ((name, part) in parts) {
-            val whole = wanted[name] ?: continue
+            val full = wanted[name] ?: continue
             // Unless it is a text that needs fewer lines, having more width here
-            if (part.size.height < whole.height - slack && part.size.width <= whole.width + slack) {
-                faults += "'$name' is ${dp(part.size.height.toFloat())} of ${dp(whole.height)} high"
+            if (part.size.height < full.height - slack && part.size.width <= full.width + slack) {
+                faults += "'$name' is ${dp(part.size.height.toFloat())} of ${dp(full.height)} high"
                 continue
             }
             val room = scrollTo(part)
+            if (room < enough) slits.getOrPut(dp(room), ::mutableListOf) += "'$name'"
             val seen = parts().getValue(name).seen
             val drawn = part.drawn
             if (seen.height < minOf(drawn.height, room) - slack) faults += "only ${dp(seen.height)} of the ${dp(drawn.height)} of '$name' can be seen"
             if (seen.width < drawn.width - slack) faults += "'$name' is cut off at the side: ${dp(seen.width)} of ${dp(drawn.width)}"
-            outOfSight(answers).forEach { faults += "'$it' isn't in sight beside '$name'" }
+            outOfSight(answers).forEach { besides.getOrPut(it, ::mutableListOf) += "'$name'" }
         }
+        slits.mapTo(faults) { (height, names) -> "only $height to read ${names.joinToString(limit = 3)} through" }
+        besides.mapTo(faults) { (answer, names) -> "'$answer' isn't in sight beside ${names.joinToString(limit = 3)}" }
         return faults.distinct()
     }
 
@@ -118,7 +147,8 @@ internal class WindowInFront(
         val place = Rect(part.positionInRoot, part.drawn)
         val view = around.boundsInRoot
         val by = if (place.top < view.top || place.height > view.height) place.top - view.top else (place.bottom - view.bottom).coerceAtLeast(0f)
-        composeRule.runOnUiThread { around.config[SemanticsActions.ScrollBy].action!!(0f, by) }
+        val fromTheEnd = around.config[SemanticsProperties.VerticalScrollAxisRange].reverseScrolling
+        composeRule.runOnUiThread { around.config[SemanticsActions.ScrollBy].action!!(0f, if (fromTheEnd) -by else by) }
         settle()
         return view.height
     }

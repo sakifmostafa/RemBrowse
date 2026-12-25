@@ -6,12 +6,16 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.data.FakePasswordKey
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
+import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.fakes.FakeSshConnector
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
 import com.rembrowser.rembrowse.fakes.WindowInFront
 import com.rembrowser.rembrowse.model.KnownHost
 import com.rembrowser.rembrowse.model.LayoutMode
+import com.rembrowser.rembrowse.model.LoginWithPassword
+import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.terminal.HostKeyCheck
@@ -19,6 +23,7 @@ import com.rembrowser.rembrowse.terminal.TerminalStatus
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -27,11 +32,12 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * What a terminal asks on top of itself, and a crashed tab, where the pane is low: on a laptop at an
- * interface size of 150%, alone and in a split, and on a small phone at 110%, upright, with its
- * keyboard up, and sideways, with normal text and with text twice as large. Everything can be
- * scrolled to, with the answers in sight all the time, and with them the whole fingerprint of the
- * server's key, when that is what the question is about.
+ * What is asked on top of a pane, where the pane is low: by a terminal, by a page's site or by
+ * RemBrowse about its passwords, and a crashed tab. On a laptop at an interface size of 150%, alone
+ * and in a split, and on a small phone at 110%, upright and sideways, each with its keyboard up too,
+ * with normal text and with text twice as large. Everything can be scrolled to, with the answers in
+ * sight all the time, and with them the whole fingerprint of the server's key, when that is what the
+ * question is about.
  */
 @RunWith(AndroidJUnit4::class)
 // Text measured as on a device
@@ -41,6 +47,9 @@ class TerminalQuestionsUiTest {
 
     @get:Rule
     val composeRule = createEmptyComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
     private val front = WindowInFront(composeRule, inside = "browser_pane_0")
 
     private val host = SshHost("h", "Harbour office", "harbour.example", username = "me")
@@ -63,6 +72,9 @@ class TerminalQuestionsUiTest {
 
     private val laptop = Place("a laptop", "w1280dp-h%ddp-mdpi", 800, 150)
     private val sideways = Place("a phone sideways", "w640dp-h%ddp-xhdpi", 360, 110)
+    private val lowest = Place(
+        "a phone sideways with its keyboard up", sideways.window, sideways.height, sideways.percent, keyboard = 200, answersUpTo = 0f
+    )
     private val places = listOf(
         laptop,
         Place("a low laptop", "w1280dp-h%ddp-mdpi", 720, 150),
@@ -71,16 +83,26 @@ class TerminalQuestionsUiTest {
         Place("one above the other on a laptop", "w1280dp-h%ddp-mdpi", 800, 150, LayoutMode.SPLIT_2X1, answersUpTo = 1f),
         Place("a phone", "w360dp-h%ddp-xhdpi", 640, 110),
         Place("a phone with its keyboard up", "w360dp-h%ddp-xhdpi", 640, 110, keyboard = 270, answersUpTo = 1f),
-        sideways
+        sideways,
+        lowest
     )
 
-    private fun browser(place: Place, height: Int = place.height, fontScale: Float = 1f, connector: FakeSshConnector = FakeSshConnector()): InterfaceBrowser {
+    private val harbour = "https://accounts.members.harbour-office.example.org"
+    private val username = "harbour.master@northern-islands.example.org"
+
+    private fun browser(
+        place: Place,
+        height: Int = place.height,
+        fontScale: Float = 1f,
+        connector: FakeSshConnector = FakeSshConnector(),
+        logins: List<LoginWithPassword> = emptyList()
+    ): InterfaceBrowser {
         RuntimeEnvironment.setQualifiers(place.window.format(height))
         RuntimeEnvironment.setFontScale(fontScale)
         val known = KnownHost("harbour.example:22", "ssh-ed25519", "AAAA", before, 0)
-        return InterfaceBrowser(place.percent, connector, InMemoryTerminalStore(listOf(host), knownHosts = listOf(known).takeIf { connector.hostKey?.changed == true }.orEmpty())).apply {
-            browser.setLayoutMode(place.layout)
-        }
+        val terminals = InMemoryTerminalStore(listOf(host), knownHosts = listOf(known).takeIf { connector.hostKey?.changed == true }.orEmpty())
+        val passwords = PasswordStore(folder.newFolder(), FakePasswordKey()).apply { logins.forEach { save(it) } }
+        return InterfaceBrowser(place.percent, connector, terminals, passwords).apply { browser.setLayoutMode(place.layout) }
     }
 
     /** [host]'s terminal in the active pane, not connected yet. */
@@ -102,17 +124,28 @@ class TerminalQuestionsUiTest {
         composeRule.waitForIdle()
     }
 
+    /** A page with a sign-in form in the active pane. */
+    private fun InterfaceBrowser.openPage(): String = browser.uiState.value.activeTab!!.id.also {
+        browser.navigatePane(0, "$harbour/login")
+        show()
+        composeRule.waitForIdle()
+    }
+
     private fun check(
         name: String,
         vararg answers: String,
         key: String? = null,
+        news: String? = null,
+        /** What is an icon only in the lowest pane. */
+        title: String? = null,
         connector: () -> FakeSshConnector = { FakeSshConnector() },
+        logins: List<LoginWithPassword> = emptyList(),
         ask: InterfaceBrowser.() -> Unit
     ) {
         val wrong = mutableListOf<String>()
         for (place in places) for (fontScale in listOf(1f, 2f)) {
             fun <T> asked(height: Int, look: () -> T): T {
-                val app = browser(place, height, fontScale, connector())
+                val app = browser(place, height, fontScale, connector(), logins)
                 try {
                     app.ask()
                     composeRule.waitForIdle()
@@ -122,11 +155,11 @@ class TerminalQuestionsUiTest {
                     app.close()
                 }
             }
-            val wanted = asked(4000) { front.sizes() }
+            val wanted = asked(4000) { front.sizes() }.filterKeys { it != title || place != lowest }
             asked(place.height) {
                 front.picture("$name-${place.name}-${fontScale.toInt()}")
                 val always = answers.filter { fontScale <= place.answersUpTo } + listOfNotNull(key?.takeIf { fontScale <= place.keyUpTo })
-                val faults = front.faults(always, wanted).toMutableList()
+                val faults = front.faults(always, wanted, news).toMutableList()
                 // By now it is scrolled to its end, where they are together even in the lowest pane
                 if (place.keyboard == 0) front.outOfSight(answers.toList() + listOfNotNull(key)).mapTo(faults) { "'$it' isn't in sight at the end" }
                 faults.mapTo(wrong) { "$name, ${place.name}, text at ${(fontScale * 100).toInt()}%: $it" }
@@ -176,6 +209,36 @@ class TerminalQuestionsUiTest {
         show()
         composeRule.waitForIdle()
         composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateCrashLoop() }
+    }
+
+    @Test
+    fun aPermission() = check("permission", "Block", "Allow this time", "Allow") {
+        val tab = openPage()
+        composeRule.runOnUiThread { engine.simulatePermissionRequest(tab, harbour, setOf(SitePermissionKind.CAMERA, SitePermissionKind.MICROPHONE)) }
+    }
+
+    @Test
+    fun whetherToSaveAPassword() = check("save password", "Never for this site", "Not now", "Save") {
+        val tab = openPage()
+        composeRule.runOnUiThread { signIns.onSignedIn(tab, LoginWithPassword(harbour, username, "Tr0ub4dor&3"), false) }
+    }
+
+    @Test
+    fun whichAccountAPasswordIsFor() = check(
+        "which account", "Never for this site", "Not now", "Save",
+        logins = listOf(LoginWithPassword(harbour, username, "one"), LoginWithPassword(harbour, "bob", "two"))
+    ) {
+        val tab = openPage()
+        composeRule.runOnUiThread { signIns.onSignedIn(tab, LoginWithPassword(harbour, "", "Tr0ub4dor&3"), false) }
+    }
+
+    @Test
+    fun aSavedPasswordToUse() = check(
+        "use a password", "Close (Esc)", news = "No username", title = "Use a saved password",
+        logins = listOf(LoginWithPassword(harbour, "bob", "one"), LoginWithPassword(harbour, username, "two"), LoginWithPassword(harbour, "", "three"))
+    ) {
+        val tab = openPage()
+        composeRule.runOnUiThread { signIns.enter(harbour, tab) }
     }
 
     private var hides = 0

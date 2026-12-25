@@ -75,7 +75,20 @@ class InterfaceSizeSnapshotTest {
             picture("$device-palette", percent) {
                 composeRule.runOnUiThread { chrome.showCommandPalette = true }
             }
+            picture("$device-groups", percent) { composeRule.runOnUiThread { showGroups() } }
         }
+    }
+
+    /** On the rail with its titles, and in the tab switcher where there is no rail. */
+    private fun InterfaceBrowser.showGroups() {
+        fun open(title: String) = browser.openNewTab("https://${title.lowercase()}.example.com/")
+        val work = browser.createTabGroup(open("Tables"), "Work", "blue")!!
+        listOf("Quays", "Charts").forEach { browser.addTabToGroup(open(it), work) }
+        val travel = browser.createTabGroup(open("Trains"), "Travel to the northern islands", "green")!!
+        browser.addTabToGroup(open("Ferries"), travel)
+        browser.setTabGroupCollapsed(browser.createTabGroup(open("Presents"), "", "rose")!!, true)
+        browser.setTabRailExpanded(true)
+        chrome.showTabSwitcher = composeRule.onAllNodesWithTag("tab_switcher_button").fetchSemanticsNodes().isNotEmpty()
     }
 
     @Test

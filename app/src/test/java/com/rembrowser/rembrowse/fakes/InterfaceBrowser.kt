@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
+import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.data.TerminalStore
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.BrowserSettings
@@ -25,6 +26,7 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,8 @@ import kotlinx.coroutines.launch
 internal class InterfaceBrowser(
     interfaceSize: Int = 100,
     connector: SshConnector = FakeSshConnector(),
-    terminals: TerminalStore = InMemoryTerminalStore()
+    terminals: TerminalStore = InMemoryTerminalStore(),
+    passwords: PasswordStore? = null
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -63,6 +66,12 @@ internal class InterfaceBrowser(
     )
     val chrome = BrowserChromeState()
 
+    /** The sign-in forms on its pages, which only a browser with passwords looks at. */
+    val signIns = FakePagePasswords()
+    private val passwordsVm = passwords?.let { store ->
+        PasswordsViewModel(signIns, store, InMemoryPasswordSettingsStore(), scope, Dispatchers.Unconfined).apply { setAutofillApp(false) }
+    }
+
     /** Every page view made, with its tab: a tab with two has had its view made again. */
     val pages = mutableListOf<Pair<String, PaneGeckoView>>()
     lateinit var window: InterfaceWindow
@@ -82,6 +91,7 @@ internal class InterfaceBrowser(
                         extensionsViewModel = extensionsVm,
                         downloadsViewModel = downloadsVm,
                         terminalViewModel = terminal,
+                        passwordsViewModel = passwordsVm,
                         chrome = chrome,
                         versionName = "test",
                         onPickLocalXpi = {},

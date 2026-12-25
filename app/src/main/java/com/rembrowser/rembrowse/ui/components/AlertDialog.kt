@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 
 /**
@@ -44,7 +45,8 @@ fun AlertDialog(
     text: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     dismissButton: @Composable (() -> Unit)? = null,
-    icon: @Composable (() -> Unit)? = null
+    icon: @Composable (() -> Unit)? = null,
+    properties: DialogProperties = DialogProperties()
 ) {
     val scroll = rememberScrollState()
     val textFocus = remember { FocusRequester() }
@@ -78,6 +80,7 @@ fun AlertDialog(
                 }
                 text()
             }
-        }
+        },
+        properties = properties
     )
 }

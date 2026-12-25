@@ -40,8 +40,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -545,16 +543,10 @@ private fun FileNameField(form: PrintForm) {
 private fun SaveError(form: PrintForm) {
     if (!form.saveFailed) return
     val colors = MaterialTheme.colorScheme
-    // In a low window it can appear out of sight. It has its place there from the next frame on
-    val inView = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        inView.bringIntoView()
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .bringIntoViewRequester(inView)
+            .comesInSight(form.saveFailed)
             .padding(bottom = 12.dp)
             .background(colors.errorContainer, MaterialTheme.shapes.small)
             .padding(horizontal = 12.dp, vertical = 10.dp)

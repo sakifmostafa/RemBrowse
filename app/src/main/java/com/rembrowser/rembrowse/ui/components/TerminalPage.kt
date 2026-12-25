@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -706,22 +707,18 @@ private fun BoxScope.CenterCard(
                 .claimsPointerIcon(claim, claimant)
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
         ) {
-            AnswersInSight(question = {
-                Column(modifier = Modifier.padding(start = sides, top = ends, end = sides)) {
-                    if (showIcon) {
-                        Badge(icon, size = 44.dp, error = error)
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    content(low)
+            AnswersInSight(contentPadding = PaddingValues(horizontal = sides, vertical = ends), question = {
+                if (showIcon) {
+                    Badge(icon, size = 44.dp, error = error)
+                    Spacer(Modifier.height(16.dp))
                 }
-            }, evidence = evidence?.takeIf { beside == null }?.let { shown -> { Box(Modifier.padding(horizontal = sides)) { shown(low) } } }) {
+                content(low)
+            }, evidence = evidence?.takeIf { beside == null }?.let { shown -> { shown(low) } }) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     itemVerticalAlignment = Alignment.Bottom,
-                    modifier = Modifier.padding(
-                        start = sides, top = if (beside != null) 0.dp else min(ends, 16.dp), end = sides, bottom = ends
-                    )
+                    modifier = Modifier.padding(top = if (beside != null) 0.dp else min(ends, 16.dp))
                 ) {
                     // Level with the buttons, which keep 4dp under them free for a finger
                     beside?.let { shown -> Box(Modifier.weight(1f).widthIn(min = 440.dp * textSize).padding(bottom = 4.dp)) { shown(low) } }
@@ -768,24 +765,28 @@ private fun BoxScope.TopBanner(content: @Composable androidx.compose.foundation.
 private fun BoxScope.BottomBanner(testTag: String, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val claim = LocalChromePointerIconClaim.current
     val claimant = rememberPointerIconClaimant(claim)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = TerminalForeground,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
-        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).widthIn(max = 640.dp).fillMaxWidth()
-            .claimsPointerIcon(claim, claimant).testTag(testTag)
-    ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            itemVerticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                // A pane too low for all of it shows the end first, where the button is
-                .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            content = content
-        )
+    BoxWithConstraints(Modifier.align(Alignment.BottomCenter)) {
+        // Above the keyboard of a phone held sideways, there is room for the banner and nothing around it
+        val low = maxHeight < 80.dp
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = TerminalForeground,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (low) 2.dp else 12.dp).widthIn(max = 640.dp).fillMaxWidth()
+                .claimsPointerIcon(claim, claimant).testTag(testTag)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    // A pane too low for all of it shows the end first, where the button is
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                    .padding(start = 16.dp, end = 8.dp, top = if (low) 2.dp else 6.dp, bottom = if (low) 2.dp else 6.dp),
+                content = content
+            )
+        }
     }
 }
 

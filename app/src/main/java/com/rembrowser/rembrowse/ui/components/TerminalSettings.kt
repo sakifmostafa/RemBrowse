@@ -661,7 +661,14 @@ private fun ImportKeyDialog(
                     visualTransformation = @Suppress("DEPRECATION") PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth().testTag("import_passphrase")
                 )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                error?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.comesInSight(it)
+                    )
+                }
             }
         },
         confirmButton = {

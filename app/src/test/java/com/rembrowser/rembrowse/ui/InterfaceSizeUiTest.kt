@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,18 +17,31 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
 import com.rembrowser.rembrowse.fakes.InterfaceWindow
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ExtensionPopupState
+import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -34,12 +49,17 @@ import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.model.SshHost
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.ui.components.SitePermissionActions
 import com.rembrowser.rembrowse.ui.components.SitePermissionsSection
+import com.rembrowser.rembrowse.ui.components.TabGroupEdit
+import com.rembrowser.rembrowse.ui.components.TabGroupEditor
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +67,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** "Interface size" on RemBrowse's own screen: choosing it, what stays, and what it leaves alone. */
 @OptIn(ExperimentalTestApi::class)
@@ -268,6 +289,97 @@ class InterfaceSizeUiTest {
         assertEquals(110, shown)
         run("interface_standard")
         assertEquals(100, shown)
+    }
+
+    @Test
+    fun alongTheRail_aTabGoesWhereTheLineShows_atEverySize() {
+        app.show()
+        val browser = app.browser
+        lateinit var ids: List<String>
+        composeRule.runOnUiThread {
+            ids = listOf("a", "b", "c").map { browser.openNewTab("https://$it.example.com/") }
+            browser.addTabToGroup(ids[1], browser.createTabGroup(ids[0], "Work", "blue")!!)
+        }
+        fun bounds(tag: String) = node(tag).fetchSemanticsNode().boundsInRoot
+        val (first, second, dragged) = ids.map { "tab_bar_item_$it" }
+        for (percent in listOf(80, 100, 150)) {
+            choose(percent)
+            node(dragged).performMouseInput {
+                moveTo(center)
+                press()
+                moveBy(Offset(0f, 30f))
+            }
+            val at = bounds(dragged)
+            val over = bounds(first)
+            node(dragged).performMouseInput { moveTo(Offset(over.center.x - at.left, over.top + over.height * 0.8f - at.top)) }
+            composeRule.waitForIdle()
+            val line = bounds("tab_rail_list").top + app.chrome.tabDrag.railTarget!!.lineY!!
+            assertTrue("At $percent% between the two: $line", line > over.bottom - 1 && line < bounds(second).top + 1)
+            node(dragged).performMouseInput { release() }
+            composeRule.waitForIdle()
+            assertEquals("At $percent%", listOf(ids[0], ids[2], ids[1]), browser.uiState.value.tabs.filter { it.groupId != null }.map { it.id })
+            composeRule.runOnUiThread { browser.removeTabFromGroup(ids[2]) }
+        }
+    }
+
+    @Test
+    fun aGroupsHeadingClicked_staysUnderThePointer_atEverySize() {
+        app.show()
+        val browser = app.browser
+        lateinit var heading: String
+        lateinit var last: String
+        composeRule.runOnUiThread {
+            val tabs = (1..30).map { browser.openNewTab("https://$it.example.com/") }
+            val group = browser.createTabGroup(tabs[25], "Work", "blue")!!
+            tabs.drop(26).forEach { browser.addTabToGroup(it, group) }
+            browser.selectTab(tabs[0])
+            heading = "rail_group_$group"
+            last = "tab_bar_item_${tabs.last()}"
+        }
+        for (percent in listOf(80, 100, 125, 150)) {
+            choose(percent)
+            node("tab_rail_list").performScrollToNode(hasTestTag(last))
+            val at = node(heading).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            repeat(2) {
+                node(heading).performMouseInput { click() }
+                composeRule.waitForIdle()
+                assertEquals("At $percent%", at, node(heading).fetchSemanticsNode().boundsInRoot)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    fun onAnEnlargedPhone_everyGroupColourIsAFingerWide() {
+        val groups = GroupedTabs(listOf(BrowserTab(id = "t", groupId = "g")), listOf(TabGroup("g", "Work", "blue")))
+        val window = InterfaceWindow(110) {
+            RemBrowseTheme { TabGroupEditor(TabGroupEdit.Recolour("g"), groups, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
+        }
+        val dialog = node("group_editor").getUnclippedBoundsInRoot()
+        for (colour in TabGroupColors.keys) {
+            val cell = node("group_colour_$colour").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$colour: $cell", cell.width >= 44.dp && cell.height >= 48.dp && cell.right <= dialog.right)
+        }
+        window.close()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onAnEnlargedPhone_withLargeText_aGroupsHeadingIsReadInFull() {
+        RuntimeEnvironment.setFontScale(2f)
+        app.browser.setInterfaceSize(110)
+        app.show()
+        composeRule.runOnUiThread {
+            app.browser.createTabGroup(app.browser.uiState.value.tabs.single().id, "", "rose")
+            app.chrome.showTabSwitcher = true
+        }
+        for (text in listOf("Rose group", "1 tab")) {
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            assertTrue("\"$text\" is cut off", drawn.single().run { size.width >= multiParagraph.maxIntrinsicWidth })
+        }
     }
 
     @Test
