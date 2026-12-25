@@ -80,6 +80,20 @@ class PhysicalTypingTest {
     }
 
     @Test
+    fun whatEdits_isWhatPrints_takesAway_orMovesTheCaret() {
+        fun edits(code: Int, char: Int = 0, ctrl: Boolean = false, meta: Boolean = false) = PhysicalTyping.edits(code, char, ctrl, meta)
+        assertTrue(edits(KeyEvent.KEYCODE_A, 'a'.code))
+        assertTrue(edits(KeyEvent.KEYCODE_SPACE, ' '.code))
+        assertTrue(edits(KeyEvent.KEYCODE_DEL))
+        assertTrue(edits(KeyEvent.KEYCODE_DPAD_UP))
+        assertFalse("A command", edits(KeyEvent.KEYCODE_A, 'a'.code, ctrl = true))
+        assertFalse("A command", edits(KeyEvent.KEYCODE_DEL, meta = true))
+        assertFalse("Tab goes to the next field", edits(KeyEvent.KEYCODE_TAB, '\t'.code))
+        assertFalse("An accent waits for its letter", edits(KeyEvent.KEYCODE_E, KeyCharacterMap.COMBINING_ACCENT or 0x301))
+        assertFalse(edits(KeyEvent.KEYCODE_SHIFT_LEFT))
+    }
+
+    @Test
     fun isEnter_coversBothEnterKeys_andNothingElse() {
         assertTrue(PhysicalTyping.isEnter(KeyEvent.KEYCODE_ENTER))
         assertTrue(PhysicalTyping.isEnter(KeyEvent.KEYCODE_NUMPAD_ENTER))

@@ -10,6 +10,10 @@ interface PageKeyTarget {
     /** Sends the key to the page; false if it couldn't. */
     fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean
 
+    /** Whether what the keyboard app types doesn't reach the text box right now, so the key itself has to. */
+    val losesWhatKeyboardAppTypes: Boolean
+        get() = false
+
     /**
      * What stays the same for this page when its view is made anew, as switching tabs and back
      * does: the engine's session, for PaneGeckoView. Null without a page.
@@ -20,9 +24,9 @@ interface PageKeyTarget {
 
 /**
  * Routes a physical keyboard's keys to the focused web page before the keyboard app sees it (see
- * [PhysicalTyping] for which: Enter). A key taken on its press is followed by its repeats and
- * its release, to the same page even if focus has moved since; a key not taken is left alone
- * throughout, so a page never gets half a key press.
+ * [PhysicalTyping] for which: Enter, and what is typed while the text box is cut off). A key taken
+ * on its press is followed by its repeats and its release, to the same page even if focus has moved
+ * since; a key not taken is left alone throughout, so a page never gets half a key press.
  *
  * Used on the main thread only, from MainActivity's pre-keyboard-app layer.
  */
@@ -33,8 +37,14 @@ class PhysicalKeyRouter {
      * Handles [event]; true if it was taken. [focusedPage] is the web page with the focus, if any.
      * [swallowEnterRelease] is asked once for an Enter release: true when that Enter submitted the
      * address bar or a popup and its release must reach nothing (focus has moved to the page).
+     * [isShortcut] is asked for a key that would type something: true when the browser wants it.
      */
-    fun route(event: KeyEvent, focusedPage: PageKeyTarget?, swallowEnterRelease: () -> Boolean): Boolean {
+    fun route(
+        event: KeyEvent,
+        focusedPage: PageKeyTarget?,
+        isShortcut: () -> Boolean = { false },
+        swallowEnterRelease: () -> Boolean
+    ): Boolean {
         if (event.action == KeyEvent.ACTION_UP && PhysicalTyping.isEnter(event.keyCode) && swallowEnterRelease()) {
             taken.remove(event.keyCode)
             return true
@@ -51,11 +61,13 @@ class PhysicalKeyRouter {
         if (event.repeatCount > 0) return taken[event.keyCode]?.sendKeyPastKeyboardApp(event) ?: false
         val page = focusedPage ?: return false
         if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
-        if (!PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
-            return false
+        val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
+            page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))
+        } else {
+            PhysicalTyping.edits(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+                page.losesWhatKeyboardAppTypes && !isShortcut()
         }
-        if (!page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))) return false
-        if (!page.sendKeyPastKeyboardApp(event)) return false
+        if (!goesThere || !page.sendKeyPastKeyboardApp(event)) return false
         taken[event.keyCode] = page
         return true
     }

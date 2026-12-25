@@ -331,13 +331,14 @@ internal class BrowserKeys(
 
     /**
      * A physical keyboard's Enter goes to the focused web page as the key itself, before the keyboard
-     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]).
+     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]). So does
+     * what is typed for a text box that hears nothing from the keyboard app.
      * The rest of an Enter that submitted the address bar or a popup is swallowed, as in
      * [dispatch]: focus has moved to the page by then, and it must not see half a key press.
      */
     private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
         if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
-        return keyRouter.route(event, focus as? PaneGeckoView) {
+        return keyRouter.route(event, focus as? PaneGeckoView, isShortcut = { resolveShortcut(event, focus) != null }) {
             val swallow = isEnterTaken
             isEnterTaken = false
             swallow
