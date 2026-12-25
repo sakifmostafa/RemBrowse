@@ -9,7 +9,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -109,6 +111,22 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("switcher_new_tab").performClick()
         composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
         assertEquals(3, browserVm.uiState.value.tabs.size)
+    }
+
+    @Test
+    fun aStart_givesAPageTheKeyboard() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsFocused()
+    }
+
+    /** The first control of a phone's window is the address bar, the right one without a page. */
+    @Test
+    fun aStartWithoutAPage_leavesTheKeyboardToTheAddressBar() {
+        launch()
+
+        composeRule.onNodeWithTag("browser_pane_0").assertIsNotFocused()
     }
 
     @Test
