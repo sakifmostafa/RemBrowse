@@ -87,24 +87,31 @@ Colour themes
 Developer tools
   From Mozilla Firefox 162.0.2 (https://www.mozilla.org/firefox/), whose developer tools these
   are. Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/. Firefox's source code is at
-  https://archive.mozilla.org/pub/firefox/releases/162.0.2/source/. RemBrowse's changes, under
-  the same licence, are in its source tree (app/devtools).
+  https://archive.mozilla.org/pub/firefox/releases/162.0.2/source/. RemBrowse has changed some
+  of these files. The changes, under the same licence, are in the folder app/devtools of
+  RemBrowse's source code, which https://rembrowse.com/ links to.
 
   The tools contain, each under the MIT License:
     React, React DOM and prop-types, Copyright (c) Facebook, Inc. and its affiliates
       (React DOM with a part of Modernizr)
+    object-assign and symbol-observable, Copyright (c) Sindre Sorhus <sindresorhus@gmail.com>;
+      the latter also Copyright (c) Ben Lesh <ben@benlesh.com>
     React Redux and Redux, Copyright (c) 2015-present Dan Abramov
     Reselect, Copyright (c) 2015-2018 Reselect Contributors
     CodeMirror 5 and 6 with Lezer, style-mod, crelt, w3c-keyname and find-cluster-break,
-      Copyright (C) 2013-2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+      Copyright (C) 2013-2025 by Marijn Haverbeke <marijn@haverbeke.berlin>, Adrian Heine
+      <mail@adrianheine.de> and others
     Babel's parser, types and generator, Copyright (c) 2014-present Sebastian McKenzie and other
       contributors; the parser Copyright (C) 2012-2014 by various contributors to Acorn
+    jsesc, Copyright Mathias Bynens <https://mathiasbynens.be/>
     gen-mapping, trace-mapping, resolve-uri and sourcemap-codec, Copyright Justin Ridgewell
       <justin@ridgewell.name>; the last also Copyright (c) 2015 Rich Harris
     Acorn, Copyright (C) 2012-2022 by various contributors
     parse-script-tags, Copyright (c) by Ryan Duffy
     process, Copyright (c) 2013 Roman Shtylman <shtylman@gmail.com>
-    inherits and util from Node.js, Copyright Joyent, Inc. and other Node contributors
+    inherits, path and util from Node.js, Copyright Joyent, Inc. and other Node contributors
+    buffer, Copyright (c) Feross Aboukhadijeh, and other contributors, with base64-js,
+      Copyright (c) 2014 Jameson Little
     micromatch, picomatch, braces, fill-range, to-regex-range and is-number,
       Copyright (c) 2014-present, Jon Schlinkert
     Dagre-D3, dagre and graphlib, Copyright (c) 2012-2014 Chris Pettitt
@@ -142,6 +149,7 @@ Developer tools
     source-map, Copyright (c) 2009-2014 Mozilla Foundation and contributors, with a part of the
       Closure Compiler, Copyright 2011 The Closure Compiler Authors
     hoist-non-react-statics, Copyright (c) 2015, Yahoo! Inc.
+    ieee754, Copyright 2008 Fair Oaks Labs, Inc.
     md5, crypt and charenc, Copyright (c) 2011-2012 Paul Vorbach, Copyright (c) 2009 Jeff Mott
     a text filter from Chrome's developer tools, Copyright (c) 2013 Google Inc.
     the network tool's commands for cURL and PowerShell, Copyright (C) 2007, 2008 Apple Inc.,

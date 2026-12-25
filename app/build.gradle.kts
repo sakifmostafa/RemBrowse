@@ -266,6 +266,13 @@ gradle.taskGraph.whenReady {
 val firefoxVersion = "162.0.2"
 val firefoxSha256 = "3d49013a713e8b3d17782bfc691fc1990f8a29b95c6548b6916b9c7a15106a31"
 
+/**
+ * Empty while the two are the same build. Some versions of GeckoView, such as one with a fix for
+ * Android alone, have no Firefox release of their own. The nearest one can stand in: its build id
+ * goes here, and the build makes sure that the engine's half of the tools is the same in both.
+ */
+val otherFirefoxBuild = ""
+
 val firefoxRelease = configurations.create("firefoxRelease") { isCanBeConsumed = false }
 
 val unpackFirefoxTools = tasks.register<UnpackFirefoxTools>("unpackFirefoxTools") {
@@ -284,6 +291,7 @@ androidComponents {
     onVariants { variant ->
         val patch = tasks.register<PatchGeckoOmniJa>("patch${variant.name.replaceFirstChar(Char::uppercase)}GeckoOmniJa") {
             firefoxTools.set(unpackFirefoxTools.flatMap { it.tools })
+            otherBuild.set(otherFirefoxBuild)
             devTools.set(layout.projectDirectory.dir("devtools"))
         }
         variant.artifacts.use(patch)
@@ -493,6 +501,10 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val firefoxTools: RegularFileProperty
 
+    /** The build id of the Firefox release, if it isn't the engine's (see `otherFirefoxBuild`). */
+    @get:Input
+    abstract val otherBuild: Property<String>
+
     /** app/devtools. */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -524,6 +536,11 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
 
         val own = devTools.get().asFile
         fun text(name: String) = own.resolve(name).readText()
+        DevToolsClient.checkFiles(
+            text("files.txt"),
+            listOf("changes", "own").flatMap { own.resolve(it).walkTopDown() }.filter { it.isFile }
+                .mapTo(HashSet()) { it.relativeTo(own).invariantSeparatorsPath }
+        )
         val tools = DevToolsClient.build(
             ZipFile(firefoxTools.get().asFile).use { zip ->
                 zip.entries().asSequence().associate { it.name to zip.getInputStream(it).use { file -> file.readBytes() } }
@@ -539,7 +556,8 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
                 own.resolve("own").let { root ->
                     root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).invariantSeparatorsPath to it.readBytes() }
                 }
-            )
+            ),
+            otherBuild.get()
         )
         check(PROXY_SCRIPT !in tools.changed) { "app/devtools changes $PROXY_SCRIPT, which is patched here" }
         val proxyScript = patchProxyScript(read(PROXY_SCRIPT).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)

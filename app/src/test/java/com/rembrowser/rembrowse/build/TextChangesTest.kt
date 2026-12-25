@@ -51,6 +51,7 @@ class TextChangesTest {
     @Test
     fun whatIsNoPatch_isRefused() {
         assertThrows(IllegalStateException::class.java) { TextChanges().add("01.patch", "nothing\n") }
+        assertThrows("a file, but no change to it", IllegalStateException::class.java) { TextChanges().add("01.patch", patch("a.js", "")) }
         assertThrows(IllegalStateException::class.java) {
             TextChanges().add("01.patch", "--- a/a.js\n+++ b/b.js\n@@ -1 +1 @@\n-two\n+TWO\n")
         }

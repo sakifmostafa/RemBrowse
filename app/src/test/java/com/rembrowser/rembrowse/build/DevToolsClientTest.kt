@@ -36,6 +36,7 @@ class DevToolsClientTest {
     private var replaced = ""
     private val changes = TextChanges()
     private val own = mutableMapOf<String, String>()
+    private var otherBuild = ""
 
     @Test
     fun theClient_isAddedToTheEnginesHalf() {
@@ -71,6 +72,41 @@ class DevToolsClientTest {
 
         firefox[DevToolsClient.CONSTANTS] = "nothing"
         assertTrue(refused(), "has no MOZ_BUILDID" in refused())
+    }
+
+    /** Mozilla releases some versions of GeckoView alone: no Firefox has their build id. */
+    @Test
+    fun aNamedOtherBuild_servesWhereTheEnginesHalfIsTheSame() {
+        firefox[DevToolsClient.CONSTANTS] = constants.replace("20261218144139", "20261201000000").replace("rev/abc", "rev/def")
+        otherBuild = "20261130000000"
+        assertTrue("only the one that is named", "don't fit the engine" in refused())
+
+        otherBuild = "20261201000000"
+        assertEquals(4, build().added.size)
+
+        val tab = "$MODULES/server/actors/tab.js"
+        firefox[tab] = "one\nthree\n"
+        assertTrue(refused(), "1 of the engine's 1 files" in refused() && refused().endsWith("\n$tab"))
+        firefox -= tab
+        assertTrue(refused(), "$tab (Firefox doesn't have it)" in refused())
+    }
+
+    @Test
+    fun anotherBuildThatIsNoLongerNeeded_isTakenOutAgain() {
+        otherBuild = "20261218144139"
+        assertTrue(refused(), "are the same build: set otherFirefoxBuild" in refused())
+    }
+
+    @Test
+    fun aLostOrStrayFile_stopsIt() {
+        val list = "# Patches\n\nchanges/01.patch\nown/a.js  # a note\n"
+        DevToolsClient.checkFiles(list, setOf("own/a.js", "changes/01.patch"))
+        fun refused(vararg found: String) =
+            assertThrows(IllegalStateException::class.java) { DevToolsClient.checkFiles(list, found.toSet()) }.message!!
+        val lost = refused("own/a.js")
+        assertTrue(lost, "Missing: changes/01.patch." in lost && "Not in the list" !in lost)
+        val stray = refused("changes/01.patch", "own/a.js", "own/a.js.orig", "changes/02.patch")
+        assertTrue(stray, "Not in the list: changes/02.patch, own/a.js.orig." in stray && "Missing" !in stray)
     }
 
     @Test
@@ -157,11 +193,24 @@ class DevToolsClientTest {
         val folder = File("devtools")
         val patches = folder.resolve("changes").listFiles().orEmpty().sortedBy { it.name }
         assertTrue(patches.isNotEmpty())
+        DevToolsClient.checkFiles(
+            folder.resolve("files.txt").readText(),
+            listOf("changes", "own").flatMap { folder.resolve(it).walk() }.filter { it.isFile }.map { it.relativeTo(folder).path }.toSet()
+        )
         val changed = patches.fold(TextChanges()) { all, patch -> all.add(patch.name, patch.readText()) }.paths()
         val ownFiles = folder.resolve("own").let { root -> root.walk().filter { it.isFile }.map { it.relativeTo(root).path }.toSet() }
         assertEquals("a file is either changed or RemBrowse's own", emptySet<String>(), changed intersect ownFiles)
         val replaced = folder.resolve("replaced.txt").readLines().filterNot { it.isBlank() || it.startsWith("#") }.map { it.substringBefore(' ') }
         assertTrue(ownFiles.containsAll(replaced))
+    }
+
+    /** The licence asks for the address of the source of just the version that is packed. */
+    @Test
+    fun theNotices_nameThePackedVersion() {
+        val version = Regex("val firefoxVersion = \"([^\"]+)\"").find(File("build.gradle.kts").readText())!!.groupValues[1]
+        val notices = File("src/main/assets/licenses/THIRD-PARTY-NOTICES.txt").readText()
+        assertTrue("Mozilla Firefox $version (" in notices)
+        assertEquals(listOf(version), Regex("firefox/releases/([^/]+)/source/").findAll(notices).map { it.groupValues[1] }.toList())
     }
 
     private fun refused(): String = assertThrows(IllegalStateException::class.java) { build() }.message!!
@@ -170,7 +219,8 @@ class DevToolsClientTest {
         firefox.mapValues { it.value.toByteArray() },
         engine.keys,
         { engine.getValue(it).toByteArray() },
-        DevToolsClient.Recipe(alsoPacked, leftOut, replaced, changes, own.mapValues { it.value.toByteArray() })
+        DevToolsClient.Recipe(alsoPacked, leftOut, replaced, changes, own.mapValues { it.value.toByteArray() }),
+        otherBuild
     )
 
     private fun patch(path: String, before: String, after: String) = "--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n-$before\n+$after\n"

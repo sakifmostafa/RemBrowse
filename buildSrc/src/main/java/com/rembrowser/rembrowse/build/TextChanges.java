@@ -36,6 +36,7 @@ public final class TextChanges {
     public TextChanges add(String patch, String text) {
         String path = null;
         Change change = null;
+        int before = changes.size();
         String[] lines = text.split("\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
@@ -56,7 +57,7 @@ public final class TextChanges {
                 add(change, line);
             }
         }
-        if (path == null) {
+        if (changes.size() == before) {
             throw new IllegalStateException(patch + " changes no file");
         }
         return this;

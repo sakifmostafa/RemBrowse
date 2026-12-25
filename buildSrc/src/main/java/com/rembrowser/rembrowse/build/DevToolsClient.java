@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -96,9 +97,11 @@ public final class DevToolsClient {
      * @param firefox the files of the Firefox release that {@link #mayBeNeeded}
      * @param engine  the names in the engine's archive
      * @param read    gives the content of a file of the engine's archive
+     * @param otherBuild the build id of the Firefox release if it is knowingly another than the engine's, else empty
      */
-    public static Result build(Map<String, byte[]> firefox, Set<String> engine, Function<String, byte[]> read, Recipe recipe) {
-        checkSameBuild(text(read.apply(CONSTANTS)), text(firefox.get(CONSTANTS)));
+    public static Result build(Map<String, byte[]> firefox, Set<String> engine, Function<String, byte[]> read,
+                               Recipe recipe, String otherBuild) {
+        checkSameBuild(firefox, engine, read, otherBuild);
         Result result = new Result();
         pack(firefox, engine, recipe, result.added);
         replace(engine, read, recipe, result);
@@ -117,20 +120,72 @@ public final class DevToolsClient {
     }
 
     /**
-     * The two halves of the tools speak a protocol that changes from one Firefox to the next
-     * without a version number, so they must come from the same build.
+     * Neither a patch or file that got lost nor one that got in by mistake, as an editor's copy
+     * does, shows in what is built. So app/devtools/files.txt lists them all.
+     *
+     * @param list  the content of files.txt
+     * @param found the paths in app/devtools of every file in its folders
      */
-    static void checkSameBuild(String engine, String firefox) {
+    public static void checkFiles(String list, Set<String> found) {
+        Set<String> listed = Recipe.list(list).keySet();
+        Set<String> lost = new TreeSet<>(listed);
+        lost.removeAll(found);
+        Set<String> stray = new TreeSet<>(found);
+        stray.removeAll(listed);
+        if (!lost.isEmpty() || !stray.isEmpty()) {
+            throw new IllegalStateException("app/devtools doesn't have the files that its files.txt lists."
+                    + (lost.isEmpty() ? "" : " Missing: " + String.join(", ", lost) + ".")
+                    + (stray.isEmpty() ? "" : " Not in the list: " + String.join(", ", stray) + ".")
+                    + " Bring back what is lost and remove what isn't meant to be there, or change the list with them.");
+        }
+    }
+
+    /**
+     * The two halves of the tools speak a protocol that changes from one Firefox to the next
+     * without a version number, so they must come from the same build. Where Mozilla released a
+     * GeckoView alone, no Firefox has its build id: then another serves that is named in
+     * app/build.gradle.kts, if the engine's half of the tools is the same in both to the last byte.
+     */
+    private static void checkSameBuild(Map<String, byte[]> firefox, Set<String> engine, Function<String, byte[]> read, String otherBuild) {
+        String ours = text(read.apply(CONSTANTS));
+        String theirs = text(firefox.get(CONSTANTS));
+        String build = constant(theirs, "MOZ_BUILDID");
+        String different = null;
         for (String constant : List.of("MOZ_BUILDID", "SOURCE_REVISION_URL")) {
-            String ours = constant(engine, constant);
-            String theirs = constant(firefox, constant);
-            if (!ours.equals(theirs)) {
-                throw new IllegalStateException(
-                        "The developer tools don't fit the engine: " + constant + " is " + theirs
-                                + " in the Firefox release and " + ours + " in GeckoView. Set firefoxVersion and"
-                                + " firefoxSha256 in app/build.gradle.kts to the release GeckoView was built with"
-                                + " (docs/BUILD_AND_TEST_GUIDE.md, \"Updating the engine\").");
+            if (different == null && !constant(ours, constant).equals(constant(theirs, constant))) {
+                different = constant + " is " + constant(theirs, constant) + " in the Firefox release and "
+                        + constant(ours, constant) + " in GeckoView";
             }
+        }
+        if (different == null) {
+            if (!otherBuild.isEmpty()) {
+                throw new IllegalStateException("The Firefox release and GeckoView are the same build: set"
+                        + " otherFirefoxBuild in app/build.gradle.kts back to \"\".");
+            }
+            return;
+        }
+        if (!build.equals(otherBuild)) {
+            throw new IllegalStateException("The developer tools don't fit the engine: " + different
+                    + ". Set firefoxVersion and firefoxSha256 in app/build.gradle.kts to the release GeckoView was"
+                    + " built with. If there is none, see docs/BUILD_AND_TEST_GUIDE.md, \"Updating the engine\".");
+        }
+        List<String> others = new ArrayList<>();
+        int same = 0;
+        for (String path : new TreeSet<>(engine)) {
+            if (path.endsWith("/") || TOOLS.stream().noneMatch(path::startsWith)) continue;
+            byte[] content = firefox.get(path);
+            if (content == null) {
+                others.add(path + " (Firefox doesn't have it)");
+            } else if (Arrays.equals(content, read.apply(path))) {
+                same++;
+            } else {
+                others.add(path);
+            }
+        }
+        if (!others.isEmpty() || same == 0) {
+            throw new IllegalStateException("Firefox's build " + build + " can't stand in for the engine's: "
+                    + others.size() + " of the engine's " + (others.size() + same) + " files of the tools are others there."
+                    + " Try the Firefox release before or after it.\n" + String.join("\n", others));
         }
     }
 

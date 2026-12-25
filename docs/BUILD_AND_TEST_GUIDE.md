@@ -86,7 +86,7 @@ Test suites included:
 * `ErrorPagesTest` — error page content and HTML escaping of the failed address.
 * `EngineConfigTest` — the engine's startup configuration file: which devices get it, its contents as read back by GeckoView's own parser, and starting without it when anything goes wrong.
 * `MozillaArchivesTest` / `TextChangesTest` / `DevToolsClientTest` — packing the developer tools at build time: reading Firefox's archives (and stopping at a damaged one), changes applied only where their text is found exactly once, and the build stopping for another engine's release, a change that no longer fits, a file that is in the way or missing, and an engine file changed by accident.
-* `GeckoDevToolsTest` / `ToolsFileTest` — the developer tools' windows: one for each tab that has a page, closed with it, private with their tab, and given up when they don't open in time; what they report, and nonsense ignored; which links they may open, and their own address known in any spelling; and the files they save, read piece by piece, also when the tools close halfway.
+* `GeckoDevToolsTest` / `ToolsFileTest` — the developer tools' windows: one for each tab that has a page, closed with it, private with their tab, and given up when they don't open in time; what they report, and nonsense ignored; which links they may open, and the engine's own files known by their address in any spelling; and the files they save, read piece by piece, also when the tools close halfway.
 * `AmoJsonParserTest` — AMO v5 response parsing, locale fallbacks, duplicate and insecure entry filtering.
 * `BrowserViewModelTest` — layouts, lazy session creation, tab closing, new-window requests, split ratios, prompts, bookmarks, settings (startup, new-tab position, desktop sites), handing downloads over, the page menu (only for a page on screen, closed by a new page or leaving the screen, links opened in the background next to their page or beside it in a split, Back, Reload, bookmark and find from it), and the settings page's tab (no engine session, typed `rem://` addresses, refusing them from pages).
 * `ExtensionsViewModelTest` — catalog loading and cancellation, install validation, cancel and failure handling.
@@ -187,28 +187,35 @@ The same task packs the developer tools: the part of Firefox's own that GeckoVie
 
 ### Updating the engine
 
-The tools and GeckoView must come from the same build of Firefox, since each half expects the other's messages. So a new GeckoView needs three lines in `app/build.gradle.kts`:
+The tools and GeckoView must come from the same build of Firefox, since each half expects the other's messages. So a new GeckoView needs these changes, the first three in `app/build.gradle.kts`:
 
 1. The GeckoView version, whose last part is its build id.
 2. `firefoxVersion`, the Firefox release with that build id. `https://archive.mozilla.org/pub/firefox/candidates/<version>-candidates/build1/linux-x86_64/en-US/buildhub.json` has it as `build.id` (`build2` and so on, when a release took more than one try).
 3. `firefoxSha256`, from the line `linux-x86_64/en-US/firefox-<version>.tar.xz` of `https://archive.mozilla.org/pub/firefox/releases/<version>/SHA256SUMS`.
+4. The version under "Developer tools" in `app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt`, which is there twice: Mozilla's licence asks for the address of the source of just these files. A unit test compares it with `firefoxVersion`.
+
+Now and then Mozilla releases a GeckoView alone, as for a fix that only Android needs, and no Firefox has its build id. Don't wait for one: a security update comes first. Take the Firefox release nearest to it and put that one's build id into `otherFirefoxBuild`. The build accepts it only when every file of the tools that both have is the same to the last byte, and otherwise names those that differ. With the next pair that fits, it asks for the line to be emptied again.
 
 When the two don't fit, the build stops and names both build ids. When Mozilla changed a place that a patch in `app/devtools/changes` changes, it stops and names the patch and the file. Then let git move the patches:
 
 ```bash
-bash scripts/devtools-changes.sh open /tmp/tools      # before the three lines change
-./gradlew :app:unpackFirefoxTools                     # after
-bash scripts/devtools-changes.sh update /tmp/tools    # settle conflicts as in any git rebase
+bash scripts/devtools-changes.sh open /tmp/tools        # before app/build.gradle.kts changes
+./gradlew :app:unpackFirefoxTools :app:mergeDebugAssets # after: fetches the new files
+bash scripts/devtools-changes.sh update /tmp/tools      # settle conflicts as in any git rebase
 bash scripts/devtools-changes.sh save /tmp/tools
 ```
 
-It also stops when Mozilla changed a file that RemBrowse has its own version of (`replaced.txt`), when a packed file names one that isn't packed (add it, or say in `left-out.txt` why it is never reached), or when a setting of the tools can't be read. Read what changed in the first case: the new SHA-256 alone would hide it.
+For `open`, too, the files of its versions must be there; the script says so if they aren't, and what to run.
+
+New libraries in the tools need a notice as well. Look at what Mozilla changed under `devtools/client/shared/vendor`, `devtools/client/shared/sourceeditor` and `devtools/client/debugger/dist`: some of these files are bundles with other people's code inside.
+
+The build also stops when Mozilla changed a file that RemBrowse has its own version of (`replaced.txt`), when a packed file names one that isn't packed (add it, or say in `left-out.txt` why it is never reached), when a patch or file of `app/devtools` is missing or not in `files.txt`, or when a setting of the tools can't be read. Read what changed in the first case: the new SHA-256 alone would hide it.
 
 Then look through the release's changes to `devtools/` for a new way out of the page, a new request to the network, or something new that is kept, as no build check can find these, and run `scripts/check-devtools` (below), which tries many of them.
 
 ### Trying the developer tools
 
-`scripts/check-devtools/check.py` uses the tools on an emulator as a person would, with taps, a mouse and keys: every tool's main job, every kind of pop-up, picking an element, each way a page or another app could try to reach the tools, what a private page leaves on the disk, and memory. It needs Python 3, `adb` and a running emulator with root access (a "Google APIs" image, not "Google Play"):
+`scripts/check-devtools/check.py` uses the tools on an emulator as a person would, with taps, a mouse and keys: every tool's main job, every kind of pop-up, picking an element, each way a page, an extension or another app could try to reach the tools, what a private page leaves on the disk, and memory. It needs Python 3, `adb` and a running emulator with root access (a "Google APIs" image, not "Google Play"):
 
 ```bash
 ./gradlew :app:assembleDebug
