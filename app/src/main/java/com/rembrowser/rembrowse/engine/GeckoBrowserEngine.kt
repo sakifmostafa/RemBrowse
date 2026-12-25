@@ -1395,7 +1395,9 @@ class GeckoBrowserEngine(
                 .inputAutoZoomEnabled(false)
                 // No page gets a password before the user has chosen it for a field (see GeckoPagePasswords)
                 .loginAutofillEnabled(false)
-                // Page console output can contain private data; keep it out of release logcat.
+                // What pages write to their console, and the engine's own errors, which name the page
+                // they happened in, can be private: a release build keeps them out of Android's log
+                // (see also EngineConfig.DUMP_PREF)
                 .consoleOutput(BuildConfig.DEBUG)
                 .build()
             return GeckoRuntime.create(appContext, settings)
@@ -1417,6 +1419,7 @@ class GeckoBrowserEngine(
                 WebRequestError.ERROR_NET_TIMEOUT ->
                     "The connection timed out" to "The site took too long to respond."
 
+                .apply { if (!BuildConfig.DEBUG) debugLogging(false) }
                 WebRequestError.ERROR_SECURITY_BAD_CERT,
                 WebRequestError.ERROR_SECURITY_SSL,
                 WebRequestError.ERROR_BAD_HSTS_CERT ->
