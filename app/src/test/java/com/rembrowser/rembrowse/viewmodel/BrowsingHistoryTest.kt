@@ -86,7 +86,7 @@ class BrowsingHistoryTest {
         viewModel.toggleBookmarkForActiveTab()
 
         val state = viewModel.uiState.value
-        assertEquals("You're offline", state.activeTab!!.title)
+        assertEquals("one.example", state.activeTab!!.displayTitle)
         assertEquals("", viewModel.titleToKeep(state.activeTab!!))
         assertEquals("one.example", state.bookmarks.single().title)
 

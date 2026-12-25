@@ -72,7 +72,7 @@ class FakeSessionHandle(
     override var isOnErrorPage = false
         private set
 
-    override fun isTitled(url: String): Boolean = url == committedUrl && !isOnErrorPage
+    override fun isTitled(url: String): Boolean = url == committedUrl
 
     override fun stop() { stopCount++ }
     override fun goBack() { goBackCount++ }
@@ -198,14 +198,19 @@ class FakeSessionHandle(
         )
     }
 
-    /** The page at [url] couldn't be loaded, and one that says so came in its place. */
-    fun simulateErrorPage(url: String, title: String = "You're offline") {
-        simulatePageLoad(url, title, isErrorPage = true)
+    /** The page at [url] couldn't be loaded, and one that says so came in its place. Its title is not told. */
+    fun simulateErrorPage(url: String) {
+        val isAnother = url != committedUrl
+        committedUrl = url
+        isOnErrorPage = true
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = url, title = "".takeIf { isAnother }, isLoading = false, progress = 100)
+        )
     }
 
-    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true, isErrorPage: Boolean = false) {
+    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true) {
         committedUrl = url
-        isOnErrorPage = isErrorPage
         listener.onSessionUpdated(
             tabId,
             SessionNavigationUpdate(

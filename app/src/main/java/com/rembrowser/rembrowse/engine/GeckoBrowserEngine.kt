@@ -158,7 +158,12 @@ class GeckoSessionHandle(
      */
     internal var awaitingGeckoOpen = false
 
+    /** The title the engine said last, also that of an error page: see [pageTitle]. */
     internal var lastTitle: String? = null
+
+    /** What the page shown calls itself, if anything; nothing when it only says that the page couldn't be loaded. */
+    internal val pageTitle: String?
+        get() = lastTitle?.takeIf { it.isNotBlank() && !page.isOnErrorPage }
 
     /** What the page plays, and the way to control it. */
     internal val media = GeckoTabMedia(isPrivate = session.settings.usePrivateMode) { listener.onMediaChanged(tabId, it) }
@@ -265,7 +270,16 @@ class GeckoSessionHandle(
 
     /** The tab is still on [url], though the user sent it elsewhere. */
     internal fun reportStayed(url: String) {
-        reportAddress(url, title = lastTitle?.takeIf { it.isNotBlank() }, isSecure = page.isSecure)
+        reportAddress(url, title = pageTitle, isSecure = page.isSecure)
+    }
+
+    /** The page shown, taken for an error page until now, is a page after all: the user has just come to it. */
+    internal fun reportProven() {
+        if (!page.isAtAddress) return
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = page.address, title = pageTitle.orEmpty(), isSecure = page.isSecure)
+        )
     }
 
     /** The user's Back or Forward is taking the tab to [url]. */
@@ -679,6 +693,9 @@ class GeckoBrowserEngine(
                         SessionNavigationUpdate(
                             url = url,
                             title = "".takeIf { isOther },
+                            // The engine doesn't say so of an error page it had kept; of any other
+                            // page the next progress follows at once
+                            isLoading = false.takeIf { handle.page.isTakenForErrorPage },
                             isSecure = handle.page.isSecure
                         )
                     )
@@ -759,7 +776,9 @@ class GeckoBrowserEngine(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 handle.lastTitle = title
-                if (!title.isNullOrBlank() && handle.page.isAtAddress) {
+                if (handle.page.titled(title.orEmpty())) {
+                    handle.reportProven()
+                } else if (handle.pageTitle != null && handle.page.isAtAddress) {
                     listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title))
                 }
             }
@@ -882,6 +901,7 @@ class GeckoBrowserEngine(
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 handle.window.pageStopped()
+                if (success && handle.page.loaded()) handle.reportProven()
                 // Whether it was a success says nothing of a page: that a file came is one, too
                 handle.page.stopped()?.let(handle::reportStayed)
                 handle.awaitErrorPage()
@@ -928,7 +948,7 @@ class GeckoBrowserEngine(
             session = geckoSession,
             // Only a page on screen prints: a page in a background tab cannot open the print screen
             isOnScreen = { sessionOwners[geckoSession]?.session === geckoSession && handle.isVisible },
-            pageTitle = { handle.lastTitle?.takeIf { it.isNotBlank() } ?: handle.page.address?.let { Uri.parse(it).host } },
+            pageTitle = { handle.pageTitle ?: handle.page.address?.let { Uri.parse(it).host } },
             onReady = { file, name, byPage -> listener.onPrintReady(tabId, file.path, name, byPage) }
         )
     }
@@ -1399,6 +1419,7 @@ class GeckoBrowserEngine(
                 // they happened in, can be private: a release build keeps them out of Android's log
                 // (see also EngineConfig.DUMP_PREF)
                 .consoleOutput(BuildConfig.DEBUG)
+                .apply { if (!BuildConfig.DEBUG) debugLogging(false) }
                 .build()
             return GeckoRuntime.create(appContext, settings)
         }
@@ -1419,7 +1440,6 @@ class GeckoBrowserEngine(
                 WebRequestError.ERROR_NET_TIMEOUT ->
                     "The connection timed out" to "The site took too long to respond."
 
-                .apply { if (!BuildConfig.DEBUG) debugLogging(false) }
                 WebRequestError.ERROR_SECURITY_BAD_CERT,
                 WebRequestError.ERROR_SECURITY_SSL,
                 WebRequestError.ERROR_BAD_HSTS_CERT ->

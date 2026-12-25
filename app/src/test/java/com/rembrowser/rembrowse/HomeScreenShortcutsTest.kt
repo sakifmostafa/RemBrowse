@@ -146,8 +146,9 @@ class HomeScreenShortcutsTest {
         assertEquals(HomeScreenPage(typed, "Sign in"), browser.pageForHomeScreen(tab))
 
         session.simulateErrorPage(typed)
-        assertEquals("You're offline", state.activeTab?.title)
-        assertEquals(HomeScreenPage(typed, "bank.example"), browser.pageForHomeScreen(tab))
+        assertEquals("Its own title is known", HomeScreenPage(typed, "Sign in"), browser.pageForHomeScreen(tab))
+        session.simulateErrorPage("$typed/2")
+        assertEquals(HomeScreenPage("$typed/2", "bank.example"), browser.pageForHomeScreen(tab))
     }
 
     @Test

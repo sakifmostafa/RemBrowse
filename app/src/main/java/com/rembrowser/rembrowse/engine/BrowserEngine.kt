@@ -198,10 +198,7 @@ interface BrowserSessionHandle {
     val isOnErrorPage: Boolean
         get() = false
 
-    /**
-     * Whether the title reported last is that of the page at [url]. It isn't while that page is
-     * still to come, nor when what came only says that it couldn't be loaded.
-     */
+    /** Whether the title reported last is that of the page at [url]. It isn't while that page is still to come. */
     fun isTitled(url: String): Boolean = true
 
     fun stop()

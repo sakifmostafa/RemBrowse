@@ -1270,8 +1270,7 @@ class BrowserViewModel(
 
     /**
      * The title of [tab] for what keeps its page or sends it on: blank where it isn't this page's
-     * own. It is still the last page's while an address typed is loading, and an error page's when
-     * that couldn't be loaded.
+     * own. While an address typed is loading it is still the last page's.
      */
     fun titleToKeep(tab: BrowserTab): String =
         if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
@@ -2081,7 +2080,7 @@ class BrowserViewModel(
      * A tab showed a page ([shownUrl]) or learned its title. Only ordinary web pages are kept:
      * the start page, the settings page, extension pages and other internal addresses are not, and
      * nothing from a private tab is. A page that couldn't be loaded wasn't visited: one visited
-     * before stays listed as it was, not as "You're offline".
+     * before stays listed as it was.
      */
     private fun recordHistory(tabId: String, shownUrl: String?, title: String?) {
         if (!_uiState.value.settings.keepHistory) return
