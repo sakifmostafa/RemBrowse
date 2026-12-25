@@ -1302,7 +1302,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == AndroidMediaOutput.ACTION_SHOW_TAB) {
-            chrome.showTabSwitcher = false
+            makeWayForPage()
             intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let(holder.browser::showPlayingTab)
             return
         }
@@ -1313,15 +1313,19 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_SEND) {
             // Another app's extras: whatever is in there, it must not end RemBrowse
             val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
-            if (text != null) holder.browser.openShared(text)
+            if (text != null) {
+                makeWayForPage()
+                holder.browser.openShared(text)
+            }
             return
         }
         PageHandoff.urlIn(intent)?.let { page ->
+            makeWayForPage()
             holder.browser.openNewTab(url = page)
             return
         }
         HomeScreenShortcuts.urlIn(intent)?.let { page ->
-            chrome.showTabSwitcher = false
+            makeWayForPage()
             holder.browser.showTabForPage(page)
             return
         }
@@ -1330,11 +1334,14 @@ class MainActivity : ComponentActivity() {
         // Any app can send this activity a VIEW intent. Only ordinary web links are accepted;
         // file:, javascript:, about: or extension URLs from outside are ignored.
         if (UrlResolver.isWebUrl(dataUrl)) {
+            makeWayForPage()
             holder.browser.openNewTab(url = dataUrl)
         } else if (dataUrl.isNotEmpty()) {
             Log.w(TAG, "Ignored VIEW intent with a non-web URL scheme")
         }
     }
+
+    private fun makeWayForPage() = chrome.makeWayForPage(wasTyping = holder.browser.uiState.value.isAddressBarFocused)
 
     /**
      * A site notification, or one of its buttons, was tapped, which brought the window forward:
@@ -1347,7 +1354,7 @@ class MainActivity : ComponentActivity() {
     private fun openSiteNotification(intent: Intent) {
         val tap = GeckoSiteNotifications.takeTapOf(this, intent)
         val page = tap?.notification?.source ?: GeckoSiteNotifications.sourceOf(intent)
-        chrome.showTabSwitcher = false
+        makeWayForPage()
         if (page != null) holder.browser.showTabForSite(page)
         tap?.let {
             runCatching {
