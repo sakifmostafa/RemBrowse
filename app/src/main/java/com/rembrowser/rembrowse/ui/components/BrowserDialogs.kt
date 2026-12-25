@@ -82,9 +82,15 @@ fun BookmarksDialog(
     onMoveBookmark: (bookmarkId: String, folderId: String?) -> Unit = { _, _ -> },
     onRenameFolder: (folderId: String, name: String) -> Unit = { _, _ -> },
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
-    onDeleteFolder: (folderId: String) -> Unit = {}
+    onDeleteFolder: (folderId: String) -> Unit = {},
+    /** The reading list, the dialog's other half; null leaves it out. */
+    readingList: ReadingListSection? = null,
+    showReadingListFirst: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
+    var shown by remember(showReadingListFirst) {
+        mutableStateOf(if (showReadingListFirst) SavedPages.READING_LIST else SavedPages.BOOKMARKS)
+    }
     // The bookmark a new folder is being made for, from its Move to folder; "" for the header's button
     var creatingFor by remember { mutableStateOf<String?>(null) }
     val row = @Composable { bookmark: BookmarkItem, indented: Boolean ->
@@ -106,11 +112,11 @@ fun BookmarksDialog(
         )
     }
     RemDialog(
-        title = "Bookmarks",
+        title = if (readingList == null) "Bookmarks" else shown.label,
         onDismiss = onDismiss,
         testTag = "bookmarks_dialog",
         headerActions = {
-            RemIconButton(
+            if (readingList == null || shown == SavedPages.BOOKMARKS) RemIconButton(
                 icon = Icons.Outlined.CreateNewFolder,
                 label = "New folder",
                 onClick = { creatingFor = "" },
@@ -118,7 +124,10 @@ fun BookmarksDialog(
             )
         }
     ) {
-        if (bookmarks.isEmpty() && folders.isEmpty()) {
+        if (readingList != null) SavedPagesSwitch(selected = shown, onSelect = { shown = it })
+        if (readingList != null && shown == SavedPages.READING_LIST) {
+            ReadingListContent(section = readingList, onDismiss = onDismiss)
+        } else if (bookmarks.isEmpty() && folders.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

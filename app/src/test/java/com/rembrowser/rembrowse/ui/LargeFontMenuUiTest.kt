@@ -98,7 +98,7 @@ class LargeFontMenuUiTest {
     /** The More menu's rows, top to bottom, on a window with the rail ([compact] false) or a phone's. */
     private fun rows(compact: Boolean): List<String> =
         (if (compact) listOf("menu_page_actions") else emptyList()) + listOf(
-            "menu_new_tab", "menu_new_terminal", "menu_command_palette", "menu_find_in_page", "menu_zoom", "menu_print",
+            "menu_new_tab", "menu_new_terminal", "menu_command_palette", "menu_find_in_page", "menu_zoom", "menu_print", "menu_reading_list",
             "menu_screenshot"
         ) + (if (compact) listOf("split_button") else emptyList()) + listOf(
             "menu_bookmarks", "menu_history", "menu_downloads", "menu_extensions", "menu_desktop_site", "menu_clear_site_data",

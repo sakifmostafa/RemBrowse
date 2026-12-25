@@ -9,9 +9,11 @@ import coil3.SingletonImageLoader
 import com.rembrowser.rembrowse.data.BrowserStateRepository
 import com.rembrowser.rembrowse.data.BrowsingHistoryStore
 import com.rembrowser.rembrowse.data.DeclaredSiteIconStore
+import com.rembrowser.rembrowse.data.ReadingListStore
 import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
 import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
+import com.rembrowser.rembrowse.data.SharedPrefsReadingListStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
@@ -58,6 +60,7 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     val browserStateRepository: BrowserStateRepository by lazy { SharedPrefsBrowserStateRepository(this) }
     val browsingHistoryStore: BrowsingHistoryStore by lazy { SharedPrefsBrowsingHistoryStore(this) }
     val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
+    val readingListStore: ReadingListStore by lazy { SharedPrefsReadingListStore(this) }
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null

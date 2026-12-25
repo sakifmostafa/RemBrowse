@@ -819,3 +819,11 @@ class FakeDownloadHistoryStore(
         saveCount++
     }
 }
+
+class FakeReadingListStore(var saved: List<com.rembrowser.rembrowse.model.ReadingListEntry> = emptyList()) :
+    com.rembrowser.rembrowse.data.ReadingListStore {
+    override fun load() = saved
+    override fun save(entries: List<com.rembrowser.rembrowse.model.ReadingListEntry>) {
+        saved = entries
+    }
+}

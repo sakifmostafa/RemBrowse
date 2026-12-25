@@ -1,0 +1,80 @@
+package com.rembrowser.rembrowse.data
+
+import android.content.Context
+import android.util.Log
+import com.rembrowser.rembrowse.model.ReadingListEntry
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executor
+
+/** Remembers the reading list between launches. */
+interface ReadingListStore {
+    fun load(): List<ReadingListEntry>
+    fun save(entries: List<ReadingListEntry>)
+}
+
+/**
+ * Stores the reading list as JSON in its own preferences file, apart from the tabs and bookmarks:
+ * an older version of the app leaves it alone. Each change is written at once, in the background.
+ */
+class SharedPrefsReadingListStore(
+    context: Context,
+    writer: Executor = LatestWriter.backgroundExecutor()
+) : ReadingListStore {
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val latest = LatestWriter<List<ReadingListEntry>>(writer) { entries ->
+        prefs.edit().putString(KEY_ENTRIES, toJson(entries)).apply()
+    }
+
+    override fun load(): List<ReadingListEntry> {
+        latest.flush()
+        val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }.distinctBy { it.id }
+        } catch (e: Exception) {
+            Log.w(TAG, "Ignoring an unreadable reading list", e)
+            emptyList()
+        }
+    }
+
+    override fun save(entries: List<ReadingListEntry>) = latest.submit(entries)
+
+    private fun toJson(entries: List<ReadingListEntry>): String {
+        val array = JSONArray()
+        entries.forEach { entry ->
+            array.put(
+                JSONObject()
+                    .put("id", entry.id)
+                    .put("url", entry.url)
+                    .put("title", entry.title)
+                    .put("addedAt", entry.addedAtMillis)
+                    .put("changedAt", entry.changedAtMillis)
+                    .put("read", entry.read)
+            )
+        }
+        return array.toString()
+    }
+
+    /** An entry without an id or an address is no use and is left out. */
+    private fun parse(obj: JSONObject?): ReadingListEntry? {
+        val id = obj?.optString("id")?.takeIf { it.isNotBlank() } ?: return null
+        val url = obj.optString("url").takeIf { it.isNotBlank() } ?: return null
+        val addedAt = obj.optLong("addedAt", 0L)
+        return ReadingListEntry(
+            id = id,
+            url = url,
+            title = obj.optString("title"),
+            addedAtMillis = addedAt,
+            changedAtMillis = obj.optLong("changedAt", addedAt),
+            read = obj.optBoolean("read", false)
+        )
+    }
+
+    private companion object {
+        const val TAG = "ReadingList"
+        const val PREFS_NAME = "rembrowse_reading_list"
+        const val KEY_ENTRIES = "entries"
+    }
+}

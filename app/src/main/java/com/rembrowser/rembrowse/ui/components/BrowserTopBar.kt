@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
@@ -209,6 +210,10 @@ fun BrowserTopBar(
     onZoom: (ZoomChange) -> Unit = {},
     /** Shows the active page's article alone, or the page again; offered on articles. */
     onToggleReader: () -> Unit = {},
+    /** Whether the active page is in the reading list, for the menu's row. */
+    inReadingList: Boolean = false,
+    /** Puts the active page in the reading list, or takes it out; null when there is no page to save. */
+    onToggleReadingList: (() -> Unit)? = null,
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -338,6 +343,8 @@ fun BrowserTopBar(
                 onZoom = onZoom,
                 reader = activeTab?.takeIf { it.isWebPage }?.reader ?: ReaderState.NONE,
                 onToggleReader = onToggleReader,
+                inReadingList = inReadingList,
+                onToggleReadingList = onToggleReadingList,
                 onShare = onShare,
                 onSendToDevice = onSendToDevice,
                 onShowOtherDevices = onShowOtherDevices,
@@ -958,6 +965,8 @@ private fun MoreMenu(
     onZoom: (ZoomChange) -> Unit,
     reader: ReaderState,
     onToggleReader: () -> Unit,
+    inReadingList: Boolean,
+    onToggleReadingList: (() -> Unit)?,
     onShare: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
@@ -1090,6 +1099,13 @@ private fun MoreMenu(
                 modifier = Modifier.testTag("menu_share")
             )
         }
+        RemMenuItem(
+            text = { Text(if (inReadingList) "Remove from reading list" else "Add to reading list") },
+            leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.MenuBook) },
+            enabled = onToggleReadingList != null,
+            onClick = run { onToggleReadingList?.invoke() },
+            modifier = Modifier.testTag("menu_reading_list")
+        )
         if (onSendToDevice != null) {
             RemMenuItem(
                 text = { Text("Send to your device…") },

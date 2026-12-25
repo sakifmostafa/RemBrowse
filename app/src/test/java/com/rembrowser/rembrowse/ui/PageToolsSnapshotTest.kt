@@ -18,6 +18,7 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.fakes.FakeReadingListStore
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.ZoomChange
@@ -26,6 +27,7 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Renders what works on the page open (its zoom, the reader view) on a phone-sized window to PNG files for design
+ * Renders what works on the page open (its zoom, the reader view, the reading list) on a phone-sized window to PNG files for design
  * review, like [UiSnapshotTest]. Skipped unless a target directory is given:
  * `./gradlew testDebugUnitTest -Prembrowse.screenshots=build/ui-screenshots`
  */
@@ -57,6 +59,8 @@ class PageToolsSnapshotTest {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val engine = FakeBrowserEngine()
     private val browserVm = BrowserViewModel(engine, FakeBrowserStateRepository())
+    private val readingList = ReadingListViewModel(FakeReadingListStore())
+    private val chrome = BrowserChromeState()
 
     @Before
     fun setUp() {
@@ -77,6 +81,8 @@ class PageToolsSnapshotTest {
                         browserViewModel = browserVm,
                         extensionsViewModel = extVm,
                         downloadsViewModel = downloadsVm,
+                        readingListViewModel = readingList,
+                        chrome = chrome,
                         versionName = "test",
                         onPickLocalXpi = {},
                         paneViewport = { _, modifier -> Box(modifier.background(MaterialTheme.colorScheme.surface)) },
@@ -134,5 +140,29 @@ class PageToolsSnapshotTest {
         openReader()
         composeRule.onNodeWithTag("reader_style").performClick()
         save("reader-controls-wide-light")
+    }
+
+    private fun openReadingList(dark: Boolean) {
+        readingList.add("https://example.org/tides", "Why the tides come twice a day, and why some places get only one")
+        readingList.add("https://news.example.com/bees", "What bees do in winter")
+        readingList.add("https://example.net/clocks", "A short history of clocks")
+        readingList.setRead(readingList.entries.value.last().id, true)
+        launch(dark)
+        composeRule.runOnUiThread { chrome.openReadingList() }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { readingList.remove(readingList.entries.value.first().id) }
+    }
+
+    @Test
+    fun readingListLight() {
+        openReadingList(dark = false)
+        save("reading-list-light")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h720dp-port-xhdpi", fontScale = 1.5f)
+    fun readingListDark_largeText() {
+        openReadingList(dark = true)
+        save("reading-list-dark-150")
     }
 }

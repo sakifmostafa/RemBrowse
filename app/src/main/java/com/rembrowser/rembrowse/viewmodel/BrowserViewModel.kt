@@ -1070,10 +1070,11 @@ class BrowserViewModel(
                 openFindInPage()
             }
             PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
-            // Copying happens in the UI, which has the clipboard; so do sharing, saving and the
-            // screenshot overlay
+            // Copying happens in the UI, which has the clipboard; so do sharing, saving, the
+            // screenshot overlay and the reading list
             PageMenuAction.SCREENSHOT,
             PageMenuAction.SHARE_LINK,
+            PageMenuAction.READ_LINK_LATER,
             PageMenuAction.SAVE_MEDIA,
             PageMenuAction.COPY_LINK,
             PageMenuAction.COPY_LINK_TEXT,

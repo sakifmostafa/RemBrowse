@@ -85,6 +85,14 @@ The **text** button in the corner of the page changes the text size, the font (s
 
 The address stays the article's own, so bookmarks, history and sharing work as usual, and links, find in page, zoom, printing and screenshots work on the article. Reloading the page leaves the reader. RemBrowse goes by a quick look at the page, so now and then the button is missing on an article, or there is no article behind it; then it says so and the page stays.
 
+### Reading list
+
+**More → Add to reading list** saves the page you are on to read later, and **Add link to reading list** in a link's menu saves the link without opening it. The command palette has both the list and **Add to reading list**.
+
+The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read; the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
+
+The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced.
+
 ### Address suggestions
 
 Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
@@ -134,7 +142,7 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**.
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**.
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
 * **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address**, **Find in page** and **Print…**.
 

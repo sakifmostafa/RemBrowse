@@ -7,6 +7,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 ### Added
 * **Page zoom.** `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` (also on the number pad), `Ctrl` with the mouse wheel, and **Zoom** in the More menu make a page larger or smaller, from 50% to 200%. The page is laid out again at that size, as in a desktop browser. RemBrowse remembers the zoom of each site; Settings → Appearance has the one for all the others. In a terminal the same keys change the text size.
 * **Reader view.** On an article, a button in the address bar (`Ctrl + Alt + R` or `F9`, and in the More menu) shows the title, the author, the text and the pictures alone. Choose the text size, serif or sans, the width, and light, sepia or dark; RemBrowse remembers them. Back, or the button again, shows the page. The address stays the article's own for bookmarks, history and sharing.
+* **Reading list.** Save a page (**More → Add to reading list**) or a link (from its menu) to read later. The list is beside the bookmarks, unread pages first. Opening a page marks it as read, and a page you remove can be brought back with **Undo**. It keeps addresses and titles only, on the device.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

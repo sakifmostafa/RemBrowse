@@ -83,6 +83,7 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
         PageMenuAction.COPY_LINK -> "Copy link"
         PageMenuAction.COPY_LINK_TEXT -> "Copy link text"
         PageMenuAction.SHARE_LINK -> "Share link…"
+        PageMenuAction.READ_LINK_LATER -> "Add link to reading list"
         PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> "Open $media in new tab"
         PageMenuAction.SAVE_MEDIA -> "Save $media"
         PageMenuAction.COPY_IMAGE -> "Copy image"

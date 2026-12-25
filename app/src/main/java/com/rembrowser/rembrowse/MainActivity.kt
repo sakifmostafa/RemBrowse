@@ -105,6 +105,7 @@ import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -184,6 +185,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val updates: UpdatesViewModel
     val terminal: TerminalViewModel
     val sync: SyncViewModel
+    val readingList = ReadingListViewModel((application as RemBrowseApplication).readingListStore)
 
     /**
      * The upload request the system file picker is open for. Kept here, not in the activity, so
@@ -607,6 +609,7 @@ class MainActivity : ComponentActivity() {
                             },
                             terminalViewModel = holder.terminal,
                             syncViewModel = holder.sync,
+                            readingListViewModel = holder.readingList,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },

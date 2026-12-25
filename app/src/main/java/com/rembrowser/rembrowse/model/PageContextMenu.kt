@@ -65,6 +65,9 @@ enum class PageMenuAction {
 
     /** Opens Android's share sheet for the link. */
     SHARE_LINK,
+
+    /** Saves the link in the reading list. */
+    READ_LINK_LATER,
     OPEN_MEDIA_IN_NEW_TAB,
 
     /** Saves the picture, video or sound in Downloads. */
@@ -101,7 +104,10 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
         }
         if (menu.copyableLinkUrl != null) add(PageMenuEntry(PageMenuAction.COPY_LINK))
         if (menu.linkUrl != null && !menu.linkText.isNullOrBlank()) add(PageMenuEntry(PageMenuAction.COPY_LINK_TEXT))
-        if (menu.openableLinkUrl != null) add(PageMenuEntry(PageMenuAction.SHARE_LINK))
+        if (menu.openableLinkUrl != null) {
+            add(PageMenuEntry(PageMenuAction.SHARE_LINK))
+            add(PageMenuEntry(PageMenuAction.READ_LINK_LATER))
+        }
     }
     if (link.isNotEmpty()) add(link)
 
