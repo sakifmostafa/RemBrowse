@@ -9,12 +9,16 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Seven preferences:
+ * Eight preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
  * of languages from Mozilla at the first one (`TranslationsParent.#createLangTags`). Opening
  * Translate page turns it on ([GeckoPageTranslator.wake]).
+ *
+ * **No statistics are sent** ([TELEMETRY_UPLOAD_PREF] off), on every device. The engine counts
+ * things for Mozilla, translations and their languages among them. Without a value the preference
+ * counts as off already; set here, that doesn't hang on the engine's default.
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -84,6 +88,9 @@ internal object EngineConfig {
     /** Gecko's page translation, and with it the detection of every page's language (see above). */
     const val TRANSLATIONS_PREF = "browser.translations.enable"
 
+    /** Whether the engine may send what it counts to Mozilla (see above). */
+    const val TELEMETRY_UPLOAD_PREF = "datareporting.healthreport.uploadEnabled"
+
     /**
      * Gecko's Back skips history entries it hasn't seen the user interact with (on by default).
      * It notes one interaction per entry from mouse, touch and key events, and on single-page
@@ -138,6 +145,7 @@ internal object EngineConfig {
         offerTranslations: Boolean = true
     ): Map<String, Any> = buildMap {
         if (!offerTranslations) put(TRANSLATIONS_PREF, false)
+        put(TELEMETRY_UPLOAD_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)

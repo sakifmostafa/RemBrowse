@@ -9,7 +9,7 @@ import com.rembrowser.rembrowse.model.TranslationLanguages
 /** Answers at once, and leaves what becomes of a page to the test ([say]). */
 class FakePageTranslator : PageTranslator {
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
-    override var onTranslationOff: (tabId: String) -> Unit = { }
+    override var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit = { _, _ -> }
 
     var isSupported = true
     var languages: TranslationLanguages? = TranslationLanguages(
@@ -46,6 +46,8 @@ class FakePageTranslator : PageTranslator {
     /** What the engine finds on a page it is woken for; null: no page to translate. */
     var wakesTo: PageLanguage? = PageLanguage()
 
+    var sizeCalls = 0
+
     /** Calls that make the engine fetch the list of languages if it isn't there. */
     var listCalls = 0
 
@@ -71,6 +73,7 @@ class FakePageTranslator : PageTranslator {
 
     override fun downloadSize(pair: LanguagePair, onResult: (Long?) -> Unit) {
         listCalls++
+        sizeCalls++
         val answer = { onResult(if (pair in sizes) sizes[pair] else 0L) }
         heldSizes?.add(answer) ?: answer()
     }

@@ -27,8 +27,9 @@ interface PageTranslator {
     /**
      * Told when nothing will come of a translation asked for before: another page has come in the
      * tab, or the user stayed on the page when it had to load again. Also told when none was.
+     * [hasMoved]: the page led elsewhere when it was loaded again for the translation.
      */
-    var onTranslationOff: (tabId: String) -> Unit
+    var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit
 
     /**
      * Turns the engine's translations on or off for the pages that load from now on. On, it finds
@@ -98,7 +99,7 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
 
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
 
-    override var onTranslationOff: (tabId: String) -> Unit = { }
+    override var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit = { _, _ -> }
 
     private class Again(val pair: LanguagePair, val keepsLanguage: Boolean, val onResult: (Boolean) -> Unit)
 
@@ -123,6 +124,9 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
 
         /** To be asked for once the page has loaded again. */
         var again: Again? = null
+
+        /** What is on its way is the page here, loaded again. */
+        var isReloading = false
         var url: String? = null
     }
 
@@ -157,8 +161,9 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
         onPageChanged(tabId, page)
     }
 
-    fun onPageStart(tabId: String) {
+    fun onPageStart(tabId: String, url: String) {
         val tab = tabs[tabId] ?: return
+        tab.isReloading = tab.isAt(url)
         tab.isArriving = true
         tab.latest = null
         tab.isLatestStray = false
@@ -172,7 +177,7 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
      */
     fun onLocationChange(tabId: String, url: String?) {
         val tab = tabs[tabId] ?: return
-        val isSameAddress = url != null && url.substringBefore('#') == tab.url?.substringBefore('#')
+        val isSameAddress = tab.isAt(url)
         tab.url = url
         if (!tab.isArriving && !tab.isLatestStray) return
         val page = tab.latest
@@ -183,15 +188,19 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
         tab.restoring = null
         tab.asked = page?.requested
         tell(tabId, tab, page)
-        if (again != null && page != null && isSameAddress) start(tab, again) else onTranslationOff(tabId)
+        if (again != null && page != null && isSameAddress) return start(tab, again)
+        onTranslationOff(tabId, again != null && tab.isReloading && !isSameAddress)
     }
+
+    private fun WatchedTab.isAt(address: String?) =
+        address != null && address.substringBefore('#') == url?.substringBefore('#')
 
     /** The user was asked whether the page may be left, or its form sent again, and said no. */
     fun onStayed(tabId: String) {
         val tab = tabs[tabId] ?: return
         tab.isArriving = false
         if (tab.again == null) return
-        onTranslationOff(tabId)
+        onTranslationOff(tabId, false)
         cancel(tabId)
     }
 

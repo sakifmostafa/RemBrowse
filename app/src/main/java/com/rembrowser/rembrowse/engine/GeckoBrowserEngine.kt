@@ -745,7 +745,7 @@ class GeckoBrowserEngine(
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 sitePermissions.onPageStart(handle, url)
-                pageTranslator.onPageStart(tabId)
+                pageTranslator.onPageStart(tabId, url)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
                 val address = url.takeUnless { handle.window.isOwnBlankPage(it, handle.page.target) }
                 val isUsersMove = address != null && handle.page.started(address)

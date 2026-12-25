@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -35,7 +36,9 @@ data class TabTranslation(
     /** The engine has been at work for a while and changed nothing. Should it do so yet, that counts. */
     val foundNothing: Boolean = false,
     /** The engine took the translation on and never got ready. Should it do so yet, that counts too. */
-    val neverReady: Boolean = false
+    val neverReady: Boolean = false,
+    /** Its download has been without a visible step for long. It may be slow, so it is still waited for. */
+    val isSlow: Boolean = false
 ) {
     val isTranslating: Boolean
         get() = pending != null ||
@@ -152,7 +155,7 @@ class TranslationViewModel(
     private val engineWaits = mutableMapOf<String, Job>()
 
     /** Nothing is translated on screen while the window isn't there. */
-    private var isWindowShown = true
+    private val isWindowShown = MutableStateFlow(true)
 
     init {
         // EngineConfig has seen to it already, unless the engine had to start without its file
@@ -163,7 +166,7 @@ class TranslationViewModel(
     }
 
     fun setWindowShown(shown: Boolean) {
-        isWindowShown = shown
+        isWindowShown.value = shown
     }
 
     private fun onPageChanged(tabId: String, page: PageLanguage?) {
@@ -180,9 +183,11 @@ class TranslationViewModel(
         val isSameTranslation = page.requested != null && page.requested == before?.page?.requested
         val foundNothing = before?.foundNothing == true && isSameTranslation && !page.hasVisibleChange
         val neverReady = before?.neverReady == true && isSameTranslation && !page.isEngineReady && !page.hasVisibleChange
-        setTab(tabId, (before ?: TabTranslation(page)).copy(page = page, foundNothing = foundNothing, neverReady = neverReady))
+        val isSlow = before?.isSlow == true && isSameTranslation && !page.isEngineReady && !page.hasVisibleChange
+        val tab = before ?: TabTranslation(page)
+        setTab(tabId, tab.copy(page = page, foundNothing = foundNothing, neverReady = neverReady, isSlow = isSlow))
         waitForEngine(tabId, page, isNew = !isSameTranslation || before?.page?.isEngineReady != page.isEngineReady)
-        if (page.hasVisibleChange && _uiState.value.notice in listOf(NOTHING_TO_TRANSLATE, NEVER_READY)) dismissNotice()
+        if (page.hasVisibleChange && _uiState.value.notice in listOf(NOTHING_TO_TRANSLATE, NEVER_READY, SLOW_DOWNLOAD)) dismissNotice()
         if (pending != null && page.requested == pending) startWaits.remove(tabId)?.cancel()
         when {
             pending == null -> {
@@ -199,7 +204,8 @@ class TranslationViewModel(
         }
     }
 
-    private fun onTranslationOff(tabId: String) {
+    private fun onTranslationOff(tabId: String, hasMoved: Boolean) {
+        if (hasMoved) _uiState.update { it.copy(notice = PAGE_MOVED) }
         if (_uiState.value.tabs[tabId]?.pending == null) return
         settle(tabId)
         closeDialogOf(tabId)
@@ -232,14 +238,27 @@ class TranslationViewModel(
 
     /**
      * Nor does it say so when the process that translates dies while it loads. So it is given up
-     * when the files are here and it still isn't ready, or when they stop coming.
+     * when the files are here and it still isn't ready. A download is only seen to move file by
+     * file, so a slow one looks like one that stands still: that is said, and it goes on. If it
+     * fails, the engine does say so. Off screen nothing is asked, and the time starts anew.
      */
     private suspend fun waitUntilReady(tabId: String, pair: LanguagePair) {
         var missing = Long.MAX_VALUE
         var waited = 0L
-        while (waited < if (missing == 0L) READY_MILLIS else DOWNLOAD_MILLIS) {
+        while (missing > 0L || waited < READY_MILLIS) {
+            isWindowShown.first { it }
             delay(STEP_MILLIS)
-            if (isSeen(tabId)) waited += STEP_MILLIS
+            if (!isSeen(tabId)) {
+                waited = 0
+                continue
+            }
+            waited += STEP_MILLIS
+            if (missing > 0L && waited == DOWNLOAD_MILLIS) {
+                // Not even the size could be found out
+                if (missing == Long.MAX_VALUE) break
+                _uiState.value.tabs[tabId]?.let { setTab(tabId, it.copy(isSlow = true)) }
+                sayOutsideDialog(tabId, SLOW_DOWNLOAD)
+            }
             if (missing > 0) translator.downloadSize(pair) { bytes ->
                 if (bytes != null && bytes < missing) {
                     missing = bytes
@@ -250,13 +269,17 @@ class TranslationViewModel(
         stopWaiting(tabId, NEVER_READY) { it.copy(neverReady = true) }
     }
 
-    private fun isSeen(tabId: String): Boolean = isWindowShown && isOnScreen(tabId)
+    private fun isSeen(tabId: String): Boolean = isWindowShown.value && isOnScreen(tabId)
 
     /** The dialog shows by itself how the page stands. */
     private fun stopWaiting(tabId: String, notice: String, change: (TabTranslation) -> TabTranslation) {
         settle(tabId)
         val tab = _uiState.value.tabs[tabId] ?: return
         setTab(tabId, change(tab))
+        sayOutsideDialog(tabId, notice)
+    }
+
+    private fun sayOutsideDialog(tabId: String, notice: String) {
         if (_uiState.value.dialog?.tabId != tabId) _uiState.update { it.copy(notice = notice) }
     }
 
@@ -531,7 +554,7 @@ class TranslationViewModel(
         /** How long it may take to get ready with the files here. */
         internal const val READY_MILLIS = 60_000L
 
-        /** How long a download may stand still. It is seen to move file by file, and one can be 40 MB. */
+        /** How long no file of a download may arrive before it is called slow; one can be 40 MB. */
         internal const val DOWNLOAD_MILLIS = 600_000L
 
         /** How long the engine may take to list or remove languages. */
@@ -542,6 +565,8 @@ class TranslationViewModel(
         internal const val QUIET_MILLIS = 30_000L
         internal const val NOTHING_TO_TRANSLATE = "There seems to be nothing to translate on this page."
         internal const val NEVER_READY = "The translation didn't get going. Try again."
+        internal const val SLOW_DOWNLOAD = "The download is taking long. The page is translated once it's done."
+        internal const val PAGE_MOVED = "The page changed when it was loaded again, so it wasn't translated."
         private const val NOT_REMOVED = "That couldn't be removed. Try again."
         private const val OFFLINE_DOWNLOAD = "You're offline. Connect to the internet to download the languages, then try again."
 

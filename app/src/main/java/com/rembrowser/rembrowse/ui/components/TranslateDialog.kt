@@ -113,6 +113,7 @@ fun TranslateDialog(state: TranslationUiState, actions: TranslationActions) {
             val bytes = dialog.downloadBytes
             val status = when {
                 dialog.error != null -> null
+                isTranslating && tab?.isSlow == true -> TranslationViewModel.SLOW_DOWNLOAD
                 isTranslating && tab?.page?.isEngineReady != true && tab?.downloads == true -> "Downloading the languages. This can take a while."
                 isTranslating -> "Translating…"
                 tab?.foundNothing == true && dialog.pair == tab.page.requested -> TranslationViewModel.NOTHING_TO_TRANSLATE

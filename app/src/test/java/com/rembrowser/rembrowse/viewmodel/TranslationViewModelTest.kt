@@ -335,13 +335,13 @@ class TranslationViewModelTest {
         model.setTo("fr")
         model.translate()
         // The user stays on the page
-        translator.onTranslationOff("a")
+        translator.onTranslationOff("a", false)
         assertEquals(TranslateButton.TRANSLATED, model.button())
         assertNull(model.state.dialog)
         advanceTimeBy(TranslationViewModel.START_MILLIS + 1)
         assertNull(model.state.notice)
         model.openDialog(tab)
-        translator.onTranslationOff("a")
+        translator.onTranslationOff("a", false)
         assertNotNull("Nothing was waited for", model.state.dialog)
     }
 
@@ -353,7 +353,7 @@ class TranslationViewModelTest {
         model.translate()
         translator.say("a", working())
         translator.say("a", PageLanguage())
-        translator.onTranslationOff("a")
+        translator.onTranslationOff("a", false)
         assertEquals(TranslateButton.HIDDEN, model.button())
         assertNull(model.state.dialog)
         advanceTimeBy(TranslationViewModel.SILENCE_MILLIS + 1)
@@ -575,14 +575,76 @@ class TranslationViewModelTest {
     }
 
     @Test
-    fun aDownloadThatStandsStillIsGivenUp() = runTest {
+    fun aSlowDownloadIsMentionedOnce_andWaitedFor() = runTest {
         translator.sizes[deEn] = size
         val model = model()
         translator.say("a", working())
         advanceTimeBy(TranslationViewModel.DOWNLOAD_MILLIS)
-        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        assertNull(model.state.notice)
         advanceTimeBy(2 * TranslationViewModel.STEP_MILLIS)
+        assertEquals(TranslationViewModel.SLOW_DOWNLOAD, model.state.notice)
+        assertTrue(model.state.tabs["a"]!!.isSlow)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        model.dismissNotice()
+        advanceTimeBy(5 * TranslationViewModel.DOWNLOAD_MILLIS)
+        assertNull(model.state.notice)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+
+        translator.sizes[deEn] = 0
+        translator.say("a", ready())
+        assertFalse(model.state.tabs["a"]!!.isSlow)
+        translator.say("a", done())
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+    }
+
+    @Test
+    fun aSizeThatCantBeFoundOutIsNotWaitedForForever() = runTest {
+        translator.sizes[deEn] = null
+        val model = model()
+        translator.say("a", working())
+        advanceTimeBy(TranslationViewModel.DOWNLOAD_MILLIS + TranslationViewModel.STEP_MILLIS)
         assertFalse(model.state.tabs["a"]!!.isTranslating)
+        assertEquals(TranslationViewModel.NEVER_READY, model.state.notice)
+    }
+
+    @Test
+    fun theSizeIsNotAskedForWhileHidden_andIsAgainAfterwards() = runTest {
+        translator.sizes[deEn] = size
+        var shown = true
+        val model = TranslationViewModel(translator, store, listOf("en-GB"), { network }, this) { shown }
+        translator.say("a", working())
+        advanceTimeBy(3 * TranslationViewModel.STEP_MILLIS + 1)
+        assertEquals(3, translator.sizeCalls)
+        model.setWindowShown(false)
+        advanceTimeBy(2 * TranslationViewModel.DOWNLOAD_MILLIS)
+        model.setWindowShown(true)
+        shown = false
+        advanceTimeBy(2 * TranslationViewModel.DOWNLOAD_MILLIS)
+        assertEquals(3, translator.sizeCalls)
+        assertNull(model.state.notice)
+
+        shown = true
+        translator.sizes[deEn] = 0
+        advanceTimeBy(2 * TranslationViewModel.STEP_MILLIS)
+        assertTrue(translator.sizeCalls > 3)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(TranslationViewModel.READY_MILLIS + TranslationViewModel.STEP_MILLIS)
+        assertTrue(model.state.tabs["a"]!!.neverReady)
+    }
+
+    @Test
+    fun aPageThatMovedWhenLoadedAgainSaysSo_andIsOffered() = runTest {
+        val model = model()
+        translator.say("a", done())
+        model.openDialog(tab)
+        model.setTo("fr")
+        model.translate()
+        translator.say("a", PageLanguage())
+        translator.onTranslationOff("a", true)
+        assertEquals(TranslationViewModel.PAGE_MOVED, model.state.notice)
+        assertNull(model.state.dialog)
+        translator.say("a", german)
+        assertEquals(TranslateButton.OFFER, model.button())
     }
 
     @Test

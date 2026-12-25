@@ -43,10 +43,14 @@ class PageTranslatorTest {
     private val commands = Commands()
     private val told = mutableListOf<PageLanguage?>()
     private var off = 0
+    private var moved = 0
     private val session = GeckoSession()
     private val translator = GeckoPageTranslator(commands).apply {
         onPageChanged = { _, page -> told += page }
-        onTranslationOff = { off++ }
+        onTranslationOff = { _, hasMoved ->
+            off++
+            if (hasMoved) moved++
+        }
         watch("a", session)
     }
     private val deEn = LanguagePair("de", "en")
@@ -54,8 +58,8 @@ class PageTranslatorTest {
     private val german = PageLanguage(language = "de", isSupported = true, isForeign = true)
     private fun done(pair: LanguagePair = deEn) = german.copy(requested = pair, hasVisibleChange = true, isEngineReady = true)
 
-    private fun arrive(url: String, state: PageLanguage? = PageLanguage()) {
-        translator.onPageStart("a")
+    private fun arrive(url: String, state: PageLanguage? = PageLanguage(), from: String = url) {
+        translator.onPageStart("a", from)
         state?.let { translator.onState("a", it) }
         translator.onLocationChange("a", url)
     }
@@ -88,7 +92,7 @@ class PageTranslatorTest {
         assertEquals(1, told.size)
 
         // A page it says nothing of
-        translator.onPageStart("a")
+        translator.onPageStart("a", TWO)
         assertEquals("The old page is still there", 1, told.size)
         translator.onLocationChange("a", TWO)
         assertEquals(listOf(PageLanguage(), null), told)
@@ -167,6 +171,25 @@ class PageTranslatorTest {
         arrive(TWO)
         assertFalse("de-fr" in commands.calls)
         assertEquals(PageLanguage(), told.last())
+    }
+
+    @Test
+    fun aReloadThatLeadsElsewhereSaysSo_unlikeALinkFollowedMeanwhile() {
+        translated()
+        translate(deFr)
+        restored()
+        arrive(TWO)
+        assertEquals("The user went there", 0, moved)
+
+        translate(deEn)
+        translator.onState("a", done())
+        translate(deFr)
+        arrive(ONE, from = TWO)
+        assertEquals(1, moved)
+        assertFalse("de-fr" in commands.calls)
+        assertEquals(PageLanguage(), told.last())
+        arrive(TWO, from = ONE)
+        assertEquals("Nothing was asked for", 1, moved)
     }
 
     @Test
