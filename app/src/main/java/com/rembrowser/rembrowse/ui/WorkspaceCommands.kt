@@ -45,7 +45,7 @@ internal fun rememberWorkspaceActions(
 
             override fun edit(edit: WorkspaceEdit) {
                 val nothingToAsk = edit is WorkspaceEdit.Delete && viewModel.uiState.value.tabsOf(edit.workspaceId).none { it.holdsPage }
-                if (nothingToAsk) delete((edit as WorkspaceEdit.Delete).workspaceId) else chrome.workspaceEdit = edit
+                if (nothingToAsk) delete(edit.workspaceId) else chrome.workspaceEdit = edit
             }
 
             override fun move(what: WorkspaceMove, workspaceId: String) = when (what) {

@@ -253,7 +253,7 @@ fun BrowserTopBar(
     // True for anything that is not a web page: the start page and RemBrowse's own pages
     val noWebPage = activeTab?.isWebPage != true
     val clearableSite = remember(activeTab?.url, noWebPage) {
-        if (noWebPage) null else ClearableSite.of(activeTab?.url)
+        if (noWebPage) null else ClearableSite.of(activeTab.url)
     }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
