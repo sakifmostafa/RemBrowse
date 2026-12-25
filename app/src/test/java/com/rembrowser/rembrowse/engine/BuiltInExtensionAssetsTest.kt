@@ -180,7 +180,7 @@ class BuiltInExtensionAssetsTest {
         val kept = Regex("KEPT_FROM_PAGE = \\[([^]]*)]").find(reader)!!.groupValues[1]
         assertTrue(reader.contains("window.addEventListener(type, keepFromPage, { capture: true, passive: type !== \"click\", signal: doors.signal })"))
         assertTrue("Only while the article is open", reader.contains("doors.abort()"))
-        assertTrue("A pop-up over the article keeps its own", reader.contains("if (!event.isTrusted || !isForReader(event.target)) {"))
+        assertTrue("What the page does of itself goes on", reader.contains("if (!event.isTrusted) {"))
         // What our own scripts listen to in the page, they must hear of before the reader stops it
         listOf(File(pageMenuDir, "pageMenu.js"), File(assets, "extensions/page_zoom/zoomWheel.js")).forEach { file ->
             assertTrue(file.resolveSibling("manifest.json").readText().contains("\"run_at\": \"document_start\""))
@@ -189,11 +189,28 @@ class BuiltInExtensionAssetsTest {
                 if ("\"$type\"" in kept) assertTrue("$type in ${file.name}", listener.contains("capture: true"))
             }
         }
-        // Of all "!important" rules, those in the page's first layer win
-        assertTrue(reader.contains("parent.prepend(pageSheet)"))
-        assertTrue(File(readerDir, "style.js").readText().contains("PAGE_STYLE = `\n@layer rembrowse-reader {\n"))
         assertTrue(reader.contains("guard.observe(host, { attributes: true, attributeFilter: BARRIERS })"))
-        assertTrue(reader.contains("guard.observe(element, { attributes: true, attributeFilter: [\"style\"] })"))
+    }
+
+    @Test
+    fun readerView_hidesThePageAsTheUser_whomNoRuleOfThePageOutweighs() {
+        val background = File(readerDir, "background.js").readText()
+        val sheet = Regex("""PAGE_SHEET = \{ file: "([^"]+)", cssOrigin: "user", runAt: "document_start" }""").find(background)!!.groupValues[1]
+        assertTrue(background.contains("browser.tabs.insertCSS(tab.id, PAGE_SHEET)"))
+        assertTrue(background.contains("browser.tabs.removeCSS(tab.id, PAGE_SHEET)"))
+        val permissions = JSONObject(File(readerDir, "manifest.json").readText()).getJSONArray("permissions")
+        assertTrue("Without them no sheet is added", (0 until permissions.length()).map(permissions::getString).containsAll(listOf("http://*/*", "https://*/*")))
+
+        val rules = File(readerDir, sheet).readText().substringAfter("*/").substringAfter("*/").lines().map(String::trim)
+        assertEquals("Does nothing until the article is in the page", 1, rules.count { it.startsWith(":root") })
+        assertTrue(":root:has(> body > rembrowse-reader) {" in rules)
+        val declarations = rules.filter { Regex("[a-z-]+: .*;").matches(it) }
+        assertTrue(declarations.isNotEmpty())
+        declarations.forEach { assertTrue(it, it.endsWith(" !important;")) }
+        val reader = File(readerDir, "reader.js").readText()
+        assertTrue("--rembrowse-reader: shown !important;" in rules)
+        assertTrue("The article never lies over a page still in sight", reader.contains("!getComputedStyle(document.documentElement).getPropertyValue(\"--rembrowse-reader\")"))
+        assertTrue("A copy the page made would hide it", reader.contains("document.querySelectorAll(\"rembrowse-reader\").forEach(copy => copy.remove())"))
     }
 
     @Test

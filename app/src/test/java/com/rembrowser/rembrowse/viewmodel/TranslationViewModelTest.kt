@@ -564,7 +564,16 @@ class TranslationViewModelTest {
         )
         translator.say("a", done())
         page = "https://www.example.de/seite/2"
-        model.showOriginal("a")
+        translator.onAddressChanged("a")
+        // Loaded again, by the user or for the original
+        translator.say("a", german)
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+
+        // The same once more, now that the engine has all of it in its cache and reports no change
+        page = "https://www.example.de/seite/3"
+        translator.onAddressChanged("a")
         translator.say("a", german)
         translator.say("a", ready())
         advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
@@ -583,8 +592,10 @@ class TranslationViewModelTest {
         translator.say("private", done())
         assertEquals(2, pages.size)
         translator.onPageChanged("private", null)
+        assertEquals("Another page is in the tab, a PDF for one: Back may lead to this one", 2, pages.size)
+        translator.onSessionEnded("private")
         assertEquals(listOf("https://www.example.de/a"), pages.map { it.address })
-        translator.onPageChanged("a", null)
+        translator.onSessionEnded("a")
         assertEquals("Its text can still be in the engine's cache", 1, pages.size)
         assertNull(model.state.notice)
     }

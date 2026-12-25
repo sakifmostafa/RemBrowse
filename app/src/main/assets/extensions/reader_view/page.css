@@ -1,0 +1,36 @@
+/* This Source Code Form is part of RemBrowse. */
+
+/*
+ * The page itself, while its article is shown in it: everything else is out of sight, and nothing
+ * the page set on its root or its body reaches the reader (a root that doesn't scroll, a filter).
+ * Text that is in the body itself can't be hidden with the elements: it is made invisible, and
+ * takes no room.
+ *
+ * It is added as the user's own sheet (background.js): its "!important" outweighs all the page
+ * says, in its elements' style attributes and its shadow roots too. In a page without the reader
+ * it does nothing, so it takes effect the moment the article is put in, and ends with it.
+ */
+:root:has(> body > rembrowse-reader) {
+  /* Says that the sheet is in the page (reader.js) */
+  --rembrowse-reader: shown !important;
+  all: revert !important;
+  display: block !important;
+  overflow: auto !important;
+  background: none !important;
+
+  > body {
+    all: revert !important;
+    display: block !important;
+    margin: 0 !important;
+    visibility: hidden !important;
+    font-size: 0 !important;
+  }
+
+  &::before, &::after, > body::before, > body::after {
+    content: none !important;
+  }
+
+  > :not(body), > body > :not(rembrowse-reader) {
+    display: none !important;
+  }
+}
