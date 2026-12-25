@@ -14,12 +14,12 @@ import com.rembrowser.rembrowse.BrowserKeys
 /**
  * A physical keyboard whose keys go where Android sends them: to the window in front, the browser's
  * own through [keys] first. A menu or a dialog that opens while a key is held gets the rest of that
- * press, its repeats and its release. To be made before anything is shown, so that the window
- * starts as one used by keyboard.
+ * press, its repeats and its release. Without [keys] the window is any other. To be made before
+ * anything is shown, so that the window starts as one used by keyboard.
  */
 internal class PhysicalKeyboard(
     private val composeRule: AndroidComposeTestRule<*, out ComponentActivity>,
-    private val keys: BrowserKeys
+    private val keys: BrowserKeys? = null
 ) {
     /** What the browser's own window handed on to what has the focus in it: the page, most of the time. */
     val passedOn = mutableListOf<String>()
@@ -48,7 +48,7 @@ internal class PhysicalKeyboard(
             val inFront: View = WindowInspector.getGlobalWindowViews().last()
             if (inFront === composeRule.activity.window.decorView) {
                 val focus = inFront.findFocus()
-                if (keys.beforeIme(event, focus) || keys.dispatch(event, focus)) return@runOnUiThread
+                if (keys != null && (keys.beforeIme(event, focus) || keys.dispatch(event, focus))) return@runOnUiThread
                 passedOn += (if (action == KeyEvent.ACTION_DOWN) "down" else "up") + if (repeat > 0) " again" else ""
             }
             inFront.dispatchKeyEvent(event)

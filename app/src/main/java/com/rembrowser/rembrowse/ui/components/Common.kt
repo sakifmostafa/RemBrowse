@@ -931,10 +931,13 @@ internal fun Modifier.ignoresKeyPressedBefore(): Modifier {
     return onPreviewKeyEvent { event ->
         when {
             event.isHeldPress() -> event.key !in pressedHere
-            else -> {
-                if (event.isPress()) pressedHere += event.key else if (event.type == KeyEventType.KeyUp) pressedHere -= event.key
+            event.isPress() -> {
+                pressedHere += event.key
                 false
             }
+            // Buttons ignore a release without its press. Not so Save as PDF, which waits for that alone
+            event.type == KeyEventType.KeyUp && event.key in PressingKeys -> !pressedHere.remove(event.key)
+            else -> false
         }
     }
 }

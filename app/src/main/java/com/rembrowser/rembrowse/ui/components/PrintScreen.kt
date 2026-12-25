@@ -274,6 +274,8 @@ internal fun PrintScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                // From the palette it can open while Enter is still held, with Save as PDF in focus
+                .ignoresKeyPressedBefore()
                 // A tap around the screen (not on it) cancels, as a click outside a dialog does
                 .pointerInput(Unit) { detectTapGestures { cancel() } }
                 .onPreviewKeyEvent { event ->

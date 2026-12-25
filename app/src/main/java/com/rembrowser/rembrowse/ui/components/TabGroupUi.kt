@@ -544,7 +544,6 @@ internal fun TabGroupEditor(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         modifier = Modifier
-            .ignoresKeyPressedBefore()
             .padding(horizontal = 24.dp)
             .testTag("group_editor")
     )

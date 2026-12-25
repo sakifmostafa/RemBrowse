@@ -636,7 +636,7 @@ internal class WorkspacePlaces(private var shown: String) {
  * neither the first tabs shown nor any with Android's animations off fade. Goes on what holds them.
  */
 @Composable
-internal fun rememberWorkspaceFade(workspaceId: String): Modifier {
+internal fun Modifier.workspaceFade(workspaceId: String): Modifier {
     val reduceMotion = rememberReduceMotion()
     val last = remember { arrayOf(workspaceId) }
     val alpha = remember(workspaceId) {
@@ -646,7 +646,7 @@ internal fun rememberWorkspaceFade(workspaceId: String): Modifier {
     LaunchedEffect(alpha) { alpha.animateTo(1f, spec) }
     // Only while it lasts, so that nobody pays for a layer that does nothing
     val fading by remember(alpha) { derivedStateOf { alpha.value < 1f } }
-    return if (fading) Modifier.graphicsLayer { this.alpha = alpha.value } else Modifier
+    return if (fading) graphicsLayer { this.alpha = alpha.value } else this
 }
 
 // --- the dialogs ---
@@ -776,7 +776,6 @@ internal fun WorkspaceDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         modifier = Modifier
-            .ignoresKeyPressedBefore()
             .padding(horizontal = 24.dp)
             .testTag("workspace_dialog")
     )
@@ -836,8 +835,6 @@ private fun DeleteWorkspaceDialog(workspace: Workspace, tabs: List<BrowserTab>, 
             LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
             TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus).testTag("delete_workspace_cancel")) { Text("Cancel") }
         },
-        modifier = Modifier
-            .ignoresKeyPressedBefore()
-            .testTag("delete_workspace_dialog")
+        modifier = Modifier.testTag("delete_workspace_dialog")
     )
 }

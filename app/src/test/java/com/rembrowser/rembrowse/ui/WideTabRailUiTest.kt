@@ -1370,8 +1370,14 @@ class WideTabRailUiTest {
     }
 
     @Test
-    fun anotherWorkspace_hasTheKeyboardThatWasWithThePageBefore() {
-        launchWithKeyboardOnThePage()
+    fun anotherWorkspace_hasTheKeyboardThatWasWithThePageBefore() = anotherWorkspaceHasTheKeyboard(afterATouch = false)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun anotherWorkspace_hasTheKeyboardAfterATouchToo() = anotherWorkspaceHasTheKeyboard(afterATouch = true)
+
+    private fun anotherWorkspaceHasTheKeyboard(afterATouch: Boolean) {
+        launchWithKeyboardOnThePage(afterATouch)
         composeRule.runOnIdle { browserVm.createWorkspace("Work", "") }
         node("browser_pane_0").assertIsFocused()
         composeRule.runOnIdle { browserVm.navigatePane(0, "https://work.example/") }

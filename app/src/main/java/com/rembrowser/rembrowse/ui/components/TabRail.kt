@@ -518,7 +518,7 @@ fun TabRail(
     val latestWorkspaces by rememberUpdatedState(workspaces)
     val shownRows = remember(uiState.workspaceId) { ShownRows(rows, uiState.tabs) }
     val places = remember { WorkspacePlaces(uiState.workspaceId) }
-    val rowFade = rememberWorkspaceFade(uiState.workspaceId)
+    val rowFade = Modifier.workspaceFade(uiState.workspaceId)
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val glide by rememberUpdatedState(if (reduceMotion) null else RemMotion.defaultSpatial<Float>())

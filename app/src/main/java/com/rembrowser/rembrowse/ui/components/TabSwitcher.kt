@@ -150,7 +150,7 @@ fun TabSwitcher(
     val gridState = rememberLazyGridState()
     val place = remember(uiState.workspaceId) { SwitcherPlace(gridState, content.tabs) }
     val places = remember { WorkspacePlaces(uiState.workspaceId) }
-    val fade = rememberWorkspaceFade(uiState.workspaceId)
+    val fade = Modifier.workspaceFade(uiState.workspaceId)
     val emptyPartMenu = remember { EmptyPartMenuState() }
     SideEffect {
         places.goOnFrom(uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching)

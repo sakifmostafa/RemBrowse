@@ -9,6 +9,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -17,9 +18,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -371,6 +375,55 @@ class InterfaceSizeUiTest {
                 assertEquals("At $percent%", at, node(heading).fetchSemanticsNode().boundsInRoot)
             }
         }
+    }
+
+    /** In a window with room for the menu below the pointer at every size. */
+    @Test
+    @Config(qualifiers = "w1280dp-h1200dp-land-mdpi")
+    fun theMenuOfTheRailsEmptyPart_opensWhereItWasClicked_atEverySize() {
+        app.show()
+        for (percent in InterfaceSize.STEPS) {
+            choose(percent)
+            val rail = node("tab_rail").fetchSemanticsNode().boundsInRoot
+            val at = Offset(rail.center.x, node("new_tab_button").fetchSemanticsNode().boundsInRoot.bottom + 40f)
+            assertTrue("At $percent% there is an empty part", at.y < rail.bottom)
+            composeRule.onNode(isRoot() and hasAnyDescendant(hasTestTag("tab_rail"))).performMouseInput {
+                moveTo(at)
+                press(MouseButton.Secondary)
+                release(MouseButton.Secondary)
+            }
+            composeRule.waitForIdle()
+            val first = node("empty_menu_new_tab").fetchSemanticsNode().positionOnScreen
+            // The first row starts a little inside the menu, which hangs from the pointer
+            assertEquals("At $percent%", at.x, first.x, 12f * percent / 100)
+            assertEquals("At $percent%", at.y, first.y, 12f * percent / 100)
+            node("empty_menu_new_tab").performClick()
+            composeRule.waitForIdle()
+            node("empty_part_menu").assertDoesNotExist()
+        }
+    }
+
+    /** The narrowest the switcher's header gets: the workspace's name and how many tabs it has are there in full. */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onAnEnlargedPhone_theWorkspacesNameIsReadInFull_besideItsTabs() {
+        app.browser.setInterfaceSize(110)
+        app.show()
+        composeRule.runOnUiThread {
+            app.browser.createWorkspace("Reading list", "book")
+            app.browser.openNewTab("https://a.example.com/")
+            app.chrome.showTabSwitcher = true
+        }
+        composeRule.waitForIdle()
+        val drawn = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("Reading list", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        assertTrue("The name is cut off", drawn.single().run { size.width >= multiParagraph.maxIntrinsicWidth })
+        val count = composeRule.onNodeWithText("2 open tabs").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val button = node("switcher_workspace_button").getUnclippedBoundsInRoot()
+        assertTrue("$button beside $count", button.right <= count.left)
+        node("switcher_workspace_button").assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test

@@ -17,7 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.rembrowser.rembrowse.ui.components.rememberWorkspaceFade
+import com.rembrowser.rembrowse.ui.components.workspaceFade
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,7 +51,7 @@ class WorkspaceFadeTest {
         composeRule.setContent {
             RemBrowseTheme {
                 Box(Modifier.testTag("white").size(40.dp).background(Color.White)) {
-                    Box(rememberWorkspaceFade(workspace.value).size(40.dp).background(Color.Black))
+                    Box(Modifier.workspaceFade(workspace.value).size(40.dp).background(Color.Black))
                 }
             }
         }
