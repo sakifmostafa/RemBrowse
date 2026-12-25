@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -21,7 +22,12 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.BrowserKeys
+import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
+import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.TouchpadGestures
+import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import java.lang.reflect.Proxy
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -208,6 +214,49 @@ class PaneGeckoViewTest {
         assertFalse(view.losesWhatKeyboardAppTypes)
         ReflectionHelpers.setField(input, "mFocusedChild", null)
         assertTrue(view.losesWhatKeyboardAppTypes)
+        view.releaseSession()
+    }
+
+    /**
+     * A text box notes that Shift went down, and a shortcut takes the keyboard away before it is let
+     * go. Back in the page, Enter was Shift+Enter, and the arrows selected.
+     */
+    @Test
+    fun aTextBoxLeftByAShortcut_doesNotGoOnHoldingShift() {
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        val heard = mutableListOf<Pair<Any?, Boolean>>()
+        val engine = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IGeckoEditableChild::class.java)) { _, method, arguments ->
+            if (method.name == "onKeyEvent" && arguments[0] == KeyEvent.ACTION_DOWN) {
+                heard += arguments[1] to ((arguments[3] as Int) and KeyEvent.META_SHIFT_ON != 0)
+            }
+            null
+        }
+        view.setSession(session)
+        for (child in listOf("mDefaultChild", "mFocusedChild")) ReflectionHelpers.setField(input, child, engine)
+        ReflectionHelpers.setField(input, "mIMEState", 1)
+        val keys = BrowserKeys(BrowserViewModel(FakeBrowserEngine(), FakeBrowserStateRepository()), BrowserChromeState())
+        fun press(code: Int, meta: Int = 0): Boolean {
+            val event = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            val taken = keys.dispatch(event, view)
+            if (!taken) view.onKeyDown(code, event)
+            shadowOf(Looper.getMainLooper()).idle()
+            return taken
+        }
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+
+        press(KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals("As long as nobody lets go of it", listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to true), heard)
+
+        press(KeyEvent.KEYCODE_CTRL_LEFT, shift or ctrl)
+        assertTrue(press(KeyEvent.KEYCODE_TAB, shift or ctrl))
+        // Shift is let go in the tab before. Back here:
+        heard.clear()
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to false), heard)
         view.releaseSession()
     }
 
