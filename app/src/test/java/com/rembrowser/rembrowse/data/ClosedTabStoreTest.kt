@@ -39,6 +39,18 @@ class ClosedTabStoreTest {
     }
 
     @Test
+    fun theGroupOfAClosedTab_isKept_andMissingFromOlderData() {
+        val grouped = ClosedTab("2", "https://two.example/", "Two", 3, desktopMode = true, groupId = "g")
+        val loose = ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true)
+        store().save(listOf(grouped, loose))
+        assertEquals(listOf(grouped, loose), store().load())
+
+        context.getSharedPreferences("rembrowse_closed_tabs_v1", Context.MODE_PRIVATE).edit()
+            .putString("tabs", """[{"id":"1","url":"https://one.example/","title":"One","index":0,"desktop":true}]""").commit()
+        assertEquals(listOf(loose), store().load())
+    }
+
+    @Test
     fun loadRightAfterASave_returnsIt_beforeTheExecutorHasRun() {
         val held = SharedPrefsClosedTabStore(context, writer = { })
         val tabs = listOf(ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true))

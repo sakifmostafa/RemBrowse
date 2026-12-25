@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,17 +44,44 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.PaneDropTarget
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabSlot
 import kotlin.math.roundToInt
 
+/** What is dragged from the rail: a tab, or a group with all its tabs. */
+sealed interface DraggedItem {
+    data class Tab(val tabId: String) : DraggedItem
+    data class Group(val groupId: String) : DraggedItem
+}
+
+/** Where what was dragged was let go. */
+sealed interface TabDrop {
+    /** On a pane, which shows the tab or splits for it. Tabs only. */
+    data class OnPane(val target: PaneDropTarget) : TabDrop
+
+    /** On the rail, at a place among the tabs. */
+    data class OnRail(val slot: TabSlot) : TabDrop
+}
+
+/** The rail's side of a drag: whether a root position is over it, and what letting go there would do. */
+internal class RailDropZone(
+    val contains: (position: Offset) -> Boolean,
+    val dropAt: (position: Offset, dragged: DraggedItem) -> RailDrop?
+)
+
 /**
- * A tab being dragged from the rail onto the panes. The rail's tiles feed it the pointer, the
- * pane grid tells it what lies under the pointer and draws the landing spot.
+ * A tab or a group being dragged from the rail, onto the panes (a tab) or to another place among
+ * the tabs. The rail's tiles feed it the pointer; the pane grid and the rail each tell it what
+ * lies under the pointer, and draw the landing spot.
  */
 @Stable
 class TabDragState {
-    /** The tab in the air, or null when nothing is being dragged. */
-    var draggedTabId by mutableStateOf<String?>(null)
+    /** What is in the air, or null when nothing is being dragged. */
+    var dragged by mutableStateOf<DraggedItem?>(null)
         private set
+
+    val draggedTabId: String?
+        get() = (dragged as? DraggedItem.Tab)?.tabId
 
     /** Where the pointer is, in the coordinates of the Compose root. */
     var position by mutableStateOf(Offset.Zero)
@@ -61,15 +90,29 @@ class TabDragState {
     /** Set by the pane grid: what dropping a given tab at a root position would do. */
     internal var hitTest by mutableStateOf<((position: Offset, tabId: String) -> PaneDropTarget?)?>(null)
 
-    /** Where the dragged tab would land if it were let go now. */
+    /** Set by the rail. */
+    internal var railZone by mutableStateOf<RailDropZone?>(null)
+
+    /** Whether something is being dragged and still over the rail, which may lie over a pane. */
+    val isOverRail: Boolean
+        get() = dragged != null && railZone?.contains(position) == true
+
+    /** The pane the dragged tab would land on if it were let go now. */
     val target: PaneDropTarget?
         get() {
             val tabId = draggedTabId ?: return null
-            return hitTest?.invoke(position, tabId)
+            return if (isOverRail) null else hitTest?.invoke(position, tabId)
         }
 
-    fun start(tabId: String, position: Offset) {
-        draggedTabId = tabId
+    /** Where among the tabs it would land; null where letting go would change nothing. */
+    internal val railTarget: RailDrop?
+        get() {
+            val item = dragged ?: return null
+            return if (isOverRail) railZone?.dropAt(position, item) else null
+        }
+
+    fun start(item: DraggedItem, position: Offset) {
+        dragged = item
         this.position = position
     }
 
@@ -77,15 +120,15 @@ class TabDragState {
         this.position = position
     }
 
-    /** Ends the drag and returns where the tab was dropped, if that was on a pane. */
-    fun finish(): PaneDropTarget? {
-        val dropped = target
-        draggedTabId = null
+    /** Ends the drag and returns where it was dropped, if something comes of it there. */
+    fun finish(): TabDrop? {
+        val dropped = railTarget?.let { TabDrop.OnRail(it.slot) } ?: target?.let { TabDrop.OnPane(it) }
+        dragged = null
         return dropped
     }
 
     fun cancel() {
-        draggedTabId = null
+        dragged = null
     }
 }
 
@@ -96,20 +139,29 @@ class TabDragState {
  * scrolls, so a drag only starts once the finger has rested for a long press: the tile's menu
  * opens as always, and moving on from there picks the tab up ([onDragStart] closes the menu).
  * Until a drag starts nothing is consumed, so taps, long presses and scrolling work as before.
+ * While it is in the air the tile stays in the list, however far the list scrolls under it: the
+ * gesture is the tile's, and would end with it.
  */
 fun Modifier.tabDragSource(
-    tabId: String,
+    item: DraggedItem,
     dragState: TabDragState,
     onDragStart: () -> Unit,
-    onDrop: (PaneDropTarget) -> Unit
+    onDrop: (TabDrop) -> Unit
 ): Modifier = composed {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDrop by rememberUpdatedState(onDrop)
     val haptics = LocalHapticFeedback.current
+    val listItem = LocalPinnableContainer.current
+    if (dragState.dragged == item) {
+        DisposableEffect(listItem) {
+            val pinned = listItem?.pin()
+            onDispose { pinned?.release() }
+        }
+    }
 
     onGloballyPositioned { coordinates = it }
-        .pointerInput(tabId, dragState) {
+        .pointerInput(item, dragState) {
             awaitEachGesture {
                 // The Initial pass comes before the tile's own click handling, so a drag can
                 // take the gesture over by consuming it.
@@ -146,7 +198,7 @@ fun Modifier.tabDragSource(
                             // A finger that moves straight away is scrolling the rail
                             if (!isMouse && heldMillis < viewConfiguration.longPressTimeoutMillis) break
                             dragging = true
-                            dragState.start(tabId, toRoot(change.position))
+                            dragState.start(item, toRoot(change.position))
                             // The long press already buzzed (the tile's menu); this marks the lift-off
                             if (byFinger) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                             latestOnDragStart()
@@ -158,17 +210,20 @@ fun Modifier.tabDragSource(
                     }
                 } finally {
                     // The gesture was taken away (or the tile left the screen) mid-drag
-                    if (dragging && dragState.draggedTabId == tabId) dragState.cancel()
+                    if (dragging && dragState.dragged == item) dragState.cancel()
                 }
             }
         }
 }
 
-/** A small label that follows the pointer while a tab is dragged, naming the tab in the air. */
+/** A small label that follows the pointer during a drag, naming the tab or the group in the air. */
 @Composable
-fun BoxScope.TabDragGhost(dragState: TabDragState, tabs: List<BrowserTab>) {
-    val tabId = dragState.draggedTabId ?: return
-    val tab = tabs.firstOrNull { it.id == tabId } ?: return
+fun BoxScope.TabDragGhost(dragState: TabDragState, tabs: List<BrowserTab>, groups: List<TabGroup> = emptyList()) {
+    val dragged = dragState.dragged ?: return
+    val tab = tabs.firstOrNull { it.id == dragState.draggedTabId }
+    val group = groups.firstOrNull { it.id == (dragged as? DraggedItem.Group)?.groupId }
+    if (tab == null && group == null) return
+    val groupTabs = tabs.filter { group != null && it.groupId == group.id }
     val colors = MaterialTheme.colorScheme
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -196,15 +251,23 @@ fun BoxScope.TabDragGhost(dragState: TabDragState, tabs: List<BrowserTab>) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TabIcon(tab = tab)
+            if (tab != null) TabIcon(tab = tab) else if (group != null) TabGroupChip(group)
             Text(
-                text = tabTitle(tab),
+                text = if (tab != null) tabTitle(tab) else group?.let { groupTitle(it, isPrivate = groupTabs.any(BrowserTab::isPrivate)) }.orEmpty(),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 180.dp)
             )
+            if (group != null) {
+                Text(
+                    text = tabCountLabel(groupTabs.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

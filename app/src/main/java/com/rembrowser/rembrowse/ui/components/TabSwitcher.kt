@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,12 +70,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.GroupedTabs
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroups
+import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.model.TabSound
+import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 
 /**
  * Grid overview of every open tab with search. Covers the content area; the toolbar and rail
- * stay in place so the user keeps their bearings.
+ * stay in place so the user keeps their bearings. Each group is a section under its heading, as on
+ * the rail, with what stands in no group apart from it; a search shows every tab it finds, those
+ * of collapsed groups too, each with its group's chip.
  */
 @Composable
 fun TabSwitcher(
@@ -92,7 +101,8 @@ fun TabSwitcher(
     onReopenClosedTab: (() -> Unit)? = null,
     onSearchFocusChange: (Boolean) -> Unit = {},
     /** Raised to put the keyboard back in the search field (after the screenshot overlay took it). */
-    searchFocusRequests: Int = 0
+    searchFocusRequests: Int = 0,
+    groupActions: TabGroupActions = TabGroupActions.None
 ) {
     val colors = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
@@ -107,6 +117,15 @@ fun TabSwitcher(
             uiState.tabs.filter {
                 it.displayTitle.contains(needle, ignoreCase = true) || it.url.contains(needle, ignoreCase = true)
             }
+        }
+    }
+    val groupedTabs = uiState.groupedTabs
+    val searching = query.isNotBlank()
+    val cells = remember(tabs, groupedTabs, searching, uiState.paneTabIds) {
+        if (searching) {
+            tabs.map { SwitcherCell.Row(TabRow.Tab(it, groupedTabs.group(it.groupId))) }
+        } else {
+            switcherCells(TabGroups.rows(groupedTabs, uiState.paneTabIds))
         }
     }
     val searchFocus = remember { FocusRequester() }
@@ -145,7 +164,8 @@ fun TabSwitcher(
                 TabSearchField(
                     query = query,
                     onQueryChange = { query = it },
-                    onSubmit = { tabs.firstOrNull()?.let { onSelectTab(it.id) } },
+                    // The first one shown
+                    onSubmit = { cells.firstNotNullOfOrNull { ((it as? SwitcherCell.Row)?.row as? TabRow.Tab)?.tab?.id }?.let(onSelectTab) },
                     onEscape = onDismiss,
                     onFocusChange = onSearchFocusChange,
                     focusRequester = searchFocus,
@@ -184,15 +204,29 @@ fun TabSwitcher(
 
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 200.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(SwitcherGap),
+                verticalArrangement = Arrangement.spacedBy(SwitcherGap),
                 // Room for a card's keyboard focus ring, which the grid would otherwise cut
-                contentPadding = PaddingValues(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = SwitcherSidePadding, top = 4.dp, end = SwitcherSidePadding, bottom = 16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(tabs, key = { it.id }) { tab ->
+                items(
+                    items = cells,
+                    key = { it.key },
+                    span = { GridItemSpan(if (it is SwitcherCell.Row && it.row is TabRow.Tab) 1 else maxLineSpan) },
+                    contentType = { (it as? SwitcherCell.Row)?.row?.let { row -> row is TabRow.Tab } }
+                ) { cell ->
+                    val row = (cell as? SwitcherCell.Row)?.row
+                    if (row is TabRow.Heading) SwitcherGroupHeading(row, groupActions)
+                    // Where a group ends, so that no loose tab stands beside its last one
+                    if (row == null) HorizontalDivider(color = colors.outlineVariant)
+                    val (tab, group) = row as? TabRow.Tab ?: return@items
                     TabCard(
                         tab = tab,
+                        group = group,
+                        showGroup = searching,
+                        groupedTabs = groupedTabs,
+                        groupActions = groupActions,
                         isActive = tab.id == uiState.activeTabId,
                         onSelect = { onSelectTab(tab.id) },
                         onClose = { onCloseTab(tab.id) },
@@ -281,6 +315,12 @@ private fun TabSearchField(
 @Composable
 private fun TabCard(
     tab: BrowserTab,
+    /** The group it is in, whose line runs beside it. */
+    group: TabGroup?,
+    /** Whether the card itself says its group, with no heading above it to. */
+    showGroup: Boolean,
+    groupedTabs: GroupedTabs,
+    groupActions: TabGroupActions,
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
@@ -290,9 +330,10 @@ private fun TabCard(
     onReopenClosed: (() -> Unit)?
 ) {
     var showMenu by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier = Modifier.switcherGroupLine(group?.takeUnless { showGroup }?.let { tabGroupTones(it.colorKey, MaterialTheme.colorScheme).line })) {
         TabCardContent(
             tab = tab,
+            group = group?.takeIf { showGroup },
             isActive = isActive,
             onSelect = onSelect,
             onClose = onClose,
@@ -300,6 +341,19 @@ private fun TabCard(
             sound = sound
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            val groupMenu = remember { TabGroupMenuState() }
+            val groupChoices = TabGroups.choicesFor(groupedTabs, tab)
+            if (groupMenu.choosing) {
+                TabGroupChoices(
+                    tab = tab,
+                    choices = groupChoices,
+                    tabCount = { groupedTabs.tabsIn(it).size },
+                    menu = groupMenu,
+                    actions = groupActions,
+                    onDismiss = { showMenu = false }
+                )
+                return@RemDropdownMenu
+            }
             if (sound != null) {
                 MuteTabMenuItem(
                     sound = sound,
@@ -337,6 +391,8 @@ private fun TabCard(
                 },
                 modifier = Modifier.testTag("switcher_menu_reopen_${tab.id}")
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            TabGroupMenuItems(tab, groupChoices, groupMenu, groupActions, onDismiss = { showMenu = false })
         }
     }
 }
@@ -344,6 +400,8 @@ private fun TabCard(
 @Composable
 private fun TabCardContent(
     tab: BrowserTab,
+    /** The group to say it is in; null for a tab in none, or under its group's heading. */
+    group: TabGroup?,
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
@@ -394,6 +452,16 @@ private fun TabCardContent(
             }
             if (tab.isPrivate) {
                 PrivateMark(modifier = Modifier.align(Alignment.TopStart).padding(12.dp), color = onCard)
+            }
+            if (group != null) {
+                TabGroupChip(
+                    group = group,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .semantics { contentDescription = "In ${group.displayName}" }
+                        .testTag("switcher_tab_group_${tab.id}")
+                )
             }
         }
         Row(

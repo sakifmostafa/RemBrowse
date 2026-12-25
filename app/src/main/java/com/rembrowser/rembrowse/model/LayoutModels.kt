@@ -337,14 +337,16 @@ data class BrowserTab(
      */
     val isPrivate: Boolean = false,
     /** Whether its page is an article the reader view can show, or shows now. */
-    val reader: ReaderState = ReaderState.NONE
+    val reader: ReaderState = ReaderState.NONE,
+    /** The [TabGroup] it is in, or null. Changed only through [TabGroups], which keeps a group's tabs together. */
+    val groupId: String? = null
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
         get() = !openedByPage && (url.isBlank() || url == NEW_TAB_URL)
 
     /** This tab with only what is saved of it. The rest is about its page as it is loaded now. */
-    fun asSaved() = BrowserTab(id = id, url = url, title = title, desktopMode = desktopMode)
+    fun asSaved() = BrowserTab(id = id, url = url, title = title, desktopMode = desktopMode, groupId = groupId)
 
     /** One of RemBrowse's own pages (`rem://…`), drawn by the app rather than the web engine. */
     val isInternalPage: Boolean
@@ -426,7 +428,9 @@ data class PersistedBrowserState(
      * where a phone's saved `true` may be the old default rather than a choice. Saved with the
      * settings; every save after the first launch of 0.16.0 has it.
      */
-    val desktopSiteSetForDevice: Boolean = false
+    val desktopSiteSetForDevice: Boolean = false,
+    /** The groups [tabs] can be in. Empty in a state saved before groups: every tab is then loose, as it was. */
+    val tabGroups: List<TabGroup> = emptyList()
 )
 
 data class BrowserUiState(
@@ -455,7 +459,9 @@ data class BrowserUiState(
      * The sites zoomed in private tabs, by [PageZoom.siteOf]. It counts in those tabs only, is
      * never saved, and goes with the last of them.
      */
-    val privateZoom: Map<String, Int> = emptyMap()
+    val privateZoom: Map<String, Int> = emptyMap(),
+    /** The groups [tabs] can be in, in the order they are shown (see [TabGroups]). */
+    val tabGroups: List<TabGroup> = emptyList()
 ) {
     /**
      * The web page to offer on the user's other devices: the one in front, unless it is private
@@ -535,7 +541,8 @@ fun BrowserUiState.forTabRail(): BrowserUiState = BrowserUiState(
     activePaneIndex = activePaneIndex,
     bookmarks = bookmarks,
     bookmarkFolders = bookmarkFolders,
-    tabSounds = tabSounds
+    tabSounds = tabSounds,
+    tabGroups = tabGroups
 )
 
 /** What the grid of panes and each pane in it read: of the tabs, only the ones in a pane. */

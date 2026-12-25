@@ -61,6 +61,8 @@ class SharedPrefsClosedTabStore(
                 .put("title", tab.title)
                 .put("index", tab.index)
                 .put("desktop", tab.desktopMode)
+                // Left out when it is null; an older version doesn't look for it
+                .putOpt("group", tab.groupId)
         }
     ).toString()
 
@@ -73,7 +75,8 @@ class SharedPrefsClosedTabStore(
             url = url,
             title = json.optString("title"),
             index = json.optInt("index").coerceAtLeast(0),
-            desktopMode = json.optBoolean("desktop", true)
+            desktopMode = json.optBoolean("desktop", true),
+            groupId = json.optString("group").takeIf { it.isNotBlank() }
         )
     }
 

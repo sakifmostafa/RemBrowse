@@ -1,0 +1,327 @@
+package com.rembrowser.rembrowse.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rembrowser.rembrowse.model.GroupedTabs
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabRow
+import com.rembrowser.rembrowse.ui.theme.RemMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+/** What a line of the rail or the switcher is known by: a tab's id, or a heading's key ([groupRowKey]). */
+internal val TabRow.key: String
+    get() = when (this) {
+        is TabRow.Heading -> groupRowKey(group.id)
+        is TabRow.Tab -> tab.id
+    }
+
+internal fun groupRowKey(groupId: String): String = "group:$groupId"
+
+/** Where the rail and its list of tabs are in the window, noted as they are laid out, for what is dragged over them. */
+internal class RailPlacement {
+    var rail: LayoutCoordinates? = null
+    var list: LayoutCoordinates? = null
+
+    /** Whether the root position [position] is over the rail, or no further than [slack] beside it. */
+    fun isOver(position: Offset, slack: Float): Boolean {
+        val rail = rail?.takeIf { it.isAttached } ?: return false
+        return position.x - rail.positionInRoot().x in -slack..rail.size.width + slack
+    }
+
+    /** How far down the list the root position [position] is; above its upper end less than 0. */
+    fun inList(position: Offset): Float? = list?.takeIf { it.isAttached }?.let { position.y - it.positionInRoot().y }
+}
+
+/**
+ * How far beside the rail drawn over the page what is dragged still counts as over it: a hand
+ * moving a tab up or down the rail that slips off its edge doesn't close the rail.
+ */
+private val FloatingRailSlack = 24.dp
+
+/** Tells [dragState] what is under the pointer on the rail, whose list shows [rows] of [content]. */
+@Composable
+internal fun RailDropTarget(
+    dragState: TabDragState,
+    placement: RailPlacement,
+    listState: LazyListState,
+    rows: List<TabRow>,
+    content: GroupedTabs,
+    /** The expanded rail is open over the page. */
+    floatingOpen: Boolean
+) {
+    val rowsByKey by rememberUpdatedState(remember(rows) { rows.associateBy { it.key } })
+    val shown by rememberUpdatedState(content)
+    val slack by rememberUpdatedState(with(LocalDensity.current) { if (floatingOpen) FloatingRailSlack.toPx() else 0f })
+    DisposableEffect(dragState, placement, listState) {
+        val zone = RailDropZone(
+            contains = { placement.isOver(it, slack) },
+            dropAt = { position, dragged ->
+                val lines = listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                    rowsByKey[item.key]?.let { RailLine(it, item.offset.toFloat(), (item.offset + item.size).toFloat()) }
+                }
+                placement.inList(position)?.let { railDropAt(it, lines, shown, dragged) }
+            }
+        )
+        dragState.railZone = zone
+        onDispose { if (dragState.railZone === zone) dragState.railZone = null }
+    }
+}
+
+/**
+ * The heading of a group on the rail: a click opens or closes the group, a right-click or a long
+ * press opens its menu, and it can be dragged, with all its tabs, to another place.
+ *
+ * On the collapsed rail it is a tile in the group's colour with its letter, over how many tabs it
+ * has and which way it is folded; on the expanded one a chip with the letter, and the rest beside
+ * it. While a tab dragged along the rail would land in the group, the sign turns solid ([lit]).
+ */
+@Composable
+internal fun RailGroupHeading(
+    row: TabRow.Heading,
+    showTitle: Boolean,
+    lit: Boolean,
+    reduceMotion: Boolean,
+    actions: TabGroupActions,
+    /** One place down (1) or up (-1), with its tabs: a screen reader's way to drag it. */
+    onStep: (delta: Int) -> Unit,
+    dragState: TabDragState?,
+    onDrop: (TabDrop) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val group = row.group
+    val dragged = DraggedItem.Group(group.id)
+    var showMenu by remember { mutableStateOf(false) }
+    val step by rememberUpdatedState(onStep)
+    val moves = remember { moveActions { step(it) } }
+    val chevronTurn by animateFloatAsState(
+        targetValue = if (group.isCollapsed) 0f else 180f,
+        animationSpec = if (reduceMotion) snap() else RemMotion.defaultSpatial(),
+        label = "groupChevron"
+    )
+    val chevron = @Composable { color: Color, size: Dp ->
+        Icon(
+            imageVector = Icons.Outlined.ExpandMore,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer { rotationZ = chevronTurn }
+        )
+    }
+    Box {
+        RailTile(
+            label = groupLabel(group, row.tabCount, row.isPrivate),
+            tooltip = "${groupTitle(group, row.isPrivate)}, ${tabCountLabel(row.tabCount)}",
+            selected = false,
+            highlighted = lit || dragState?.dragged == dragged,
+            role = Role.Button,
+            onClick = { actions.setCollapsed(group.id, !group.isCollapsed) },
+            onOpenMenu = { showMenu = true },
+            title = groupTitle(group, row.isPrivate),
+            showTitle = showTitle,
+            titleTag = "rail_group_title_${group.id}",
+            stateDescription = if (group.isCollapsed) "Collapsed" else "Expanded",
+            accessibilityActions = moves,
+            titleEnd = {
+                val color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text("${row.tabCount}", style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+                chevron(color, 18.dp)
+            },
+            modifier = modifier
+                .semantics { heading() }
+                .testTag("rail_group_${group.id}")
+                .then(
+                    if (dragState != null) {
+                        // A long press opened the menu before the finger moved on
+                        Modifier.tabDragSource(dragged, dragState, onDragStart = { showMenu = false }, onDrop = onDrop)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            if (showTitle) {
+                TabGroupChip(group, size = 28.dp, lit = lit)
+                if (row.isPrivate) PrivateBadge(Modifier.align(Alignment.BottomEnd).padding(2.dp))
+            } else {
+                TallGroupChip(group, row.tabCount, row.isPrivate, lit) { chevron(it, 14.dp) }
+            }
+        }
+        TabGroupMenu(
+            group = group,
+            isPrivate = row.isPrivate,
+            expanded = showMenu,
+            onDismiss = { showMenu = false },
+            actions = actions
+        )
+    }
+}
+
+/** A heading on the collapsed rail: all of its tile in the group's colour, with the letter over the count. */
+@Composable
+private fun BoxScope.TallGroupChip(
+    group: TabGroup,
+    tabCount: Int,
+    isPrivate: Boolean,
+    lit: Boolean,
+    chevron: @Composable (Color) -> Unit
+) {
+    val tones = tabGroupTones(group.colorKey, MaterialTheme.colorScheme)
+    val shape = MaterialTheme.shapes.medium
+    val content = if (lit) tones.onLine else tones.onContainer
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (lit) tones.line else tones.container, shape)
+            .border(1.dp, tones.line, shape),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        TabGroupGlyph(group, content, MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$tabCount",
+                style = glyphStyle(MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp)),
+                color = content,
+                maxLines = 1
+            )
+            chevron(content)
+        }
+    }
+    if (isPrivate) PrivateBadge(Modifier.align(Alignment.TopEnd).padding(1.dp))
+}
+
+/** The line beside a group's tabs runs between the active tab's bar (3dp) and the tiles (8dp in). */
+private val GroupLineInset = 4.dp
+private val GroupLineWidth = 2.dp
+
+/**
+ * The line in a group's colour beside each of its tabs, up to the row above, so that together they
+ * are one line from the heading down. Nothing without a [color], for a tab in no group.
+ */
+internal fun Modifier.tabGroupLine(color: Color?): Modifier = if (color == null) this else drawBehind {
+    val width = GroupLineWidth.toPx()
+    val inset = GroupLineInset.toPx()
+    val above = RailRowGap.toPx() + 1.dp.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - inset - width else inset, -above),
+        size = Size(width, size.height + above),
+        cornerRadius = CornerRadius(width / 2)
+    )
+}
+
+/**
+ * Draws over the rail's list the place where what is dragged along it would go ([RailDrop.lineY]).
+ * In a group the line is in its colour ([groupColor]) and grows out of the line beside its tabs;
+ * outside one it is the accent's, with a dot at its start: shape as well as colour tells them apart.
+ */
+internal fun Modifier.railDropLine(dragState: TabDragState?, looseColor: Color, groupColor: (groupId: String) -> Color): Modifier {
+    if (dragState == null) return this
+    return drawWithContent {
+        drawContent()
+        val drop = dragState.railTarget ?: return@drawWithContent
+        val y = drop.lineY ?: return@drawWithContent
+        val groupId = drop.slot.groupId
+        val color = if (groupId != null) groupColor(groupId) else looseColor
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        fun x(fromStart: Float) = if (rtl) size.width - fromStart else fromStart
+        val start = (if (groupId != null) GroupLineInset else RailTileInset).toPx()
+        val stroke = 3.dp.toPx()
+        drawLine(color, Offset(x(start), y), Offset(x(size.width - RailTileInset.toPx()), y), stroke)
+        if (groupId == null) drawCircle(color, radius = 4.dp.toPx(), center = Offset(x(start), y))
+    }
+}
+
+/** How near its ends the list starts to scroll under what is dragged, and how fast at most, in dp a second. */
+private val DragScrollReach = 40.dp
+private val DragScrollSpeed = 600.dp
+
+/** Held near an end this long first, so that picking up the last tab in sight doesn't run off with the list. */
+private const val DragScrollDelayMillis = 250L
+
+/**
+ * Scrolls the rail's list while what is dragged is held near its upper or lower end, the faster
+ * the nearer, until there is no more to scroll. [pointerY] is where the pointer is in the list, or
+ * null while nothing is dragged over the rail.
+ */
+@Composable
+internal fun ScrollDuringDrag(state: LazyListState, pointerY: () -> Float?) {
+    val density = LocalDensity.current
+    val reach = with(density) { DragScrollReach.toPx() }
+    val fastest = with(density) { DragScrollSpeed.toPx() }
+    val latestY by rememberUpdatedState(pointerY)
+    LaunchedEffect(state, reach, fastest) {
+        // Pixels a second; 0 for none
+        fun speed(): Float {
+            val y = latestY() ?: return 0f
+            val height = state.layoutInfo.viewportSize.height.toFloat()
+            // On a list hardly taller than that, its middle third stays still
+            val edge = minOf(reach, height / 3)
+            if (edge <= 0f) return 0f
+            return when {
+                y < edge && state.canScrollBackward -> -fastest * ((edge - y) / edge).coerceAtMost(1f)
+                y > height - edge && state.canScrollForward -> fastest * ((y - height + edge) / edge).coerceAtMost(1f)
+                else -> 0f
+            }
+        }
+        snapshotFlow { speed() != 0f }.collectLatest { atAnEnd ->
+            if (!atAnEnd) return@collectLatest
+            delay(DragScrollDelayMillis)
+            var before = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val moved = state.scrollBy(speed() * (now - before) / 1_000_000_000f)
+                before = now
+                if (moved == 0f && speed() == 0f) break
+            }
+        }
+    }
+}

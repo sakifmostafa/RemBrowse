@@ -13,7 +13,9 @@ data class ClosedTab(
     val index: Int,
     val desktopMode: Boolean,
     /** Whether it may be kept on the device: closed while the browsing history was on. */
-    val isSaved: Boolean = true
+    val isSaved: Boolean = true,
+    /** The group it was in, to go back into while that is still there. */
+    val groupId: String? = null
 ) {
     /** What a list shows: the title, or the site (or the terminal's host) when it had none. */
     val displayTitle: String
