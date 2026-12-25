@@ -91,18 +91,20 @@ class PhysicalKeyRouterTest {
     }
 
     @Test
-    fun aTextBoxThatIsCutOff_getsWhatEdits_andNoShortcuts() {
+    fun aTextBoxThatIsCutOff_getsWhatWorksInIt_andNoShortcuts() {
         page.losesWhatKeyboardAppTypes = true
-        for (code in listOf(KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MOVE_END)) {
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        for (code in listOf(KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_TAB)) {
             assertTrue(KeyEvent.keyCodeToString(code), route(down(code)))
         }
+        assertTrue("Select all", route(down(KeyEvent.KEYCODE_A, ctrl)))
         for (event in listOf(
-            down(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON),
+            down(KeyEvent.KEYCODE_SLASH, ctrl),
             down(KeyEvent.KEYCODE_C, KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON),
             down(KeyEvent.KEYCODE_SHIFT_LEFT), down(KeyEvent.KEYCODE_ESCAPE), down(KeyEvent.KEYCODE_F5),
             down(KeyEvent.KEYCODE_A, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
         )) assertFalse(event.toString(), route(event))
-        assertFalse("One of the browser's own", route(down(KeyEvent.KEYCODE_T), isShortcut = { true }))
+        assertFalse("One of the browser's own", route(down(KeyEvent.KEYCODE_T, ctrl), isShortcut = { true }))
     }
 
     @Test

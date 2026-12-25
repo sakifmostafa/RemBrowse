@@ -37,7 +37,7 @@ class PhysicalKeyRouter {
      * Handles [event]; true if it was taken. [focusedPage] is the web page with the focus, if any.
      * [swallowEnterRelease] is asked once for an Enter release: true when that Enter submitted the
      * address bar or a popup and its release must reach nothing (focus has moved to the page).
-     * [isShortcut] is asked for a key that would type something: true when the browser wants it.
+     * [isShortcut] is asked for a key that would do something in a text box: true when the browser wants it.
      */
     fun route(
         event: KeyEvent,
@@ -64,7 +64,7 @@ class PhysicalKeyRouter {
         val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
             page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))
         } else {
-            PhysicalTyping.edits(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+            PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
                 page.losesWhatKeyboardAppTypes && !isShortcut()
         }
         if (!goesThere || !page.sendKeyPastKeyboardApp(event)) return false

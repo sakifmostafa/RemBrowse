@@ -80,17 +80,21 @@ class PhysicalTypingTest {
     }
 
     @Test
-    fun whatEdits_isWhatPrints_takesAway_orMovesTheCaret() {
-        fun edits(code: Int, char: Int = 0, ctrl: Boolean = false, meta: Boolean = false) = PhysicalTyping.edits(code, char, ctrl, meta)
-        assertTrue(edits(KeyEvent.KEYCODE_A, 'a'.code))
-        assertTrue(edits(KeyEvent.KEYCODE_SPACE, ' '.code))
-        assertTrue(edits(KeyEvent.KEYCODE_DEL))
-        assertTrue(edits(KeyEvent.KEYCODE_DPAD_UP))
-        assertFalse("A command", edits(KeyEvent.KEYCODE_A, 'a'.code, ctrl = true))
-        assertFalse("A command", edits(KeyEvent.KEYCODE_DEL, meta = true))
-        assertFalse("Tab goes to the next field", edits(KeyEvent.KEYCODE_TAB, '\t'.code))
-        assertFalse("An accent waits for its letter", edits(KeyEvent.KEYCODE_E, KeyCharacterMap.COMBINING_ACCENT or 0x301))
-        assertFalse(edits(KeyEvent.KEYCODE_SHIFT_LEFT))
+    fun whatWorksInATextBox_printsTakesAwayMovesTheCaretOrIsACommandForIt() {
+        fun works(code: Int, char: Int = 0, ctrl: Boolean = false, meta: Boolean = false) = PhysicalTyping.worksInTextBox(code, char, ctrl, meta)
+        assertTrue(works(KeyEvent.KEYCODE_A, 'a'.code))
+        assertTrue(works(KeyEvent.KEYCODE_SPACE, ' '.code))
+        assertTrue(works(KeyEvent.KEYCODE_DEL))
+        assertTrue(works(KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue("Sends it", works(KeyEvent.KEYCODE_ENTER, '\n'.code))
+        assertTrue("Goes to the next field", works(KeyEvent.KEYCODE_TAB, '\t'.code))
+        assertTrue("Takes a word away", works(KeyEvent.KEYCODE_DEL, ctrl = true))
+        assertTrue("Selects all", works(KeyEvent.KEYCODE_A, ctrl = true))
+        assertFalse("Android's own", works(KeyEvent.KEYCODE_DEL, meta = true))
+        assertFalse("Nothing for a text box", works(KeyEvent.KEYCODE_F5, ctrl = true))
+        assertFalse("An accent waits for its letter", works(KeyEvent.KEYCODE_E, KeyCharacterMap.COMBINING_ACCENT or 0x301))
+        assertFalse(works(KeyEvent.KEYCODE_SHIFT_LEFT))
+        assertFalse(works(KeyEvent.KEYCODE_ESCAPE))
     }
 
     @Test

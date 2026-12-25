@@ -167,6 +167,21 @@ class PaneGeckoViewTest {
         view.onCreateInputConnection(EditorInfo())
         assertFalse("Started anew for another reason", view.losesWhatKeyboardAppTypes)
 
+        // As long as the typing goes on, in the same way: the text box would have a letter by its own way sooner
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        for (code in listOf(KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ENTER)) {
+            after(400)
+            assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_DOWN, code)))
+            assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_UP, code)))
+            assertEquals(listOf<Pair<Any?, Any?>>(KeyEvent.ACTION_DOWN to code, KeyEvent.ACTION_UP to code), sent.takeLast(2))
+        }
+        assertEquals(7, sent.size)
+        after(501)
+        assertFalse(view.losesWhatKeyboardAppTypes)
+        while (sent.size > 1) sent.removeAt(sent.lastIndex)
+
         // The letter pressed before ends where it began, and the next one is the text box's own
         assertTrue(view.sendKeyPastKeyboardApp(key(KeyEvent.ACTION_UP, a)))
         assertEquals(listOf<Pair<Any?, Any?>>(KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_UP to a), sent)

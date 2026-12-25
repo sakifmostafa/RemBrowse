@@ -29,7 +29,10 @@ import com.rembrowser.rembrowse.util.PageKeyTarget
 import com.rembrowser.rembrowse.util.PhysicalTyping
 import com.rembrowser.rembrowse.util.unscaled
 
-/** How long a keyboard app may take to start anew, with plenty to spare: Gboard needs about 0.02 s. */
+/**
+ * How long a keyboard app may take to start anew, with plenty to spare: Gboard needs about 0.02 s. And
+ * how long the typing has to pause for it to have the keys again.
+ */
 private const val KEYBOARD_APP_STARTS_MS = 500L
 
 /**
@@ -228,7 +231,9 @@ class PaneGeckoView(
      * clicked again; one that goes to the page's window instead is typed, and the box is back.
      *
      * The keyboard app starts anew then, and what it gets in that moment is lost as well. So the keys
-     * go on past it for a moment, unless it builds characters from them.
+     * go on past it until it is there and the typing pauses: what it types takes a shorter way to the
+     * text box, and could land before the letter pressed last. Only one that builds characters from the
+     * keys has them again at once.
      */
     override val losesWhatKeyboardAppTypes: Boolean
         get() {
@@ -251,9 +256,12 @@ class PaneGeckoView(
         val session = session ?: return false
         return when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                val goesThere = PhysicalTyping.edits(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+                val goesThere = PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
                     losesWhatKeyboardAppTypes && session.sendKeyToWindow(event)
-                if (goesThere) pressedPastTextBox += event.keyCode
+                if (goesThere) {
+                    pressedPastTextBox += event.keyCode
+                    keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+                }
                 goesThere
             }
             KeyEvent.ACTION_UP -> pressedPastTextBox.remove(event.keyCode) && session.sendKeyToWindow(event)
