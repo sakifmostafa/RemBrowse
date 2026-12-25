@@ -133,7 +133,9 @@ class GeckoSessionHandle(
     internal val listener: SessionEventListener,
     private val onFocused: (GeckoSession) -> Unit,
     /** The view that shows the session now, if one does. */
-    private val shownIn: () -> GeckoView?
+    private val shownIn: () -> GeckoView?,
+    /** Told of an https address the app itself asks for (see [HttpsUpgrades.askedFor]). */
+    private val onAskedForHttps: (String) -> Unit = {}
 ) : BrowserSessionHandle {
 
     /** What this session's engine window was told and has reported (see [EngineWindow]). */
@@ -156,6 +158,7 @@ class GeckoSessionHandle(
     private var closed = false
 
     override fun loadUrl(url: String) {
+        if (url.startsWith("https://", ignoreCase = true)) onAskedForHttps(url)
         runOnMain {
             if (page.isGone) {
                 startAgain { goOnTo(url) }
@@ -448,6 +451,11 @@ class GeckoBrowserEngine(
 
     /** The tabs and local servers sent on to http without asking (see onLoadError). */
     private val openedWithoutHttps = ConcurrentHashMap.newKeySet<String>()
+
+    private val upgrades = HttpsUpgrades(appContext.getSharedPreferences("https_upgrades", Context.MODE_PRIVATE))
+
+    @Volatile
+    private var httpsOnly = false
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
 
     private var currentListener: SessionEventListener? = null
@@ -506,6 +514,7 @@ class GeckoBrowserEngine(
 
         val geckoSession = GeckoSession(settings)
         val handle = GeckoSessionHandle(
+            onAskedForHttps = { upgrades.askedFor(tabId, it) },
             tabId = tabId,
             runtime = runtime,
             session = geckoSession,
@@ -620,7 +629,11 @@ class GeckoBrowserEngine(
             ): GeckoResult<String>? {
                 handle.page.failed()
                 val failed = uri.orEmpty()
-                if (error.code == WebRequestError.ERROR_HTTPS_ONLY) {
+                // An upgraded address asked for again fails like any other: see HttpsUpgrades
+                if (error.code == WebRequestError.ERROR_HTTPS_ONLY ||
+                    httpsOnly && HttpsUpgrades.couldBeForWantOfHttps(error.code) && upgrades.wasUpgraded(tabId, failed)
+                ) {
+                    upgrades.upgraded(tabId, failed)
                     // Once per tab and server, so that a page which fails again is shown, not looped
                     val host = runCatching { URL(failed).host }.getOrDefault("")
                     val openAtOnce = PrivateAddress.isPrivate(host) && openedWithoutHttps.add("$tabId $host")
@@ -792,6 +805,7 @@ class GeckoBrowserEngine(
                 securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
                 val isOther = handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                if (securityInfo.isSecure) upgrades.loadedSecurely(tabId, securityInfo.origin.orEmpty())
                 if (isOther) handle.lastTitle = null
                 if (!handle.page.isAtAddress) return
                 listener.onSessionUpdated(
@@ -965,6 +979,12 @@ class GeckoBrowserEngine(
     }
 
     override fun closeSession(tabId: String) {
+        upgrades.forgetTab(tabId)
+        releaseSession(tabId)
+    }
+
+    /** Ends the tab's session but not the tab, which may be restored later. */
+    private fun releaseSession(tabId: String) {
         val handle = sessions.remove(tabId) ?: return
         runOnMain {
             val owner = sessionOwners.remove(handle.session)
@@ -978,10 +998,11 @@ class GeckoBrowserEngine(
 
     override fun closeAll() {
         val allIds = sessions.keys.toList()
-        allIds.forEach { closeSession(it) }
+        allIds.forEach { releaseSession(it) }
     }
 
     override fun setHttpsOnly(enabled: Boolean) {
+        httpsOnly = enabled
         runOnMain {
             runCatching {
                 runtime.settings.allowInsecureConnections =

@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.ui
 
+import com.rembrowser.rembrowse.model.BookmarkFolder
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -60,5 +61,45 @@ class BookmarkFilesUiTest {
         }
         composeRule.onNodeWithTag("bookmarks_import").performClick()
         assertEquals(1, imports)
+    }
+
+    @Test
+    fun anImportCanBeUndoneFromItsMessage() {
+        var undone = 0
+        composeRule.setContent {
+            RemBrowseTheme {
+                BookmarksDialog(
+                    bookmarks = emptyList(),
+                    onOpenBookmark = {},
+                    onRemoveBookmark = {},
+                    onDismiss = {},
+                    files = BookmarkFiles(
+                        import = {}, export = {}, message = "Added 1 bookmark.", clearMessage = {},
+                        undo = { undone++ }
+                    )
+                )
+            }
+        }
+        composeRule.onNodeWithText("Undo import").assertIsDisplayed()
+        composeRule.onNodeWithTag("bookmarks_undo_import").performClick()
+        assertEquals(1, undone)
+    }
+
+    @Test
+    fun theListCanOpenAtAFolderFarDownIt() {
+        val folders = (1..30).map { BookmarkFolder("f$it", "Folder $it", "folder") }
+        composeRule.setContent {
+            RemBrowseTheme {
+                BookmarksDialog(
+                    bookmarks = emptyList(),
+                    onOpenBookmark = {},
+                    onRemoveBookmark = {},
+                    onDismiss = {},
+                    folders = folders,
+                    atFolderId = "f25"
+                )
+            }
+        }
+        composeRule.onNodeWithText("Folder 25").assertIsDisplayed()
     }
 }

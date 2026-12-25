@@ -11,11 +11,13 @@ package com.rembrowser.rembrowse.util
 object LinkCleaner {
     private const val CAMPAIGN_PREFIX = "utm_"
 
+    // Only marks of where a click came from. mkt_tok, vero_id and Olytics' oly_ ids stay, though
+    // trackers too: unsubscribe and preference pages use them to know who is asking
     private val EVERYWHERE = setOf(
         "fbclid", "igshid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "srsltid", "_ga", "_gl",
         "msclkid", "yclid", "ysclid", "twclid", "ttclid", "li_fat_id", "epik",
-        "mc_eid", "mc_cid", "mkt_tok", "_hsenc", "_hsmi", "__hstc", "__hssc", "__hsfp",
-        "vero_id", "oly_anon_id", "oly_enc_id", "s_cid"
+        "mc_eid", "mc_cid", "_hsenc", "_hsmi", "__hstc", "__hssc", "__hsfp",
+        "s_cid"
     )
 
     /** A signed address is checked as a whole by its server, so nothing may be taken out of it. */

@@ -18,8 +18,12 @@ object BookmarkHtml {
     /** The most bookmarks there can be after an import. */
     const val MAX_BOOKMARKS = 5_000
 
-    /** The most text of addresses and titles after an import: all of it is saved, and synced. */
-    const val MAX_CHARS = 2_000_000
+    /**
+     * The most bytes of addresses and titles after an import. All of it is synced as one document,
+     * which the sync server takes up to 2 MiB of, and text that hardly compresses (any can be in
+     * a file) must still fit with the rest of each record. Real bookmarks use under half of it.
+     */
+    const val MAX_TEXT_BYTES = 1_200_000
     private const val MAX_FOLDERS = 200
     private const val MAX_URL = 4_000
     private const val MAX_TITLE = 500
@@ -168,9 +172,15 @@ object BookmarkHtml {
     /** The text from [start] to the next tag: a name or a title, which have their `<` escaped. */
     private fun textAfter(html: String, start: Int): String {
         val end = html.indexOf('<', start).let { if (it < 0) html.length else it }
+        // Control characters, written out or as entities, are no part of a name
         return unescape(html.substring(start, minOf(end, start + MAX_TITLE * 8)))
+            .map { if (it.isISOControl()) ' ' else it }.joinToString("")
             .split(Regex("\\s+")).joinToString(" ").trim()
     }
+
+    /** [text] as it is in the sync document: UTF-8, with what JSON escapes counted twice. */
+    private fun textBytes(text: String): Int =
+        text.toByteArray().size + text.count { it == '"' || it == '\\' || it == '/' }
 
     /** The tag opening at [open]. Whatever is there, [Tag.end] is further on. */
     private fun readTag(html: String, open: Int): Tag {
@@ -256,7 +266,7 @@ object BookmarkHtml {
         now: Long
     ): Pair<BookmarkShelfContent, Result> {
         val known = here.bookmarks.mapTo(HashSet()) { it.url }
-        var chars = here.bookmarks.sumOf { it.url.length + it.title.length }
+        var bytes = here.bookmarks.sumOf { textBytes(it.url) + textBytes(it.title) }
         val before = here.bookmarks.map { it.createdAtMillis }.filter { it > 0 }.fold(now, ::minOf)
         val folders = here.folders.toMutableList()
         val added = ArrayList<BookmarkItem>()
@@ -267,8 +277,8 @@ object BookmarkHtml {
                 alreadyThere++
                 continue
             }
-            val size = entry.url.length + entry.title.length
-            if (here.bookmarks.size + added.size >= MAX_BOOKMARKS || chars + size > MAX_CHARS) {
+            val size = textBytes(entry.url) + textBytes(entry.title)
+            if (here.bookmarks.size + added.size >= MAX_BOOKMARKS || bytes + size > MAX_TEXT_BYTES) {
                 noRoom++
                 continue
             }
@@ -283,7 +293,7 @@ object BookmarkHtml {
                     }
             }
             known.add(entry.url)
-            chars += size
+            bytes += size
             added.add(BookmarkItem(newId(), entry.title, entry.url, before - 1 - added.size, folderId))
         }
         return BookmarkShelfContent(here.bookmarks + added, folders) to

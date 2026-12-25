@@ -20,7 +20,9 @@ object ErrorPages {
     /**
      * The page for a site with no https while only secure connections are allowed. Open anyway
      * asks the engine to let this site through until it is closed (`reloadWithHttpsOnlyException`,
-     * which only an error page can call), and Go back leaves.
+     * which only an error page can call), and Go back leaves. As on Firefox's own page, Open
+     * anyway answers only once the page has been in front for a second, so that the second click
+     * of a double-click, or one aimed at whatever was there before, can't press it.
      *
      * @param openAtOnce for a server on the user's own network, which is let through without
      *   asking: the engine exempts local IP addresses itself, but not local names.
@@ -28,8 +30,24 @@ object ErrorPages {
     fun buildHttpsOnlyHtml(failedUrl: String, openAtOnce: Boolean): String {
         val actions = """
             <button class="retry" autofocus onclick="history.length > 1 ? history.back() : location.replace('about:blank')">Go back</button>
-            <button class="other" onclick="document.reloadWithHttpsOnlyException()">Open anyway</button>
+            <button class="other" id="open" aria-disabled="true">Open anyway</button>
             <p class="note">Open anyway lasts for this site until RemBrowse restarts.</p>
+            <script>
+              (function () {
+                var open = document.getElementById('open'), timer;
+                function hold() { clearTimeout(timer); open.setAttribute('aria-disabled', 'true'); }
+                function wait() {
+                  hold();
+                  timer = setTimeout(function () { open.removeAttribute('aria-disabled'); }, $HOLD_MILLIS);
+                }
+                open.addEventListener('click', function () {
+                  if (open.hasAttribute('aria-disabled')) wait(); else document.reloadWithHttpsOnlyException();
+                });
+                addEventListener('blur', hold);
+                addEventListener('focus', wait);
+                wait();
+              })();
+            </script>
         """
         val atOnce = if (openAtOnce) "<script>document.reloadWithHttpsOnlyException()</script>" else ""
         return page(
@@ -40,6 +58,9 @@ object ErrorPages {
             actions + atOnce
         )
     }
+
+    /** How long a button that lowers security waits before it answers. */
+    private const val HOLD_MILLIS = 1_000
 
     private fun page(failedUrl: String, title: String, message: String, actions: String): String {
         val safeTitle = escapeHtml(title)
@@ -71,6 +92,7 @@ object ErrorPages {
               button { font: inherit; cursor: pointer; min-height: 2.75rem; margin-right: .5rem; border: 0; }
               .other { margin-top: .5rem; padding: .625rem 1.25rem; border-radius: 999px; background: transparent;
                        color: var(--fg); border: 1px solid var(--muted); font-weight: 600; }
+              button[aria-disabled] { opacity: .5; cursor: default; }
               .note { margin-top: 1rem; font-size: .875rem; }
             </style>
             </head>

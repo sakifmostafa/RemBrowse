@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Seven preferences:
+ * Eight preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]), on every device. RemBrowse offers no page
  * translation, but GeckoView turns the machinery on, and it runs a language-detection worker
@@ -85,6 +85,14 @@ internal object EngineConfig {
     const val TRANSLATIONS_PREF = "browser.translations.enable"
 
     /**
+     * With secure connections only, Gecko asks a server whose https is slow for `/` over http
+     * after a few seconds, to show its error page sooner (on by default). Off: nothing is sent
+     * over http before the user has agreed, and a server that never answers takes the usual
+     * connection timeout to be given up on.
+     */
+    const val HTTP_BACKGROUND_REQUEST_PREF = "dom.security.https_only_mode_send_http_background_request"
+
+    /**
      * Gecko's Back skips history entries it hasn't seen the user interact with (on by default).
      * It notes one interaction per entry from mouse, touch and key events, and on single-page
      * sites that change address without reloading (X) it misses entries the user did use: Back
@@ -133,6 +141,7 @@ internal object EngineConfig {
      */
     fun prefsFor(smallestScreenWidthDp: Int, hasMouseOrTouchpad: Boolean = false): Map<String, Any> = buildMap {
         put(TRANSLATIONS_PREF, false)
+        put(HTTP_BACKGROUND_REQUEST_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)

@@ -1422,7 +1422,31 @@ class BrowserViewModel(
         val (content, result) = BookmarkHtml.merge(here, file, idGenerator, System.currentTimeMillis())
         _uiState.value = current.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders)
         persistCurrentState()
+        lastImport = BookmarkShelfContent(
+            content.bookmarks.drop(here.bookmarks.size),
+            content.folders.drop(here.folders.size)
+        )
         return result
+    }
+
+    /** What the last import added, until it is undone or another is made. */
+    private var lastImport: BookmarkShelfContent? = null
+
+    /**
+     * Removes what the last import added and nothing else: its bookmarks, and its folders unless
+     * the user has since put other bookmarks in them.
+     */
+    fun undoBookmarkImport() {
+        val added = lastImport ?: return
+        lastImport = null
+        _uiState.update { state ->
+            val ids = added.bookmarks.mapTo(HashSet()) { it.id }
+            val bookmarks = state.bookmarks.filterNot { it.id in ids }
+            val used = bookmarks.mapNotNullTo(HashSet()) { it.folderId }
+            val emptied = added.folders.mapTo(HashSet()) { it.id }.apply { removeAll(used) }
+            state.copy(bookmarks = bookmarks, bookmarkFolders = state.bookmarkFolders.filterNot { it.id in emptied })
+        }
+        persistCurrentState()
     }
 
     /** The bookmarks and folders as the user's other devices have changed them, too (see SyncViewModel). */

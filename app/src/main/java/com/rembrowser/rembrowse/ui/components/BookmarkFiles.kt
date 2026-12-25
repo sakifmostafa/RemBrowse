@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,7 +25,9 @@ class BookmarkFiles(
     val import: () -> Unit,
     val export: () -> Unit,
     val message: String?,
-    val clearMessage: () -> Unit
+    val clearMessage: () -> Unit,
+    /** Takes back the import just made; null when there is none to take back. */
+    val undo: (() -> Unit)? = null
 )
 
 /**
@@ -34,11 +37,15 @@ class BookmarkFiles(
 @Composable
 fun rememberBookmarkFiles(
     export: () -> String,
-    import: (BookmarkHtml.Parsed) -> BookmarkHtml.Result
+    import: (BookmarkHtml.Parsed) -> BookmarkHtml.Result,
+    undoImport: () -> Unit
 ): BookmarkFiles {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var message by rememberSaveable { mutableStateOf<String?>(null) }
+    // Not saved: what there is to undo is only as long-lived as this
+    var canUndo by remember { mutableStateOf(false) }
+    val undoNow by rememberUpdatedState(undoImport)
     val exportNow by rememberUpdatedState(export)
     val importNow by rememberUpdatedState(import)
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -46,7 +53,7 @@ fun rememberBookmarkFiles(
         scope.launch {
             val file = withContext(Dispatchers.IO) { readBookmarks(context, uri) }
             message = file.fold(
-                onSuccess = { importNow(it).message() },
+                onSuccess = { parsed -> importNow(parsed).also { canUndo = it.added > 0 }.message() },
                 onFailure = { if (it is FileTooLarge) "That file is too large." else "Couldn't read that file." }
             )
         }
@@ -62,13 +69,22 @@ fun rememberBookmarkFiles(
     // A device can be without a file picker
     fun pick(launch: () -> Unit) {
         message = null
+        canUndo = false
         runCatching(launch).onFailure { message = "No file picker is available." }
     }
     return BookmarkFiles(
         import = { pick { open.launch(arrayOf("text/html", "text/plain", "application/octet-stream")) } },
         export = { pick { create.launch("bookmarks.html") } },
         message = message,
-        clearMessage = { message = null }
+        clearMessage = {
+            message = null
+            canUndo = false
+        },
+        undo = {
+            undoNow()
+            canUndo = false
+            message = "Import undone."
+        }.takeIf { canUndo }
     )
 }
 

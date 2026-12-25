@@ -1,5 +1,10 @@
 package com.rembrowser.rembrowse.model
 
+import org.robolectric.annotation.Config
+import org.junit.runner.RunWith
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.sync.SyncCrypto
+import com.rembrowser.rembrowse.sync.SyncRoom
 import com.rembrowser.rembrowse.sync.BookmarkRecords
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.ui.components.readLimited
@@ -8,6 +13,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
 class BookmarkHtmlTest {
 
     private var ids = 0
@@ -123,5 +130,40 @@ class BookmarkHtmlTest {
         assertNull(readLimited(ByteArray(11).inputStream(), 10))
         assertEquals(10, readLimited(ByteArray(10).inputStream(), 10)!!.size)
         assertEquals("Added 1 bookmark. Skipped 2 already bookmarked.", BookmarkHtml.Result(1, 2, 0, 0).message())
+    }
+
+    @Test
+    fun controlCharactersAreTakenOutOfNames() {
+        val parsed = BookmarkHtml.parse(
+            "<DL><DT><H3>Wo\u0001rk&#7;</H3><DL><DT><A HREF=\"https://a.example/\">A\u0000B&#27;[0m&#x9f;C</A></DL></DL>"
+        )
+        assertEquals(listOf(BookmarkHtml.Entry("https://a.example/", "A B [0m C", "Wo rk")), parsed.entries)
+    }
+
+    @Test
+    fun theLargestImportOfTextThatHardlyCompressesStillSyncs() {
+        val random = java.util.Random(1)
+        // Three bytes each in UTF-8, and no two alike enough to compress
+        fun noise(length: Int) = String(CharArray(length) { (0x4E00 + random.nextInt(0x5000)).toChar() })
+        for (titleLength in listOf(500, 60, 1)) {
+            val entries = List(BookmarkHtml.MAX_BOOKMARKS) {
+                BookmarkHtml.Entry("https://$it.example/${noise(20)}", noise(titleLength), noise(60).takeIf { _ -> it < 200 })
+            }
+            val (content, result) = BookmarkHtml.merge(
+                BookmarkShelfContent(emptyList(), emptyList()),
+                BookmarkHtml.Parsed(entries),
+                { java.util.UUID.randomUUID().toString() },
+                1_800_000_000_000
+            )
+            assertTrue(result.added > 500)
+
+            val json = BookmarkRecords().noting(content, 1_800_000_000_000).toJson().put("v", 1).toString()
+            val room = SyncRoom(SyncCrypto.newSecret())
+            val sealed = room.seal("0123456789abcdef-bookmarks", json)
+
+            // What the sync server takes (docBytes), and what a device unzips (MAX_PLAIN)
+            assertTrue("${sealed.size} sealed", sealed.size <= 2 * 1024 * 1024)
+            assertTrue("${json.toByteArray().size} plain", json.toByteArray().size <= 8 * 1024 * 1024)
+        }
     }
 }

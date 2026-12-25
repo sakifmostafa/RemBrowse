@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
@@ -86,7 +87,9 @@ fun BookmarksDialog(
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
     onDeleteFolder: (folderId: String) -> Unit = {},
     /** Import from and export to a bookmarks file; null where the list offers neither. */
-    files: BookmarkFiles? = null
+    files: BookmarkFiles? = null,
+    /** A folder to open the list at, rather than its start. */
+    atFolderId: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var showFileMenu by remember { mutableStateOf(false) }
@@ -163,6 +166,16 @@ fun BookmarksDialog(
                     .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("bookmarks_file_message")
             )
+            files.undo?.let { undo ->
+                TextButton(
+                    onClick = undo,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .testTag("bookmarks_undo_import")
+                ) {
+                    Text("Undo import")
+                }
+            }
         }
         if (bookmarks.isEmpty() && folders.isEmpty()) {
             Column(
@@ -189,7 +202,14 @@ fun BookmarksDialog(
             }
         } else {
             val loose = BookmarkShelf.looseBookmarks(bookmarks, folders)
-            LazyColumn(modifier = Modifier.padding(bottom = 8.dp)) {
+            // Each folder before it is a heading and its rows, or the line saying it is empty
+            val start = rememberLazyListState(
+                folders.takeWhile { it.id != atFolderId }
+                    .takeIf { it.size < folders.size }
+                    ?.sumOf { 1 + BookmarkShelf.bookmarksIn(bookmarks, it.id).size.coerceAtLeast(1) }
+                    ?: 0
+            )
+            LazyColumn(state = start, modifier = Modifier.padding(bottom = 8.dp)) {
                 folders.forEach { folder ->
                     val inFolder = BookmarkShelf.bookmarksIn(bookmarks, folder.id)
                     item(key = "folder-${folder.id}") {

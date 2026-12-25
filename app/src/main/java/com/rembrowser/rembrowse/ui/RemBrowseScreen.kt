@@ -184,6 +184,8 @@ class BrowserChromeState {
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
     var showBookmarks by mutableStateOf(false)
+    /** The folder the bookmarks list opens at, when the rail sent the user to one. */
+    var bookmarksFolder by mutableStateOf<String?>(null)
 
     /**
      * The expanded tab rail is open over the page: on a window narrower than 840dp, where it would
@@ -815,6 +817,10 @@ fun RemBrowseScreen(
                     onRenameFolder = browserViewModel::renameBookmarkFolder,
                     onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
                     onDeleteFolder = browserViewModel::deleteBookmarkFolder,
+                    onShowBookmarks = { folderId ->
+                        chrome.bookmarksFolder = folderId
+                        chrome.showBookmarks = true
+                    },
                     extensions = toolbarExtensions,
                     openPopupExtensionId = extensionsState.activePopup?.extensionId,
                     onTriggerExtensionAction = { id ->
@@ -1348,7 +1354,8 @@ fun RemBrowseScreen(
 
     val bookmarkFiles = rememberBookmarkFiles(
         export = browserViewModel::exportBookmarks,
-        import = browserViewModel::importBookmarks
+        import = browserViewModel::importBookmarks,
+        undoImport = browserViewModel::undoBookmarkImport
     )
     if (chrome.showBookmarks) {
         BookmarksDialog(
@@ -1360,9 +1367,11 @@ fun RemBrowseScreen(
             onRemoveBookmark = browserViewModel::removeBookmark,
             onDismiss = {
                 chrome.showBookmarks = false
+                chrome.bookmarksFolder = null
                 bookmarkFiles.clearMessage()
             },
             files = bookmarkFiles,
+            atFolderId = chrome.bookmarksFolder,
             onOpenBookmarkInNewTab = { url ->
                 browserViewModel.openBookmarkInNewTab(url)
                 closeTabSwitcher()

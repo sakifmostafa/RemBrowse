@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -160,6 +161,10 @@ private val PinnedIconSize = 18.dp
  * with the line's own margin, as much above it as below it (the list's 2dp gap included).
  */
 private val PinnedShelfGap = 2.dp
+
+/** The most folders the shelf shows, and the most sites of each; the bookmarks list has them all. */
+internal const val MAX_RAIL_FOLDERS = 12
+internal const val MAX_RAIL_FOLDER_SITES = 40
 
 /** A folder's icon, a little larger than a site's: it is a symbol, with no margin of its own. */
 private val FolderIconSize = 20.dp
@@ -404,7 +409,9 @@ fun TabRail(
     extensionButtons: ExtensionButtonTargets? = null,
     onRenameFolder: (folderId: String, name: String) -> Unit = { _, _ -> },
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
-    onDeleteFolder: (folderId: String) -> Unit = {}
+    onDeleteFolder: (folderId: String) -> Unit = {},
+    /** Opens the bookmarks list, at the folder [folderId] if one is given: what the shelf leaves out. */
+    onShowBookmarks: (folderId: String?) -> Unit = {}
 ) {
     val pinned = remember(uiState.bookmarks, uiState.bookmarkFolders) {
         BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
@@ -416,6 +423,8 @@ fun TabRail(
         }
     }
     val shelfSites = remember(pinned, folders) { folders.flatMap { it.second } + pinned }
+    // An import can bring hundreds of folders of thousands of sites: the shelf shows the first of each
+    val railFolders = remember(folders) { folders.take(MAX_RAIL_FOLDERS) }
     // Only the addresses of the web pages count, not a tab's title or how far it has loaded
     val openAddresses = uiState.tabs.mapNotNull { tab -> tab.url.takeIf { tab.isWebPage } }
     val openPins = remember(shelfSites, openAddresses) { openBookmarkIds(shelfSites, uiState.tabs) }
@@ -493,8 +502,9 @@ fun TabRail(
     // folder, then its sites (only there while it is open, else passed over), then the loose pins.
     val pinFocus = remember { HashMap<String, FocusRequester>() }
     val focusedPin = remember { arrayOfNulls<String>(1) }
-    val pinIds = folders.flatMap { (folder, sites) -> listOf(folderFocusKey(folder.id)) + sites.map { it.id } } +
-        pinned.map { it.id }
+    val pinIds = railFolders.flatMap { (folder, sites) ->
+        listOf(folderFocusKey(folder.id)) + sites.take(MAX_RAIL_FOLDER_SITES).map { it.id }
+    } + pinned.map { it.id }
     val shownPinIds by rememberUpdatedState(pinIds)
     val pinIdsBefore = remember { arrayOf(pinIds) }
     LaunchedEffect(pinIds) {
@@ -541,7 +551,7 @@ fun TabRail(
             activeTabId = uiState.activeTabId,
             activeIndex = activeIndex,
             // Not a folder opening: that is the user looking at the shelf, which stays where it is
-            pinnedCount = pinned.size + folders.size,
+            pinnedCount = pinned.size + railFolders.size,
             reduceMotion = reduceMotion
         )
         val tabSwitcherButton = @Composable {
@@ -696,7 +706,9 @@ fun TabRail(
                             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 PinnedShelf(
                                     pinned = pinned,
-                                    folders = folders,
+                                    folders = railFolders,
+                                    hiddenFolders = folders.size - railFolders.size,
+                                    onShowBookmarks = onShowBookmarks,
                                     openPins = openPins,
                                     openSiteCounts = openSiteCounts,
                                     folderExpansion = { folderExpansion[it] ?: FolderExpansion() },
@@ -1504,6 +1516,9 @@ private fun folderFocusKey(folderId: String): String = "folder:$folderId"
 private fun PinnedShelf(
     pinned: List<BookmarkItem>,
     folders: List<Pair<BookmarkFolder, List<BookmarkItem>>>,
+    /** How many more folders there are than [folders]; they are in the bookmarks list. */
+    hiddenFolders: Int,
+    onShowBookmarks: (folderId: String?) -> Unit,
     openPins: Set<String>,
     /** By folder id, how many of its sites have a tab open; a folder with none is left out. */
     openSiteCounts: Map<String, Int>,
@@ -1567,12 +1582,62 @@ private fun PinnedShelf(
                         onDelete = { onDeleteFolder(folder.id) },
                         pinModifier = pinModifier
                     ) { onMenuShown ->
-                        sites.forEach { bookmark -> site(bookmark) { shown -> onMenuShown(bookmark.id, shown) } }
+                        sites.take(MAX_RAIL_FOLDER_SITES).forEach { bookmark ->
+                            site(bookmark) { shown -> onMenuShown(bookmark.id, shown) }
+                        }
+                        val more = sites.size - MAX_RAIL_FOLDER_SITES
+                        if (more > 0) {
+                            MoreTile(
+                                title = "$more more",
+                                label = "$more more in ${folder.name}, shown in Bookmarks",
+                                showTitle = showTitles,
+                                colors = shelf,
+                                onClick = { onShowBookmarks(folder.id) },
+                                modifier = Modifier.testTag("pinned_folder_more_${folder.id}")
+                            )
+                        }
                     }
                 }
             }
+            if (hiddenFolders > 0) {
+                val folderWord = if (hiddenFolders == 1) "folder" else "folders"
+                MoreTile(
+                    title = "$hiddenFolders more $folderWord",
+                    label = "$hiddenFolders more $folderWord, shown in Bookmarks",
+                    showTitle = showTitles,
+                    colors = shelf,
+                    onClick = { onShowBookmarks(null) },
+                    modifier = Modifier.testTag("pinned_more_folders")
+                )
+            }
             pinned.forEach { site(it) {} }
         }
+    }
+}
+
+/** Stands on the shelf for what it leaves out, and opens the bookmarks list, which has it all. */
+@Composable
+private fun MoreTile(
+    title: String,
+    label: String,
+    showTitle: Boolean,
+    colors: PinnedShelfColors,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    RailTile(
+        label = label,
+        selected = false,
+        highlighted = false,
+        role = Role.Button,
+        onClick = onClick,
+        onOpenMenu = null,
+        style = RailTileStyle.Pinned,
+        title = title,
+        showTitle = showTitle,
+        modifier = modifier
+    ) {
+        Icon(imageVector = Icons.Outlined.MoreHoriz, contentDescription = null, tint = colors.icon)
     }
 }
 

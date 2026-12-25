@@ -47,4 +47,10 @@ class LinkCleanerTest {
         assertUntouched("data:text/plain,?fbclid=1")
         assertUntouched("rem://settings?utm_source=1")
     }
+
+    @Test
+    fun whatAnUnsubscribePageNeedsIsKept() {
+        val url = "https://example.com/unsubscribe?mkt_tok=abc&vero_id=1&oly_enc_id=2&oly_anon_id=3"
+        assertEquals(url, LinkCleaner.clean(url))
+    }
 }

@@ -53,8 +53,23 @@ class ErrorPagesTest {
         val html = ErrorPages.buildHttpsOnlyHtml("https://example.com/\"><script>x</script>", openAtOnce = false)
 
         assertTrue(html.contains(">Go back</button>"))
-        assertTrue(html.contains("onclick=\"document.reloadWithHttpsOnlyException()\">Open anyway</button>"))
-        assertFalse("Nothing opens by itself for a site on the internet", html.contains("<script>"))
+        assertTrue(html.contains(">Open anyway</button>"))
+        assertFalse(
+            "Nothing opens by itself for a site on the internet",
+            html.contains("<script>document.reloadWithHttpsOnlyException()</script>")
+        )
+    }
+
+    @Test
+    fun openAnywayWaitsASecond_andAgainAfterThePageLosesTheFocus() {
+        val html = ErrorPages.buildHttpsOnlyHtml("https://example.com/", openAtOnce = false)
+
+        assertTrue("Disabled as the page shows", html.contains("id=\"open\" aria-disabled=\"true\""))
+        assertTrue(html.contains("if (open.hasAttribute('aria-disabled')) wait(); else document.reloadWithHttpsOnlyException();"))
+        assertTrue(html.contains("}, 1000);"))
+        assertTrue(html.contains("addEventListener('blur', hold);"))
+        assertTrue(html.contains("addEventListener('focus', wait);"))
+        assertFalse("No way round the wait", html.contains("onclick=\"document.reload"))
     }
 
     @Test

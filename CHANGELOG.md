@@ -8,7 +8,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **Your own search engines.** Settings → Search adds, edits and removes engines by a name and an address with `%s` where the words go, and any of them can be the one in use.
 * **Clean links.** **Copy clean link** copies a link or the page's address without its tracking parts, and Share removes them too (Settings → Privacy, on by default).
 * **Use secure connections only.** Settings → Privacy, off by default: a site without https asks before it is opened. Servers on your own network keep working.
-* **Import and export bookmarks** as the HTML file other browsers use, from the bookmarks list.
+* **Import and export bookmarks** as the HTML file other browsers use, from the bookmarks list, with an undo for an import. A rail with very many folders or sites shows the first of them and leads to the list for the rest.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
