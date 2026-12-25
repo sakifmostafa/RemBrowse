@@ -1,0 +1,351 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* RemBrowse's part of the tools' looks: the menus of client/framework/menu.js, and larger targets
+ * for a finger. Every page of the tools loads it (client/rembrowse/pages.js). The colours are
+ * Mozilla's, from variables.css. */
+
+/* Menus */
+
+.rembrowse-menu-layer {
+  position: fixed;
+  inset: 0;
+  /* Above the tooltips (9999), as a menu may belong to one */
+  z-index: 10000;
+  display: block;
+  cursor: default;
+  user-select: none;
+}
+
+.rembrowse-menu {
+  position: fixed;
+  box-sizing: border-box;
+  min-width: 160px;
+  max-width: calc(100vw - 8px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+  border: 1px solid var(--theme-popup-border-color);
+  border-radius: 4px;
+  background-color: var(--theme-popup-background);
+  box-shadow: 0 2px 8px var(--theme-tooltip-shadow-color);
+  color: var(--theme-popup-color);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.rembrowse-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 8px;
+  white-space: nowrap;
+
+  &[data-active] {
+    background-color: var(--theme-popup-hover-background);
+    color: var(--theme-popup-hover-color);
+  }
+
+  &[data-active="key"] {
+    outline: var(--theme-focus-outline);
+    outline-offset: -2px;
+  }
+
+  &[aria-disabled] {
+    color: var(--theme-arrowpanel-disabled-color);
+  }
+
+  &[aria-checked="true"] > .rembrowse-menu-mark {
+    background-image: url("chrome://devtools/skin/images/check.svg");
+  }
+
+  &[aria-haspopup]::after {
+    content: "";
+    width: 12px;
+    height: 12px;
+    background: url("chrome://devtools/skin/images/arrow.svg") center / contain no-repeat;
+    transform: rotate(-90deg);
+    -moz-context-properties: fill;
+    fill: currentColor;
+  }
+}
+
+.rembrowse-menu-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: center / contain no-repeat;
+  -moz-context-properties: fill;
+  fill: currentColor;
+}
+
+.rembrowse-menu-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rembrowse-menu-keys {
+  margin-inline-start: 16px;
+  color: var(--theme-comment);
+}
+
+.rembrowse-menu-separator {
+  margin: 4px 0;
+  border-top: 1px solid var(--theme-arrowpanel-separator);
+}
+
+/* What a finger drags (client/rembrowse/pages.js) must not scroll the page under it */
+
+:is(
+  splitter,
+  .splitter,
+  .devtools-side-splitter,
+  .column-resizer,
+  .spectrum-color,
+  .control-point,
+  .current-time-scrubber-area,
+  .devtools-draglabel,
+  .filter i
+) {
+  touch-action: none;
+}
+
+/* How large a panel is at first was chosen for a window on a desk. On a phone it would leave the
+ * other one next to nothing: the inspector's tree, the text of a program, the list of requests. */
+
+@media (max-width: 599px) {
+  .split-box.vert:not([data-moved]) > .controlled {
+    max-width: 50% !important;
+  }
+}
+
+@media (max-height: 599px) {
+  .split-box.horz:not([data-moved]) > .controlled {
+    max-height: 50% !important;
+  }
+}
+
+/* Mozilla takes the height the lower panel would like to have from the accessibility tree, even if a
+ * small window doesn't grant it, which left the tree none. */
+
+.mainFrame .split-box.horz > .uncontrolled {
+  container-type: size;
+}
+
+.mainFrame .split-box.horz .treeTable tbody {
+  height: calc(100cqh - var(--theme-toolbar-height) - 1px);
+}
+
+/* The rules' toolbar and the panel it opens may take a part of the height. In a small window that was
+ * less than the toolbar's own, which then lay over the rules. */
+
+#ruleview-toolbar-container {
+  min-height: calc(var(--theme-toolbar-height) + 1px);
+}
+
+/* Toolbars that hold more than a narrow window can be moved sideways. */
+
+@media (max-width: 599px) {
+  .mainFrame > .devtools-toolbar,
+  .webconsole-filteringbar-wrapper.narrow > .webconsole-filterbar-secondary,
+  .network-monitor .devtools-toolbar:has(> .devtools-button, > .requests-list-filter-buttons) {
+    overflow: auto hidden;
+    scrollbar-width: none;
+
+    > * {
+      flex-shrink: 0;
+    }
+
+    > .devtools-searchbox {
+      min-width: 140px;
+    }
+  }
+}
+
+/* A finger needs more room than a mouse: 40 pixels and more for tabs, menus and buttons. Rows and
+ * lines get 24 to 36, or a phone would show too few of them. The trees that count on their rows'
+ * height in a script (memory, an element's accessibility properties) stay as they are. */
+
+@media (pointer: coarse) {
+  :root:root {
+    --theme-toolbar-height: 40px;
+    --theme-toolbar-tall-height: 40px;
+    --primary-toolbar-height: 41px;
+    --editor-header-height: 41px;
+    --editor-footer-height: 41px;
+    --editor-searchbar-height: 41px;
+    --accessibility-toolbar-height-tall: 41px;
+
+    /* Of code, where the number of a line sets a breakpoint */
+    --theme-code-line-height: calc(24 / 11);
+    --console-row-height: 32px;
+    --console-output-vertical-padding: 9px;
+    --rule-enableproperty-size: 20px;
+
+    /* How far from its line a splitter can be taken */
+    --devtools-splitter-top-width: 10px;
+    --devtools-splitter-bottom-width: 10px;
+    --devtools-splitter-inline-start-width: 10px;
+    --devtools-splitter-inline-end-width: 10px;
+  }
+
+  .webconsole-filteringbar-wrapper {
+    --primary-toolbar-height: 41px;
+  }
+
+  .rembrowse-menu {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .rembrowse-menu-row {
+    min-height: 44px;
+    padding: 2px 12px;
+  }
+
+  /* Tabs and buttons */
+
+  .devtools-tabbar {
+    grid-template-columns: auto minmax(44px, 1fr) auto max-content;
+  }
+
+  .devtools-tab,
+  .devtools-tabbar-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .devtools-button:empty,
+  .command-bar-button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .devtools-button:not(:empty),
+  .devtools-togglebutton,
+  .devtools-checkbox-label {
+    min-height: 32px;
+    padding-inline: 8px;
+  }
+
+  .devtools-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* The debugger's buttons to go on step by step */
+  .command-bar {
+    flex-basis: 41px;
+  }
+
+  .command-bar .divider {
+    margin-block: auto;
+  }
+
+  .breadcrumbs-widget-container {
+    height: 40px;
+    max-height: 40px;
+  }
+
+  .breadcrumbs-widget-item {
+    --inline-padding: 10px;
+  }
+
+  .source-tab .close-btn {
+    min-width: 28px;
+    min-height: 28px;
+  }
+
+  .stylesheet-toggle {
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Menus and lists that pop up */
+
+  .tooltip-container[type="doorhanger"] .menuitem > .command {
+    box-sizing: border-box;
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .devtools-autocomplete-listbox .autocomplete-item {
+    padding-block: 9px;
+  }
+
+  /* Rows of trees, tables and lists */
+
+  .tag-line {
+    padding-block: 8px;
+  }
+
+  .tag-line .expander {
+    position: relative;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -8px;
+    }
+  }
+
+  .ruleview-propertycontainer,
+  .ruleview-ruleopen,
+  .ruleview-ruleclose {
+    padding-block: 5px;
+  }
+
+  .inspector-flex,
+  .inspector-grid,
+  .inspector-shapeswatch,
+  .inspector-swatch {
+    --swatch-size: 20px;
+  }
+
+  .table-widget-cell,
+  .tree-widget-container .tree-widget-item {
+    padding-block: 9px;
+  }
+
+  .treeTable .treeLabelCell,
+  .treeTable .treeValueCell {
+    padding-block: 8px;
+  }
+
+  .request-list-item,
+  .message-list-item {
+    height: 36px;
+    line-height: 36px;
+  }
+
+  .sources-list .tree .node,
+  .object-inspector .tree-node .node {
+    padding-block: 7px;
+  }
+
+  .outline-list__element,
+  .breakpoints-list .breakpoint,
+  .breakpoints-list .breakpoint-heading,
+  .breakpoints-options > *,
+  .frames div[role="listbox"] .frame {
+    min-height: 32px;
+    align-items: center;
+  }
+
+  .accordion-header,
+  .accordion ._header {
+    min-height: 36px;
+  }
+
+  .accordion ._header .header-buttons button {
+    width: 32px;
+    height: 32px;
+  }
+
+  .sidebar-item {
+    padding-block: 10px;
+  }
+}

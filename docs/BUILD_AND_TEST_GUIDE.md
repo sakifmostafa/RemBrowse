@@ -85,6 +85,7 @@ Test suites included:
 * `KeyboardShortcutsTest` — shortcut mapping, key-repeat suppression, modifier handling.
 * `ErrorPagesTest` — error page content and HTML escaping of the failed address.
 * `EngineConfigTest` — the engine's startup configuration file: which devices get it, its contents as read back by GeckoView's own parser, and starting without it when anything goes wrong.
+* `MozillaArchivesTest` / `TextChangesTest` / `DevToolsClientTest` — packing the developer tools at build time: reading Firefox's archives (and stopping at a damaged one), changes applied only where their text is found exactly once, and the build stopping for another engine's release, a change that no longer fits, a file that is in the way or missing, and an engine file changed by accident.
 * `AmoJsonParserTest` — AMO v5 response parsing, locale fallbacks, duplicate and insecure entry filtering.
 * `BrowserViewModelTest` — layouts, lazy session creation, tab closing, new-window requests, split ratios, prompts, bookmarks, settings (startup, new-tab position, desktop sites), handing downloads over, the page menu (only for a page on screen, closed by a new page or leaving the screen, links opened in the background next to their page or beside it in a split, Back, Reload, bookmark and find from it), and the settings page's tab (no engine session, typed `rem://` addresses, refusing them from pages).
 * `ExtensionsViewModelTest` — catalog loading and cancellation, install validation, cancel and failure handling.
@@ -180,6 +181,29 @@ Every build runs `patch<Variant>GeckoOmniJa`, which rewrites one script inside G
 ```bash
 unzip -p app/build/outputs/apk/debug/RemBrowse-*-x86_64-debug.apk assets/omni.ja > /tmp/omni.ja && unzip -p /tmp/omni.ja chrome/toolkit/content/extensions/parent/ext-proxy.js | grep -n RemBrowse
 ```
+
+The same task packs the developer tools: the part of Firefox's own that GeckoView leaves out, with the changes in `app/devtools` (its README says what is where). The first build downloads the Firefox release they come from, about 90 MB, from archive.mozilla.org, checks its SHA-256 and keeps it with Gradle's other downloads, so later builds need no network. An archive whose SHA-256 isn't the expected one is not used.
+
+### Updating the engine
+
+The tools and GeckoView must come from the same build of Firefox, since each half expects the other's messages. So a new GeckoView needs three lines in `app/build.gradle.kts`:
+
+1. The GeckoView version, whose last part is its build id.
+2. `firefoxVersion`, the Firefox release with that build id. `https://archive.mozilla.org/pub/firefox/candidates/<version>-candidates/build1/linux-x86_64/en-US/buildhub.json` has it as `build.id` (`build2` and so on, when a release took more than one try).
+3. `firefoxSha256`, from the line `linux-x86_64/en-US/firefox-<version>.tar.xz` of `https://archive.mozilla.org/pub/firefox/releases/<version>/SHA256SUMS`.
+
+When the two don't fit, the build stops and names both build ids. When Mozilla changed a place that a patch in `app/devtools/changes` changes, it stops and names the patch and the file. Then let git move the patches:
+
+```bash
+bash scripts/devtools-changes.sh open /tmp/tools      # before the three lines change
+./gradlew :app:unpackFirefoxTools                     # after
+bash scripts/devtools-changes.sh update /tmp/tools    # settle conflicts as in any git rebase
+bash scripts/devtools-changes.sh save /tmp/tools
+```
+
+It also stops when Mozilla changed a file that RemBrowse has its own version of (`replaced.txt`), when a packed file names one that isn't packed (add it, or say in `left-out.txt` why it is never reached), or when a setting of the tools can't be read. Read what changed in the first case: the new SHA-256 alone would hide it.
+
+Then look through the release's changes to `devtools/` for a new way out of the page, a new request to the network, or something new that is kept, as no build check can find these, and run `scripts/check-devtools` (below), which tries many of them.
 
 ### Debug builds
 

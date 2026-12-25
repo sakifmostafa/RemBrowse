@@ -1,0 +1,61 @@
+RemBrowse hears when the user picks an element or a colour on the page
+
+diff --git a/chrome/devtools/content/framework/toolbox.xhtml b/chrome/devtools/content/framework/toolbox.xhtml
+--- a/chrome/devtools/content/framework/toolbox.xhtml
++++ b/chrome/devtools/content/framework/toolbox.xhtml
+@@ -35,9 +35,6 @@
+     <html:link rel="localization" href="devtools/client/tooltips.ftl" />
+   </linkset>
+ 
+-  <script src="chrome://devtools/content/shared/theme-switching.js" />
+-  <script src="chrome://global/content/viewSourceUtils.js" />
+-
+   <script src="chrome://devtools/content/framework/toolbox-init.js" />
+ 
+   <vbox id="toolbox-container" role="group">
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -2333,23 +2333,15 @@ class Toolbox extends EventEmitter {
+   };
+ 
+   /**
+-   * RDM sometimes simulates touch events. For this to work correctly at all times, it
+-   * needs to know when the picker is active or not.
+-   * This method communicates with the RDM Manager if it exists.
++   * RemBrowse: tells the app, in the place of Firefox's responsive mode, when the next click or tap
++   * on the page picks an element or a colour.
+    *
+    * @param {boolean} state
+    * @param {string} pickerType
+    *        One of devtools/shared/picker-constants
+    */
+   async tellRDMAboutPickerState(state, pickerType) {
+-    const { localTab } = this.commands.descriptorFront;
+-
+-    if (!ResponsiveUIManager.isActiveForTab(localTab)) {
+-      return;
+-    }
+-
+-    const ui = ResponsiveUIManager.getResponsiveUIForTab(localTab);
+-    await ui.setElementPickerState(state, pickerType);
++    this.win?.RemBrowse.picking(pickerType, state);
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/client/fronts/walker.js b/chrome/devtools/modules/devtools/client/fronts/walker.js
+--- a/chrome/devtools/modules/devtools/client/fronts/walker.js
++++ b/chrome/devtools/modules/devtools/client/fronts/walker.js
+@@ -450,10 +450,8 @@ class WalkerFront extends FrontClassWithSpec(walkerSpec) {
+ 
+     this._isPicking = true;
+ 
+-    return super.pick(
+-      doFocus,
+-      this.targetFront.commands.descriptorFront.isLocalTab
+-    );
++    // RemBrowse: the tools are beside the page, which needs no notice then that it is picked from
++    return super.pick(doFocus, true);
+   }
+ 
+   /**

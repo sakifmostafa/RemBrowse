@@ -1,0 +1,56 @@
+# What isn't packed of the tools: files, and folders (ending in a slash). Behind a path stands which
+# packed files still name something of it, in code that RemBrowse never reaches ("named by" and the
+# ends of their paths): the build stops when another file does.
+
+# Other windows of the tools, which RemBrowse doesn't have
+chrome/devtools/content/aboutdebugging/
+chrome/devtools/modules/devtools/client/aboutdebugging/
+chrome/devtools/skin/images/aboutdebugging-connect-icon.svg
+chrome/devtools/skin/images/aboutdebugging-error.svg
+chrome/devtools/skin/images/aboutdebugging-fenix-nightly.svg
+chrome/devtools/skin/images/aboutdebugging-fenix.svg
+chrome/devtools/skin/images/aboutdebugging-firefox-aurora.svg
+chrome/devtools/skin/images/aboutdebugging-firefox-beta.svg
+chrome/devtools/skin/images/aboutdebugging-firefox-logo.svg
+chrome/devtools/skin/images/aboutdebugging-firefox-nightly.svg
+chrome/devtools/skin/images/aboutdebugging-information.svg
+chrome/devtools/skin/images/aboutdebugging-process-icon.svg
+localization/en-US/devtools/client/aboutdebugging.ftl
+chrome/devtools/modules/devtools/client/shared/remote-debugging/ named by client/framework/components/DebugTargetInfo.js
+chrome/devtools/modules/devtools/client/framework/commands-from-url.js
+chrome/devtools/content/framework/browser-toolbox/
+chrome/devtools/modules/devtools/client/framework/browser-toolbox/ named by client/framework/devtools.js, client/framework/devtools-browser.js
+chrome/devtools/content/jsonview/
+chrome/devtools/modules/devtools/client/jsonview/
+chrome/en-US/locale/en-US/devtools/client/jsonview.properties
+
+# The menus of a desktop window
+chrome/devtools/modules/devtools/client/framework/browser-menus.js named by client/framework/devtools-browser.js
+chrome/devtools/modules/devtools/client/menus.js named by client/framework/devtools-browser.js
+
+# Tools that aren't offered
+chrome/devtools/content/responsive/ named by skin/devtools-browser.css
+chrome/devtools/modules/devtools/client/responsive/ named by client/definitions.js, client/framework/toolbox.js, client/framework/devtools-browser.js, client/styleeditor/StyleEditorUI.sys.mjs
+chrome/en-US/locale/en-US/devtools/client/responsive.properties
+chrome/devtools/modules/devtools/client/shared/devices.js
+chrome/en-US/locale/en-US/devtools/client/device.properties
+chrome/devtools/content/performance-new/ named by client/definitions.js
+chrome/devtools/modules/devtools/client/performance-new/ named by client/definitions.js, client/framework/toolbox.js
+chrome/devtools/skin/perf.css
+chrome/devtools/skin/aboutprofiling.css
+localization/en-US/devtools/client/perftools.ftl
+chrome/devtools/content/anti-tracking/ named by client/definitions.js
+chrome/devtools/modules/devtools/client/anti-tracking/ named by client/definitions.js
+chrome/devtools/content/settings/
+chrome/devtools/modules/devtools/client/settings/
+localization/en-US/devtools/preview/settings.ftl
+chrome/devtools/modules/devtools/client/netmonitor/src/har/har-automation.js named by client/framework/toolbox.js
+chrome/devtools/modules/devtools/client/netmonitor/src/har/har-collector.js
+chrome/devtools/modules/devtools/client/netmonitor/src/components/previews/HtmlPreview.js
+chrome/devtools/modules/devtools/client/themes/audio/
+
+# For Mozilla's tests, or used by nothing
+chrome/devtools/modules/devtools/client/shared/vendor/react-dom-test-utils.js
+chrome/devtools/modules/devtools/client/shared/vendor/react-test-renderer.mjs
+chrome/devtools/modules/devtools/client/shared/vendor/react-router-dom.js
+chrome/devtools/modules/devtools/client/shared/components/reps/reps/value-summary-reader.mjs

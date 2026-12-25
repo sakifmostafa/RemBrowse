@@ -1,0 +1,4 @@
+# Mozilla's files that RemBrowse has its own version of in own/, with the SHA-256 of Mozilla's. When
+# an engine update changes one of them the build stops: see what changed and whether it matters here.
+chrome/devtools/content/framework/toolbox-init.js 5318c9cecd1fb19cc11ab5024f8683facd5d96d5eccc4c410b5d6eca3c12c7d0
+chrome/devtools/modules/devtools/client/framework/menu.js 236cedb2cad9048f1de76884fb3b16bec068844ae3a7bfab36b836d38291b5a4

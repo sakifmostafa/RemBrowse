@@ -1,0 +1,52 @@
+Pop-ups without XUL, and a place for what every page of the tools needs
+
+diff --git a/chrome/devtools/content/shared/theme-switching.js b/chrome/devtools/content/shared/theme-switching.js
+--- a/chrome/devtools/content/shared/theme-switching.js
++++ b/chrome/devtools/content/shared/theme-switching.js
+@@ -36,6 +36,9 @@
+ 
+   documentElement.setAttribute("platform", os);
+ 
++  // RemBrowse: every page of the tools loads this file, so what all of them need is done here
++  require("resource://devtools/client/rembrowse/pages.js").prepare(window);
++
+   // no-theme attributes allows to just est the platform attribute
+   // to have per-platform CSS working correctly.
+   if (documentElement.getAttribute("no-theme") === "true") {
+diff --git a/chrome/devtools/content/styleeditor/index.xhtml b/chrome/devtools/content/styleeditor/index.xhtml
+--- a/chrome/devtools/content/styleeditor/index.xhtml
++++ b/chrome/devtools/content/styleeditor/index.xhtml
+@@ -33,7 +33,7 @@
+ 
+   <script src="chrome://devtools/content/shared/theme-switching.js" />
+   <script src="chrome://global/content/globalOverlay.js" />
+-  <script src="chrome://browser/content/utilityOverlay.js" />
++
+   <script src="chrome://global/content/editMenuOverlay.js" />
+   <script src="chrome://devtools/content/styleeditor/index.js" />
+ 
+diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
+--- a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
++++ b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/HTMLTooltip.js
+@@ -948,7 +948,10 @@ class HTMLTooltip extends EventEmitter {
+       return true;
+     }
+ 
+-    if (typeof node.closest == "function" && node.closest("menupopup")) {
++    if (
++      typeof node.closest == "function" &&
++      node.closest("menupopup, .rembrowse-menu-layer")
++    ) {
+       // Ignore events from menupopup elements which will not be children of the
+       // tooltip container even if their owner element is in the tooltip.
+       // See Bug 1811002.
+@@ -1022,7 +1025,8 @@ class HTMLTooltip extends EventEmitter {
+   }
+ 
+   _isXULPopupAvailable() {
+-    return this.doc.nodePrincipal.isSystemPrincipal;
++    // RemBrowse: Android shows none
++    return false;
+   }
+ 
+   _createXulPanelWrapper() {
