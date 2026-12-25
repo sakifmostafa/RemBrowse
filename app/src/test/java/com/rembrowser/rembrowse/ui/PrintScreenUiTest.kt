@@ -67,10 +67,11 @@ class PrintScreenUiTest {
             tabId: String,
             initialUrl: String,
             desktopMode: Boolean,
-            listener: SessionEventListener
+            listener: SessionEventListener,
+            isPrivate: Boolean
         ): BrowserSessionHandle {
             this.listener = listener
-            return fake.createSession(tabId, initialUrl, desktopMode, listener)
+            return fake.createSession(tabId, initialUrl, desktopMode, listener, isPrivate)
         }
     }
 

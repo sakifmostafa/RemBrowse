@@ -58,7 +58,7 @@ fun BoxScope.PageContextMenuOverlay(
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     section.forEach { entry ->
                         RemMenuItem(
-                            text = { Text(labelFor(entry.action, menu.mediaType, isBookmarked)) },
+                            text = { Text(labelFor(entry.action, menu.mediaType, isBookmarked, tab.isPrivate)) },
                             trailingIcon = shortcutFor(entry.action)?.let { hint -> { ShortcutHint(hint) } },
                             enabled = entry.enabled,
                             onClick = { onAction(entry.action) },
@@ -71,19 +71,20 @@ fun BoxScope.PageContextMenuOverlay(
     }
 }
 
-private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmarked: Boolean): String {
+private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmarked: Boolean, isPrivate: Boolean): String {
     val media = when (mediaType) {
         PageMediaType.VIDEO -> "video"
         PageMediaType.AUDIO -> "audio"
         else -> "image"
     }
     return when (action) {
-        PageMenuAction.OPEN_LINK_IN_NEW_TAB -> "Open link in new tab"
+        PageMenuAction.OPEN_LINK_IN_NEW_TAB -> if (isPrivate) "Open link in new private tab" else "Open link in new tab"
+        PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB -> "Open link in private tab"
         PageMenuAction.OPEN_LINK_IN_SPLIT -> "Open link in split view"
         PageMenuAction.COPY_LINK -> "Copy link"
         PageMenuAction.COPY_LINK_TEXT -> "Copy link text"
         PageMenuAction.SHARE_LINK -> "Share link…"
-        PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> "Open $media in new tab"
+        PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> if (isPrivate) "Open $media in new private tab" else "Open $media in new tab"
         PageMenuAction.SAVE_MEDIA -> "Save $media"
         PageMenuAction.COPY_IMAGE -> "Copy image"
         PageMenuAction.COPY_MEDIA_ADDRESS -> "Copy $media address"

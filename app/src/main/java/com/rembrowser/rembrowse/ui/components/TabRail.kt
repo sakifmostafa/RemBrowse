@@ -404,7 +404,9 @@ fun TabRail(
     extensionButtons: ExtensionButtonTargets? = null,
     onRenameFolder: (folderId: String, name: String) -> Unit = { _, _ -> },
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
-    onDeleteFolder: (folderId: String) -> Unit = {}
+    onDeleteFolder: (folderId: String) -> Unit = {},
+    /** "Reopen closed tab" in a tab's menu; null while there is none to reopen. */
+    onReopenClosedTab: (() -> Unit)? = null
 ) {
     val pinned = remember(uiState.bookmarks, uiState.bookmarkFolders) {
         BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
@@ -416,9 +418,12 @@ fun TabRail(
         }
     }
     val shelfSites = remember(pinned, folders) { folders.flatMap { it.second } + pinned }
+    // The tabs a pinned site would show: private ones from a private tab, the others otherwise
+    val inPrivate = uiState.activeTab?.isPrivate == true
+    val pinTabs = uiState.tabs.filter { it.isPrivate == inPrivate }
     // Only the addresses of the web pages count, not a tab's title or how far it has loaded
-    val openAddresses = uiState.tabs.mapNotNull { tab -> tab.url.takeIf { tab.isWebPage } }
-    val openPins = remember(shelfSites, openAddresses) { openBookmarkIds(shelfSites, uiState.tabs) }
+    val openAddresses = pinTabs.mapNotNull { tab -> tab.url.takeIf { tab.isWebPage } }
+    val openPins = remember(shelfSites, openAddresses) { openBookmarkIds(shelfSites, pinTabs) }
     val openSiteCounts = remember(folders, openPins) {
         BookmarkShelf.openSiteCounts(folders.map { it.first }, shelfSites, openPins)
     }
@@ -738,6 +743,7 @@ fun TabRail(
                             onSelect = { onSelectTab(tab.id) },
                             onClose = { onCloseTab(tab.id) },
                             onCloseOthers = { onCloseOtherTabs(tab.id) },
+                            onReopenClosed = onReopenClosedTab,
                             onShowInPane = { pane -> onAssignTabToPane(pane, tab.id) },
                             onClosePane = { onClosePane(paneIndex) },
                             dragState = dragState,
@@ -1360,6 +1366,7 @@ private fun RailTabItem(
     onSelect: () -> Unit,
     onClose: () -> Unit,
     onCloseOthers: () -> Unit,
+    onReopenClosed: (() -> Unit)?,
     onShowInPane: (Int) -> Unit,
     onClosePane: () -> Unit,
     dragState: TabDragState?,
@@ -1379,7 +1386,7 @@ private fun RailTabItem(
     }
     Box {
         RailTile(
-            label = tab.displayTitle,
+            label = tabLabel(tab),
             selected = isActive,
             highlighted = isVisibleInPane || dragState?.draggedTabId == tab.id,
             role = Role.Tab,
@@ -1388,7 +1395,7 @@ private fun RailTabItem(
             onOpenMenu = { showMenu = true },
             onMiddleClick = onClose,
             style = RailTileStyle.Tab,
-            title = tab.displayTitle,
+            title = tabTitle(tab),
             showTitle = showTitle,
             titleTag = "rail_tab_title_${tab.id}",
             // A desktop browser's vertical tabs' close button, at the end of the expanded row.
@@ -1432,12 +1439,11 @@ private fun RailTabItem(
         ) {
             if (tab.isLoading) {
                 // In place of the site's icon, about its size
-                RemLoadingIndicator(modifier = Modifier.size(24.dp))
+                val indicator = @Composable { RemLoadingIndicator(modifier = Modifier.size(24.dp)) }
+                if (tab.isPrivate) PrivateBadged(content = indicator) else indicator()
             } else {
-                SiteIcon(
-                    url = tab.url,
-                    title = tab.displayTitle,
-                    isNewTab = tab.isNewTabPage,
+                TabIcon(
+                    tab = tab,
                     tint = if (isActive) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
@@ -1462,6 +1468,16 @@ private fun RailTabItem(
                     showMenu = false
                     onCloseOthers()
                 }
+            )
+            RemMenuItem(
+                text = { Text("Reopen closed tab") },
+                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                enabled = onReopenClosed != null,
+                onClick = {
+                    showMenu = false
+                    onReopenClosed?.invoke()
+                },
+                modifier = Modifier.testTag("tab_bar_reopen_${tab.id}")
             )
             if (paneCount > 1) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

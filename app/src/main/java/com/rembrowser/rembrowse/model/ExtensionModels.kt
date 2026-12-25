@@ -27,7 +27,11 @@ data class InstalledExtension(
     val icon: Bitmap? = null,
     /** Badge colours the extension chose, as ARGB; null means the browser's own. */
     val badgeBackgroundColor: Int? = null,
-    val badgeTextColor: Int? = null
+    val badgeTextColor: Int? = null,
+    /** Whether it runs in private tabs, too (see ExtensionPrivateAccess for who does by default). */
+    val worksInPrivateTabs: Boolean = false,
+    /** False for an extension that refuses private browsing itself. */
+    val canWorkInPrivateTabs: Boolean = true
 )
 
 /** Why the engine is asking the user to review an extension's permissions. */

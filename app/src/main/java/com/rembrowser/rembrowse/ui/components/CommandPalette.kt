@@ -400,7 +400,7 @@ internal fun buildPaletteResults(
         .map { tab ->
             PaletteCommand(
                 id = "tab-${tab.id}",
-                label = "Switch to ${tab.displayTitle}",
+                label = "Switch to ${tabLabel(tab)}",
                 icon = Icons.Outlined.Tab,
                 action = { onSelectTab(tab.id) }
             )

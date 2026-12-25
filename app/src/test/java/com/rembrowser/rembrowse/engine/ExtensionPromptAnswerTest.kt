@@ -1,9 +1,12 @@
 package com.rembrowser.rembrowse.engine
 
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
+import com.rembrowser.rembrowse.model.DefaultAdBlocker
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.geckoview.WebExtension
 
@@ -15,14 +18,26 @@ class ExtensionPromptAnswerTest {
 
     @Test
     fun anInstallSharesTechnicalDataOnlyWhenTheBoxWasTicked() {
-        assertEquals(listOf(true, true, false), installAnswer(allow = true, shareTechnicalData = false).values())
-        assertEquals(listOf(true, true, true), installAnswer(allow = true, shareTechnicalData = true).values())
+        assertEquals(listOf(true, false, false), installAnswer(true, shareTechnicalData = false, worksInPrivateTabs = false).values())
+        assertEquals(listOf(true, false, true), installAnswer(true, shareTechnicalData = true, worksInPrivateTabs = false).values())
+    }
+
+    @Test
+    fun anInstallIsLetIntoPrivateTabsOnlyWhenItWorksThere() {
+        assertEquals(listOf(true, true, false), installAnswer(true, shareTechnicalData = false, worksInPrivateTabs = true).values())
+    }
+
+    @Test
+    fun onlyTheDefaultAdBlockerAndProxiesWorkInPrivateTabsByDefault() {
+        assertTrue(ExtensionPrivateAccess.byDefault(DefaultAdBlocker.ID, listOf("storage", "<all_urls>")))
+        assertTrue(ExtensionPrivateAccess.byDefault("vpn@example.com", listOf("proxy", "storage")))
+        assertFalse(ExtensionPrivateAccess.byDefault("notes@example.com", listOf("tabs", "<all_urls>")))
     }
 
     @Test
     fun aRefusalGrantsNothing() {
-        assertEquals(listOf(false, false, false), installAnswer(allow = false, shareTechnicalData = false).values())
-        assertEquals(listOf(false, false, false), installAnswer(allow = false, shareTechnicalData = true).values())
+        assertEquals(listOf(false, false, false), installAnswer(false, shareTechnicalData = false, worksInPrivateTabs = true).values())
+        assertEquals(listOf(false, false, false), installAnswer(false, shareTechnicalData = true, worksInPrivateTabs = true).values())
     }
 
     @Test

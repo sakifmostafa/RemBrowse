@@ -75,6 +75,7 @@ import com.rembrowser.rembrowse.engine.GeckoMediaFetcher
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.engine.PullAction
+import com.rembrowser.rembrowse.engine.SharedPrefsExtensionPrivateAccessStore
 import com.rembrowser.rembrowse.engine.WindowTouchpadInput
 import com.rembrowser.rembrowse.engine.WholePageShot
 import com.rembrowser.rembrowse.engine.WindowScreenshot
@@ -97,6 +98,7 @@ import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
+import com.rembrowser.rembrowse.ui.components.PrivateTyping
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.WHOLE_PAGE_THUMBNAIL_ASPECT
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -139,6 +141,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import com.rembrowser.rembrowse.engine.SwipeDirection
 import com.rembrowser.rembrowse.engine.SwipeNavigation
+import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.showsPrivateTab
 import com.rembrowser.rembrowse.ui.components.PullIndicatorState
 import com.rembrowser.rembrowse.ui.components.PullToReloadIndicator
 import com.rembrowser.rembrowse.ui.components.SwipeIndicatorState
@@ -234,8 +238,14 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         )
         extensionManager = GeckoExtensionManager(
             runtime = runtime,
-            openExtensionTab = { url -> engine.adoptNewTab(url, openerTabId = null) },
-            openUrlInNewTab = ::openTabForExtension
+            // From a private tab the page is private too, for an extension that works there, so
+            // that what it opens about the page doesn't end up in the history
+            openExtensionTab = { url, worksInPrivateTabs ->
+                val inPrivate = browser.uiState.value.activeTab?.isPrivate == true
+                engine.adoptNewTab(url, openerTabId = null, isPrivate = inPrivate && worksInPrivateTabs)
+            },
+            openUrlInNewTab = ::openTabForExtension,
+            privateAccess = SharedPrefsExtensionPrivateAccessStore(application)
         )
         engine.onFocusedSessionChanged = extensionManager::setActiveSession
         app.openSync?.handOver()
@@ -246,7 +256,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             historyStore = app.browsingHistoryStore,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             siteIcons = CoilSiteIconCache(application),
-            declaredIconStore = app.declaredSiteIconStore
+            declaredIconStore = app.declaredSiteIconStore,
+            closedTabStore = app.closedTabStore
         )
         app.openBrowser = browser
         // Extensions' tabs.remove and tabs.update, on every tab (see ExtensionTabControl)
@@ -272,9 +283,11 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             history = SharedPrefsDownloadHistoryStore(application),
             scope = viewModelScope,
             askBeforeDownloading = { browser.uiState.value.settings.askBeforeDownloading },
-            onRequestSettled = browser::closeTabLeftBehindByDownload
+            onRequestSettled = browser::closeTabLeftBehindByDownload,
+            privateTabsOpen = { browser.uiState.value.hasPrivateTabs }
         )
         browser.downloadHandler = downloads::onDownloadRequested
+        browser.onPrivateTabsClosed = downloads::onPrivateTabsClosed
         val installedChannel = UpdateChannel.fromId(BuildConfig.CHANNEL)
         updates = UpdatesViewModel(
             source = OkHttpUpdateSource(
@@ -311,6 +324,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             postToMain = { mainHandler.post(it) },
             onTabTitleChanged = browser::setTerminalTitle
         )
+        browser.onTerminalReopened = terminal::connect
         // Sync's own client, made when first used: its calls last as long as the server lets them wait
         val syncClient by lazy { OkHttpClient() }
         sync = SyncViewModel(
@@ -346,6 +360,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         url = url,
         pageUrl = tab.url,
         tabId = tab.id,
+        isPrivate = tab.isPrivate,
         onReady = downloads::onDownloadRequested,
         onFailed = { downloads.reportMessage("Couldn't save that. The site didn't send it.") }
     )
@@ -517,10 +532,12 @@ class MainActivity : ComponentActivity() {
             handleIncomingIntent(intent)
         }
         offerPageElsewhere()
+        keepPrivateTabsOutOfRecents()
 
         val initialSettings = holder.browser.uiState.value.settings
         val settingsFlow = holder.browser.uiState.map { it.settings }.distinctUntilChanged()
         val fullscreenFlow = holder.browser.uiState.map { it.fullscreenTabId != null }.distinctUntilChanged()
+        val inPrivateFlow = holder.browser.uiState.map { it.activeTab?.isPrivate == true }.distinctUntilChanged()
 
         val content = ComposeView(this).apply {
             setContent {
@@ -573,7 +590,8 @@ class MainActivity : ComponentActivity() {
                     engine.runtime.settings.setPreferredColorScheme(theme.pageColorScheme)
                 }
 
-                RemBrowseTheme(theme.colorScheme) {
+                val inPrivate by inPrivateFlow.collectAsStateWithLifecycle(initialValue = false)
+                RemBrowseTheme(theme.colorScheme) { PrivateTyping(inPrivate) {
                     val pageBackground = theme.pageBackground.toArgb()
                     SideEffect { pageBackgroundArgb = pageBackground }
                     val declaredSiteIcons by holder.browser.declaredSiteIcons.collectAsStateWithLifecycle()
@@ -592,7 +610,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenDownload = ::openDownloadedFile,
                             onOpenDownloadsFolder = ::openDownloadsFolder,
-                            onCopyImage = holder.imageClipboard::copyImage,
+                            onCopyImage = { url, tab -> holder.imageClipboard.copyImage(url, tab.url, tab.isPrivate) },
                             onCaptureScreen = { area -> captureScreen(area) },
                             onCaptureWholePage = { tabId -> copyWholePage(tabId) },
                             onSaveScreenshot = { saveWholePage() },
@@ -690,7 +708,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-                }
+                } }
             }
         }
         // The window's content sits in a layout that reads the browser's shortcuts before the
@@ -841,6 +859,15 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Back from the screen that lets RemBrowse install apps: finish a waiting update
         holder.updates.onResumed()
+    }
+
+    /** Android keeps a picture of the window for its Recents screen: not while a private tab is in it. */
+    private fun keepPrivateTabsOutOfRecents() {
+        lifecycleScope.launch {
+            holder.browser.uiState.map { it.showsPrivateTab }.distinctUntilChanged().collect { shown ->
+                setRecentsScreenshotEnabled(!shown)
+            }
+        }
     }
 
     /** Has Android offer the web page in front on the user's other devices (see [PageHandoff]). */

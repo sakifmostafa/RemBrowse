@@ -58,8 +58,9 @@ internal fun syncedPage(url: String, title: String): SyncedPage? {
     return SyncedPage(url, title.take(MAX_PAGE_TITLE))
 }
 
+/** What the user's other devices see of these tabs: never a private one. */
 internal fun List<BrowserTab>.asSyncedPages(): List<SyncedPage> =
-    mapNotNull { syncedPage(it.url, it.title) }.takeLast(DeviceDocument.MAX_TABS)
+    mapNotNull { if (it.isPrivate) null else syncedPage(it.url, it.title) }.takeLast(DeviceDocument.MAX_TABS)
 
 private fun pageJson(page: SyncedPage) = JSONObject().put("url", page.url).put("title", page.title)
 private fun pageOf(json: JSONObject) = syncedPage(json.optString("url"), json.optString("title"))

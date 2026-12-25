@@ -2,6 +2,12 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Private tabs.** `Ctrl+Shift+N`, the More menu, the command palette, or **Open link in private tab** in a link's menu. RemBrowse keeps no history of them, doesn't sync them, and forgets their cookies and site data when you close the last one. They are marked with a crossed-out eye and the word "Private". Sites and your network can still see what you do. uBlock Origin and VPN extensions work in private tabs; for other extensions there is a switch, **Works in private tabs**, in Settings → Extensions.
+* **Reopen closed tab.** `Alt+Shift+T`, the More menu, the command palette or a tab's own menu brings back the tab you closed last, at its old place, and then the ones before it. Settings → History lists the tabs you closed recently, and **Clear history** forgets them.
+
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security

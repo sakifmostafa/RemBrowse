@@ -471,7 +471,8 @@ class GeckoBrowserEngine(
         tabId: String,
         initialUrl: String,
         desktopMode: Boolean,
-        listener: SessionEventListener
+        listener: SessionEventListener,
+        isPrivate: Boolean
     ): BrowserSessionHandle {
         sessions[tabId]?.let { return it }
         currentListener = listener
@@ -480,7 +481,9 @@ class GeckoBrowserEngine(
         if (adopt) adoptionArmed = false
 
         val settings = GeckoSessionSettings.Builder()
-            .usePrivateMode(false)
+            // Gecko keeps what private sessions store in memory, shared between them, and drops
+            // it when the last one closes: closeSession is all that takes
+            .usePrivateMode(isPrivate)
             .useTrackingProtection(true)
             .userAgentMode(
                 if (desktopMode) {
@@ -537,12 +540,12 @@ class GeckoBrowserEngine(
      * is what GeckoView expects back from `onNewSession` and `tabs.create`. Returns null when no
      * tab was created. Must be called on the main thread.
      */
-    fun adoptNewTab(url: String, openerTabId: String?): GeckoSession? {
+    fun adoptNewTab(url: String, openerTabId: String?, isPrivate: Boolean = false): GeckoSession? {
         val listener = currentListener ?: return null
         adoptionArmed = true
         adoptedSession = null
         try {
-            listener.onNewTabRequested(url, openerTabId)
+            listener.onNewTabRequested(url, openerTabId, isPrivate)
         } finally {
             adoptionArmed = false
         }
@@ -664,6 +667,7 @@ class GeckoBrowserEngine(
                         headers = response.headers,
                         skipConfirmation = response.skipConfirmation,
                         body = body,
+                        isPrivate = session.settings.usePrivateMode,
                         extensionForMime = { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
                     )
                 )

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
@@ -178,6 +179,9 @@ fun BrowserTopBar(
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
     onTakeScreenshot: () -> Unit = {},
     onNewTerminal: () -> Unit = {},
+    onNewPrivateTab: () -> Unit = {},
+    /** Opens the tab closed last again; null while there is none. */
+    onReopenClosedTab: (() -> Unit)? = null,
     /** Opens the system's Keyboard Shortcuts sheet; offered in More only with a keyboard attached. */
     onShowKeyboardShortcuts: () -> Unit = {},
     /** What the unfocused address bar shows instead of the address (a terminal's `ssh user@host`). */
@@ -313,6 +317,8 @@ fun BrowserTopBar(
                 extensions = installedExtensions.filter { it.enabled && it.hasBrowserAction },
                 onNewTab = onNewTab,
                 onNewTerminal = onNewTerminal,
+                onNewPrivateTab = onNewPrivateTab,
+                onReopenClosedTab = onReopenClosedTab,
                 onCloseActiveTab = onCloseActiveTab,
                 onOpenCommandPalette = onOpenCommandPalette,
                 onOpenBookmarks = onOpenBookmarks,
@@ -582,6 +588,10 @@ private fun AddressPill(
             .padding(start = AddressPillPadding, end = AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (activeTab?.isPrivate == true) {
+            PrivateMark(showWord = !(compact && isFocused), color = colors.onSurface)
+            Spacer(modifier = Modifier.width(if (compact) 6.dp else 10.dp))
+        }
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
         Spacer(modifier = Modifier.width(10.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -924,6 +934,8 @@ private fun MoreMenu(
     extensions: List<InstalledExtension>,
     onNewTab: () -> Unit,
     onNewTerminal: () -> Unit,
+    onNewPrivateTab: () -> Unit,
+    onReopenClosedTab: (() -> Unit)?,
     onCloseActiveTab: () -> Unit,
     onOpenCommandPalette: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -1008,6 +1020,13 @@ private fun MoreMenu(
             modifier = Modifier.testTag("menu_new_tab")
         )
         RemMenuItem(
+            text = { Text("New private tab") },
+            leadingIcon = { MenuIcon(PrivateTabIcon) },
+            trailingIcon = hint("Ctrl+Shift+N"),
+            onClick = run(onNewPrivateTab),
+            modifier = Modifier.testTag("menu_new_private_tab")
+        )
+        RemMenuItem(
             text = { Text("New terminal") },
             leadingIcon = { MenuIcon(Icons.Outlined.Terminal) },
             trailingIcon = hint("Ctrl+Shift+T"),
@@ -1019,6 +1038,14 @@ private fun MoreMenu(
             leadingIcon = { MenuIcon(Icons.Outlined.Close) },
             trailingIcon = hint("Ctrl+W"),
             onClick = run(onCloseActiveTab)
+        )
+        RemMenuItem(
+            text = { Text("Reopen closed tab") },
+            leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.Undo) },
+            trailingIcon = hint("Alt+Shift+T"),
+            enabled = onReopenClosedTab != null,
+            onClick = run { onReopenClosedTab?.invoke() },
+            modifier = Modifier.testTag("menu_reopen_closed_tab")
         )
         RemMenuItem(
             text = { Text("Command palette") },

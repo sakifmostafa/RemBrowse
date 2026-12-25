@@ -18,6 +18,7 @@ internal fun downloadRequestFrom(
     headers: Map<String, String>,
     skipConfirmation: Boolean,
     body: InputStream,
+    isPrivate: Boolean = false,
     extensionForMime: (String) -> String? = { null }
 ): DownloadRequest {
     fun header(name: String): String? =
@@ -32,6 +33,7 @@ internal fun downloadRequestFrom(
         mimeType = mimeType,
         contentLength = header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 } ?: DownloadItem.UNKNOWN_SIZE,
         skipConfirmation = skipConfirmation,
-        body = body
+        body = body,
+        isPrivate = isPrivate
     )
 }

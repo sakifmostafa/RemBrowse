@@ -292,7 +292,13 @@ data class BrowserTab(
      * it and shows that tab again, as closing a popup window would (and as Chrome does). Not
      * saved: after a restart the tab is an ordinary one.
      */
-    val openerTabId: String? = null
+    val openerTabId: String? = null,
+    /**
+     * A private tab: its engine session keeps what the page stores apart, in memory, and nothing
+     * about the tab is saved, listed or sent anywhere (see [withoutPrivateTabs]). Set when the tab
+     * is made and never changed: a session can't turn private, or back, later.
+     */
+    val isPrivate: Boolean = false
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
@@ -319,7 +325,7 @@ data class BrowserTab(
     /** Title to show in the tab rail, pane headers and tab lists. Never blank. */
     val displayTitle: String
         get() = when {
-            isNewTabPage -> NEW_TAB_TITLE
+            isNewTabPage -> if (isPrivate) NEW_PRIVATE_TAB_TITLE else NEW_TAB_TITLE
             isSettingsPage -> SETTINGS_TITLE
             isTerminal -> title.ifBlank { TERMINAL_TITLE }
             title.isNotBlank() -> title
@@ -329,6 +335,7 @@ data class BrowserTab(
     companion object {
         const val NEW_TAB_URL = "about:blank"
         const val NEW_TAB_TITLE = "New tab"
+        const val NEW_PRIVATE_TAB_TITLE = "New private tab"
         const val INTERNAL_SCHEME = "rem://"
         const val SETTINGS_URL = "rem://settings"
         const val SETTINGS_TITLE = "Settings"
@@ -400,9 +407,12 @@ data class BrowserUiState(
     /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
     val fullscreenTabId: String? = null
 ) {
-    /** The web page to offer on the user's other devices: the one in front, unless Settings says no. */
+    /**
+     * The web page to offer on the user's other devices: the one in front, unless it is private
+     * or Settings says no.
+     */
     val pageToContinue: String?
-        get() = activeTab?.url?.takeIf { settings.continueOnOtherDevices && PageHandoff.canGoOn(it) }
+        get() = activeTab?.takeUnless { it.isPrivate }?.url?.takeIf { settings.continueOnOtherDevices && PageHandoff.canGoOn(it) }
 
     /** Tab ids currently shown in a pane, in pane order. */
     val paneTabIds: List<String>

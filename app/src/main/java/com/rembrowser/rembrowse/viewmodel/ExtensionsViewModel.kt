@@ -326,6 +326,17 @@ class ExtensionsViewModel(
         }
     }
 
+    fun setExtensionWorksInPrivateTabs(extensionId: String, allowed: Boolean) {
+        scope.launch {
+            extensionManager.setWorksInPrivateTabs(extensionId, allowed)
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: "Couldn't change where the extension works")
+                    }
+                }
+        }
+    }
+
     fun uninstallExtension(extensionId: String) {
         scope.launch {
             extensionManager.uninstall(extensionId)

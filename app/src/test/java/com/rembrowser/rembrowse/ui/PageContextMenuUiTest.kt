@@ -80,7 +80,7 @@ class PageContextMenuUiTest {
                         extensionsViewModel = extVm,
                         downloadsViewModel = downloadsVm,
                         versionName = "test",
-                        onCopyImage = { imageUrl, pageUrl -> copiedImages += imageUrl to pageUrl },
+                        onCopyImage = { imageUrl, tab -> copiedImages += imageUrl to tab.url },
                         onPickLocalXpi = {},
                         paneViewport = { _, modifier -> Box(modifier) },
                         extensionPopupContent = { Box(it) }

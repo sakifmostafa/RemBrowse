@@ -58,7 +58,6 @@ class KeyboardShortcutsTest {
     @Test
     fun otherModifierCombinations_areLeftForThePageAndTheSystem() {
         assertNull("Plain typing", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_T, ctrl = false))
-        assertNull("Ctrl+Shift+N", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true, shift = true))
         assertNull("Ctrl+N", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true))
         assertNull("Ctrl+Alt+R", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_R, ctrl = true, alt = true))
         assertNull("Meta+L", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_L, ctrl = true, meta = true))
@@ -156,6 +155,23 @@ class KeyboardShortcutsTest {
             BrowserShortcut.NEW_TAB,
             KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true, shift = true, inTerminal = true)
         )
+    }
+
+    @Test
+    fun ctrlShiftN_opensAPrivateTab_outsideATerminal() {
+        assertEquals(BrowserShortcut.NEW_PRIVATE_TAB, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_N, ctrl = true, shift = true))
+    }
+
+    @Test
+    fun altShiftT_reopensAClosedTab_andIsTheShellsInATerminal() {
+        fun press(ctrl: Boolean = false, repeatCount: Int = 0, inTerminal: Boolean = false) = KeyboardShortcuts.resolve(
+            KeyEvent.KEYCODE_T, ctrl = ctrl, shift = true, alt = true, repeatCount = repeatCount, inTerminal = inTerminal
+        )
+        assertEquals(BrowserShortcut.REOPEN_CLOSED_TAB, press())
+        assertNull("Held key", press(repeatCount = 1))
+        assertNull("With Ctrl", press(ctrl = true))
+        assertNull("In a terminal", press(inTerminal = true))
+        assertNull("Alt+Shift with another key", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_D, ctrl = false, shift = true, alt = true))
     }
 
     @Test
@@ -421,6 +437,8 @@ class KeyboardShortcutsTest {
         val leftOut = KeyboardShortcuts.HELP_GROUPS.flatMap { it.second }.filter { it.shortcut !in listed }
         assertEquals(
             listOf(
+                // Ctrl+Shift+N is a terminal's New tab, and Alt+Shift+T the shell's
+                "New private tab", "Reopen closed tab",
                 "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Bookmark this page", "Single pane", "Side by side",
                 "Stacked", "Grid", "One left, two right", "History", "Downloads"
             ),

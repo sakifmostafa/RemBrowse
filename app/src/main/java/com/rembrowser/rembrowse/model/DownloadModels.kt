@@ -22,7 +22,9 @@ data class DownloadItem(
     val status: DownloadStatus = DownloadStatus.IN_PROGRESS,
     /** Where the finished file can be opened from. Null until the download has completed. */
     val contentUri: String? = null,
-    val startedAtMillis: Long = 0
+    val startedAtMillis: Long = 0,
+    /** Came from a private tab: listed only while private tabs are open, and never saved. */
+    val isPrivate: Boolean = false
 ) {
     val isInProgress: Boolean
         get() = status == DownloadStatus.IN_PROGRESS
@@ -59,7 +61,9 @@ class DownloadRequest(
     val contentLength: Long,
     /** The user already chose to save this (for example with a PDF viewer's save button). */
     val skipConfirmation: Boolean,
-    val body: InputStream
+    val body: InputStream,
+    /** Asked for in a private tab (see [DownloadItem.isPrivate]). */
+    val isPrivate: Boolean = false
 ) {
     val sourceHost: String
         get() = if (UrlResolver.isWebUrl(url)) UrlResolver.extractDisplayHost(url) else ""

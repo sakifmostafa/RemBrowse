@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +85,8 @@ fun TabSwitcher(
     modifier: Modifier = Modifier,
     /** "Close other tabs" in a card's menu. */
     onCloseOtherTabs: (String) -> Unit = {},
+    /** "Reopen closed tab" in a card's menu; null while there is none to reopen. */
+    onReopenClosedTab: (() -> Unit)? = null,
     onSearchFocusChange: (Boolean) -> Unit = {},
     /** Raised to put the keyboard back in the search field (after the screenshot overlay took it). */
     searchFocusRequests: Int = 0
@@ -190,7 +193,8 @@ fun TabSwitcher(
                         isActive = tab.id == uiState.activeTabId,
                         onSelect = { onSelectTab(tab.id) },
                         onClose = { onCloseTab(tab.id) },
-                        onCloseOthers = { onCloseOtherTabs(tab.id) }
+                        onCloseOthers = { onCloseOtherTabs(tab.id) },
+                        onReopenClosed = onReopenClosedTab
                     )
                 }
             }
@@ -267,7 +271,7 @@ private fun TabSearchField(
 
 /**
  * A tab in the switcher. A click shows it; a right-click or a long press opens its menu (Close
- * tab, Close other tabs, as on the rail) and a middle click closes it.
+ * tab, Close other tabs, Reopen closed tab, as on the rail) and a middle click closes it.
  */
 @Composable
 private fun TabCard(
@@ -275,7 +279,8 @@ private fun TabCard(
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
-    onCloseOthers: () -> Unit
+    onCloseOthers: () -> Unit,
+    onReopenClosed: (() -> Unit)?
 ) {
     var showMenu by remember { mutableStateOf(false) }
     Box {
@@ -303,6 +308,16 @@ private fun TabCard(
                     onCloseOthers()
                 },
                 modifier = Modifier.testTag("switcher_menu_close_others_${tab.id}")
+            )
+            RemMenuItem(
+                text = { Text("Reopen closed tab") },
+                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                enabled = onReopenClosed != null,
+                onClick = {
+                    showMenu = false
+                    onReopenClosed?.invoke()
+                },
+                modifier = Modifier.testTag("switcher_menu_reopen_${tab.id}")
             )
         }
     }
@@ -343,13 +358,24 @@ private fun TabCardContent(
                 .background(if (isActive) colors.primaryContainer else colors.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            SiteIcon(
-                url = tab.url,
-                title = tab.displayTitle,
-                size = 36.dp,
-                isNewTab = tab.isNewTabPage,
-                tint = if (isActive) colors.onPrimaryContainer else colors.onSurfaceVariant
-            )
+            val onCard = if (isActive) colors.onPrimaryContainer else colors.onSurfaceVariant
+            // The card says it is private in words, so its icon needs no sign as well
+            CompositionLocalProvider(LocalSiteIconsEnabled provides (LocalSiteIconsEnabled.current && !tab.isPrivate)) {
+                if (tab.isPrivate && tab.isNewTabPage) {
+                    TabIcon(tab = tab, size = 36.dp, tint = onCard)
+                } else {
+                    SiteIcon(
+                        url = tab.url,
+                        title = tab.displayTitle,
+                        size = 36.dp,
+                        isNewTab = tab.isNewTabPage,
+                        tint = onCard
+                    )
+                }
+            }
+            if (tab.isPrivate) {
+                PrivateMark(modifier = Modifier.align(Alignment.TopStart).padding(12.dp), color = onCard)
+            }
         }
         Row(
             modifier = Modifier.padding(start = 12.dp),

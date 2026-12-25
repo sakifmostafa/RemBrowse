@@ -98,6 +98,7 @@ import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.DownloadsUiState
 import com.rembrowser.rembrowse.model.ExtensionsUiState
+import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.PageRendering
@@ -208,6 +209,7 @@ fun SettingsPage(
     modifier: Modifier = Modifier,
     history: List<HistoryEntry> = emptyList(),
     historyActions: HistoryActions = HistoryActions(onOpen = {}, onRemove = {}, onClear = {}),
+    closedTabs: List<ClosedTab> = emptyList(),
     /** The app's own updates, for About; null leaves the update controls out. */
     updates: UpdatesUiState? = null,
     updateActions: UpdateActions? = null,
@@ -280,6 +282,7 @@ fun SettingsPage(
                         entries = history,
                         keepHistory = settings.keepHistory,
                         actions = historyActions,
+                        closedTabs = closedTabs,
                         modifier = Modifier.weight(1f)
                     )
                 }

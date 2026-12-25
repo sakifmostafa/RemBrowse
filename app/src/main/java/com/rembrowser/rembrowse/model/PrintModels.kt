@@ -18,7 +18,9 @@ data class PrintPreview(
     /** The page's address, recorded with the saved PDF in Downloads. */
     val pageUrl: String?,
     /** Goes up with every new preview, so the screen starts over for a new one. */
-    val serial: Long
+    val serial: Long,
+    /** The page is in a private tab, so its PDF is not kept in the downloads list. */
+    val isPrivate: Boolean = false
 ) {
     companion object {
         /** The file name "Save as PDF" suggests for [name]: with ".pdf" on the end, once. */

@@ -382,7 +382,7 @@ class RemBrowseUiTest {
 
         // With the rail on screen the More menu does not repeat them
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_extensions").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_extensions").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("menu_extension_vpn@example").assertDoesNotExist()
     }
 
@@ -534,7 +534,7 @@ class RemBrowseUiTest {
         launch()
 
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_extensions").performClick()
+        composeRule.onNodeWithTag("menu_extensions").performScrollTo().performClick()
 
         // Extensions live in the settings page, which opens in a tab with its own address
         composeRule.onNodeWithTag("settings_page").assertIsDisplayed()
@@ -601,7 +601,7 @@ class RemBrowseUiTest {
         )
         launch()
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_extensions").performClick()
+        composeRule.onNodeWithTag("menu_extensions").performScrollTo().performClick()
 
         composeRule.onNodeWithContentDescription("Remove Blocker").performClick()
         assertEquals("Nothing is removed until confirmed", 1, extensionManager.installedExtensions.value.size)
@@ -790,7 +790,7 @@ class RemBrowseUiTest {
 
         // And listed under Settings → Downloads
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_downloads").performClick()
+        composeRule.onNodeWithTag("menu_downloads").performScrollTo().performClick()
         composeRule.onNodeWithTag("omnibox_input").assert(hasText("rem://settings/downloads"))
         val id = downloadsVm.uiState.value.items.single().id
         composeRule.onNodeWithTag("download_item_$id").assertIsDisplayed()
@@ -1072,7 +1072,7 @@ class RemBrowseUiTest {
         loadPage(tabId, "https://github.com/", "GitHub")
 
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_history").performClick()
+        composeRule.onNodeWithTag("menu_history").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("history_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("omnibox_input").assert(hasText("rem://settings/history"))
