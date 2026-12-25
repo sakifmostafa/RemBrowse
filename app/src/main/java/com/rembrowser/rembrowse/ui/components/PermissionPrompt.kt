@@ -533,10 +533,9 @@ internal class ActionGuard(
         if (drawn && waitStartedAt == null) restart()
     }
 
-    /** It fades in still, or something lies in front of it. A press going on by then doesn't answer. */
+    /** It fades in still, or something lies in front of it. A press going on by then doesn't answer: nothing is armed before the next [restart]. */
     fun onOutOfSight() {
         inSight = false
-        if (press != null) press = false
         waitStartedAt = null
         armed = false
         wait?.cancel()

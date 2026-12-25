@@ -929,6 +929,15 @@ fun RemBrowseScreen(
     // a page that is the address bar, its first control.
     fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isWebPage == true)
 
+    // After a finger's touch or a mouse's press Android gives it to nobody, and a shortcut doesn't
+    // change that: RemBrowse takes those keys before Android has looked at them. So Ctrl+Tab right
+    // after a tap left a page that heard no keys. Without a keyboard a page has no use for it before
+    // it is tapped.
+    val pageIsLeftOut = hasKeyboard && chrome.contentFocus.isNowhere && pageIsNext()
+    LaunchedEffect(pageIsLeftOut) {
+        if (pageIsLeftOut && chrome.contentFocus.isNowhere) chrome.contentFocus.fallBack()
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -941,6 +950,7 @@ fun RemBrowseScreen(
                     if (requestedFocusDirection == FocusDirection.Down && pageIsNext()) chrome.contentFocus.fallBack()
                 }
             }
+            .onFocusChanged { chrome.contentFocus.isNowhere = !it.hasFocus }
             .focusGroup()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout

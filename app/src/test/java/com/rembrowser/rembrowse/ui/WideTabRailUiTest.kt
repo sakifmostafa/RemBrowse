@@ -103,6 +103,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +112,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
  * The tab rail expanded, Material 3 Expressive's wide navigation rail: the menu button at its
@@ -1284,10 +1287,20 @@ class WideTabRailUiTest {
 
     private fun activePage(): View = pageViews.getValue(browserVm.uiState.value.activeTabId!!)
 
-    /** With a keyboard in use, as it is the one that closed or chose the tab. */
-    private fun launchWithKeyboardOnThePage() {
+    /** Puts the window in touch mode, as Android does before it hands on the first touch. */
+    private fun aFingerTouches() {
+        composeRule.runOnIdle {
+            ReflectionHelpers.callInstanceMethod<Boolean>(
+                composeView!!.rootView.parent, "ensureTouchModeLocally", ClassParameter.from(Boolean::class.java, true)
+            )
+        }
+        composeRule.runOnIdle { assertEquals(InputMode.Touch, inputModes!!.inputMode) }
+    }
+
+    /** The page has the keyboard, which was used last, or [afterATouch] a finger. */
+    private fun launchWithKeyboardOnThePage(afterATouch: Boolean = false) {
         launch(withPageViews = true)
-        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        if (afterATouch) aFingerTouches() else composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
         composeRule.runOnIdle { assertTrue(activePage().isFocused) }
     }
 
@@ -1296,8 +1309,51 @@ class WideTabRailUiTest {
      * once more, so that Space opened the tab switcher after every Ctrl+Tab and Ctrl+W.
      */
     @Test
-    fun anotherPage_hasTheKeyboardThatWasWithTheOneBefore() {
-        launchWithKeyboardOnThePage()
+    fun anotherPage_hasTheKeyboardThatWasWithTheOneBefore() = anotherPageHasTheKeyboard(afterATouch = false)
+
+    /** Android gives it to nobody then, and RemBrowse's shortcuts don't end that. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun anotherPage_hasTheKeyboardAfterATouchToo() = anotherPageHasTheKeyboard(afterATouch = true)
+
+    @Test
+    fun anotherPageAfterATouch_isLeftAloneWithoutAKeyboard() {
+        launchWithKeyboardOnThePage(afterATouch = true)
+
+        composeRule.runOnIdle { browserVm.selectAdjacentTab(1) }
+
+        composeRule.runOnIdle { assertNull(composeView!!.rootView.findFocus()) }
+    }
+
+    /** Opened with a finger it takes the keyboard from the page, which must not get it back under the scrim. */
+    @Test
+    @Config(qualifiers = "w800dp-h600dp-land-mdpi-keysexposed-qwerty")
+    fun theRailOpenedOverThePageWithAFinger_keepsTheKeyboardFromIt_untilItCloses() {
+        launchWithKeyboardOnThePage(afterATouch = true)
+
+        composeRule.runOnIdle { chrome.tabRailOverlayOpen = true }
+        composeRule.runOnIdle { assertFalse(activePage().isFocused) }
+
+        composeRule.runOnIdle { chrome.tabRailOverlayOpen = false }
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
+    }
+
+    /** What had the keyboard in the tab switcher is gone. The page behind it has it once that is closed. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun thePageBehindTheTabSwitcher_doesNotGetTheKeyboard_untilThatCloses() {
+        launchWithKeyboardOnThePage(afterATouch = true)
+
+        composeRule.runOnIdle { chrome.showTabSwitcher = true }
+        composeRule.runOnIdle { composeView!!.rootView.findFocus()!!.clearFocus() }
+        composeRule.runOnIdle { assertNull(composeView!!.rootView.findFocus()) }
+
+        composeRule.runOnIdle { chrome.showTabSwitcher = false }
+        composeRule.runOnIdle { assertTrue(activePage().isFocused) }
+    }
+
+    private fun anotherPageHasTheKeyboard(afterATouch: Boolean) {
+        launchWithKeyboardOnThePage(afterATouch)
         val changes = listOf<Pair<String, () -> Unit>>(
             "the next tab" to { browserVm.selectAdjacentTab(1) },
             "the tab before" to { browserVm.selectAdjacentTab(-1) },

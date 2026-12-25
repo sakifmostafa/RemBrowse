@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,6 +112,9 @@ class ContentFocus {
     /** Whether the keyboard is in one of the panes, whichever it is. */
     internal var inPanes = false
 
+    /** Whether nothing in the window has the keyboard. */
+    internal var isNowhere by mutableStateOf(false)
+
     /**
      * For when what had the keyboard is gone and nothing has asked for it: another tab was chosen
      * with a key, the page's tab was closed, a card over the page was answered.
@@ -119,6 +123,14 @@ class ContentFocus {
         if (pane.requestFocus(FocusDirection.Enter)) fellBack = true
     }
 }
+
+/** What in a pane takes the keyboard when the pane is given it, besides a web page: a terminal's screen. */
+internal class PaneKeyboard {
+    var taker: (() -> Unit)? = null
+}
+
+/** The [PaneKeyboard] of the pane around this; null outside of one. */
+internal val LocalPaneKeyboard = staticCompositionLocalOf<PaneKeyboard?> { null }
 
 /** Whether the keyboard is with a pane itself, and whether it is there or with anything in the pane. */
 private class FocusInPane {
@@ -360,10 +372,11 @@ private fun BrowserPane(
     val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
-    // (so the text field that had it lets go), then a web page's own view is focused inside it.
+    // (so the text field that had it lets go), then the view of the web page or terminal inside it.
     val ownFocus = remember { FocusRequester() }
     val paneFocus = if (isActive && !hidden) contentFocus.pane else ownFocus
     val focusNow = remember { FocusInPane() }
+    val keyboard = remember { PaneKeyboard() }
     val showsWebContent = tab.isWebPage && !tab.crashed
     // The page is not in the window but behind it, seen through a hole the size of its view
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
@@ -376,7 +389,9 @@ private fun BrowserPane(
         val comesAlong = contentFocus.inPanes && !focusNow.within
         if (contentFocus.requested || comesAlong) paneFocus.requestFocus()
         // Also when the pane was left with it, and when it had no page yet to give it to
-        if (showsWebContent && focusNow.self) onFocusWebContent(tab.id)
+        if (focusNow.self) {
+            if (showsWebContent) onFocusWebContent(tab.id) else keyboard.taker?.invoke()
+        }
         contentFocus.requested = false
         contentFocus.fellBack = false
     }
@@ -426,7 +441,9 @@ private fun BrowserPane(
             tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = Modifier.fillMaxSize())
             tab.isNewTabPage -> NewTabPage(modifier = Modifier.fillMaxSize())
             // RemBrowse's own pages (Settings) are native too; no web view is created for them
-            tab.isInternalPage -> internalPage(tab, Modifier.fillMaxSize())
+            tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
+                internalPage(tab, Modifier.fillMaxSize())
+            }
             tab.crashed -> CrashedPane(
                 onReload = { onReloadPane(paneIndex) },
                 modifier = Modifier.fillMaxSize()
