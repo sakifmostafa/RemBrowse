@@ -34,12 +34,19 @@ import com.rembrowser.rembrowse.viewmodel.TranslationUiState
 /** Settings → Translation: whether to offer it, the languages on the device, and what never to offer. */
 @Composable
 fun TranslationSettingsSection(state: TranslationUiState, actions: TranslationActions) {
-    LaunchedEffect(Unit) { actions.onLoadDownloaded() }
+    // Again when offering is turned on or off: that decides whether they may be looked up
+    LaunchedEffect(state.settings.offer) { actions.onLoadDownloaded(false) }
     val settings = state.settings
 
     Quiet(
         "Pages are translated on this device and their text isn't sent anywhere. " +
             "The languages come from Mozilla's servers, once each, when you first translate."
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Quiet(
+        "To find pages to offer, RemBrowse gets the list of languages from Mozilla too. " +
+            "With the offer turned off, it does so only when you open Translate page. " +
+            "Once the list is on this device, the browser engine checks it for changes about once a day."
     )
     if (state.isSupported == false) {
         Spacer(modifier = Modifier.height(12.dp))
@@ -58,6 +65,12 @@ fun TranslationSettingsSection(state: TranslationUiState, actions: TranslationAc
     Group("Downloaded languages") {
         when (val downloaded = state.downloaded) {
             DownloadedLanguages.Loading -> Quiet("Looking…")
+            DownloadedLanguages.NotAsked -> {
+                Quiet("Listing them gets the list of languages from Mozilla.")
+                TextButton(onClick = { actions.onLoadDownloaded(true) }, modifier = Modifier.testTag("translation_list")) {
+                    Text("List languages")
+                }
+            }
             is DownloadedLanguages.Failed -> {
                 Text(
                     text = downloaded.message,
@@ -65,7 +78,7 @@ fun TranslationSettingsSection(state: TranslationUiState, actions: TranslationAc
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("translation_downloaded_error")
                 )
-                TextButton(onClick = actions.onLoadDownloaded, modifier = Modifier.testTag("translation_downloaded_retry")) {
+                TextButton(onClick = { actions.onLoadDownloaded(true) }, modifier = Modifier.testTag("translation_downloaded_retry")) {
                     Text("Try again")
                 }
             }

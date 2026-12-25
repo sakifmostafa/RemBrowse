@@ -11,6 +11,7 @@ import com.rembrowser.rembrowse.BuildConfig
 import com.rembrowser.rembrowse.data.ClipboardImages
 import com.rembrowser.rembrowse.data.PageImageClipboard
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
+import com.rembrowser.rembrowse.data.SharedPrefsTranslationStore
 import com.rembrowser.rembrowse.data.SitePermissionStore
 import com.rembrowser.rembrowse.data.UploadCache
 import com.rembrowser.rembrowse.model.BrowserTab
@@ -1207,7 +1208,8 @@ class GeckoBrowserEngine(
             val configFile = EngineConfig.prepare(
                 directory = appContext.filesDir,
                 smallestScreenWidthDp = DeviceScreen.smallestWidthDp(appContext),
-                hasMouseOrTouchpad = PointerDevices.hasMouseOrTouchpad(appContext)
+                hasMouseOrTouchpad = PointerDevices.hasMouseOrTouchpad(appContext),
+                offerTranslations = SharedPrefsTranslationStore(appContext).load().offer
             )
             // Site isolation is not set here: in GeckoView 161 each site's pages run in their own
             // content process by default (fission.autostart is true; it was off on Android in

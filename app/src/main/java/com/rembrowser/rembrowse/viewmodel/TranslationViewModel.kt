@@ -12,6 +12,7 @@ import com.rembrowser.rembrowse.model.TranslationSettings
 import com.rembrowser.rembrowse.model.translationSiteOf
 import com.rembrowser.rembrowse.util.ByteSizes
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,10 +31,13 @@ data class TabTranslation(
     val page: PageLanguage,
     val pending: LanguagePair? = null,
     /** [pending] had to download its files first. */
-    val downloads: Boolean = false
+    val downloads: Boolean = false,
+    /** The engine has been at work for a while and changed nothing. Should it do so yet, that counts. */
+    val foundNothing: Boolean = false
 ) {
     val isTranslating: Boolean
-        get() = pending != null || (page.requested != null && !page.hasVisibleChange && !page.hasFailed)
+        get() = pending != null ||
+            (page.requested != null && !page.hasVisibleChange && !page.hasFailed && !foundNothing)
 }
 
 /** The Translate page dialog. */
@@ -41,6 +45,8 @@ data class TranslateDialogState(
     val tabId: String,
     /** The page's site, for "Never translate this site". */
     val site: String?,
+    /** The page is in a private tab: what is chosen here is not kept. */
+    val isPrivate: Boolean = false,
     val from: String? = null,
     val to: String? = null,
     /** How much this pair downloads first; null while that is being found out, or can't be. */
@@ -55,6 +61,9 @@ data class TranslateDialogState(
 /** The languages on the device, for Settings. */
 sealed interface DownloadedLanguages {
     data object Loading : DownloadedLanguages
+
+    /** Not looked up: that would fetch the list of languages, with offering turned off. */
+    data object NotAsked : DownloadedLanguages
     data class Failed(val message: String) : DownloadedLanguages
     data class Ready(val languages: List<DownloadedLanguage>) : DownloadedLanguages
 }
@@ -62,6 +71,8 @@ sealed interface DownloadedLanguages {
 data class TranslationUiState(
     /** Whether this device can translate; null until the engine has said. */
     val isSupported: Boolean? = null,
+    /** The engine has looked at every page: one it said nothing of can't be translated. */
+    val knowsEveryPage: Boolean = true,
     val settings: TranslationSettings = TranslationSettings(),
     val deviceLanguages: List<String> = emptyList(),
     val languages: TranslationLanguages? = null,
@@ -77,7 +88,7 @@ data class TranslationUiState(
     fun unavailableReason(tab: BrowserTab?): String? = when {
         tab?.isWebPage != true -> "Only for web pages"
         isSupported == false -> "This device can't translate pages"
-        tab.id !in tabs && !tab.isLoading -> "This page can't be translated"
+        knowsEveryPage && tab.id !in tabs && !tab.isLoading -> "This page can't be translated"
         else -> null
     }
 
@@ -106,17 +117,20 @@ data class TranslationUiState(
 /**
  * Translates pages in place with the engine's own translations, on the device: what is
  * downloaded is a language's files, once. Nothing starts, and nothing is downloaded for a
- * translation, before the user asks. Main thread only.
+ * translation, before the user asks. While offering is turned off, the engine's translations are
+ * off as well, and fetch nothing, until the user opens Translate page. Main thread only.
  */
 class TranslationViewModel(
     private val translator: PageTranslator,
     private val store: TranslationStore,
     deviceLanguages: List<String>,
     private val network: () -> NetworkKind,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /** Whether a tab's page is on screen: the engine doesn't translate one that isn't. */
+    private val isOnScreen: (tabId: String) -> Boolean = { true }
 ) {
     private val _uiState = MutableStateFlow(
-        TranslationUiState(settings = store.load(), deviceLanguages = deviceLanguages)
+        store.load().let { TranslationUiState(settings = it, knowsEveryPage = it.offer, deviceLanguages = deviceLanguages) }
     )
     val uiState: StateFlow<TranslationUiState> = _uiState.asStateFlow()
 
@@ -130,7 +144,15 @@ class TranslationViewModel(
     /** Tells the answers for the languages now chosen from late ones for others. */
     private var sizeSerial = 0
 
+    /** The engine's translations are on; they stay on once Translate page was opened, until the next start. */
+    private var engineOn = _uiState.value.settings.offer
+
+    /** Waiting for the engine to change something on a tab's page. */
+    private val quietWaits = mutableMapOf<String, Job>()
+
     init {
+        // EngineConfig has seen to it already, unless the engine had to start without its file
+        if (!engineOn) translator.setEnabled(false)
         translator.onPageChanged = ::onPageChanged
         translator.checkSupport { supported -> _uiState.update { it.copy(isSupported = supported) } }
     }
@@ -139,13 +161,18 @@ class TranslationViewModel(
         val before = _uiState.value.tabs[tabId]
         if (page == null) {
             reloading -= tabId
+            quietWaits.remove(tabId)?.cancel()
             _uiState.update { state ->
                 state.copy(tabs = state.tabs - tabId, dialog = state.dialog?.takeIf { it.tabId != tabId })
             }
             return
         }
         val pending = before?.pending
-        setTab(tabId, (before ?: TabTranslation(page)).copy(page = page))
+        val isSameTranslation = page.requested != null && page.requested == before?.page?.requested
+        val foundNothing = before?.foundNothing == true && isSameTranslation && !page.hasVisibleChange
+        setTab(tabId, (before ?: TabTranslation(page)).copy(page = page, foundNothing = foundNothing))
+        waitForChange(tabId, page, isNew = !isSameTranslation || before?.page?.isEngineReady != true)
+        if (page.hasVisibleChange && _uiState.value.notice == NOTHING_TO_TRANSLATE) dismissNotice()
         when {
             pending == null -> {
                 // The dialog was about a page that has gone, or its language has just been found out
@@ -165,12 +192,44 @@ class TranslationViewModel(
         }
     }
 
+    /**
+     * The engine doesn't say when there is nothing to translate: it is ready, and that is all. So
+     * after a while on screen without a change, the page counts as such. The translation isn't
+     * stopped: a slow one, or text that comes later, still shows.
+     */
+    private fun waitForChange(tabId: String, page: PageLanguage, isNew: Boolean) {
+        val isWaiting = page.requested != null && page.isEngineReady && !page.hasVisibleChange && !page.hasFailed
+        if (isWaiting && !isNew) return
+        quietWaits.remove(tabId)?.cancel()
+        if (!isWaiting) return
+        quietWaits[tabId] = scope.launch {
+            do {
+                val wasOnScreen = isOnScreen(tabId)
+                delay(QUIET_MILLIS)
+            } while (!wasOnScreen || !isOnScreen(tabId))
+            val tab = _uiState.value.tabs[tabId] ?: return@launch
+            settle(tabId)
+            setTab(tabId, tab.copy(pending = null, foundNothing = true))
+            if (_uiState.value.dialog?.tabId != tabId) _uiState.update { it.copy(notice = NOTHING_TO_TRANSLATE) }
+        }
+    }
+
     // The dialog
 
-    fun openDialog(tab: BrowserTab) {
-        if (_uiState.value.unavailableReason(tab) != null) return
-        _uiState.update { it.copy(dialog = TranslateDialogState(tab.id, translationSiteOf(tab.url)), notice = null) }
-        loadLanguages()
+    /** [isPrivate]: [tab] is a private one, and nothing about it may be kept (see [saveSettings]). */
+    fun openDialog(tab: BrowserTab, isPrivate: Boolean = false) {
+        val state = _uiState.value
+        if (state.unavailableReason(tab) != null) return
+        val site = if (isPrivate) null else translationSiteOf(tab.url)
+        _uiState.update { it.copy(dialog = TranslateDialogState(tab.id, site, isPrivate), notice = null) }
+        if (engineOn && (state.knowsEveryPage || tab.id in state.tabs)) return loadLanguages()
+        engineOn = true
+        translator.wake(tab.id) { canTranslate ->
+            if (_uiState.value.dialog?.tabId != tab.id) return@wake
+            if (canTranslate) return@wake loadLanguages()
+            closeDialog()
+            _uiState.update { it.copy(notice = "This page can't be translated.") }
+        }
     }
 
     fun closeDialog() {
@@ -317,7 +376,14 @@ class TranslationViewModel(
 
     // What is offered
 
-    fun setOffer(offer: Boolean) = saveSettings { it.copy(offer = offer) }
+    fun setOffer(offer: Boolean) {
+        saveSettings { it.copy(offer = offer) }
+        // A translated page needs the engine to be shown as it was; it is off from the next start then
+        if (!offer && _uiState.value.tabs.values.any { it.pending != null || it.page.requested != null }) return
+        engineOn = offer
+        translator.setEnabled(offer)
+        if (!offer) _uiState.update { it.copy(knowsEveryPage = false) }
+    }
 
     fun setNeverSite(site: String, never: Boolean) =
         saveSettings { it.copy(neverSites = if (never) it.neverSites + site else it.neverSites - site) }
@@ -327,14 +393,32 @@ class TranslationViewModel(
         settings.copy(neverLanguages = if (never) others + code else others)
     }
 
+    /**
+     * The one place that writes. With the dialog open, the change comes from the page it is about,
+     * and nothing is written about a private one.
+     */
     private fun saveSettings(change: (TranslationSettings) -> TranslationSettings) {
+        if (_uiState.value.dialog?.isPrivate == true) return
         _uiState.update { it.copy(settings = change(it.settings)) }
         store.save(_uiState.value.settings)
     }
 
     // The languages on the device
 
-    fun loadDownloaded() = translator.loadDownloaded { languages ->
+    /**
+     * [evenIfFetched]: also when the list of languages may have to be fetched for it with offering
+     * turned off. Once the user has translated a page, the list is here.
+     */
+    fun loadDownloaded(evenIfFetched: Boolean = false) {
+        val settings = _uiState.value.settings
+        if (!evenIfFetched && !engineOn && settings.target == null) {
+            _uiState.update { it.copy(downloaded = DownloadedLanguages.NotAsked) }
+        } else {
+            listDownloaded()
+        }
+    }
+
+    private fun listDownloaded() = translator.loadDownloaded { languages ->
         val result = if (languages == null) {
             DownloadedLanguages.Failed(withoutConnection("The downloaded languages couldn't be listed."))
         } else {
@@ -352,7 +436,7 @@ class TranslationViewModel(
         _uiState.update { it.copy(isRemoving = true) }
         removal { removed ->
             if (!removed) _uiState.update { it.copy(notice = "That couldn't be removed. Try again.") }
-            loadDownloaded()
+            listDownloaded()
         }
     }
 
@@ -369,6 +453,9 @@ class TranslationViewModel(
 
         /** The same where the page has to load again first. */
         internal const val RELOAD_MILLIS = 30_000L
+        /** How long a page on screen may stay unchanged with the engine ready; slow devices take seconds. */
+        internal const val QUIET_MILLIS = 30_000L
+        internal const val NOTHING_TO_TRANSLATE = "There seems to be nothing to translate on this page."
         private const val OFFLINE_DOWNLOAD = "You're offline. Connect to the internet to download the languages, then try again."
 
         /** "about 23 MB": the engine's own estimate, to the megabyte. */

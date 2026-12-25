@@ -5,6 +5,7 @@ import com.rembrowser.rembrowse.model.DownloadedLanguage
 import com.rembrowser.rembrowse.model.LanguagePair
 import com.rembrowser.rembrowse.model.PageLanguage
 import com.rembrowser.rembrowse.model.TranslationLanguages
+import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.TranslationsController.RuntimeTranslation
@@ -22,6 +23,19 @@ private const val TAG = "PageTranslator"
 interface PageTranslator {
     /** Told of every change to the page in a tab; null when the tab has no page to translate any more. */
     var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit
+
+    /**
+     * Turns the engine's translations on or off for the pages that load from now on. On, it finds
+     * out every page's language, for which it fetches the list of languages if it isn't here yet;
+     * off, it does nothing.
+     */
+    fun setEnabled(enabled: Boolean)
+
+    /**
+     * Turns them on and has the engine look at the page in [tabId], which loaded while they were
+     * off; [onPageChanged] tells what it finds. False when it is no page to translate.
+     */
+    fun wake(tabId: String, onResult: (Boolean) -> Unit)
 
     /** Whether this device's processor can run the translations. */
     fun checkSupport(onResult: (Boolean) -> Unit)
@@ -81,6 +95,22 @@ class GeckoPageTranslator : PageTranslator {
         sessions.remove(tabId)?.translationsSessionDelegate = null
         arriving.remove(tabId)
         onPageChanged(tabId, null)
+    }
+
+    override fun setEnabled(enabled: Boolean) = setPref(enabled) { }
+
+    // Kept as a default, which lasts until the engine stops: EngineConfig decides at the next start
+    private fun setPref(enabled: Boolean, onResult: (Boolean) -> Unit) =
+        GeckoPreferenceController.setGeckoPref(
+            EngineConfig.TRANSLATIONS_PREF, enabled, GeckoPreferenceController.PREF_BRANCH_DEFAULT
+        ).succeeded("turn translations on or off", onResult)
+
+    override fun wake(tabId: String, onResult: (Boolean) -> Unit) = setPref(true) { isOn ->
+        val translation = sessions[tabId]?.sessionTranslation
+        if (!isOn || translation == null) return@setPref onResult(false)
+        // The engine takes up a page when its address changes, or when anything is asked of its
+        // translations: this question asks for nothing else, and fails where there are none
+        translation.neverTranslateSiteSetting.answer("wake") { onResult(it != null) }
     }
 
     override fun checkSupport(onResult: (Boolean) -> Unit) =

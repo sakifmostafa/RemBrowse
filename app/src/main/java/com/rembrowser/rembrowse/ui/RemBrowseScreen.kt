@@ -614,7 +614,7 @@ fun RemBrowseScreen(
     val translatePage: (() -> Unit)? = translationViewModel?.let { translator ->
         {
             chrome.showTabSwitcher = false
-            browserViewModel.uiState.value.activeTab?.let(translator::openDialog)
+            browserViewModel.uiState.value.activeTab?.let { translator.openDialog(it) }
         }
     }
     val otherDevices = syncState?.devices.orEmpty()

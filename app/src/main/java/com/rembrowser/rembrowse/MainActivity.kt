@@ -341,7 +341,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             store = SharedPrefsTranslationStore(application),
             deviceLanguages = LocaleList.getDefault().let { locales -> List(locales.size()) { locales[it].toLanguageTag() } },
             network = { networkKind(application) },
-            scope = viewModelScope
+            scope = viewModelScope,
+            isOnScreen = { tabId -> tabId in browser.uiState.value.paneTabIds }
         )
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {

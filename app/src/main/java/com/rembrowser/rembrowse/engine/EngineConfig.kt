@@ -9,7 +9,12 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Six preferences:
+ * Seven preferences:
+ *
+ * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
+ * GeckoView has it, the engine detects the language of every page, and for that fetches the list
+ * of languages from Mozilla at the first one (`TranslationsParent.#createLangTags`). Opening
+ * Translate page turns it on ([GeckoPageTranslator.wake]).
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -76,6 +81,9 @@ internal object EngineConfig {
     /** Gecko's pointer capability bits (LookAndFeel.h): fine, and able to hover. */
     const val FINE_POINTER_WITH_HOVER = 2 or 4
 
+    /** Gecko's page translation, and with it the detection of every page's language (see above). */
+    const val TRANSLATIONS_PREF = "browser.translations.enable"
+
     /**
      * Gecko's Back skips history entries it hasn't seen the user interact with (on by default).
      * It notes one interaction per entry from mouse, touch and key events, and on single-page
@@ -121,9 +129,15 @@ internal object EngineConfig {
 
     /**
      * What RemBrowse sets on a device whose smallest screen side is [smallestScreenWidthDp], with
-     * or without a mouse or touchpad connected ([hasMouseOrTouchpad]).
+     * or without a mouse or touchpad connected ([hasMouseOrTouchpad]), and with translating pages
+     * offered or not ([offerTranslations]).
      */
-    fun prefsFor(smallestScreenWidthDp: Int, hasMouseOrTouchpad: Boolean = false): Map<String, Any> = buildMap {
+    fun prefsFor(
+        smallestScreenWidthDp: Int,
+        hasMouseOrTouchpad: Boolean = false,
+        offerTranslations: Boolean = true
+    ): Map<String, Any> = buildMap {
+        if (!offerTranslations) put(TRANSLATIONS_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)
@@ -156,10 +170,11 @@ internal object EngineConfig {
         directory: File,
         smallestScreenWidthDp: Int,
         hasMouseOrTouchpad: Boolean = false,
+        offerTranslations: Boolean = true,
         readPrefs: (File) -> Map<String, Any?>? = ::readWithEngineParser
     ): String? {
         val file = File(directory, FILE_NAME)
-        val prefs = prefsFor(smallestScreenWidthDp, hasMouseOrTouchpad)
+        val prefs = prefsFor(smallestScreenWidthDp, hasMouseOrTouchpad, offerTranslations)
         return try {
             directory.mkdirs()
             file.writeText(yaml(prefs))

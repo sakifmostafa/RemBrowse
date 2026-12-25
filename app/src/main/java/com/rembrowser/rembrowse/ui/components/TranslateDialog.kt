@@ -59,7 +59,7 @@ class TranslationActions(
     val onSetOffer: (Boolean) -> Unit = {},
     val onSetNeverSite: (site: String, never: Boolean) -> Unit = { _, _ -> },
     val onSetNeverLanguage: (code: String, never: Boolean) -> Unit = { _, _ -> },
-    val onLoadDownloaded: () -> Unit = {},
+    val onLoadDownloaded: (evenIfFetched: Boolean) -> Unit = {},
     val onRemoveDownloaded: (code: String) -> Unit = {},
     val onRemoveAllDownloaded: () -> Unit = {}
 )
@@ -115,6 +115,7 @@ fun TranslateDialog(state: TranslationUiState, actions: TranslationActions) {
                 dialog.error != null -> null
                 isTranslating && tab?.page?.isEngineReady != true && tab?.downloads == true -> "Downloading the languages. This can take a while."
                 isTranslating -> "Translating…"
+                tab?.foundNothing == true && dialog.pair == tab.page.requested -> TranslationViewModel.NOTHING_TO_TRANSLATE
                 languages == null -> "Loading the list of languages…"
                 shown != null && shown == dialog.pair -> "This page is translated."
                 dialog.from == null -> "Choose the language of this page."
@@ -184,7 +185,7 @@ fun TranslateDialog(state: TranslationUiState, actions: TranslationActions) {
             }
 
             val site = dialog.site
-            val language = tab?.page?.language?.takeIf { tab.page.isSupported }
+            val language = tab?.page?.language?.takeIf { tab.page.isSupported && !dialog.isPrivate }
             val count = listOfNotNull(site, language).size
             if (count > 0) {
                 SettingsRows {

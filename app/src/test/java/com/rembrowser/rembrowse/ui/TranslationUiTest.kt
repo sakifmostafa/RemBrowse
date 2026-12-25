@@ -260,4 +260,44 @@ class TranslationUiTest {
         settle()
         picture("laptop-dark")
     }
+
+    @Test
+    fun aPageWithNothingToTranslateSaysSo() {
+        launch()
+        say(german)
+        composeRule.onNodeWithTag("translate_button").performClick()
+        settle()
+        composeRule.onNodeWithTag("translate_start").performClick()
+        say(german.copy(requested = pair, isEngineReady = true))
+        composeRule.onNodeWithText("Translating…").assertExists()
+        ShadowLooper.idleMainLooper(TranslationViewModel.QUIET_MILLIS, TimeUnit.MILLISECONDS)
+        settle()
+        composeRule.onNodeWithText("There seems to be nothing to translate on this page.").assertExists()
+        composeRule.onNodeWithTag("translate_stop").assertDoesNotExist()
+        picture("nothing")
+    }
+
+    @Test
+    fun aPrivatePageOffersNoNeverChoices() {
+        launch()
+        say(german)
+        composeRule.runOnUiThread { translation.openDialog(browser.uiState.value.activeTab!!, isPrivate = true) }
+        settle()
+        composeRule.onNodeWithTag("translate_start").assertIsEnabled()
+        composeRule.onNodeWithTag("translate_never_site").assertDoesNotExist()
+        composeRule.onNodeWithTag("translate_never_language").assertDoesNotExist()
+    }
+
+    @Test
+    fun turnedOff_settingsSayWhatListingContacts() {
+        store.save(TranslationSettings(offer = false))
+        launch()
+        composeRule.runOnUiThread { browser.openSettings(SettingsSection.TRANSLATION) }
+        settle()
+        assertEquals(0, translator.listCalls)
+        picture("settings-off")
+        composeRule.onNodeWithTag("translation_list").performScrollTo().performClick()
+        settle()
+        composeRule.onNodeWithText("None yet.").assertExists()
+    }
 }

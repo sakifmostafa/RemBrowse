@@ -400,4 +400,149 @@ class TranslationViewModelTest {
         model.loadDownloaded()
         assertTrue(model.state.downloaded is DownloadedLanguages.Failed)
     }
+
+    // Offering turned off: nothing is fetched before Translate page is opened
+
+    @Test
+    fun turnedOff_theEngineStaysOffUntilTranslatePageIsOpened() = runTest {
+        store.save(TranslationSettings(offer = false))
+        val model = model()
+        model.loadDownloaded()
+        assertEquals(DownloadedLanguages.NotAsked, model.state.downloaded)
+        assertNull("The engine says nothing of pages, so the row isn't grey", model.state.unavailableReason(tab))
+        assertEquals(listOf(false), translator.switches)
+        assertEquals(0, translator.listCalls)
+
+        translator.wakesTo = german
+        model.openDialog(tab)
+        assertEquals(listOf("a"), translator.woken)
+        assertEquals(deEn, model.state.dialog!!.pair)
+        model.translate()
+        assertEquals(1, translator.translations.size)
+        model.loadDownloaded()
+        assertTrue(model.state.downloaded is DownloadedLanguages.Ready)
+    }
+
+    @Test
+    fun turnedOff_aPageThatCantBeTranslatedSaysSoWhenAsked() = runTest {
+        store.save(TranslationSettings(offer = false))
+        translator.wakesTo = null
+        val model = model()
+        model.openDialog(tab)
+        assertNull(model.state.dialog)
+        assertEquals("This page can't be translated.", model.state.notice)
+        assertEquals(0, translator.listCalls)
+        // The engine is on now, but another tab's page came before that
+        model.openDialog(tab.copy(id = "b"))
+        assertEquals(listOf("a", "b"), translator.woken)
+    }
+
+    @Test
+    fun turningItOffAndOnSwitchesTheEngine_exceptUnderATranslatedPage() = runTest {
+        val model = model()
+        assertTrue(translator.switches.isEmpty())
+        model.setOffer(false)
+        model.setOffer(true)
+        assertEquals(listOf(false, true), translator.switches)
+        translator.say("a", done())
+        model.setOffer(false)
+        assertEquals(listOf(false, true), translator.switches)
+        assertFalse("Off from the next start", store.load().offer)
+        model.showOriginal("a")
+        assertEquals(listOf("a"), translator.originals)
+    }
+
+    @Test
+    fun turnedOff_settingsListTheLanguagesWhenAskedTo_orOnceAPageWasTranslated() = runTest {
+        store.save(TranslationSettings(offer = false))
+        val model = model()
+        model.loadDownloaded(evenIfFetched = true)
+        assertEquals(DownloadedLanguages.Ready(emptyList()), model.state.downloaded)
+        store.save(TranslationSettings(offer = false, target = "en"))
+        val later = model()
+        later.loadDownloaded()
+        assertTrue(later.state.downloaded is DownloadedLanguages.Ready)
+    }
+
+    // Nothing to translate
+
+    private fun ready() = working().copy(isEngineReady = true)
+
+    @Test
+    fun aPageWithNothingToTranslateEndsWithAMessage() = runTest {
+        val model = model()
+        translator.say("a", german)
+        model.openDialog(tab)
+        model.translate()
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS - 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(2)
+        assertFalse(model.state.tabs["a"]!!.isTranslating)
+        assertTrue(model.state.tabs["a"]!!.foundNothing)
+        assertNotNull("The open dialog says it", model.state.dialog)
+        assertNull(model.state.notice)
+        assertEquals(TranslateButton.OFFER, model.button())
+    }
+
+    @Test
+    fun aSlowTranslationStillShows() = runTest {
+        val model = model()
+        translator.say("a", german)
+        model.openDialog(tab)
+        model.translate()
+        // Downloading or starting takes as long as it takes: the engine isn't ready yet
+        translator.say("a", working())
+        advanceTimeBy(10 * TranslationViewModel.QUIET_MILLIS)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        model.closeDialog()
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS + 1)
+        assertEquals(TranslationViewModel.NOTHING_TO_TRANSLATE, model.state.notice)
+        translator.say("a", done())
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+        assertNull(model.state.notice)
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS + 1)
+        assertNull(model.state.notice)
+    }
+
+    @Test
+    fun aPageOffScreenIsNotJudged_norTheNextOneByTheTimeOfTheLast() = runTest {
+        var shown = false
+        val model = TranslationViewModel(translator, store, listOf("en-GB"), { network }, this) { shown }
+        translator.say("a", ready())
+        advanceTimeBy(3 * TranslationViewModel.QUIET_MILLIS + 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        shown = true
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS - 2)
+        assertTrue("Only just on screen", model.state.tabs["a"]!!.isTranslating)
+
+        translator.say("a", PageLanguage())
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS - 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(2)
+        assertFalse(model.state.tabs["a"]!!.isTranslating)
+    }
+
+    // Private tabs
+
+    @Test
+    fun nothingAboutAPrivatePageIsKept() = runTest {
+        val model = model()
+        translator.say("a", german)
+        model.openDialog(tab, isPrivate = true)
+        assertNull("No Never translate this site", model.state.dialog!!.site)
+        model.setNeverSite("www.example.de", true)
+        model.setNeverLanguage("de", true)
+        model.setTo("fr")
+        model.translate()
+        assertEquals("It is translated all the same", 1, translator.translations.size)
+        assertEquals(TranslationSettings(), store.load())
+        assertEquals(TranslationSettings(), model.state.settings)
+
+        model.closeDialog()
+        model.setNeverLanguage("de", true)
+        assertEquals("From Settings, or another page", setOf("de"), store.load().neverLanguages)
+    }
 }

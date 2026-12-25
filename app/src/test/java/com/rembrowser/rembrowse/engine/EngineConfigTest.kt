@@ -216,4 +216,13 @@ class EngineConfigTest {
             }
         )
     }
+
+    @Test
+    fun translationsAreOffInTheEngineWhileTheyArentOffered() {
+        assertFalse(EngineConfig.TRANSLATIONS_PREF in EngineConfig.prefsFor(411))
+        assertEquals(false, EngineConfig.prefsFor(411, offerTranslations = false)[EngineConfig.TRANSLATIONS_PREF])
+        EngineConfig.prepare(folder.root, 411, offerTranslations = false)
+        val file = File(folder.root, "geckoview-config.yaml")
+        assertEquals(false, EngineConfig.readWithEngineParser(file)!![EngineConfig.TRANSLATIONS_PREF])
+    }
 }
