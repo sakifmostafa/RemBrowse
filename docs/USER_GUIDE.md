@@ -551,7 +551,7 @@ When a site asks to use your camera, microphone or location, to show notificatio
 * **Allow** and **Block** are remembered for that site; it is not asked again.
 * **Allow this time** lasts while the tab stays on that site, and ends when it moves to another site, closes, or RemBrowse restarts.
 * **×** or Esc (with the card focused) answers no for now, without remembering anything.
-* The buttons ignore taps in the first half second after the card appears or moves, and for another half second after each tap that came too early. So clicks meant for the page can't answer it by accident, however fast they come.
+* The buttons ignore taps in the first half second after the card appears or moves, and each tap in that time, on the card or on the page beside it, starts the half second again. So clicks meant for the page can't answer it by accident, however fast they come.
 * The card names the site in the address bar, even when the request comes from something embedded in that page. A site you allowed is not let in through another site's page.
 * The first time, Android also asks whether RemBrowse itself may use the camera, microphone, location or notifications.
 

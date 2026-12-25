@@ -15,17 +15,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -62,6 +72,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,8 +140,11 @@ class PermissionPromptUiTest {
     private val answers = mutableListOf<Pair<String, PermissionAnswer>>()
     private var focusReturns = 0
 
+    private var inputModes: InputModeManager? = null
+
     private fun showCard(request: PermissionRequest) {
         composeRule.setContent {
+            inputModes = LocalInputModeManager.current
             RemBrowseTheme {
                 PermissionPromptCard(
                     request = request,
@@ -304,6 +318,61 @@ class PermissionPromptUiTest {
         // As after any tap that came too early, the half second starts again
         hold(after = PermissionActionDelayMillis + 50)
         assertEquals("begun in time, it may take as long as it likes", listOf("held" to PermissionAnswer.ALLOW), answers)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aKeyPressedInTheFirstHalfSecondDoesNotAnswerHoweverLongItIsHeld() {
+        composeRule.mainClock.autoAdvance = false
+        showCard(request(setOf(LOCATION), id = "key"))
+        // A button takes no focus while the window is used by touch
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        composeRule.onNodeWithTag("permission_allow").requestFocus().assertIsFocused()
+        fun hold(after: Long, millis: Long) {
+            runFrames(after)
+            // Held as on a keyboard: the key repeats after half a second
+            composeRule.onNodeWithTag("permission_allow").performKeyInput {
+                keyDown(Key.Enter)
+                advanceEventTime(millis)
+                keyUp(Key.Enter)
+            }
+        }
+        hold(after = 250, millis = 50)
+        assertTrue("a key pressed too early answered: $answers", answers.isEmpty())
+
+        // More than half a second after the card came up, but not after that key
+        hold(after = 300, millis = 1_000)
+        assertTrue("a key pressed too early answered as it was let go: $answers", answers.isEmpty())
+
+        hold(after = 50, millis = 1_000)
+        assertEquals("pressed in time, once", listOf("key" to PermissionAnswer.ALLOW), answers)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPressCutOffByAnotherDensityLeavesTheAnswersToAScreenReader() {
+        composeRule.mainClock.autoAdvance = false
+        var scale by mutableStateOf(1f)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(scale)) {
+                RemBrowseTheme {
+                    PermissionPromptCard(request = request(id = "cut"), onAnswer = { id, answer -> answers += id to answer })
+                }
+            }
+        }
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        runFrames(PermissionActionDelayMillis * 2)
+        allow.performTouchInput { down(center) }
+        runFrames(50)
+        // As when the interface size changes, or the window goes to another display
+        scale = 1.25f
+        runFrames(PermissionActionDelayMillis * 2)
+        composeRule.onNodeWithTag("permission_allow").performTouchInput { cancel() }
+        assertTrue("nothing was let go on an answer: $answers", answers.isEmpty())
+
+        runFrames(PermissionActionDelayMillis * 2)
+        allow.performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf("cut" to PermissionAnswer.ALLOW), answers)
     }
 
     @Test
@@ -515,9 +584,8 @@ class PermissionPromptUiTest {
 
     // --- in the whole screen ---
 
-    @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun aSitesRequestAppearsInItsPaneAndAnAnswerReachesTheEngine() {
+    /** The whole screen with a page from meet.example.org in it: the engine, and the page's tab. */
+    private fun showScreen(): Pair<FakeBrowserEngine, String> {
         val engine = FakeBrowserEngine()
         val browserVm = BrowserViewModel(engine, FakeBrowserStateRepository())
         val extVm = ExtensionsViewModel(FakeExtensionManager(), FakeAmoApiClient(), uiScope)
@@ -548,6 +616,13 @@ class PermissionPromptUiTest {
             engine.sessions.getValue(tab).simulatePageLoad("https://meet.example.org/", "Meet", canGoBack = false)
         }
         composeRule.waitForIdle()
+        return engine to tab
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aSitesRequestAppearsInItsPaneAndAnAnswerReachesTheEngine() {
+        val (engine, tab) = showScreen()
         composeRule.onNodeWithTag("permission_prompt").assertDoesNotExist()
 
         val ask = engine.simulatePermissionRequest(tab, "https://meet.example.org", setOf(CAMERA, MICROPHONE))
@@ -562,5 +637,36 @@ class PermissionPromptUiTest {
 
         assertEquals(PermissionAnswer.ALLOW, ask.answer)
         composeRule.onNodeWithTag("permission_prompt").assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun fastTapsOnThePageBesideTheCardKeepItsAnswersWaiting() {
+        val (engine, tab) = showScreen()
+        composeRule.mainClock.autoAdvance = false
+        val ask = engine.simulatePermissionRequest(tab, "https://meet.example.org", setOf(CAMERA, MICROPHONE))
+        // The card slides in while the game under it goes on
+        runFrames(400)
+        val pane = composeRule.onNodeWithTag("browser_pane_0")
+        val inPane = pane.fetchSemanticsNode().boundsInRoot.topLeft
+        val card = composeRule.onNodeWithTag("permission_prompt").fetchSemanticsNode().boundsInRoot
+        val allow = composeRule.onNodeWithTag("permission_allow").fetchSemanticsNode().boundsInRoot
+        fun tap(at: Offset) = pane.performTouchInput { click(at - inPane) }
+
+        repeat(8) {
+            // On the page right below the card, and on the card above its answers
+            tap(Offset(allow.center.x, card.bottom + 6f))
+            runFrames(100)
+            tap(Offset(allow.center.x, allow.top - 6f))
+            runFrames(100)
+        }
+        tap(allow.center)
+        runFrames(100)
+        assertNull("a tap among others answered", ask.answer)
+
+        runFrames(PermissionActionDelayMillis + 50)
+        tap(allow.center)
+        runFrames(100)
+        assertEquals(PermissionAnswer.ALLOW, ask.answer)
     }
 }

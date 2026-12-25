@@ -880,8 +880,10 @@ internal fun Modifier.keepsHeldKeyInPlace(): Modifier = onKeyEvent { it.isHeldPr
 private fun Modifier.ignoresHeldKey(): Modifier = onPreviewKeyEvent { it.isHeldPress() }
 
 /** A repeat of a held key that presses what has the focus. */
-private fun KeyEvent.isHeldPress(): Boolean =
-    type == KeyEventType.KeyDown && nativeKeyEvent.repeatCount > 0 && key in PressingKeys
+private fun KeyEvent.isHeldPress(): Boolean = isPress() && nativeKeyEvent.repeatCount > 0
+
+/** A key goes down, or is held down, that presses what has the focus. */
+internal fun KeyEvent.isPress(): Boolean = type == KeyEventType.KeyDown && key in PressingKeys
 
 private val PressingKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter)
 
