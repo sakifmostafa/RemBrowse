@@ -12,6 +12,7 @@ class ExtensionTabControlTest {
 
     private val tabA = Session("tab-a")
     private val tabB = Session("tab-b")
+    private val privateTab = Session("private")
     private val popup = Session("popup")
 
     private val tabSessions = mutableListOf(tabA, tabB)
@@ -23,6 +24,7 @@ class ExtensionTabControlTest {
         sessions = { tabSessions.toList() },
         register = { session, extension -> registered += session.name to extension },
         tabIdOf = { session -> if (session in tabSessions) session.name else null },
+        mayControl = { extension, session -> session !== privateTab || extension == ALLOWED },
         closeTab = { closed += it },
         selectTab = { selected += it }
     )
@@ -68,22 +70,22 @@ class ExtensionTabControlTest {
 
     @Test
     fun removingABrowserTabClosesItAndIsAllowed() {
-        assertTrue(control.close(tabB))
+        assertTrue(control.close(OTHER, tabB))
         assertEquals(listOf("tab-b"), closed)
         assertTrue(selected.isEmpty())
     }
 
     @Test
     fun aSessionThatIsNotATabIsRefusedAndNothingCloses() {
-        assertFalse(control.close(popup))
-        assertFalse(control.update(popup, active = true))
+        assertFalse(control.close(OTHER, popup))
+        assertFalse(control.update(OTHER, popup, active = true))
         assertTrue(closed.isEmpty())
         assertTrue(selected.isEmpty())
     }
 
     @Test
     fun updatingWithActiveBringsTheTabToTheFront() {
-        assertTrue(control.update(tabA, active = true))
+        assertTrue(control.update(OTHER, tabA, active = true))
         assertEquals(listOf("tab-a"), selected)
         assertTrue(closed.isEmpty())
     }
@@ -91,8 +93,8 @@ class ExtensionTabControlTest {
     @Test
     fun updatingWithoutActiveIsAllowedButSelectsNothing() {
         // A new address alone is loaded by Gecko itself once allowed
-        assertTrue(control.update(tabA, active = null))
-        assertTrue(control.update(tabA, active = false))
+        assertTrue(control.update(OTHER, tabA, active = null))
+        assertTrue(control.update(OTHER, tabA, active = false))
         assertTrue(selected.isEmpty())
         assertTrue(closed.isEmpty())
     }
@@ -100,7 +102,26 @@ class ExtensionTabControlTest {
     @Test
     fun aTabAlreadyClosedIsRefused() {
         tabSessions.remove(tabB)
-        assertFalse(control.close(tabB))
+        assertFalse(control.close(OTHER, tabB))
         assertTrue(closed.isEmpty())
+    }
+
+    @Test
+    fun aPrivateTab_isLeftToTheExtensionsAllowedInPrivateTabs() {
+        tabSessions += privateTab
+        assertFalse(control.update(OTHER, privateTab, active = true))
+        assertFalse(control.close(OTHER, privateTab))
+        assertFalse("Not known which", control.close(null, privateTab))
+        assertTrue(selected.isEmpty() && closed.isEmpty())
+
+        assertTrue(control.update(ALLOWED, privateTab, active = true))
+        assertTrue(control.close(ALLOWED, privateTab))
+        assertEquals(listOf("private"), selected)
+        assertEquals(listOf("private"), closed)
+    }
+
+    private companion object {
+        const val ALLOWED = "vpn@proton.ch"
+        const val OTHER = "other@example.com"
     }
 }

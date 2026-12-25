@@ -1483,7 +1483,8 @@ private fun RailTabItem(
                 )
             }
             if (sound != null) {
-                TabSoundBadge(sound, Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 2.dp).testTag("rail_tab_sound_${tab.id}"))
+                // At the upper corner: the lower one has a private tab's sign
+                TabSoundBadge(sound, Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 2.dp).testTag("rail_tab_sound_${tab.id}"))
             }
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {

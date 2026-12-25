@@ -264,13 +264,14 @@ class TerminalViewModelTest {
     @Test
     fun closingTheTab_endsItsConnection() {
         val host = server(password = "secret")
-        vm.connect("a", TerminalTarget.SavedHost(host.id))
-        vm.connect("b", TerminalTarget.SavedHost(host.id))
-        main.drainUntil("both shells") { status("a") is TerminalStatus.Connected && status("b") is TerminalStatus.Connected }
+        // One after the other, to know whose shell is whose
+        for (tab in listOf("a", "b")) {
+            vm.connect(tab, TerminalTarget.SavedHost(host.id))
+            main.drainUntil("the shell of $tab") { status(tab) is TerminalStatus.Connected }
+        }
 
         vm.retainSessions(setOf("b"))
-        assertTrue(connector.shells.first { it.request.hostname == "home.example" }.closed)
-        assertFalse(connector.shells.last().closed)
+        assertEquals(listOf(true, false), connector.shells.map { it.closed })
     }
 
     @Test

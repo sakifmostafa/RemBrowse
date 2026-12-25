@@ -26,6 +26,10 @@ internal class HttpsUpgrades(private val prefs: SharedPreferences) {
 
     fun wasUpgraded(tabId: String, url: String): Boolean = key(url) in read(tabId)
 
+    /** The http address [url] was in [tabId] before the engine upgraded it and failed; [url] itself if it wasn't. */
+    fun addressAskedFor(tabId: String, url: String): String =
+        if (url.startsWith("https://") && wasUpgraded(tabId, url)) "http://" + url.removePrefix("https://") else url
+
     /** The user asked for [url] as it is written, https included: http is not to be offered for it. */
     fun askedFor(tabId: String, url: String) = write(tabId, read(tabId) - key(url))
 

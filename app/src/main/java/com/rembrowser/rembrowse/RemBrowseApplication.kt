@@ -24,6 +24,7 @@ import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
+import com.rembrowser.rembrowse.engine.GeckoPageZoom
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.MediaArtwork
 import com.rembrowser.rembrowse.engine.SharedPrefsExtensionRestartStore
@@ -32,8 +33,10 @@ import com.rembrowser.rembrowse.service.AndroidMediaOutput
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
 import com.rembrowser.rembrowse.service.MediaPlayback
+import com.rembrowser.rembrowse.util.callLater
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
+import com.rembrowser.rembrowse.viewmodel.TranslatedPage
 import java.io.IOException
 import kotlinx.coroutines.MainScope
 import okhttp3.OkHttp
@@ -102,6 +105,12 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     /** The extensions the engine is restarting (see the class). One for the process, as the engine is. */
     val extensionRestarts: ExtensionRestarts by lazy { ExtensionRestarts(SharedPrefsExtensionRestartStore(this)) }
+
+    /** Sets how large pages are shown (see the class). One for the process, as the engine is. */
+    val pageZoom: GeckoPageZoom by lazy { GeckoPageZoom(geckoRuntime) }
+
+    /** The pages translated lately (see TranslationViewModel). One for the process, as the engine's cache is. */
+    val translatedPages = mutableSetOf<TranslatedPage>()
 
     /** Gives a media key to the media controls; false when there are none. */
     fun onMediaKey(event: KeyEvent): Boolean = mediaOutput.mediaKey(event)
@@ -177,13 +186,4 @@ internal fun keepComposeInputAsTested() {
     // A Compose view with nothing focusable of its own left out of Android's focus search, and
     // Tab handled differently between Compose and the views inside it (pages, terminals)
     ComposeUiFlags.isBypassUnfocusableComposeViewEnabled = false
-}
-
-/** Runs [block] after [millis], unless what this returns is called before. */
-internal fun Handler.callLater(millis: Long, block: () -> Unit): () -> Unit {
-    // One object for both: handed over as a function, each call would wrap it in a Runnable of its
-    // own, and the handler finds what to remove by identity
-    val task = Runnable(block)
-    postDelayed(task, millis)
-    return { removeCallbacks(task) }
 }

@@ -5,23 +5,38 @@
 /* exported PAGE_STYLE, READER_STYLE, styleReader */
 
 // The page itself, while its article is shown: everything but the reader is out of sight, and
-// nothing the page set on its root reaches the reader (a root that doesn't scroll, a filter).
+// nothing the page set on its root or its body reaches the reader (a root that doesn't scroll, a
+// filter). Text that is in the body itself can't be hidden with the elements: it is made
+// invisible, and takes no room.
+// This sheet is put before all of the page's: of all "!important" rules, those in the first layer win.
 const PAGE_STYLE = `
-:root:root:root {
-  all: revert !important;
-  display: block !important;
-  overflow: auto !important;
-  background: none !important;
+@layer rembrowse-reader {
+  :root {
+    all: revert !important;
+    display: block !important;
+    overflow: auto !important;
+    background: none !important;
+  }
+  :root > body {
+    all: revert !important;
+    display: block !important;
+    margin: 0 !important;
+    visibility: hidden !important;
+    font-size: 0 !important;
+  }
+  :root::before, :root::after, :root > body::before, :root > body::after { content: none !important; }
+  :root > :not(body), :root > body > :not(rembrowse-reader) { display: none !important; }
 }
-:root:root:root > :not(rembrowse-reader) { display: none !important; }
-:root:root:root > rembrowse-reader { display: block !important; }
 `;
 
-// Text on each background is at least 7:1, links at least 4.5:1.
+// Text on each background is at least 7:1, links at least 4.5:1. The article lies on top of what the
+// page shows all the same: an element with a shadow root can insist on being seen.
 const READER_STYLE = `
 :host {
   all: initial !important;
   display: block !important;
+  position: relative !important;
+  z-index: 2147483647 !important;
 }
 .paper {
   --paper: #ffffff; --ink: #1f1f23; --faint: #55555e; --line: #d9d9de; --link: #7b1e3a; --block: #f3f3f5;
@@ -77,7 +92,7 @@ pre code { padding: 0; font-size: 1em; background: none; }
 .scrolls { overflow-x: auto; margin-bottom: 1.1em; }
 .scrolls > * { margin-bottom: 0; }
 pre { width: max-content; min-width: 100%; box-sizing: border-box; }
-table { border-collapse: collapse; font-size: .9em; }
+table { border-collapse: collapse; font: inherit; font-size: .9em; color: inherit; white-space: inherit; }
 th, td { padding: .4em .6em; border: 1px solid var(--line); text-align: start; vertical-align: top; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 @media print {

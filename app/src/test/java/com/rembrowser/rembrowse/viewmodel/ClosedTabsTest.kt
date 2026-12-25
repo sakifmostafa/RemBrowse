@@ -203,4 +203,13 @@ class ClosedTabsTest {
         assertTrue(browser(FakeBrowserEngine()).closedTabs.value.isEmpty())
         assertTrue(store.saved.isEmpty())
     }
+
+    @Test
+    fun aTabThatOnlySecureConnectionsStopped_comesBackWithItsHttpAddress() {
+        openPages("a", "b")
+        engine.upgradedTabs += idOf("b")
+        viewModel.closeTab(idOf("b"))
+        val reopened = viewModel.reopenClosedTab()!!
+        assertEquals(listOf("http://b.example/"), engine.sessions.getValue(reopened).loadedUrls)
+    }
 }

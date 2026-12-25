@@ -12,6 +12,13 @@
 -keep class org.mozilla.geckoview.** { *; }
 -keep class org.mozilla.gecko.** { *; }
 
+# GeckoView writes the address of every page it opens to the log, those of private tabs too, and a
+# bug report takes the log along. Notes for debugging have no place in a release.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
+
 # SnakeYAML (a GeckoView dependency) refers to desktop-Java bean classes that Android does not
 # have. That code path is never reached on Android.
 -dontwarn java.beans.**

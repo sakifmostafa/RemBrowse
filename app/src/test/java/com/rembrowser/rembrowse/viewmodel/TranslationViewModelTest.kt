@@ -483,7 +483,7 @@ class TranslationViewModelTest {
 
     // Nothing to translate
 
-    private fun ready() = working().copy(isEngineReady = true)
+    private fun ready(pair: LanguagePair = deEn) = working(pair).copy(isEngineReady = true)
 
     @Test
     fun aPageWithNothingToTranslateEndsWithAMessage() = runTest {
@@ -500,6 +500,108 @@ class TranslationViewModelTest {
         assertNotNull("The open dialog says it", model.state.dialog)
         assertNull(model.state.notice)
         assertEquals(TranslateButton.OFFER, model.button())
+    }
+
+    /** The engine puts what it has in its cache on the page without a word. */
+    @Test
+    fun aPageTranslatedAgainCountsAsTranslated_thoughTheEngineDoesntSaySo() = runTest {
+        val model = model()
+        translator.say("a", done())
+        model.showOriginal("a")
+        translator.say("a", german)
+        model.openDialog(tab)
+        model.translate()
+        translator.say("a", ready())
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+        assertNull(model.state.dialog)
+        translator.say("a", ready().copy(isForeign = false))
+        assertEquals("What it says later changes nothing", TranslateButton.TRANSLATED, model.button())
+
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS + 1)
+        assertNull(model.state.notice)
+        translator.say("a", german)
+        assertEquals("Shown as it was", TranslateButton.OFFER, model.button())
+        translator.say("a", ready(LanguagePair("de", "fr")))
+        advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
+        assertTrue("Never seen to work", model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS)
+        assertEquals(TranslationViewModel.NOTHING_TO_TRANSLATE, model.state.notice)
+    }
+
+    /** Its text can't come from the cache, so it isn't called translated before anything shows. */
+    @Test
+    fun anotherPageInTheSameLanguages_isWaitedForLikeTheFirst() = runTest {
+        var page = "https://www.example.de/seite"
+        val model = TranslationViewModel(
+            translator, store, listOf("en-GB"), { network }, this, pageIn = { _, pair -> TranslatedPage(page, pair) }
+        )
+        translator.say("a", done())
+
+        page = "https://www.example.de/andere"
+        translator.say("a", PageLanguage())
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.QUIET_MILLIS - 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        advanceTimeBy(2)
+        assertEquals(TranslationViewModel.NOTHING_TO_TRANSLATE, model.state.notice)
+
+        // The first one again, in another tab
+        page = "https://www.example.de/seite"
+        translator.say("b", ready())
+        advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
+        assertFalse(model.state.tabs["b"]!!.isTranslating)
+        assertTrue(model.state.tabs["b"]!!.isFromCache)
+    }
+
+    /** A page can give itself another address without the engine saying anything new of it. */
+    @Test
+    fun aPageWhoseAddressChangedWhileTranslated_isKnownWhenTranslatedAgain() = runTest {
+        var page = "https://www.example.de/seite"
+        val model = TranslationViewModel(
+            translator, store, listOf("en-GB"), { network }, this, pageIn = { _, pair -> TranslatedPage(page, pair) }
+        )
+        translator.say("a", done())
+        page = "https://www.example.de/seite/2"
+        model.showOriginal("a")
+        translator.say("a", german)
+        translator.say("a", ready())
+        advanceTimeBy(TranslationViewModel.CACHED_MILLIS + 1)
+        assertEquals(TranslateButton.TRANSLATED, model.button())
+        assertNull(model.state.notice)
+    }
+
+    @Test
+    fun aPrivatePageIsForgottenWithItsTab() = runTest {
+        val pages = mutableSetOf<TranslatedPage>()
+        val model = TranslationViewModel(
+            translator, store, listOf("en-GB"), { network }, this, translatedPages = pages,
+            pageIn = { tabId, pair -> TranslatedPage("https://www.example.de/$tabId", pair, tabId.takeIf { it == "private" }) }
+        )
+        translator.say("a", done())
+        translator.say("private", done())
+        assertEquals(2, pages.size)
+        translator.onPageChanged("private", null)
+        assertEquals(listOf("https://www.example.de/a"), pages.map { it.address })
+        translator.onPageChanged("a", null)
+        assertEquals("Its text can still be in the engine's cache", 1, pages.size)
+        assertNull(model.state.notice)
+    }
+
+    @Test
+    fun aPageTranslatedAgainOffScreen_isWaitedForUntilItIsSeen() = runTest {
+        var shown = true
+        val model = TranslationViewModel(translator, store, listOf("en-GB"), { network }, this) { shown }
+        translator.say("a", done())
+        translator.say("a", PageLanguage())
+        shown = false
+        translator.say("a", ready())
+        advanceTimeBy(5 * TranslationViewModel.CACHED_MILLIS + 1)
+        assertTrue(model.state.tabs["a"]!!.isTranslating)
+        shown = true
+        advanceTimeBy(2 * TranslationViewModel.CACHED_MILLIS)
+        assertEquals(TranslateButton.TRANSLATED, model.button())
     }
 
     @Test

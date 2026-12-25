@@ -96,6 +96,7 @@ import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ReaderState
+import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
@@ -1585,15 +1586,19 @@ fun RemBrowseScreen(
             onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
             onDeleteFolder = browserViewModel::deleteBookmarkFolder,
             readingList = readingListViewModel?.let { list ->
+                // Kept, so not for a page that opens in a private tab
+                val markRead = { entry: ReadingListEntry ->
+                    if (browserState.activeTab?.isPrivate != true) list.setRead(entry.id, true)
+                }
                 ReadingListSection(
                     entries = readingList,
                     onOpen = { entry ->
-                        list.setRead(entry.id, true)
+                        markRead(entry)
                         browserViewModel.openBookmark(entry.url)
                         closeTabSwitcher()
                     },
                     onOpenInNewTab = { entry ->
-                        list.setRead(entry.id, true)
+                        markRead(entry)
                         browserViewModel.openBookmarkInNewTab(entry.url)
                         closeTabSwitcher()
                     },

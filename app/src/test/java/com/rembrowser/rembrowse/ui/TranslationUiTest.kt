@@ -37,6 +37,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.LanguagePair
 import com.rembrowser.rembrowse.model.PageLanguage
 import com.rembrowser.rembrowse.model.PersistedBrowserState
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.TranslationSettings
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
@@ -70,6 +71,7 @@ class TranslationUiTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val engine = FakeBrowserEngine()
     private val translator = FakePageTranslator()
     private val store = InMemoryTranslationStore()
     private var network = NetworkKind.UNMETERED
@@ -85,7 +87,7 @@ class TranslationUiTest {
     private fun launch(dark: Boolean = false, url: String = "https://www.example.de/seite") {
         translator.sizes[pair] = 23L * 1024 * 1024
         browser = BrowserViewModel(
-            FakeBrowserEngine(),
+            engine,
             FakeBrowserStateRepository(PersistedBrowserState(
                 tabs = listOf(BrowserTab(id = "t", url = url, title = "Die Gezeiten")), paneTabIds = listOf("t")
             ))
@@ -166,6 +168,24 @@ class TranslationUiTest {
         settle()
         assertEquals(listOf("t"), translator.originals)
         composeRule.onNodeWithTag("translate_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun onAPhone_anOpenReaderHasTheOnePlaceBesideTheAddress() {
+        fun reader(state: ReaderState) {
+            composeRule.runOnUiThread { engine.sessions.getValue("t").simulateReader(state) }
+            settle()
+        }
+        launch()
+        reader(ReaderState.AVAILABLE)
+        composeRule.onNodeWithTag("reader_button").assertIsDisplayed()
+        say(german)
+        composeRule.onNodeWithTag("translate_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("reader_button").assertDoesNotExist()
+        reader(ReaderState.OPEN)
+        composeRule.onNodeWithTag("translate_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("reader_button").assertIsDisplayed().performClick()
+        assertEquals(listOf("t"), engine.readersClosed)
     }
 
     @Test

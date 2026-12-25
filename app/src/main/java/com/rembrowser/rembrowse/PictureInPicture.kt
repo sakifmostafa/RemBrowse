@@ -44,8 +44,9 @@ internal interface PictureInPictureWindow {
 /**
  * Android's picture-in-picture window: the activity itself, shrunk to a video. Two ways in:
  *
- * - A video that fills the screen and plays goes in by itself when the user leaves RemBrowse.
- *   Its page already has the whole window, so there is nothing else to hide.
+ * - A video that fills the screen and plays goes in by itself when the user leaves RemBrowse,
+ *   unless its tab is private. Its page already has the whole window, so there is nothing else to
+ *   hide.
  * - "Picture-in-picture" in a video's menu. Its page isn't fullscreen, so the engine draws the
  *   video a second time, alone ([com.rembrowser.rembrowse.engine.GeckoVideoWindow]), over
  *   everything else.
@@ -144,9 +145,7 @@ internal class ActivityPictureInPictureWindow(private val activity: ComponentAct
     }
 
     internal fun paramsFor(video: ShrinkableVideo?): PictureInPictureParams {
-        val params = PictureInPictureParams.Builder()
-            // Only what plays: a paused video is left behind, as in other apps
-            .setAutoEnterEnabled(video?.playing == true)
+        val params = PictureInPictureParams.Builder().setAutoEnterEnabled(video?.shrinksByItself == true)
         if (video != null) {
             val (width, height) = video.shape
             params.setAspectRatio(Rational(width, height)).setActions(if (video.ended) emptyList() else listOf(playOrPause(video)))

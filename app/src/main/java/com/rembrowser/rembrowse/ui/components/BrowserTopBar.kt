@@ -291,9 +291,10 @@ fun BrowserTopBar(
         }
 
         val reader = activeTab?.takeIf { it.isWebPage && !uiState.isAddressBarFocused }?.reader ?: ReaderState.NONE
-        // On a phone there is room for one button beside the site's name: the page has to be understood
-        // first, and Reader view is in the menu too
-        val showReader = reader != ReaderState.NONE && !(compact && translateButton != TranslateButton.HIDDEN)
+        // On a phone there is room for one button beside the site's name. The page has to be understood
+        // first, but an open reader is to be closed from there. Both are in the menu too.
+        val offersTranslation = translateButton != TranslateButton.HIDDEN && !(compact && reader == ReaderState.OPEN)
+        val showReader = reader != ReaderState.NONE && !(compact && offersTranslation)
         // The reader's button lies over the address bar's end, not in it: the bar's rounded shape
         // is lower than a finger needs
         Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
@@ -314,7 +315,7 @@ fun BrowserTopBar(
             compact = compact,
             onNavigateTo = onNavigateTo,
             onSelectTab = onSelectTab,
-            translateButton = translateButton,
+            translateButton = if (offersTranslation) translateButton else TranslateButton.HIDDEN,
             onTranslate = onTranslate ?: {},
             endRoom = if (showReader) ReaderButtonRoom else 0.dp,
             modifier = Modifier.fillMaxWidth()

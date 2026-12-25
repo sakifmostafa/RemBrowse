@@ -1657,6 +1657,22 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun aPageIsOnScreen_inAPane_andNotUnderAnotherOne() {
+        val (reddit, youtube, news) = redditBesideYouTube()
+        fun seen() = listOf(reddit, youtube, news).filter(viewModel::isPageOnScreen)
+        assertEquals(listOf(reddit, youtube), seen())
+
+        engine.sessions.getValue(youtube).simulateFullScreen(true)
+        assertEquals("The other pane is under the fullscreen page", listOf(youtube), seen())
+        engine.sessions.getValue(youtube).simulateFullScreen(false)
+
+        viewModel.setPictureInPicture(reddit)
+        assertEquals("The small window shows one video and nothing else", listOf(reddit), seen())
+        viewModel.setPictureInPicture(null)
+        assertEquals(listOf(reddit, youtube), seen())
+    }
+
+    @Test
     fun fullscreen_endsWhenTheTabClosesOrItsPaneShowsSomethingElse() {
         val (reddit, youtube, news) = redditBesideYouTube()
 

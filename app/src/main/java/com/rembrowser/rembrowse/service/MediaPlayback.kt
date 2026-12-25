@@ -40,7 +40,8 @@ data class NowPlaying(
                 pageUrl = tab.pageUrl.takeUnless { media.isPrivate },
                 playing = media.playing,
                 actions = media.actions,
-                position = media.position,
+                // How long it is may give away what it is
+                position = media.position.takeUnless { media.isPrivate },
                 ended = media.presence == MediaPresence.ENDED
             )
         }
@@ -291,7 +292,7 @@ class MediaPlayback(
         hideLater(Hiding(shown.tabId, ended).takeUnless { it.tabId in playing || it.tabId in interrupted })
         // Its page may be another one already, which isn't what played
         val now = current?.takeIf { ended && it.tabId == shown.tabId }
-            ?.copy(playing = false, actions = emptySet(), position = shown.media.position, ended = true)
+            ?.copy(playing = false, actions = emptySet(), position = NowPlaying.of(shown).position, ended = true)
             ?: NowPlaying.of(shown)
         if (now == current) return
         current = now

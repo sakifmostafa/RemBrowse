@@ -17,7 +17,7 @@ object UrlResolver {
     private val SPECIAL_SCHEME_REGEX =
         Regex("^(about|file|resource|data|blob|moz-extension|view-source):.*", RegexOption.IGNORE_CASE)
     private val LOCAL_HOST_REGEX =
-        Regex("^(localhost|\\d{1,3}(\\.\\d{1,3}){3})(:\\d+)?([/?#].*)?$", RegexOption.IGNORE_CASE)
+        Regex("^(([a-z0-9-]+\\.)*localhost|\\d{1,3}(\\.\\d{1,3}){3})(:\\d+)?([/?#].*)?$", RegexOption.IGNORE_CASE)
 
     // Labels may contain any letter or digit (IDN hosts), but the last label must look like a
     // TLD (letters only, 2+ chars) so "3.14" or "v1.2" are treated as searches, not hosts.

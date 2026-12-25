@@ -81,4 +81,13 @@ class HttpsUpgradesTest {
         assertFalse(HttpsUpgrades.couldBeForWantOfHttps(WebRequestError.ERROR_OFFLINE))
         assertFalse(HttpsUpgrades.couldBeForWantOfHttps(WebRequestError.ERROR_UNKNOWN_HOST))
     }
+
+    @Test
+    fun theAddressAskedFor_isTheHttpOneOfAnUpgrade() {
+        upgrades.upgraded("a", "https://old.example/page?q=1#part")
+        assertEquals("http://old.example/page?q=1#part", upgrades.addressAskedFor("a", "https://old.example/page?q=1#part"))
+        assertEquals("https://old.example/other", upgrades.addressAskedFor("a", "https://old.example/other"))
+        assertEquals("https://old.example/page?q=1", upgrades.addressAskedFor("b", "https://old.example/page?q=1"))
+        assertEquals("rem://settings", upgrades.addressAskedFor("a", "rem://settings"))
+    }
 }

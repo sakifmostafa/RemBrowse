@@ -371,6 +371,12 @@ class FakeBrowserEngine : BrowserEngine {
         httpsOnly = enabled
     }
 
+    /** Tabs whose https address the engine made of an http one. */
+    val upgradedTabs = mutableSetOf<String>()
+
+    override fun addressAskedFor(tabId: String, url: String): String =
+        if (tabId in upgradedTabs) url.replaceFirst("https://", "http://") else url
+
     override fun setEnhancedPrivacy(enabled: Boolean) {
         enhancedPrivacy = enabled
     }

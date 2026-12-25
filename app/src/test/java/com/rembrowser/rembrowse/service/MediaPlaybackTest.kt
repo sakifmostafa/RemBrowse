@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.service
 
 import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.MediaPosition
 import com.rembrowser.rembrowse.model.MediaPresence
 import com.rembrowser.rembrowse.model.TabMedia
 import org.junit.Assert.assertEquals
@@ -381,7 +382,10 @@ class MediaPlaybackTest {
     fun aPrivateTabSaysNothingOfItself() {
         tabs["p"] = MediaTab(
             "p",
-            TabMedia(playing = true, title = "Secret", artist = "Someone", artworkUrl = "https://secret.example/a.png", isPrivate = true),
+            TabMedia(
+                playing = true, title = "Secret", artist = "Someone", artworkUrl = "https://secret.example/a.png",
+                position = MediaPosition(duration = 5400.0, position = 61.0, rate = 1.0, atMillis = 0), isPrivate = true
+            ),
             pageTitle = "Secret page",
             pageUrl = "https://secret.example/"
         )
@@ -391,7 +395,13 @@ class MediaPlaybackTest {
         assertEquals("", shown.subtitle)
         assertNull(shown.artworkUrl)
         assertNull(shown.pageUrl)
+        assertNull("Its length may say what it is", shown.position)
         assertFalse(shown.toString().contains("secret", ignoreCase = true))
+
+        tabs["p"] = tabs.getValue("p").let { it.copy(media = it.media.copy(playing = false, presence = MediaPresence.ENDED)) }
+        report()
+        assertEquals(true, output.shown?.ended)
+        assertNull("Nor when it is over", output.shown?.position)
     }
 
     @Test

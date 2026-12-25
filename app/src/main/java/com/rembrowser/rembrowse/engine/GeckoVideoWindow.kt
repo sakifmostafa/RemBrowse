@@ -137,8 +137,10 @@ internal class GeckoVideoSessions(private val runtime: GeckoRuntime) : VideoSess
             override fun onCrash(session: GeckoSession) = onGone(session)
             override fun onKill(session: GeckoSession) = onGone(session)
         }
-        // Loads nothing: the engine puts the video into the session's empty page
         session.open(runtime)
+        // The engine puts the video into the session's first, empty page, and draws that page only
+        // once it has been loaded. Loading it keeps the page, and with it the video.
+        session.loadUri("about:blank")
         session.setActive(true)
         return session
     }

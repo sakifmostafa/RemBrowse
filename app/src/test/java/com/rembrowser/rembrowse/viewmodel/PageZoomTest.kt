@@ -156,4 +156,15 @@ class PageZoomTest {
         assertEquals(mapOf("example.com" to 110), zoomed.settings.siteZoom)
         assertEquals(state.privateZoom, zoomed.privateZoom)
     }
+
+    @Test
+    fun aBrowserThatHandedOver_leavesTheZoomToTheNewerOne() {
+        val engine = FakeBrowserEngine()
+        val old = BrowserViewModel(engine, FakeBrowserStateRepository())
+        old.navigatePane(0, "https://example.com/")
+        old.handOver()
+        val before = engine.pageZoom
+        old.zoomPage(ZoomChange.LARGER)
+        assertEquals(before, engine.pageZoom)
+    }
 }

@@ -26,9 +26,10 @@ import org.mozilla.geckoview.WebExtension
  * (a sign-in or welcome tab) or bring one to the front.
  *
  * Gecko has already checked the call before asking (the tab id, the `tabs` permission where
- * one is needed, and for `tabs.update` that the address may be loaded), so nothing is added on
- * top: a request for one of the browser's tabs is allowed, and one for a session that is not a
- * tab (an extension's popup) is refused.
+ * one is needed, and for `tabs.update` that the address may be loaded), but not whether the tab is
+ * a private one and the extension kept out of those ([mayControl]). A request for any other of the
+ * browser's tabs is allowed, and one for a session that is not a tab (an extension's popup) is
+ * refused.
  * - `onCloseTab` closes the tab as the user closing it would ([closeTab]): its pane, in a split
  *   view too, takes another tab. The close is posted to the main thread, and Gecko passes its
  *   answer on through two posts of its own, so the tab goes (and `tabs.onRemoved` fires) just
@@ -47,6 +48,7 @@ internal class ExtensionTabControl<S : Any, E : Any>(
     private val register: (session: S, extension: E) -> Unit,
     /** The tab [S] belongs to, or null when it is not one of the browser's tabs. */
     private val tabIdOf: (S) -> String?,
+    private val mayControl: (extension: E?, session: S) -> Boolean,
     private val closeTab: (tabId: String) -> Unit,
     private val selectTab: (tabId: String) -> Unit
 ) {
@@ -65,19 +67,22 @@ internal class ExtensionTabControl<S : Any, E : Any>(
         extensions.forEach { register(session, it) }
     }
 
-    /** `tabs.remove` for [session]'s tab. True (allowed) when it is one of the browser's tabs. */
-    fun close(session: S): Boolean {
-        val tabId = tabIdOf(session) ?: return false
+    /** `tabs.remove` by [extension] for [session]'s tab. True when it is allowed. */
+    fun close(extension: E?, session: S): Boolean {
+        val tabId = tabIdFor(extension, session) ?: return false
         closeTab(tabId)
         return true
     }
 
-    /** `tabs.update` for [session]'s tab with [active]. True (allowed) when it is one of the browser's tabs. */
-    fun update(session: S, active: Boolean?): Boolean {
-        val tabId = tabIdOf(session) ?: return false
+    /** `tabs.update` by [extension] for [session]'s tab with [active]. True when it is allowed. */
+    fun update(extension: E, session: S, active: Boolean?): Boolean {
+        val tabId = tabIdFor(extension, session) ?: return false
         if (active == true) selectTab(tabId)
         return true
     }
+
+    private fun tabIdFor(extension: E?, session: S): String? =
+        tabIdOf(session)?.takeIf { mayControl(extension, session) }
 }
 
 /** Connects [ExtensionTabControl] to GeckoView and the browser's tabs. */
@@ -106,20 +111,23 @@ internal object GeckoExtensionTabs {
                     .onFailure { Log.w(TAG, "Couldn't let ${extension.id} control tabs", it) }
             },
             tabIdOf = engine::tabIdOf,
+            mayControl = { extension, session ->
+                !session.settings.usePrivateMode || extension?.metaData?.allowedInPrivateBrowsing == true
+            },
             // Posted, so Gecko's own call finishes first; tabs.remove settles just after the tab goes
             closeTab = { tabId -> mainHandler.post { closeTab(tabId) } },
             selectTab = selectTab
         )
         delegate = object : WebExtension.SessionTabDelegate {
             override fun onCloseTab(source: WebExtension?, session: GeckoSession): GeckoResult<AllowOrDeny> =
-                GeckoResult.fromValue(if (control.close(session)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                GeckoResult.fromValue(if (control.close(source, session)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
 
             override fun onUpdateTab(
                 source: WebExtension,
                 session: GeckoSession,
                 details: WebExtension.UpdateTabDetails
             ): GeckoResult<AllowOrDeny> =
-                GeckoResult.fromValue(if (control.update(session, details.active)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                GeckoResult.fromValue(if (control.update(source, session, details.active)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
         }
         engine.onGeckoSessionCreated = { session ->
             if (Looper.myLooper() == Looper.getMainLooper()) {

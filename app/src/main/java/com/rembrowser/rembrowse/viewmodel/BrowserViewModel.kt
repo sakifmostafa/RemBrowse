@@ -868,7 +868,7 @@ class BrowserViewModel(
         if (!tab.canBeReopened) return
         val closed = ClosedTab(
             id = tab.id,
-            url = tab.url,
+            url = engine.addressAskedFor(tab.id, tab.url),
             title = tab.title,
             index = index,
             desktopMode = tab.desktopMode,
@@ -1276,6 +1276,13 @@ class BrowserViewModel(
         if (pictureInPictureTabId == tabId) return
         pictureInPictureTabId = tabId
         syncSessions()
+    }
+
+    /** Whether the page in [tabId] is on screen: in a pane, and not under a fullscreen page or a small window's video. */
+    fun isPageOnScreen(tabId: String): Boolean {
+        val state = _uiState.value
+        val coveredBy = pictureInPictureTabId ?: state.fullscreenTabId
+        return tabId in state.paneTabIds && (coveredBy == null || coveredBy == tabId)
     }
 
     fun showVideoNotice(notice: VideoNotice) {
@@ -1965,6 +1972,8 @@ class BrowserViewModel(
         val settings = changed.settings
         val saved = _uiState.value.settings
         _uiState.update { it.copy(settings = settings, privateZoom = changed.privateZoom) }
+        // The engine has one zoom for the process, and a newer browser's is in it by then
+        if (handedOver) return
         engine.setPageZoom(settings.pageZoom, settings.siteZoom, changed.privateZoom)
         if (settings != saved) persistCurrentState()
     }
@@ -2564,11 +2573,10 @@ class BrowserViewModel(
         val state = _uiState.value
         val visibleIds = state.visibleTabIds.toSet()
         // Fullscreen ends with the tab, or when its pane goes on to show something else
-        var fullscreenId = state.fullscreenTabId
+        val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId !in visibleIds) {
             engine.getSession(fullscreenId)?.exitFullScreen()
             _uiState.update { it.copy(fullscreenTabId = null) }
-            fullscreenId = null
         }
         val activeId = state.activeTabId
         val tabIds = state.tabs.map { it.id }.toSet()
@@ -2600,8 +2608,7 @@ class BrowserViewModel(
             // page, and not while the whole window is away, unless Settings keeps the pages on
             // screen running then. A call keeps running wherever it is.
             val windowCounts = windowShown || state.settings.keepPagesRunningInBackground
-            val coveredBy = pictureInPictureTabId ?: fullscreenId
-            val seen = inPane && windowCounts && (coveredBy == null || tab.id == coveredBy)
+            val seen = windowCounts && isPageOnScreen(tab.id)
             session.setVisible(seen || tab.id in recordingTabIds)
             // What plays goes on in an inactive page too. It is no reason to keep one active: a
             // video nobody sees would keep the screen on over other apps, and go on being decoded.

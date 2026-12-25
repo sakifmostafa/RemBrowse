@@ -38,11 +38,15 @@ class GeckoSiteNotificationsTest {
 
     /** What each page was told, in order: "shown <title>" or "dismissed <title>". */
     private val told = mutableListOf<String>()
+    private var postedWhenTold = 0
 
     private val notifications = GeckoSiteNotifications(
         app,
         Activity::class.java,
-        tellShown = { told += "shown ${it.title}" },
+        tellShown = {
+            told += "shown ${it.title}"
+            postedWhenTold = posted()
+        },
         tellNotShown = { told += "dismissed ${it.title}" }
     )
 
@@ -114,13 +118,10 @@ class GeckoSiteNotificationsTest {
     fun withAnIconThePageIsToldOnlyOnceTheNotificationIsPosted() {
         notifications.onShowNotification(webNotification("With icon", imageUrl = PIXEL_PNG))
 
-        // The icon is still loading: nothing is posted yet, so the page has heard nothing
-        assertEquals(0, posted())
-        assertEquals(emptyList<String>(), told)
-
         idleMainUntil { told.isNotEmpty() }
-        assertEquals(1, posted())
         assertEquals(listOf("shown With icon"), told)
+        assertEquals(1, postedWhenTold)
+        assertNotNull("Posted before its icon was there", shown().getLargeIcon())
     }
 
     @Test

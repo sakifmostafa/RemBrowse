@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.model.ShrinkableVideo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,5 +26,12 @@ class ActivityPictureInPictureWindowTest {
         assertEquals(listOf("Pause"), buttons(video))
         assertEquals(listOf("Play"), buttons(video.copy(playing = false)))
         assertTrue(buttons(video.copy(playing = false, ended = true)).isEmpty())
+    }
+
+    @Test
+    fun leavingRemBrowse_opensItForAPlayingVideo_butNotForAPrivateTabs() {
+        assertTrue(window.paramsFor(video).isAutoEnterEnabled)
+        assertFalse(window.paramsFor(video.copy(playing = false)).isAutoEnterEnabled)
+        assertFalse(window.paramsFor(video.copy(isPrivate = true)).isAutoEnterEnabled)
     }
 }

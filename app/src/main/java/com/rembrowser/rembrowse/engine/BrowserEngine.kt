@@ -266,6 +266,13 @@ interface BrowserEngine {
      */
     fun setHttpsOnly(enabled: Boolean) {}
 
+    /**
+     * The address that led to [url] in [tabId]: the http one when only secure connections are
+     * allowed and its https one couldn't be loaded. Opened again, it gives the same page with its
+     * way on, which the https address alone would not.
+     */
+    fun addressAskedFor(tabId: String, url: String): String = url
+
     /** The tabs there are at the start: what the engine kept of any other is dropped. */
     fun onTabsRestored(tabIds: Set<String>) {}
 

@@ -30,6 +30,7 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.util.ErrorPages
+import com.rembrowser.rembrowse.util.callLater
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import com.rembrowser.rembrowse.util.PrivateAddress
@@ -456,7 +457,9 @@ class GeckoBrowserEngine(
     /** Asks Android for the app's camera, microphone and location permissions; null asks for none. */
     androidPermissions: AndroidPermissionRequester? = null,
     /** Puts pictures that pages copy themselves on the clipboard; null refuses them. */
-    private val pageImageClipboard: PageImageClipboard? = null
+    private val pageImageClipboard: PageImageClipboard? = null,
+    /** The process's one (see the class); null makes one, for the tests. */
+    providedPageZoom: GeckoPageZoom? = null
 ) : BrowserEngine, OwnVideo {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -485,6 +488,22 @@ class GeckoBrowserEngine(
     private var httpsOnly = false
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
 
+    private val privateDataSweep = PrivateDataSweep(
+        after = mainHandler::callLater,
+        isPrivateSessionOpen = { sessions.values.any { it.session.settings.usePrivateMode } },
+        openBlank = { onOpen ->
+            val settings = GeckoSessionSettings.Builder().usePrivateMode(true).build()
+            GeckoSession(settings).run {
+                progressDelegate = object : GeckoSession.ProgressDelegate {
+                    // Of the blank page the engine reports for every new window
+                    override fun onPageStop(session: GeckoSession, success: Boolean) = onOpen()
+                }
+                open(runtime)
+                ::close
+            }
+        }
+    )
+
     /** Shows a page's video by itself, for picture-in-picture. */
     val videoWindow = GeckoVideoWindow(GeckoVideoSessions(runtime))
 
@@ -501,7 +520,7 @@ class GeckoBrowserEngine(
     /** The page menu helper once it is installed (main thread only); null until then, or if it failed. */
     private var pageMenuHelper: WebExtension? = null
 
-    private val pageZoom = GeckoPageZoom(runtime)
+    private val pageZoom = providedPageZoom ?: GeckoPageZoom(runtime)
 
     private val readerView = GeckoReaderView()
 
@@ -534,8 +553,8 @@ class GeckoBrowserEngine(
         if (adopt) adoptionArmed = false
 
         val settings = GeckoSessionSettings.Builder()
-            // Gecko keeps what private sessions store in memory, shared between them, and drops
-            // it when the last one closes: closeSession is all that takes
+            // Private sessions share what they store, and Gecko drops it when the last one closes
+            // (see PrivateDataSweep)
             .usePrivateMode(isPrivate)
             .useTrackingProtection(true)
             .userAgentMode(
@@ -1085,6 +1104,7 @@ class GeckoBrowserEngine(
             readerView.forget(tabId, handle.listener)
             handle.close()
             onSessionClosed?.invoke(handle.session)
+            if (handle.session.settings.usePrivateMode) privateDataSweep.sessionClosed()
         }
     }
 
@@ -1096,6 +1116,8 @@ class GeckoBrowserEngine(
     }
 
     override fun onTabsRestored(tabIds: Set<String>) = upgrades.keepOnly(tabIds)
+
+    override fun addressAskedFor(tabId: String, url: String): String = upgrades.addressAskedFor(tabId, url)
 
     override fun setHttpsOnly(enabled: Boolean) {
         httpsOnly = enabled

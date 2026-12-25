@@ -93,7 +93,7 @@ The address stays the article's own, so bookmarks, history and sharing work as u
 
 **More → Page tools → Add to reading list** saves the page you are on to read later, and **Add link to reading list** in a link's menu saves the link without opening it. The command palette has both the list and **Add to reading list**.
 
-The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read; the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
+The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read (not from a private tab); the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
 
 The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
 
@@ -219,9 +219,10 @@ Many links carry extra parts that only say where a click came from, such as `utm
 
 * **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab. Private tabs don't come back after a restart.
 * **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.
-* **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, and anything you share or send to another device yourself.
+* **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, pages you add to the reading list, anything you share or send to another device yourself, and the last picture or screenshot you copied, until you copy another. A site you let through with **Open anyway** (see **Use secure connections only**) stays let through in private tabs until RemBrowse restarts.
 * **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
 * Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is open.
+* **Password managers**: one you have set up in Android works in private tabs too. It is told which site you are on when you select a sign-in field, and may offer to save what you type.
 * **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions).
 
 ---
@@ -284,7 +285,7 @@ To leave, press **Back** or **Esc**, or the page's own button. The split comes b
 
 ### Picture-in-picture
 
-Leave RemBrowse while a video plays in fullscreen, and it shrinks into a small window over your other apps, with a play and pause button. For a video that isn't fullscreen, right-click it (or long-press it) while it plays and choose **Picture-in-picture**. Sites with a right-click menu of their own, such as YouTube, show theirs instead: use fullscreen there.
+Leave RemBrowse while a video plays in fullscreen, and it shrinks into a small window over your other apps, with a play and pause button. A private tab's video doesn't do so by itself. For a video that isn't fullscreen, right-click it (or long-press it) while it plays and choose **Picture-in-picture**. Sites with a right-click menu of their own, such as YouTube, show theirs instead: use fullscreen there.
 
 Open the small window up again and RemBrowse is as you left it, split and all. Closing the window pauses the video. When a fullscreen video ends, the window stays for the next one in a playlist.
 

@@ -27,6 +27,8 @@ class UrlResolverTest {
         assertEquals("https://github.com", UrlResolver.resolveInput("github.com"))
         assertEquals("https://addons.mozilla.org/en-US/android/", UrlResolver.resolveInput("addons.mozilla.org/en-US/android/"))
         assertEquals("http://localhost:3000", UrlResolver.resolveInput("localhost:3000"))
+        assertEquals("http://app.localhost:3000/a", UrlResolver.resolveInput("app.localhost:3000/a"))
+        assertEquals("https://localhost.example.com", UrlResolver.resolveInput("localhost.example.com"))
         assertEquals("http://192.168.1.10:8000", UrlResolver.resolveInput("192.168.1.10:8000"))
     }
 

@@ -22,8 +22,12 @@ internal const val PAGE_ZOOM_EXTENSION_URI = "resource://android/assets/extensio
 /** The name the page zoom's scripts reach the app under. */
 internal const val PAGE_ZOOM_NATIVE_APP = "rembrowse_page_zoom"
 
-/** The app's end of the page zoom extension. Main thread only. */
-internal class GeckoPageZoom(private val runtime: GeckoRuntime) {
+/**
+ * The app's end of the page zoom extension. One for the process, as the extension is: its background
+ * page connects once, so a window opened after another has closed must find that connection.
+ * Main thread only.
+ */
+class GeckoPageZoom(private val runtime: GeckoRuntime) {
 
     private var extension: WebExtension? = null
     private var port: WebExtension.Port? = null

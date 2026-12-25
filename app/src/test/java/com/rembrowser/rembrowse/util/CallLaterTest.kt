@@ -1,9 +1,8 @@
-package com.rembrowser.rembrowse.service
+package com.rembrowser.rembrowse.util
 
 import android.os.Handler
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.rembrowser.rembrowse.callLater
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,7 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The clock [MediaPlayback] gets on a device; its own tests use one of theirs. */
+/** The clock on a device of what calls itself later; the tests of those have one of their own. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class CallLaterTest {

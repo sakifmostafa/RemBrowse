@@ -166,6 +166,37 @@ class BuiltInExtensionAssetsTest {
     }
 
     @Test
+    fun readerView_isInThePagesBody_whereTheEngineTranslates() {
+        val reader = File(readerDir, "reader.js").readText()
+        assertTrue(reader.contains("document.body.append(host)"))
+        // With a language of its own, a translated page's article would be left out
+        assertFalse(reader.contains(".lang ="))
+        assertFalse(File(readerDir, "articleParser.js").readText().contains("lang"))
+    }
+
+    @Test
+    fun readerView_keepsThePagesHandsOffTheArticle() {
+        val reader = File(readerDir, "reader.js").readText()
+        val kept = Regex("KEPT_FROM_PAGE = \\[([^]]*)]").find(reader)!!.groupValues[1]
+        assertTrue(reader.contains("window.addEventListener(type, keepFromPage, { capture: true, passive: type !== \"click\", signal: doors.signal })"))
+        assertTrue("Only while the article is open", reader.contains("doors.abort()"))
+        assertTrue("A pop-up over the article keeps its own", reader.contains("if (!event.isTrusted || !isForReader(event.target)) {"))
+        // What our own scripts listen to in the page, they must hear of before the reader stops it
+        listOf(File(pageMenuDir, "pageMenu.js"), File(assets, "extensions/page_zoom/zoomWheel.js")).forEach { file ->
+            assertTrue(file.resolveSibling("manifest.json").readText().contains("\"run_at\": \"document_start\""))
+            file.readText().split("window.addEventListener(").drop(1).forEach { listener ->
+                val type = listener.substringAfter('"').substringBefore('"')
+                if ("\"$type\"" in kept) assertTrue("$type in ${file.name}", listener.contains("capture: true"))
+            }
+        }
+        // Of all "!important" rules, those in the page's first layer win
+        assertTrue(reader.contains("parent.prepend(pageSheet)"))
+        assertTrue(File(readerDir, "style.js").readText().contains("PAGE_STYLE = `\n@layer rembrowse-reader {\n"))
+        assertTrue(reader.contains("guard.observe(host, { attributes: true, attributeFilter: BARRIERS })"))
+        assertTrue(reader.contains("guard.observe(element, { attributes: true, attributeFilter: [\"style\"] })"))
+    }
+
+    @Test
     fun readerView_neverWaitsForEver() {
         val parser = File(readerDir, "articleParser.js").readText()
         val limit = Regex("MAX_PARSE_MS = (\\d+)").find(parser)!!.groupValues[1].toInt()
@@ -297,14 +328,15 @@ class BuiltInExtensionAssetsTest {
         assertTrue("A page must not be able to fake the click", source.contains("event.isTrusted"))
         assertTrue("A page that handled the click keeps it", source.contains("event.defaultPrevented"))
         assertTrue(source.contains("type: \"openLink\""))
-        // Capturing, so a page that only stops the click from bubbling still gets the tab
-        assertEquals(2, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
+        // Capturing, so a page that only stops the click (or a right click) from bubbling still gets
+        // the tab (or the menu)
+        assertEquals(3, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
     }
 
     @Test
     fun pageMenu_versionWasBumpedSoInstalledCopiesUpdate() {
         // Versions already shipped: an installed copy of the same version keeps its old script
-        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0"))
+        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0", "1.4.0", "1.4.1"))
     }
 
     @Test

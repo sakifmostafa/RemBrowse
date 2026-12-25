@@ -22,8 +22,20 @@ const MAX_PARAGRAPHS = 1000;
 // A page that builds itself with scripts may have its text only a moment later
 const LOOK_AGAIN_MS = [1500, 4000];
 
-// Things put into the open article that are taken out again before the reader gives up
+// Things put into the open article, or in its way, that are taken out again before the reader gives up
 const MAX_INTRUSIONS = 200;
+// How often a page may lock its scrolling again before it is left at that
+const MAX_LOCKS = 50;
+
+// What the page hears nothing of while its article is shown. So the article can be scrolled, selected,
+// copied and its links followed, whatever the page forbids for itself or while it has a pop-up open
+// (one that keeps the pointer and the keyboard to itself calls off all that is outside it). And a page
+// that takes on the address of whatever article is in view doesn't take the reader for scrolling on.
+const KEPT_FROM_PAGE = [
+  "auxclick", "click", "contextmenu", "copy", "cut", "dragstart", "keydown", "keypress", "keyup",
+  "mousedown", "scroll", "scrollend", "selectstart", "touchend", "touchmove", "touchstart", "wheel"
+];
+const BARRIERS = ["inert", "aria-hidden"];
 
 // The extractor has a shorter limit of its own. This one is for no answer at all.
 const MAX_WAIT_MS = 30000;
@@ -38,7 +50,8 @@ let reconnects = 0;
 let readable = false;
 let opening = false;
 let shown = null;
-let timers = [];
+// Calls off the next look at the page
+let cancelLook = () => {};
 // Changes with the page's address, so an article found for the page before isn't shown on this one
 let visit = 0;
 
@@ -64,32 +77,29 @@ const LONGEST_BUSY = 5000;
 // the page has nothing better to do. The article itself is looked for only when asked for. The
 // page is looked at again only if it has grown or shrunk since, from [lastSize] elements.
 function look(delays, lastSize = -1) {
-  timers.push(
-    requestIdleCallback(() => {
-      if (readable || !mayBeArticle()) {
-        return;
-      }
-      const size = document.getElementsByTagName("*").length;
-      if (size > MAX_ELEMENTS) {
-        return;
-      }
-      if (size !== lastSize && isProbablyReaderable(FIRST_PARAGRAPHS)) {
-        readable = true;
-        report();
-      } else if (delays.length) {
-        timers.push(setTimeout(() => look(delays.slice(1), size), delays[0]));
-      }
-    }, { timeout: LONGEST_BUSY })
-  );
+  const callback = requestIdleCallback(() => {
+    if (readable || !mayBeArticle()) {
+      return;
+    }
+    const size = document.getElementsByTagName("*").length;
+    if (size > MAX_ELEMENTS) {
+      return;
+    }
+    if (size !== lastSize && isProbablyReaderable(FIRST_PARAGRAPHS)) {
+      readable = true;
+      report();
+    } else if (delays.length) {
+      const timer = setTimeout(() => look(delays.slice(1), size), delays[0]);
+      cancelLook = () => clearTimeout(timer);
+    }
+  }, { timeout: LONGEST_BUSY });
+  // The page's timers and idle callbacks are numbered along with these, each kind for itself: a
+  // number given to the wrong cancel would stop one of the page's own
+  cancelLook = () => cancelIdleCallback(callback);
 }
 
 function lookAfresh() {
-  // A handle of either kind is unknown to the other's clear, which ignores it
-  for (const timer of timers) {
-    clearTimeout(timer);
-    cancelIdleCallback(timer);
-  }
-  timers = [];
+  cancelLook();
   visit++;
   opening = false;
   leave();
@@ -231,7 +241,8 @@ function show(article, style) {
   styleReader(paper, style);
   const main = document.createElement("main");
   main.className = "column";
-  main.lang = article.lang || document.documentElement.lang;
+  // No lang: the page's holds here too. The engine's translator changes that one to the language it
+  // translates into, and leaves alone what names a language of its own.
   main.dir = ["ltr", "rtl"].includes(article.dir) ? article.dir : getComputedStyle(document.body).direction;
 
   const header = document.createElement("header");
@@ -258,7 +269,6 @@ function show(article, style) {
   main.append(header, content);
   paper.append(main);
   root.append(sheet, paper);
-  root.addEventListener("click", followWithinArticle);
 
   const pageSheet = document.createElement("style");
   pageSheet.textContent = PAGE_STYLE;
@@ -269,23 +279,39 @@ function show(article, style) {
 
   const scroll = [window.scrollX, window.scrollY];
   const parent = document.head || document.documentElement;
-  parent.append(pageSheet, viewport);
-  document.documentElement.append(host);
-  // The page took the reader out, as a web app that draws itself anew may: the page is back
-  const watcher = new MutationObserver(() => {
-    if (!host.isConnected || !pageSheet.isConnected) {
+  parent.prepend(pageSheet);
+  parent.append(viewport);
+  // In the body, which is all the engine's translator looks at
+  document.body.append(host);
+  // The page took the reader out or put it elsewhere, as a web app that draws itself anew may: the
+  // page is back
+  const watcher = new MutationObserver(changes => {
+    if (host.parentNode !== document.body || !pageSheet.isConnected) {
       leave();
       report();
+      return;
     }
+    hideInsistent(changes.flatMap(change => [...change.addedNodes]));
   });
+  watcher.observe(document, { childList: true });
   watcher.observe(document.documentElement, { childList: true });
+  watcher.observe(document.body, { childList: true });
   watcher.observe(parent, { childList: true });
   // A closed root keeps the page's scripts out only so far: Gecko still names what is in it as an
   // event's explicitOriginalTarget. So a form, a frame or a script put in later is taken out
-  // again. Text and plain elements stay: translating the article puts those in.
+  // again. Text and plain elements stay: translating the article puts those in. And a page with a
+  // pop-up open may switch off all else in its body, which the reader is part of.
   let intrusions = 0;
+  let locks = 0;
   const guard = new MutationObserver(changes => {
     for (const change of changes) {
+      if (change.target === host && host.hasAttribute(change.attributeName)) {
+        host.removeAttribute(change.attributeName);
+        intrusions++;
+      } else if (change.attributeName === "style" && locks < MAX_LOCKS && relax(change.target)) {
+        // A page that insists on this one may have it: the article mostly scrolls all the same
+        locks++;
+      }
       for (const node of change.addedNodes) {
         if (!belongsInArticle(node)) {
           node.remove();
@@ -299,11 +325,101 @@ function show(article, style) {
     }
   });
   guard.observe(root, { childList: true, subtree: true });
-  shown = { host, paper, root, pageSheet, viewport, watcher, guard, scroll };
+  guard.observe(host, { attributes: true, attributeFilter: BARRIERS });
+  // At the window and first: what the page has there or on its document would else be asked before.
+  // RemBrowse's other scripts, for the page menu and the zoom, have been there since the page began.
+  const doors = new AbortController();
+  for (const type of KEPT_FROM_PAGE) {
+    window.addEventListener(type, keepFromPage, { capture: true, passive: type !== "click", signal: doors.signal });
+  }
+  shown = { host, paper, root, pageSheet, viewport, watcher, guard, doors, scroll, restyled: new Map() };
+  // Its root and its body may be kept from scrolling, now or by a pop-up that comes while reading
+  for (const element of [document.documentElement, document.body]) {
+    relax(element);
+    guard.observe(element, { attributes: true, attributeFilter: ["style"] });
+  }
+  hideInsistent([...document.documentElement.children, ...document.body.children]);
   pauseMedia();
   window.scrollTo(0, 0);
   // Once the page is laid out with the viewport above
   requestAnimationFrame(() => requestAnimationFrame(fitForcedViewport));
+}
+
+// Differs from the "none" a page may set itself, which then stays when the reader closes
+const HIDDEN = "var(--rembrowse-reader, none)";
+
+// What an element's own style attribute calls "!important", as a chat's button may, outdoes
+// PAGE_STYLE. It is changed in the attribute itself, until the reader closes.
+function restyle(element, change) {
+  const before = element.getAttribute("style");
+  change(element.style);
+  shown.restyled.set(element, { before, after: element.getAttribute("style") });
+}
+
+function hideInsistent(nodes) {
+  for (const node of nodes) {
+    if (node.style && node !== document.body && node !== shown.host && getComputedStyle(node).display !== "none") {
+      restyle(node, style => style.setProperty("display", HIDDEN, "important"));
+    }
+  }
+}
+
+// The page's root or body, which may be kept from scrolling this way. Says whether it was.
+function relax(element) {
+  if (!element.style.cssText.includes("!important")) {
+    return false;
+  }
+  // Again, as the page has changed it since: what it wants now is that along with what it had
+  const earlier = shown.restyled.get(element);
+  if (earlier) {
+    giveBack(element, earlier);
+  }
+  restyle(element, style => {
+    style.cssText = style.cssText.replaceAll("!important", "");
+  });
+  return true;
+}
+
+// The attribute goes back as it was. If the page has changed it since, only what it left alone does.
+function giveBack(element, { before, after }) {
+  if (element.getAttribute("style") !== after) {
+    const [was, ours] = [before, after].map(text => {
+      const { style } = document.createElement("div");
+      style.cssText = text ?? "";
+      return style;
+    });
+    const same = (one, other, property) =>
+      one.getPropertyValue(property) === other.getPropertyValue(property) &&
+      one.getPropertyPriority(property) === other.getPropertyPriority(property);
+    for (const property of new Set([...was, ...ours])) {
+      if (!same(was, ours, property) && same(element.style, ours, property)) {
+        element.style.setProperty(property, was.getPropertyValue(property), was.getPropertyPriority(property));
+      }
+    }
+  } else if (before === null) {
+    element.removeAttribute("style");
+  } else {
+    // To the letter: the page's own rules may go by how it is written
+    element.setAttribute("style", before);
+  }
+}
+
+// What the page's scripts do of themselves (an untrusted event) goes on, and so does what is meant
+// for an element of the page's: one that lies over the article, as a pop-up that comes while reading.
+function keepFromPage(event) {
+  if (!event.isTrusted || !isForReader(event.target)) {
+    return;
+  }
+  if (event.type === "click") {
+    followWithinArticle(event);
+  }
+  event.stopImmediatePropagation();
+}
+
+// Out here, all that happens in the reader's closed root has its host for a target. Scrolling is
+// the document's, and a key is the body's when nothing has the focus.
+function isForReader(target) {
+  return [shown?.host, document, document.documentElement, document.body].includes(target);
 }
 
 // What plays on the page would go on with its controls out of sight
@@ -328,17 +444,19 @@ function fitForcedViewport() {
 
 window.addEventListener("resize", fitForcedViewport);
 
-// A link to a footnote or a heading of the article itself: the page's own is out of sight
+// A link to a footnote or a heading of the article itself: the page's own is out of sight. Outside
+// the reader's closed root only Gecko's own name for where the event began leads to the link.
 function followWithinArticle(event) {
-  const link = event.target.closest?.("a[href]");
-  if (!link || event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+  const began = event.explicitOriginalTarget;
+  const link = (began?.closest ? began : began?.parentElement)?.closest("a[href]");
+  if (!link || link.getRootNode() !== shown?.root || event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
     return;
   }
   const [page, fragment] = link.href.split("#");
   if (!fragment || page !== location.href.split("#")[0]) {
     return;
   }
-  const target = shown?.root.getElementById(anchorName(fragment));
+  const target = shown.root.getElementById(anchorName(fragment));
   if (target) {
     event.preventDefault();
     target.scrollIntoView();
@@ -357,12 +475,14 @@ function leave() {
   if (!shown) {
     return;
   }
-  const { host, pageSheet, viewport, watcher, guard, scroll } = shown;
+  const { host, pageSheet, viewport, watcher, guard, doors, scroll, restyled } = shown;
   shown = null;
   watcher.disconnect();
   guard.disconnect();
+  doors.abort();
   host.remove();
   pageSheet.remove();
+  restyled.forEach((change, element) => giveBack(element, change));
   // The engine goes by the viewport tag set last, and doesn't look at the others when that one is
   // gone. So it says what the page's own does before it goes, or nothing if the page has none.
   const own = [...document.querySelectorAll('meta[name="viewport" i]')].filter(tag => tag !== viewport).pop();

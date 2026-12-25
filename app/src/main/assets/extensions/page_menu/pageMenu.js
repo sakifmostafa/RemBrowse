@@ -14,6 +14,7 @@ const NATIVE_APP = "rembrowse_page_menu";
 // - not GeckoView, which cancels it when it reports a link or picture, or shows the selection
 //   toolbar for selected text.
 // Both answer while the event is still being dispatched, so it is looked at once that is over.
+// It is heard before the page hears it, as a page, or the reader view, may keep it to itself.
 // A long press on a touchscreen ("touch") selects text instead, as on any Android browser.
 function isEditable(event) {
   const target = event.composedPath()[0];
@@ -39,7 +40,7 @@ window.addEventListener("contextmenu", event => {
     }
     browser.runtime.sendNativeMessage(NATIVE_APP, { type: "pageMenu" }).catch(() => {});
   }, 0);
-});
+}, { capture: true });
 
 // A Ctrl+click or a middle click on a link opens it in a new tab in the background, and with
 // Shift as well in a new tab in front, as on a desktop. GeckoView does nothing with such a

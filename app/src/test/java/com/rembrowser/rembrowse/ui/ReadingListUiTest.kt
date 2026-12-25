@@ -151,4 +151,16 @@ class ReadingListUiTest {
         composeRule.onNodeWithTag("menu_bookmarks").performScrollTo().performClick()
         composeRule.onNodeWithTag("bookmarks_new_folder").assertIsDisplayed()
     }
+
+    @Test
+    fun aPageOpenedInAPrivateTab_isNotMarkedAsRead() {
+        list.add("https://one.example/", "One")
+        val one = list.entries.value.single()
+        browserVm.openNewTab("https://example.com/", isPrivate = true)
+        launch(url = null)
+        openList()
+        composeRule.onNodeWithTag("reading_item_${one.id}").performClick()
+        assertEquals("https://one.example/", browserVm.uiState.value.activeTab?.url)
+        assertEquals(listOf(one), list.entries.value)
+    }
 }

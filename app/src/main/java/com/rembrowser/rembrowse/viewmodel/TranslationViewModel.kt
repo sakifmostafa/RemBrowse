@@ -27,6 +27,14 @@ enum class NetworkKind { OFFLINE, METERED, UNMETERED }
 /** The translate button in the address bar. */
 enum class TranslateButton { HIDDEN, OFFER, TRANSLATING, TRANSLATED }
 
+/** A page that has been seen translated, and the languages it was. */
+data class TranslatedPage(
+    val address: String,
+    val pair: LanguagePair,
+    /** The tab it is in, when that is a private one: it is forgotten with the tab. */
+    val privateTabId: String? = null
+)
+
 /** The page in a tab, and the translation the user asked for that isn't on screen yet. */
 data class TabTranslation(
     val page: PageLanguage,
@@ -38,7 +46,9 @@ data class TabTranslation(
     /** The engine took the translation on and never got ready. Should it do so yet, that counts too. */
     val neverReady: Boolean = false,
     /** Its download has been without a visible step for long. It may be slow, so it is still waited for. */
-    val isSlow: Boolean = false
+    val isSlow: Boolean = false,
+    /** The page counts as translated without the engine having said so (see [TranslationViewModel.CACHED_MILLIS]). */
+    val isFromCache: Boolean = false
 ) {
     val isTranslating: Boolean
         get() = pending != null ||
@@ -131,6 +141,10 @@ class TranslationViewModel(
     deviceLanguages: List<String>,
     private val network: () -> NetworkKind,
     private val scope: CoroutineScope,
+    /** Pages seen translated: the engine may have all of such a page in its cache. */
+    private val translatedPages: MutableSet<TranslatedPage> = mutableSetOf(),
+    /** What the page now in a tab, translated between these languages, is in [translatedPages]. */
+    private val pageIn: (tabId: String, pair: LanguagePair) -> TranslatedPage = { tabId, pair -> TranslatedPage("", pair, tabId) },
     /** Whether a tab's page is on screen: the engine doesn't translate one that isn't. */
     private val isOnScreen: (tabId: String) -> Boolean = { true }
 ) {
@@ -169,23 +183,30 @@ class TranslationViewModel(
         isWindowShown.value = shown
     }
 
-    private fun onPageChanged(tabId: String, page: PageLanguage?) {
+    private fun onPageChanged(tabId: String, reported: PageLanguage?) {
         val before = _uiState.value.tabs[tabId]
-        if (page == null) {
+        if (reported == null) {
             startWaits.remove(tabId)?.cancel()
             engineWaits.remove(tabId)?.cancel()
+            translatedPages.removeAll { it.privateTabId == tabId }
             _uiState.update { state ->
                 state.copy(tabs = state.tabs - tabId, dialog = state.dialog?.takeIf { it.tabId != tabId })
             }
             return
         }
         val pending = before?.pending
-        val isSameTranslation = page.requested != null && page.requested == before?.page?.requested
+        val isSameTranslation = reported.requested != null && reported.requested == before?.page?.requested
+        val isFromCache = before?.isFromCache == true && isSameTranslation
+        val page = if (isFromCache) reported.copy(hasVisibleChange = true) else reported
+        page.shown?.let { remember(pageIn(tabId, it)) }
         val foundNothing = before?.foundNothing == true && isSameTranslation && !page.hasVisibleChange
         val neverReady = before?.neverReady == true && isSameTranslation && !page.isEngineReady && !page.hasVisibleChange
         val isSlow = before?.isSlow == true && isSameTranslation && !page.isEngineReady && !page.hasVisibleChange
         val tab = before ?: TabTranslation(page)
-        setTab(tabId, tab.copy(page = page, foundNothing = foundNothing, neverReady = neverReady, isSlow = isSlow))
+        setTab(
+            tabId,
+            tab.copy(page = page, foundNothing = foundNothing, neverReady = neverReady, isSlow = isSlow, isFromCache = isFromCache)
+        )
         waitForEngine(tabId, page, isNew = !isSameTranslation || before?.page?.isEngineReady != page.isEngineReady)
         if (page.hasVisibleChange && _uiState.value.notice in listOf(NOTHING_TO_TRANSLATE, NEVER_READY, SLOW_DOWNLOAD)) dismissNotice()
         if (pending != null && page.requested == pending) startWaits.remove(tabId)?.cancel()
@@ -204,6 +225,11 @@ class TranslationViewModel(
         }
     }
 
+    private fun remember(page: TranslatedPage) {
+        translatedPages += page
+        if (translatedPages.size > PAGES_REMEMBERED) translatedPages.remove(translatedPages.first())
+    }
+
     private fun onTranslationOff(tabId: String, hasMoved: Boolean) {
         if (hasMoved) _uiState.update { it.copy(notice = PAGE_MOVED) }
         if (_uiState.value.tabs[tabId]?.pending == null) return
@@ -217,7 +243,7 @@ class TranslationViewModel(
         engineWaits.remove(tabId)?.cancel()
         if (!isWaiting) return
         engineWaits[tabId] = scope.launch {
-            if (page.isEngineReady) waitForChange(tabId) else waitUntilReady(tabId, page.requested)
+            if (page.isEngineReady) waitForChange(tabId, page.requested) else waitUntilReady(tabId, page.requested)
         }
     }
 
@@ -225,15 +251,23 @@ class TranslationViewModel(
      * The engine doesn't say when there is nothing to translate: it is ready, and that is all. So
      * after a while on screen without a change, the page counts as such. The translation isn't
      * stopped: a slow one, or text that comes later, still shows.
+     *
+     * Nor does it say so when it has the whole page in its cache, as after Show original: the page
+     * is translated at once then. So a page seen translated between these languages counts as that.
      */
-    private suspend fun waitForChange(tabId: String) {
+    private suspend fun waitForChange(tabId: String, pair: LanguagePair) {
+        val mayBeCached = pageIn(tabId, pair) in translatedPages
+        val step = if (mayBeCached) CACHED_MILLIS else STEP_MILLIS
         var waited = 0L
-        while (waited < QUIET_MILLIS) {
+        while (waited < if (mayBeCached) CACHED_MILLIS else QUIET_MILLIS) {
             val wasSeen = isSeen(tabId)
-            delay(STEP_MILLIS)
-            waited = if (wasSeen && isSeen(tabId)) waited + STEP_MILLIS else 0
+            delay(step)
+            waited = if (wasSeen && isSeen(tabId)) waited + step else 0
         }
-        stopWaiting(tabId, NOTHING_TO_TRANSLATE) { it.copy(foundNothing = true) }
+        if (!mayBeCached) return stopWaiting(tabId, NOTHING_TO_TRANSLATE) { it.copy(foundNothing = true) }
+        val tab = _uiState.value.tabs[tabId] ?: return
+        setTab(tabId, tab.copy(isFromCache = true))
+        onPageChanged(tabId, tab.page)
     }
 
     /**
@@ -440,6 +474,8 @@ class TranslationViewModel(
 
     /** Loads the page as it was, which also stops a translation under way. */
     fun showOriginal(tabId: String) {
+        // By the address it has now: that a page has given itself another isn't reported
+        _uiState.value.tabs[tabId]?.page?.shown?.let { remember(pageIn(tabId, it)) }
         settle(tabId)
         closeDialogOf(tabId)
         translator.showOriginal(tabId)
@@ -563,6 +599,12 @@ class TranslationViewModel(
 
         /** How long a page on screen may stay unchanged with the engine ready; slow devices take seconds. */
         internal const val QUIET_MILLIS = 30_000L
+
+        /** The same when it may all have come from the engine's cache, which takes no time. */
+        internal const val CACHED_MILLIS = 3_000L
+
+        /** More than the engine's cache holds the text of. */
+        internal const val PAGES_REMEMBERED = 100
         internal const val NOTHING_TO_TRANSLATE = "There seems to be nothing to translate on this page."
         internal const val NEVER_READY = "The translation didn't get going. Try again."
         internal const val SLOW_DOWNLOAD = "The download is taking long. The page is translated once it's done."

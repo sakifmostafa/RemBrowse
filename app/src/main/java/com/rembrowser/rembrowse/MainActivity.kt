@@ -121,6 +121,7 @@ import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
+import com.rembrowser.rembrowse.viewmodel.TranslatedPage
 import com.rembrowser.rembrowse.viewmodel.TranslationViewModel
 import okhttp3.OkHttpClient
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
@@ -160,6 +161,7 @@ import com.rembrowser.rembrowse.ui.components.PullIndicatorState
 import com.rembrowser.rembrowse.ui.components.PullToReloadIndicator
 import com.rembrowser.rembrowse.ui.components.SwipeIndicatorState
 import com.rembrowser.rembrowse.ui.components.SwipeNavigationIndicator
+import com.rembrowser.rembrowse.ui.components.keepsHearingMouse
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 
@@ -260,7 +262,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             providedRuntime = runtime,
             sitePermissionStore = SharedPrefsSitePermissionStore(application),
             androidPermissions = androidPermissions,
-            pageImageClipboard = clipboard
+            pageImageClipboard = clipboard,
+            providedPageZoom = app.pageZoom
         )
         extensionManager = GeckoExtensionManager(
             runtime = runtime,
@@ -377,7 +380,16 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             deviceLanguages = LocaleList.getDefault().let { locales -> List(locales.size()) { locales[it].toLanguageTag() } },
             network = { networkKind(application) },
             scope = viewModelScope,
-            isOnScreen = { tabId -> tabId in browser.uiState.value.paneTabIds }
+            isOnScreen = browser::isPageOnScreen,
+            translatedPages = app.translatedPages,
+            pageIn = { tabId, pair ->
+                val tab = browser.uiState.value.tabs.firstOrNull { it.id == tabId }
+                TranslatedPage(
+                    address = tab?.url.orEmpty().substringBefore('#'),
+                    pair = pair,
+                    privateTabId = tabId.takeIf { tab == null || tab.isPrivate }
+                )
+            }
         )
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
@@ -721,7 +733,7 @@ class MainActivity : ComponentActivity() {
                                     // The gestures' arrows are drawn over the page, inside its pane
                                     Box(modifier = modifier) {
                                         AndroidView(
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = Modifier.fillMaxSize().keepsHearingMouse(),
                                             factory = { ctx ->
                                                 PaneGeckoView(ctx, chromePointerIcon::isClaimed, swipeArrow, pullArrow).apply {
                                                     usePageRendering(rendering)

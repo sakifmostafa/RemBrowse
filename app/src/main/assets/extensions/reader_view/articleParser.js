@@ -61,7 +61,6 @@ this.articleParser = class extends ExtensionAPI {
         byline: text(article.byline),
         siteName: text(article.siteName),
         dir: text(article.dir),
-        lang: text(article.lang),
         content: article.content
       };
     }

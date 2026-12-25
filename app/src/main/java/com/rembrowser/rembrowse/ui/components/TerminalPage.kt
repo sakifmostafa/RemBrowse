@@ -196,7 +196,7 @@ fun TerminalPage(
                 view.onTouchSelectionChange = { showing -> onTouchSelection(if (showing) view::endTouchSelection else null) }
             },
             onRelease = { view -> view.connection = null },
-            modifier = Modifier.fillMaxSize().testTag("terminal_screen")
+            modifier = Modifier.fillMaxSize().keepsHearingMouse().testTag("terminal_screen")
         )
 
         // A connected terminal in the focused pane takes the keyboard

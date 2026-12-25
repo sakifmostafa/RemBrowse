@@ -81,8 +81,13 @@ data class ShrinkableVideo(
     val playing: Boolean,
     val size: VideoSize?,
     /** It is over: the engine has nothing left to play again. */
-    val ended: Boolean = false
+    val ended: Boolean = false,
+    /** In a private tab: shown over other apps only when the user asks for that. */
+    val isPrivate: Boolean = false
 ) {
+    /** Whether leaving RemBrowse makes it small by itself. A paused video is left behind, as in other apps. */
+    val shrinksByItself: Boolean get() = playing && !isPrivate
+
     /** Width to height as Android accepts it for the window: between 1:2.39 and 2.39:1; 16:9 when not known. */
     val shape: Pair<Int, Int>
         get() {
@@ -108,7 +113,8 @@ data class ShrinkableVideo(
             }
             val video = media[fullscreenTabId] ?: return null
             val size = video.fullscreenVideo ?: return null
-            return ShrinkableVideo(fullscreenTabId!!, video.playing, size, ended = video.presence == MediaPresence.ENDED)
+            val ended = video.presence == MediaPresence.ENDED
+            return ShrinkableVideo(fullscreenTabId!!, video.playing, size, ended, video.isPrivate)
         }
     }
 }

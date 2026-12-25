@@ -155,4 +155,13 @@ class TabMediaTest {
             assertTrue(width / height.toFloat() in (1 / 2.39f)..2.39f)
         }
     }
+
+    @Test
+    fun aPrivateTabsVideo_isNotShrunkByItself() {
+        val video = playing.copy(fullscreenVideo = VideoSize(1920, 1080))
+        fun shrinks(media: TabMedia) = ShrinkableVideo.of("v", null, mapOf("v" to media))!!.shrinksByItself
+        assertTrue(shrinks(video))
+        assertFalse("Paused", shrinks(video.copy(playing = false)))
+        assertFalse(shrinks(video.copy(isPrivate = true)))
+    }
 }
