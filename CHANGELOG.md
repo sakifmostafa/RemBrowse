@@ -23,6 +23,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ### Fixed
 * **The mouse in a split.** When the mouse went over quickly from one page to the other, that page could stop hearing it: the wheel didn't scroll it, nothing reacted under the pointer, and the first click on it was lost. The same happened with a terminal beside a page.
+* **Dialogs and questions in a low window.** Where the window was too low, or the text too large, for all of a dialog, the rest was cut off: a password field, the OK under a time, or the fingerprint of a server's key with both buttons. Now it scrolls, and the buttons stay in sight.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

@@ -2,18 +2,22 @@ package com.rembrowser.rembrowse.fakes
 
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
+import com.rembrowser.rembrowse.data.TerminalStore
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.PersistedBrowserState
+import com.rembrowser.rembrowse.terminal.SshConnector
+import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
@@ -34,7 +38,11 @@ import kotlinx.coroutines.launch
  * RemBrowse's screen in an [InterfaceWindow], whose size follows the setting as MainActivity has
  * it follow, with a real page view for every web page.
  */
-internal class InterfaceBrowser(interfaceSize: Int = 100) {
+internal class InterfaceBrowser(
+    interfaceSize: Int = 100,
+    connector: SshConnector = FakeSshConnector(),
+    terminals: TerminalStore = InMemoryTerminalStore()
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val engine = FakeBrowserEngine()
@@ -46,9 +54,9 @@ internal class InterfaceBrowser(interfaceSize: Int = 100) {
     private val downloadsVm = DownloadsViewModel(FakeDownloadStorage(), FakeDownloadHistoryStore(), scope, Dispatchers.Unconfined)
     private val mainHandler = Handler(Looper.getMainLooper())
     val terminal = TerminalViewModel(
-        store = InMemoryTerminalStore(),
+        store = terminals,
         secrets = InMemorySecretStore(),
-        connector = FakeSshConnector(),
+        connector = connector,
         scope = scope,
         postToMain = { mainHandler.post(it) },
         onTabTitleChanged = browser::setTerminalTitle
@@ -59,6 +67,9 @@ internal class InterfaceBrowser(interfaceSize: Int = 100) {
     val pages = mutableListOf<Pair<String, PaneGeckoView>>()
     lateinit var window: InterfaceWindow
     lateinit var inputModes: InputModeManager
+
+    /** The view of the terminal on screen. */
+    val terminalView: TerminalScreenView get() = terminalIn(window.view)!!
 
     /** Shows the screen; what should be open at the start is opened in [browser] before. */
     fun show(dark: Boolean = true) {
@@ -88,6 +99,12 @@ internal class InterfaceBrowser(interfaceSize: Int = 100) {
         scope.launch {
             browser.uiState.map { it.settings.interfaceSize }.distinctUntilChanged().collect(window.scale::choose)
         }
+    }
+
+    private fun terminalIn(view: View): TerminalScreenView? = when (view) {
+        is TerminalScreenView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { terminalIn(view.getChildAt(it)) }
+        else -> null
     }
 
     fun close() {

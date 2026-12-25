@@ -1750,7 +1750,7 @@ internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> Browse
     remember(this) { derivedStateOf(structuralEqualityPolicy()) { part(value) } }
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
-private fun View.hideSoftKeyboard() {
+internal fun View.hideSoftKeyboard() {
     val window = context.findActivity()?.window ?: return
     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
 }

@@ -1,7 +1,9 @@
 package com.rembrowser.rembrowse.ui
 
-import android.view.View
-import android.view.ViewGroup
+import android.Manifest
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -23,13 +25,19 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
+import com.rembrowser.rembrowse.fakes.InterfaceWindow
 import com.rembrowser.rembrowse.model.ExtensionPopupState
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.SitePermissionEntry
+import com.rembrowser.rembrowse.model.SitePermissionKind
+import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.TerminalTarget
-import com.rembrowser.rembrowse.terminal.TerminalScreenView
+import com.rembrowser.rembrowse.ui.components.SitePermissionActions
+import com.rembrowser.rembrowse.ui.components.SitePermissionsSection
+import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** "Interface size" on RemBrowse's own screen: choosing it, what stays, and what it leaves alone. */
@@ -268,7 +277,7 @@ class InterfaceSizeUiTest {
         )
         app.browser.openTerminal(target)
         app.show()
-        val terminal = terminalIn(app.window.view)!!
+        val terminal = app.terminalView
         val text = terminal.textSizePx
         val bar = node("terminal_header").height
         choose(150)
@@ -277,10 +286,26 @@ class InterfaceSizeUiTest {
         assertEquals(bar * 1.5f, node("terminal_header").height.toFloat(), 1f)
     }
 
-    private fun terminalIn(view: View): TerminalScreenView? = when (view) {
-        is TerminalScreenView -> view
-        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { terminalIn(view.getChildAt(it)) }
-        else -> null
+    /** What the interface is made with is not the activity itself, and would start them as a task of their own. */
+    @Test
+    fun androidsNotificationSettings_openInTheSameTask_soThatBackReturns() {
+        val android = shadowOf(RuntimeEnvironment.getApplication())
+        android.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val window = InterfaceWindow(100) {
+            RemBrowseTheme {
+                Column {
+                    SitePermissionsSection(
+                        listOf(SitePermissionEntry("https://example.com", "example.com", SitePermissionKind.NOTIFICATIONS, SitePermissionState.ALLOW)),
+                        SitePermissionActions()
+                    )
+                }
+            }
+        }
+        node("site_permissions_open_notification_settings").performClick()
+        val settings = android.nextStartedActivity
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, settings.action)
+        assertEquals(0, settings.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        window.close()
     }
 
     @Test

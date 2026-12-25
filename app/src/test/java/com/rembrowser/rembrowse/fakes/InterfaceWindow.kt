@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.IBinder
 import android.view.Display
+import android.view.View
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -45,7 +46,8 @@ internal class InterfaceWindow(chosen: Int, content: @Composable () -> Unit) {
         scale = InterfaceScale(activity, chosen)
         view = ComposeView(scale.context).apply { setContent(content) }
         activity.setContentView(scale.host(view))
-        controller.start().postCreate(null).resume().visible().topActivityResumed(true)
+        // With the focus, as a window in front has it: without, Android's keyboard isn't told anything
+        controller.start().postCreate(null).resume().visible().windowFocusChanged(true).topActivityResumed(true)
     }
 
     /** The screen's own density. */
@@ -58,20 +60,38 @@ internal class InterfaceWindow(chosen: Int, content: @Composable () -> Unit) {
     fun change(change: Configuration.() -> Unit) {
         val config = resetResources(change)
         activity.onConfigurationChanged(config)
-        for (root in WindowInspector.getGlobalWindowViews()) {
-            ReflectionHelpers.callInstanceMethod<Unit>(
-                root.parent, "updateConfiguration", from(Int::class.java, Display.INVALID_DISPLAY)
-            )
-        }
+        WindowInspector.getGlobalWindowViews().forEach(::tell)
     }
+
+    /** Has the window with this [root] view hear of a change. */
+    fun tell(root: View) = ReflectionHelpers.callInstanceMethod<Unit>(
+        root.parent, "updateConfiguration", from(Int::class.java, Display.INVALID_DISPLAY)
+    )
+
+    /**
+     * Changes the whole device as Android does, dark mode for one: every Resources object there is
+     * gets new values, and the app is told. The windows hear of it after that, one by one ([tell]).
+     * Only where the tests run Android's own code for resources, from Android 16 on.
+     */
+    fun changeDevice(change: Configuration.() -> Unit) {
+        val config = Configuration(activity.resources.configuration).apply(change)
+        ReflectionHelpers.setField(config, "seq", 0) // Without a number of its own it counts as the newest
+        @Suppress("UNCHECKED_CAST")
+        val compatibility = Class.forName("android.content.res.CompatibilityInfo") as Class<Any?>
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            resourcesManager, "applyConfigurationToResources", from(Configuration::class.java, config), from(compatibility, null)
+        )
+        activity.application.onConfigurationChanged(config)
+    }
+
+    private val resourcesManager: Any
+        get() = ReflectionHelpers.callStaticMethod(Class.forName("android.app.ResourcesManager"), "getInstance")
 
     /** The first part of [change] alone, as for a change that Android finds of no interest to the app. */
     fun resetResources(change: Configuration.() -> Unit = {}): Configuration {
         val config = Configuration(activity.resources.configuration).apply(change)
-        val managerClass = Class.forName("android.app.ResourcesManager")
-        val manager = ReflectionHelpers.callStaticMethod<Any>(managerClass, "getInstance")
         ReflectionHelpers.callInstanceMethod<Unit>(
-            manager,
+            resourcesManager,
             "updateResourcesForActivity",
             from(IBinder::class.java, ReflectionHelpers.callInstanceMethod<IBinder>(activity, "getActivityToken")),
             from(Configuration::class.java, config),

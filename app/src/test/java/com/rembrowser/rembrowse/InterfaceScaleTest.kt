@@ -2,6 +2,9 @@ package com.rembrowser.rembrowse
 
 import android.content.res.Configuration
 import android.content.res.Configuration.SCREENLAYOUT_LONG_YES
+import android.content.res.Configuration.UI_MODE_NIGHT_MASK
+import android.content.res.Configuration.UI_MODE_NIGHT_YES
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -217,6 +220,25 @@ class InterfaceScaleTest {
         assertSize(window, 125, "open during it")
         composeRule.runOnUiThread { window.change { } }
         assertSize(window, 125, "told of a change that is none")
+    }
+
+    /** Dark mode, for one, chosen in Android's quick settings while a menu is open. */
+    @Test
+    @Config(sdk = [36])
+    fun aChangeOfTheWholeDevice_leavesNoWindowBehind_whicheverHearsOfItFirst() {
+        val window = open(150)
+        val main = window.view.rootView
+        val others = WindowInspector.getGlobalWindowViews().filter { it !== main }
+        composeRule.runOnUiThread {
+            window.changeDevice { uiMode = (uiMode and UI_MODE_NIGHT_MASK.inv()) or UI_MODE_NIGHT_YES }
+            others.forEach(window::tell)
+        }
+        assertSize(window, 150, "the menu and the dialog have heard of it, the main window has not")
+        composeRule.runOnUiThread { window.tell(main) }
+        assertSize(window, 150, "all have")
+        window.close()
+        composeRule.runOnUiThread { window.changeDevice { } }
+        assertEquals("Let go of with its window", 1f, window.scale.context.resources.displayMetrics.density, 0f)
     }
 
     @Test

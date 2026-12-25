@@ -94,14 +94,19 @@ class InterfaceSizeTest {
         assertEquals(125, BrowserViewModel(FakeBrowserEngine(), repository).uiState.value.settings.interfaceSize)
     }
 
-    /** The library's own keeps the sizes in dp from before a change of the interface's size. */
+    /**
+     * Compose's BoxWithConstraints keeps the sizes in dp from before a change of the interface's
+     * size, and Material's AlertDialog cuts off what a low window has no room for.
+     */
     @Test
-    fun layoutsThatGoByTheirRoom_useTheOneThatHearsOfTheSize() {
-        val own = "BoxWithConstraints.kt"
-        val others = File("src/main/java").walk()
-            .filter { it.extension == "kt" && it.name != own }
-            .filter { "import androidx.compose.foundation.layout.BoxWithConstraints\n" in it.readText() }
-        assertEquals("These should use ui/components/$own", emptyList<String>(), others.map { it.name }.toList())
-        assertTrue(File("src/main/java").walk().any { it.name == own })
+    fun whatALibraryGetsWrong_isImportedOnlyWhereItIsPutRight() {
+        val sources = File("src/main/java").walk().filter { it.extension == "kt" }.toList()
+        for ((theirs, own) in listOf(
+            "androidx.compose.foundation.layout.BoxWithConstraints" to "BoxWithConstraints.kt",
+            "androidx.compose.material3.AlertDialog" to "AlertDialog.kt"
+        )) {
+            val importedIn = sources.filter { file -> file.useLines { lines -> lines.any { it == "import $theirs" || it.startsWith("import $theirs as ") } } }
+            assertEquals("All others should use ui/components/$own", listOf(own), importedIn.map { it.name })
+        }
     }
 }

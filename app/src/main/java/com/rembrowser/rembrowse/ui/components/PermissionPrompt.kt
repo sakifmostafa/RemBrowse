@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -154,8 +155,9 @@ fun BoxScope.PermissionPromptOverlay(
         // Beside the find bar only if both fit at full width; the card never changes width
         val besideFindBar = !findBarOpen ||
             maxWidth >= FindBarInset * 2 + PromptMaxWidth + PromptGap + FindBarMaxWidth
+        val restsAt = if (besideFindBar) FindBarInset else FindBarInset + FindBarHeight + PromptGap
         val top by animateDpAsState(
-            targetValue = if (besideFindBar) FindBarInset else FindBarInset + FindBarHeight + PromptGap,
+            targetValue = restsAt,
             animationSpec = if (reduceMotion) snap() else RemMotion.defaultSpatial(),
             label = "permissionPromptTop"
         )
@@ -182,7 +184,9 @@ fun BoxScope.PermissionPromptOverlay(
                     onAnswer = onAnswer,
                     onReturnFocus = onReturnFocus,
                     reduceMotion = reduceMotion,
-                    modifier = Modifier.width(min(PromptMaxWidth, maxWidth - FindBarInset * 2).coerceAtLeast(0.dp))
+                    modifier = Modifier
+                        .width(min(PromptMaxWidth, maxWidth - FindBarInset * 2).coerceAtLeast(0.dp))
+                        .heightIn(max = (maxHeight - restsAt - FindBarInset).coerceAtLeast(0.dp))
                 )
             }
         }
@@ -290,7 +294,7 @@ private fun PromptContent(
     }
     val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesInput()) onAnswer(given) }
 
-    Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp)) {
+    AnswersInSight(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp), question = {
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier
@@ -342,6 +346,7 @@ private fun PromptContent(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
+    }) {
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()

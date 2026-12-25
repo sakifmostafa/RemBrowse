@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.view.View
@@ -93,6 +94,20 @@ internal class InterfaceScale(private val activity: Activity, private var chosen
             true
         }
 
+        /**
+         * A change of the whole device, such as dark mode, sets all resources back at once, and the
+         * windows hear of it one by one, an open menu perhaps before the main one. The app hears
+         * before any of them. (The activity's own callbacks come later, so not those.)
+         */
+        private val deviceChanges = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                refresh()
+            }
+
+            @Deprecated("Not called any more from Android 14 on")
+            override fun onLowMemory() = Unit
+        }
+
         fun tellContent() =
             super.dispatchConfigurationChanged(Configuration(this@InterfaceScale.context.resources.configuration))
 
@@ -104,9 +119,11 @@ internal class InterfaceScale(private val activity: Activity, private var chosen
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             viewTreeObserver.addOnPreDrawListener(beforeDraw)
+            activity.application.registerComponentCallbacks(deviceChanges)
         }
 
         override fun onDetachedFromWindow() {
+            activity.application.unregisterComponentCallbacks(deviceChanges)
             viewTreeObserver.removeOnPreDrawListener(beforeDraw)
             super.onDetachedFromWindow()
         }

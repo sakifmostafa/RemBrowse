@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LaptopChromebook
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Smartphone
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -352,10 +351,7 @@ private fun PairingDialog(code: String, address: String, onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text("Add a device") },
         text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState())
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("On the other device, open Settings → Sync → Add this device, and type this address and code. The code works once, for ten minutes.")
                 Text("Server address: ${address.removePrefix("https://")}")
                 Text(
