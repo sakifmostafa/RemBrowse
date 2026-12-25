@@ -105,11 +105,14 @@ import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.ReadingListEntry
+import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.groupedTabs
+import com.rembrowser.rembrowse.model.otherWorkspaceNames
 import com.rembrowser.rembrowse.model.pageMenuCopyText
+import com.rembrowser.rembrowse.model.workspaceRows
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
@@ -181,6 +184,9 @@ import com.rembrowser.rembrowse.ui.components.TabSwitcher
 import com.rembrowser.rembrowse.ui.components.TerminalPage
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
+import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
+import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
+import com.rembrowser.rembrowse.ui.components.WorkspaceMove
 import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
@@ -502,6 +508,10 @@ fun RemBrowseScreen(
     // The group being made, named or recoloured, for the dialog at the end
     var tabGroupEdit by remember { mutableStateOf<TabGroupEdit?>(null) }
     val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard) { tabGroupEdit = it }
+    // The workspace being made, named, given an icon or deleted, likewise
+    var workspaceEdit by remember { mutableStateOf<WorkspaceEdit?>(null) }
+    val workspaceActions = rememberWorkspaceActions(browserViewModel, chrome) { workspaceEdit = it }
+    val workspaceRows by remember(wholeState) { derivedStateOf(structuralEqualityPolicy()) { wholeState.value.workspaceRows } }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
         browserViewModel.openSettings(section)
@@ -1017,6 +1027,8 @@ fun RemBrowseScreen(
                     },
                     extensionButtons = extensionButtons,
                     groupActions = tabGroupActions,
+                    workspaces = workspaceRows,
+                    workspaceActions = workspaceActions,
                     modifier = Modifier
                         .zIndex(1f)
                         .onFocusChanged { railHasFocus[0] = it.hasFocus }
@@ -1264,6 +1276,8 @@ fun RemBrowseScreen(
                                 onSearchFocusChange = { chrome.isTabSearchFocused = it },
                                 searchFocusRequests = chrome.tabSearchFocusRequests,
                                 groupActions = tabGroupActions,
+                                workspaces = workspaceRows,
+                                workspaceActions = workspaceActions,
                                 modifier = (if (compact) Modifier else Modifier.padding(end = 6.dp, bottom = 6.dp))
                                     // Over the panes: a click on the screenshot overlay there takes the switcher
                                     .reportCaptureRegion(chrome.screenCapture, CaptureRegions.TAB_SWITCHER, layer = 1)
@@ -1589,7 +1603,7 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        ) + tabGroupCommands(browserState, tabGroupActions)
+        ) + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -1603,6 +1617,7 @@ fun RemBrowseScreen(
             tabs = browserState.tabs,
             history = history,
             hosts = paletteHosts(),
+            otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
                 closeTabSwitcher()
@@ -1627,6 +1642,7 @@ fun RemBrowseScreen(
             compact = windowIsCompact,
             commands = paletteCommands(),
             hosts = paletteHosts(),
+            otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
                 closeTabSwitcher()
@@ -1647,13 +1663,41 @@ fun RemBrowseScreen(
     }
 
     tabGroupEdit?.let { edit ->
+        // A new group's colour is chosen beside those of its tab's workspace
+        val home = (edit as? TabGroupEdit.New)?.let { new -> browserState.groupedTabs.tab(new.tabId)?.workspaceId }
         TabGroupEditor(
             edit = edit,
-            content = browserState.groupedTabs,
+            content = if (home != null) browserState.contentOf(home) else browserState.groupedTabs,
             onCreate = browserViewModel::createTabGroup,
             onRename = browserViewModel::renameTabGroup,
             onRecolour = browserViewModel::setTabGroupColor,
             onDismiss = { tabGroupEdit = null },
+            onEnterTaken = { chrome.swallowNextEnterUp = true }
+        )
+    }
+
+    workspaceEdit?.let { edit ->
+        WorkspaceDialog(
+            edit = edit,
+            state = browserState,
+            onCreate = { name, iconKey, moving ->
+                browserViewModel.createWorkspace(
+                    name = name,
+                    iconKey = iconKey,
+                    tabId = (moving as? WorkspaceMove.Tab)?.tabId,
+                    groupId = (moving as? WorkspaceMove.Group)?.groupId
+                )
+                // It is in front now, with a start page: shown as a new tab is
+                if (moving == null) {
+                    closeTabRailOverlayForChoice()
+                    chrome.showTabSwitcher = false
+                    if (hasKeyboard) chrome.focusAddressBar()
+                }
+            },
+            onRename = browserViewModel::renameWorkspace,
+            onSetIcon = browserViewModel::setWorkspaceIcon,
+            onDelete = workspaceActions::delete,
+            onDismiss = { workspaceEdit = null },
             onEnterTaken = { chrome.swallowNextEnterUp = true }
         )
     }
@@ -1727,7 +1771,7 @@ fun RemBrowseScreen(
                     entries = readingList,
                     onOpen = { entry ->
                         markRead(entry)
-                        browserViewModel.openBookmark(entry.url)
+                        browserViewModel.openBookmark(entry.url, inAnyWorkspace = true)
                         closeTabSwitcher()
                     },
                     onOpenInNewTab = { entry ->

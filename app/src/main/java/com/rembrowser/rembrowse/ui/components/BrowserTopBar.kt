@@ -140,6 +140,8 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.otherWorkspaceNames
+import com.rembrowser.rembrowse.model.tabsOf
 import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -314,6 +316,7 @@ fun BrowserTopBar(
             displayOverride = addressDisplay,
             height = if (compact) RemDimens.CompactControlSize else RemDimens.ControlSize,
             tabs = uiState.tabs,
+            otherWorkspaces = remember(uiState.workspaces, uiState.workspaceId) { uiState.otherWorkspaceNames },
             history = history,
             compact = compact,
             onNavigateTo = onNavigateTo,
@@ -328,7 +331,7 @@ fun BrowserTopBar(
 
         val bookmarked = uiState.isActiveTabBookmarked
         if (compact) {
-            TabCountButton(count = uiState.tabs.size, onClick = onOpenTabSwitcher)
+            TabCountButton(count = uiState.tabsOf().size, onClick = onOpenTabSwitcher)
         } else {
             RemIconButton(
                 icon = if (bookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -510,6 +513,8 @@ private fun AddressPill(
     displayOverride: String? = null,
     height: Dp = RemDimens.ControlSize,
     tabs: List<BrowserTab> = emptyList(),
+    /** As [buildPaletteResults] takes them. */
+    otherWorkspaces: Map<String, String> = emptyMap(),
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
@@ -613,11 +618,11 @@ private fun AddressPill(
     // The rows keep the latest callbacks without being rebuilt each time the callers' lambdas are
     val navigateTo by rememberUpdatedState(onNavigateTo)
     val selectTab by rememberUpdatedState(onSelectTab)
-    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, activeTab?.id, history, rowLimit) {
+    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, otherWorkspaces, activeTab?.id, history, rowLimit) {
         if (!isFocused || !edited || suggestionsClosed) {
             emptyList()
         } else {
-            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit)
+            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit, otherWorkspaces)
         }
     }
     val showSuggestions = suggestions.isNotEmpty() && menuAt == null

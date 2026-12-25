@@ -59,6 +59,18 @@ class ClosedTabStoreTest {
     }
 
     @Test
+    fun theWorkspaceOfAClosedTab_isKeptWithIt_andTheFirstOnesTabsAreWrittenAsBefore() {
+        val elsewhere = ClosedTab("2", "https://two.example/", "Two", 3, desktopMode = true, workspaceId = "w", workspaceName = "Work")
+        val first = ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true)
+        val renamed = first.copy(id = "3", workspaceName = "Home")
+        store().save(listOf(elsewhere, first, renamed))
+        assertEquals(listOf(elsewhere, first, renamed), store().load())
+        val json = JSONArray(saved.getString("tabs", null))
+        assertEquals(setOf("id", "url", "title", "index", "desktop"), json.getJSONObject(1).keys().asSequence().toSet())
+        assertEquals("https://two.example/", json.getJSONObject(0).getString("url"))
+    }
+
+    @Test
     fun aListSavedWithoutGroups_orWithTheirIdsOnly_loads() {
         saved.edit().putString(
             "tabs",

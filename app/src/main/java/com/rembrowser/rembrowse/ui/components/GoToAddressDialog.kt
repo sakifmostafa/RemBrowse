@@ -122,6 +122,8 @@ fun GoToAddressDialog(
     commands: List<PaletteCommand> = emptyList(),
     /** Saved SSH hosts, connected to from a matching row. */
     hosts: List<PaletteHost> = emptyList(),
+    /** As [buildPaletteResults] takes them. */
+    otherWorkspaces: Map<String, String> = emptyMap(),
     onNavigate: (String) -> Unit,
     onNavigateInNewTab: (String) -> Unit,
     onSelectTab: (String) -> Unit,
@@ -142,12 +144,12 @@ fun GoToAddressDialog(
     val keyboardHeight = with(density) { WindowInsets.ime.getBottom(density).toDp() }
     val rowLimit = goToAddressRowLimit(compact, windowHeight, keyboardHeight)
 
-    val suggestions = remember(text, edited, tabs, history, commands, hosts, rowLimit) {
+    val suggestions = remember(text, edited, tabs, history, commands, hosts, otherWorkspaces, rowLimit) {
         if (!edited || text.isEmpty()) {
             emptyList()
         } else {
             limitKeepingGoRow(
-                buildPaletteResults(text, commands.filter { it.inGoToAddress }, tabs, onNavigate, onSelectTab, history, hosts),
+                buildPaletteResults(text, commands.filter { it.inGoToAddress }, tabs, onNavigate, onSelectTab, history, hosts, otherWorkspaces),
                 limit = rowLimit
             )
         }

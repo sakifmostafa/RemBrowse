@@ -1278,6 +1278,10 @@ class TabGroupsUiTest {
         node("switcher_group_w").assertDoesNotExist()
         composeRule.onNodeWithTag("switcher_tab_group_c", useUnmergedTree = true).assertIsDisplayed()
             .assertContentDescriptionEquals("In Work")
+        assertFalse(
+            "The chip's letter isn't read as well",
+            card("c").fetchSemanticsNode().config[SemanticsProperties.Text].any { it.text == "W" }
+        )
         card("c").performClick()
         composeRule.waitForIdle()
         assertEquals("c", state.activeTabId)

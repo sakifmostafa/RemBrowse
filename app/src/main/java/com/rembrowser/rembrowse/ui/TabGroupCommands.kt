@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabSlot
-import com.rembrowser.rembrowse.model.groupedTabs
+import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.TabGroupActions
@@ -66,8 +66,8 @@ internal fun rememberTabGroupActions(
 
 /**
  * The palette's commands about groups: for the active tab and the group it is in, and one to fold
- * or unfold each group. With them, everything a drag on the rail does can be done from the
- * keyboard, and on a phone.
+ * or unfold each group of the workspace in front. With them, everything a drag on the rail does can
+ * be done from the keyboard, and on a phone.
  *
  * Those that name a group are never put first (see [PaletteCommand.promotable]): with a group
  * called News, "news" and Enter still searches for the news. The one that makes a group is, but
@@ -75,7 +75,7 @@ internal fun rememberTabGroupActions(
  */
 internal fun tabGroupCommands(state: BrowserUiState, actions: TabGroupActions): List<PaletteCommand> {
     val tab = state.activeTab ?: return emptyList()
-    val content = state.groupedTabs
+    val content = state.contentOf()
     val commands = mutableListOf<PaletteCommand>()
     fun add(id: String, label: String, icon: ImageVector, promotedBy: List<String>? = null, action: () -> Unit) {
         commands += PaletteCommand(id, label, icon, promotable = promotedBy != null, promotedBy = promotedBy, action = action)

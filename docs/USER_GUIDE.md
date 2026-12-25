@@ -9,7 +9,8 @@ RemBrowse is a minimal, tiled web browser with Firefox extension support, built 
 **Tab rail (left edge)**, top to bottom:
 
 * **Menu (☰)** — expands the rail to show each tab's title beside its icon, and collapses it again (see [The expanded tab rail](#the-expanded-tab-rail) below).
-* **Tab switcher** — opens a grid of every open tab. On a short window, such as a phone held sideways, it scrolls with the pinned sites and tabs below it, so they keep their room.
+* **Workspace** — there once you have two or more [workspaces](#workspaces): the icon of the one in front, and its name when the rail is expanded. It opens the list of them all.
+* **Tab switcher** — opens a grid of every open tab. On a short window, such as a phone held sideways, it scrolls with the pinned sites and tabs below it, so they keep their room, and so does the workspace button.
 * **Pinned sites** — your first six bookmarks, together on a soft shelf at the top so they never look like open tabs. A small dot marks a pinned site that is open in a tab. Selecting one takes you to its open tab (one on the bookmarked page or a page under it, preferring a tab already on screen in split view) instead of opening another; if you are already in that tab on another page under it, it takes you back to the bookmarked page. Only when none is open does it open the site. Right-click or long-press it for **Open**, **Open in new tab** and **Remove bookmark**; a middle click opens it in a new tab. When a pinned site that has the keyboard's focus is removed, the focus moves to the next pinned site, else the one before it, else the first tab. The bookmarks list (**More → Bookmarks**) opens bookmarks the same way, and its rows have the same menu and middle click.
 * **Open tabs** — each on its own tile below the shelf. A tab shown in a split pane is a step brighter; the focused tab is brightest and has a marker on its left edge. Right-click or long-press a tab for **Close tab**, **Close other tabs** and, in split view, **Show in pane…** and **Close pane**. Middle-click a tab to close it. Drag a tab up or down the rail to change its place, or onto the pages to build a split (see [Split view](#5-split-view)). Tabs that belong together can stand in a group with a name and a colour (see [Tab groups](#tab-groups)). The rail keeps the active tab in sight: on a short window, or when you move to a tab further down with `Ctrl+Tab`, it scrolls to it, and only as far as it needs to. A list you scroll by hand stays where you leave it.
 * **+** — opens a new tab.
@@ -46,7 +47,7 @@ On a phone-sized window the rail is replaced by a **tab counter** in the toolbar
 
 ### Go to address (`Ctrl+G`)
 
-`Ctrl+G` opens the address in the middle of the window, over a blur of everything behind it (a darkened window where the device has blur turned off, as in battery saver). It starts with the current page's address selected, so you can type over it. As you type, it offers the address or search, browser commands, your saved SSH hosts, open tabs and pages from your history. When what you type is the start of a word in a command's name (three letters or more), or one of its keywords, and not an address, that command comes first and Enter runs it: `ter` or `terminal` opens a new terminal, `pri` or `pdf` prints, `screenshot` takes one, `set` opens Settings. Commands that close or rearrange things (Close tab, split view, a tab's group) are listed but never come first; only `group` and `new group` ask for a new group. The start of a saved host's name, or `ssh`, puts **Connect to** that host first; other matches with its address are listed below the search. Searching the web for the same word is one row down. Up and Down choose, **Enter** goes there in the focused pane, **Alt+Enter** opens it in a new tab, and Esc, a click outside or `Ctrl+G` again closes it. It is also in the command palette as **Go to address…**. In a terminal, use `Ctrl+Shift+G`.
+`Ctrl+G` opens the address in the middle of the window, over a blur of everything behind it (a darkened window where the device has blur turned off, as in battery saver). It starts with the current page's address selected, so you can type over it. As you type, it offers the address or search, browser commands, your saved SSH hosts, open tabs and pages from your history. When what you type is the start of a word in a command's name (three letters or more), or one of its keywords, and not an address, that command comes first and Enter runs it: `ter` or `terminal` opens a new terminal, `pri` or `pdf` prints, `screenshot` takes one, `set` opens Settings. Commands that close or rearrange things (Close tab, split view, a tab's group or workspace) are listed but never come first; only `group` and `new group` ask for a new group, and `workspace` and `new workspace` for a new workspace. The start of a saved host's name, or `ssh`, puts **Connect to** that host first; other matches with its address are listed below the search. Searching the web for the same word is one row down. Up and Down choose, **Enter** goes there in the focused pane, **Alt+Enter** opens it in a new tab, and Esc, a click outside or `Ctrl+G` again closes it. It is also in the command palette as **Go to address…**. In a terminal, use `Ctrl+Shift+G`.
 
 ### Screenshots (`Ctrl+Alt+S`)
 
@@ -109,7 +110,7 @@ It is there for web pages only, not in private tabs, and not when your Home scre
 
 ### Address suggestions
 
-Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
+Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …** (with the name of its [workspace](#workspaces) for one that is in another), and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
 
 * **Down** and **Up** move the highlight. Past either end it goes back to your typed text. **Enter** opens the highlighted row, or, with none highlighted, goes where the typed text goes. Selecting a row with the mouse, the touchpad or a finger does the same.
 * The first **Esc** closes the list and keeps your text; a second one abandons the edit. The list also closes when the address bar loses focus, and returns when you type again.
@@ -202,7 +203,7 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 
 **Ctrl+click** or **middle-click** a link to open it in a new tab in the background; **Ctrl+Shift+click** opens it in front. A web app that handles Ctrl+click itself keeps doing so.
 
-**In RemBrowse's own lists**, right-click (or long-press, on a touchscreen) a tab or a group's heading on the rail or in the tab switcher, a pinned site, a bookmark or a page in History for its menu. A middle click closes a tab or a card, and opens a pinned site, a bookmark or a page in History in a new tab: a mouse's middle button, or a three-finger tap on the touchpad, which Android sends as a middle click (as in Chrome on a Chromebook). Other touchpad clicks and taps do what they did.
+**In RemBrowse's own lists**, right-click (or long-press, on a touchscreen) a tab or a group's heading on the rail or in the tab switcher, a pinned site, a bookmark or a page in History for its menu. An empty part of the rail or the tab switcher has one too: **New tab**, **Reopen closed tab** and **New workspace…**. A middle click closes a tab or a card, and opens a pinned site, a bookmark or a page in History in a new tab: a mouse's middle button, or a three-finger tap on the touchpad, which Android sends as a middle click (as in Chrome on a Chromebook). Other touchpad clicks and taps do what they did.
 
 **The touchpad is a mouse everywhere.** Touchpad clicks work like mouse clicks in pages and in RemBrowse's own fields and buttons: double-click selects a word, click-and-drag selects text, triple-click selects a line, and the pointer shows hover highlights and resize cursors.
 
@@ -222,7 +223,7 @@ Many links carry extra parts that only say where a click came from, such as `utm
 
 ## 4. Tabs
 
-* **Tab switcher**: select **Tab switcher** under the menu button at the top of the rail (or the tab counter). Type to filter by title or address (tabs in collapsed groups are found too), press Enter to open the first match, select a card to switch to it, or use **×** on a card to close it. Right-click or long-press a card for **Close tab**, **Close other tabs** (the tabs on screen stay) and **Reopen closed tab**, or middle-click it to close it.
+* **Tab switcher**: select **Tab switcher** under the menu button at the top of the rail (or the tab counter). Type to filter by title or address (tabs in collapsed groups and in other workspaces are found too), press Enter to open the first match, select a card to switch to it, or use **×** on a card to close it. Right-click or long-press a card for **Close tab**, **Close other tabs** (the tabs on screen stay) and **Reopen closed tab**, or middle-click it to close it.
 * `Ctrl+Tab` / `Ctrl+Shift+Tab` move to the next or previous tab, in the order of the rail.
 * Tabs in the background keep running at a slower pace, as in a desktop browser, so a chat or mail app open in another tab keeps working (and Telegram open in several tabs no longer hangs). They stop drawing until you show them again. When Android closes a background tab to free memory, it is reloaded when you return to it, and tabs are restored after a restart.
 * While RemBrowse is minimised its pages keep running as long as it is the last app you used; once you use other apps, Android pauses RemBrowse until you come back. To keep the pages on screen running while you use other apps, turn on **Settings → Tabs → In the background → Keep pages running in the background** (off by default, as it uses more battery). A notification, "RemBrowse: pages kept running", shows while it is at work; tapping it brings RemBrowse back. Tabs that weren't on screen pause as before.
@@ -251,9 +252,25 @@ A group whose last tab is closed is gone. When you reopen a closed tab it goes b
 
 Groups are kept with your tabs, on this device. Private tabs can have groups of their own, never together with other tabs.
 
+### Workspaces
+
+A workspace is a set of tabs of its own, with its own groups and split view, so that work, home and reading don't get mixed up. One of them is in front: the rail and the tab switcher show its tabs, and `Ctrl+Tab` goes through them. Until you make a second one, there is nothing to see of them.
+
+* **Make one**: right-click or long-press an empty part of the rail or of the tab switcher and choose **New workspace…**, or type `workspace` in the command palette. Give it a name and one of sixteen icons. It opens with a start page. The tabs you had stay together in the first one, which is called Main until you rename it.
+* **Go to another**: the button at the top of the rail, and at the top of the tab switcher, shows the workspace in front. It lists them all, with a tick at the one in front and the number of tabs in each. A speaker marks one in which something plays, on the button too, and a crossed-out eye one with private tabs open. Each comes back as you left it, with the same pages on screen.
+* **Move tabs**: a tab's menu and a group's have **Move to workspace**, with the others and **New workspace…** (with only one workspace, a tab's menu has **Move to new workspace…**). What you look at stays in front. If the tab was on screen, another one takes its place, or a start page when there is none.
+* **Rename**, **Change icon** and **Delete workspace** are in the same list, for the one in front. Deleting it closes its tabs, and asks first when pages are open in them. **Reopen closed tab** then brings them back one at a time: to a workspace of the same name if you have made one again, else to the one in front. The only workspace you have can't be deleted.
+* **In the command palette**, `workspace` finds all of this, and **Next workspace** and **Previous workspace**. They have no keyboard shortcut.
+
+Searching the tab switcher, the command palette, Go to address and the address bar find tabs in every workspace, and say which one a tab is in. Choosing it goes there. So do a notification, a page on the Home screen and the reading list when the page is open in another workspace.
+
+New tabs, bookmarks, links from other apps and pages sent from another device open in the workspace in front. Your pinned sites and bookmarks are the same in all of them, and go to an open tab only in the one in front. A tab that a page opens stays with that page, in its workspace and its group.
+
+Workspaces only keep your tabs apart. You are signed in to the same accounts in all of them, and they share one history. They are kept on this device, and their names are not synced. Private tabs can be in any of them, and nothing of those is kept.
+
 ### Reopening a closed tab
 
-`Alt+Shift+T`, **More → Reopen closed tab**, the command palette (`reopen`) or a tab's own menu brings back the tab you closed last, at its old place and in its group, and loads its address again. Do it again for the one before that, so **Close other tabs** and **Close tabs in group** can be undone one tab at a time. What you had typed in the page and its Back history don't come back.
+`Alt+Shift+T`, **More → Reopen closed tab**, the command palette (`reopen`) or a tab's own menu brings back the tab you closed last, at its old place, in its group and its workspace, and loads its address again. Do it again for the one before that, so **Close other tabs** and **Close tabs in group** can be undone one tab at a time. What you had typed in the page and its Back history don't come back.
 
 * The last 100 are remembered, also after a restart. **Settings → History** lists the latest five under **Recently closed**; select one to open it again.
 * A terminal on a host is remembered too, and connects again when you reopen it. Start pages, settings pages and private tabs are not remembered.
@@ -263,7 +280,7 @@ Groups are kept with your tabs, on this device. Private tabs can have groups of 
 
 `Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher (a phone's address bar shows the eye alone, to leave room for the site's name); the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too. When you close an ordinary tab, or split the window beside one, another ordinary tab is shown, even if a private one is nearer: a private page comes on screen by itself only when there is no other.
 
-* **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab. Private tabs don't come back after a restart, and a group of them, with its name, is gone with the last of its tabs.
+* **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab, in whichever [workspace](#workspaces) it is. Private tabs don't come back after a restart, and a group of them, with its name, is gone with the last of its tabs.
 * **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.
 * **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, pages you add to the reading list, anything you share or send to another device yourself, and the last picture or screenshot you copied, until you copy another. A site you let through with **Open anyway** (see **Use secure connections only**) stays let through in private tabs until RemBrowse restarts.
 * **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
@@ -342,9 +359,9 @@ Open the small window up again and RemBrowse is as you left it, split and all. C
 Press `Ctrl+K` (or **More → Command palette**), then type:
 
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
-* part of a tab's title to **switch to that tab**;
+* part of a tab's title to **switch to that tab**, in whichever [workspace](#workspaces) it is;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`), bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -365,7 +382,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Search** — the search engine used when you type words into the address bar or the command palette: Google (the default), DuckDuckGo, Bing, Brave Search or Startpage.
   * **Your own search engines** — **Add search engine** takes a name and the address of a search with `%s` where your words go: search on the site, copy the address, and put `%s` in place of the words, as in `https://example.com/search?q=%s`. The address must start with `https://`; `http://` works only for a server on your own network. Pick the engine in the list to use it. Its row has buttons to edit and remove it; if you remove the one in use, searches go back to Google.
 * **Tabs**
-  * **When RemBrowse starts** — **Continue where you left off** (the default) reopens last time's tabs and layout. **Open a new tab** starts on a single empty tab instead: the previous tabs are closed, including when Android stopped the browser in the background. Bookmarks and settings are kept either way.
+  * **When RemBrowse starts** — **Continue where you left off** (the default) reopens last time's tabs and layout. **Open a new tab** starts on a single empty tab instead (one in each [workspace](#workspaces), if you have several): the previous tabs are closed, including when Android stopped the browser in the background. Bookmarks and settings are kept either way.
   * **Open new tabs** — **At the end of the tab list** (the default) or **Next to the current tab**. A tab that a page opens goes next to that page.
   * **Swipe with two fingers to go back** — on by default. A touchpad's two-finger swipe right goes back and left goes forward, when the page has nothing to scroll that way.
   * **Swipe the other way** — off by default, shown while swipes are on. Left goes back and right goes forward instead.

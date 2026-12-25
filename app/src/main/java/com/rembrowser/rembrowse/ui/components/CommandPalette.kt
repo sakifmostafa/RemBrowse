@@ -85,11 +85,14 @@ data class PaletteCommand(
     /**
      * The only words that put it first, for a label full of everyday ones: "add" and Enter is a
      * search, not "Add tab to new group…". One of several words ("new group") is typed whole or
-     * from its start. Null when the label's own words do.
+     * from its start, a single one more than half ("work" is a search, "works" a workspace). Null
+     * when the label's own words do.
      */
     val promotedBy: List<String>? = null,
     /** False for commands Go to address leaves out: they would open it again or drop what was typed. */
     val inGoToAddress: Boolean = true,
+    /** At the row's end, where a long label leaves it in sight: the workspace of a tab that is in another one. */
+    val place: String? = null,
     val action: () -> Unit
 )
 
@@ -119,6 +122,8 @@ fun CommandPalette(
     tabs: List<BrowserTab>,
     history: List<HistoryEntry> = emptyList(),
     hosts: List<PaletteHost> = emptyList(),
+    /** As [buildPaletteResults] takes them. */
+    otherWorkspaces: Map<String, String> = emptyMap(),
     onNavigate: (String) -> Unit,
     onSelectTab: (String) -> Unit,
     onDismiss: () -> Unit
@@ -129,8 +134,8 @@ fun CommandPalette(
     val inputFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    val results = remember(query, commands, tabs, history, hosts) {
-        buildPaletteResults(query, commands, tabs, onNavigate, onSelectTab, history, hosts)
+    val results = remember(query, commands, tabs, history, hosts, otherWorkspaces) {
+        buildPaletteResults(query, commands, tabs, onNavigate, onSelectTab, history, hosts, otherWorkspaces)
     }
     LaunchedEffect(results.size) {
         highlighted = highlighted.coerceIn(0, (results.size - 1).coerceAtLeast(0))
@@ -308,6 +313,18 @@ internal fun PaletteRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        command.place?.let { place ->
+            Text(
+                text = place,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isHighlighted) content else colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .widthIn(max = 140.dp)
+            )
+        }
         command.shortcut?.let { shortcut ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 shortcut.split('+').forEach { keyLabel ->
@@ -344,7 +361,9 @@ internal fun PaletteRow(
  *   lists them all).
  * - Then the row that opens or searches for the text, hosts with the text (3 letters or more)
  *   starting a word of their address ("root" → root@nas), other commands whose label contains the
- *   text, matching open tabs, and matching pages from the history that are not open.
+ *   text, matching open tabs (those of the workspace in front before those of the
+ *   [otherWorkspaces], names by id, which are said beside them), and matching pages from the
+ *   history that are not open.
  *
  * With nothing typed, every command is listed, then every host.
  */
@@ -355,7 +374,8 @@ internal fun buildPaletteResults(
     onNavigate: (String) -> Unit,
     onSelectTab: (String) -> Unit,
     history: List<HistoryEntry> = emptyList(),
-    hosts: List<PaletteHost> = emptyList()
+    hosts: List<PaletteHost> = emptyList(),
+    otherWorkspaces: Map<String, String> = emptyMap()
 ): List<PaletteCommand> {
     val needle = query.trim()
     if (needle.isEmpty()) return commands + hosts.map(::hostRow)
@@ -402,12 +422,14 @@ internal fun buildPaletteResults(
             !it.isNewTabPage &&
                 (it.displayTitle.contains(needle, ignoreCase = true) || it.url.contains(needle, ignoreCase = true))
         }
+        .sortedBy { it.workspaceId in otherWorkspaces }
         .take(MAX_TAB_RESULTS)
         .map { tab ->
             PaletteCommand(
                 id = "tab-${tab.id}",
                 label = "Switch to ${tabLabel(tab)}",
                 icon = Icons.Outlined.Tab,
+                place = otherWorkspaces[tab.workspaceId]?.let { "in $it" },
                 action = { onSelectTab(tab.id) }
             )
         }
@@ -434,7 +456,8 @@ internal fun buildPaletteResults(
  * of a keyword word (4 letters or more, so "con" and "she" don't find console and shell). Text with
  * spaces counts only as the start of the label (0 when it is the whole label). Fewer than three
  * letters never name a command. For a command with words of its own ([PaletteCommand.promotedBy])
- * those stand for the label and its words; its whole label counts all the same.
+ * those stand for the label and its words, a single one from its first half on; its whole label
+ * counts all the same.
  */
 private fun promotionRank(command: PaletteCommand, needle: String): Int? {
     val typed = needle.lowercase()
@@ -452,7 +475,7 @@ private fun promotionRank(command: PaletteCommand, needle: String): Int? {
     // Two letters are too little to mean a command: "to" and "in" are words of "Switch to tab…" and
     // "Find in page", but someone typing them is searching
     if (typed.length < MIN_PREFIX_LENGTH) return null
-    val namedBy = command.promotedBy?.filter { ' ' !in it } ?: labelWords
+    val namedBy = command.promotedBy?.filter { ' ' !in it && typed.length * 2 > it.length } ?: labelWords
     val keywordWords = command.keywords.flatMap(::words)
     return when {
         typed in namedBy -> 0
