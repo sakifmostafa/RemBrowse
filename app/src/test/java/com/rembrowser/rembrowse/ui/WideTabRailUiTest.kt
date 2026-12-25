@@ -1241,4 +1241,43 @@ class WideTabRailUiTest {
         assertEquals("news", browserVm.uiState.value.activeTabId)
         composeRule.runOnIdle { assertTrue("The page shown now", pageViews.getValue("news").isFocused) }
     }
+
+    /** Android's own choice would be the rail's first button, which Space then presses. */
+    @Test
+    fun aStart_givesThePageTheKeyboard() {
+        launch(withPageViews = true)
+
+        composeRule.runOnIdle { assertTrue(pageViews.getValue("github").isFocused) }
+    }
+
+    /**
+     * Compose would take the focus from a page that isn't under the click, and Android would then
+     * give it to the rail's first button. With a finger the page always kept it.
+     */
+    @Test
+    fun aMouseClickBesideThePage_leavesThePageTheKeyboard() {
+        launch(withPageViews = true)
+        val beside = mapOf(
+            "the toolbar's Reload" to composeRule.onNode(hasContentDescription("Reload"), useUnmergedTree = true),
+            "the toolbar" to node("toolbar"),
+            "the rail" to node("tab_rail")
+        )
+        beside.forEach { (what, target) ->
+            // At its left edge, where the toolbar and the rail have nothing to press
+            target.performMouseInput { click(if (what == "the toolbar's Reload") center else Offset(1f, bottom - 2f)) }
+            composeRule.runOnIdle { assertTrue("After a click on $what", pageViews.getValue("github").isFocused) }
+        }
+    }
+
+    /** As with a finger: an address half typed isn't lost to a click that leads nowhere. */
+    @Test
+    fun aMouseClickBesideTheAddressBar_leavesItTheKeyboard() {
+        launch(withPageViews = true)
+        node("omnibox_input").requestFocus()
+        node("omnibox_input").performTextReplacement("half typed")
+
+        node("tab_rail").performMouseInput { click(Offset(1f, bottom - 2f)) }
+
+        node("omnibox_input").assertIsFocused().assertTextContains("half typed")
+    }
 }

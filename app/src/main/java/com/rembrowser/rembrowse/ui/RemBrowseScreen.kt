@@ -79,6 +79,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.AutoClearFocusBehavior
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
@@ -468,6 +470,12 @@ fun RemBrowseScreen(
     // leaves Back with nothing to do.
     val context = LocalContext.current
     val composeView = LocalView.current
+    // A mouse's click on the toolbar, the rail or a split's divider leaves the keyboard with the page
+    // (or the terminal, or the find bar), as a finger's tap does. Compose's own way is to take it from
+    // whatever isn't under the pointer, and Android then gives it to the window's first button.
+    SideEffect {
+        (composeView.parent as? AbstractComposeView)?.autoClearFocusBehavior = AutoClearFocusBehavior.None
+    }
     val backAtRootStays = remember(context) { PointerDevices.hasMouseOrTouchpad(context) }
     val keyboardUp = WindowInsets.isImeVisible
     BackHandler(enabled = backAtRootStays) { }
@@ -928,6 +936,13 @@ fun RemBrowseScreen(
         }
         // The rail's extension buttons, which an open popup's window covers
         val extensionButtons = remember { ExtensionButtonTargets() }
+        // The window's first focus is put somewhere on purpose too. Android gives it to the first
+        // control there is: on a wide window a button of the rail, which Space then presses instead
+        // of scrolling the page. On a narrow one that is the address bar, right as long as there is
+        // no page.
+        LaunchedEffect(Unit) {
+            if (!compact || browserState.activeTab?.isWebPage == true) chrome.focusContent()
+        }
         val showRail = !compact && !fullscreen
         val besidePage = WindowWidthClass.of(maxWidth) >= WindowWidthClass.Expanded
         SideEffect {
