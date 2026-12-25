@@ -45,7 +45,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **Reopened from the recent apps** after Back closed it, RemBrowse no longer opens the link once more that had started it.
 * **After a link that only downloads a file, you are back on the page with the link.** Such a link can open a tab that closes again by itself. The tab beside it came to the front then, not the page you were on.
 * **In a split, what you type is no longer lost.** After the mouse had moved over the page on the other side, or a tab had opened there, the letters you typed went nowhere until you clicked the page again.
-* **On a phone, the tab switcher puts the on-screen keyboard away.** It stayed over half of the tabs, and typed into the page behind them.
+* **On a phone, the tab switcher puts the on-screen keyboard away.** Opened from the address bar or a terminal, the keyboard stayed over half of the tabs, and what you typed went to what was behind them.
 * **Shift and Alt no longer stick in a page.** Let go outside a text field, they went on counting as held: after `Shift+Tab` from a field to a link, Tab went further back and Enter was Shift+Enter, and after a shortcut such as `Ctrl+Shift+Tab` the arrows selected text back in the page, until you pressed the key once more in a text field.
 * **A closed tab gives its memory back.** About half a megabyte of every tab that had been open stayed in memory until RemBrowse ended, so after a day of opening and closing many it took far more than it needed.
 * **More sites have their icon.** Pages with a character such as `|` or `{` in their address, and sites with a name like bücher.de, had none, and showed an H for "https" as their letter.
