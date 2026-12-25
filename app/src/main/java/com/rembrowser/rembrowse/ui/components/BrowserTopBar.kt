@@ -602,9 +602,12 @@ private fun AddressPill(
     }
 
     // A text field scrolls to its caret only when the caret moves, not when the field gets narrower
-    // (a private tab's sign beside it), which would cut the end of the site: move it and back
+    // (a private tab's sign beside it), which would cut the end of the site: move it and back. A site
+    // that only just came has its caret at the start still, and mustn't be moved yet (see above).
     LaunchedEffect(fieldWidth) {
-        if (isFocused || site.isNullOrEmpty() || value.text != site) return@LaunchedEffect
+        if (isFocused || site.isNullOrEmpty() || value != unfocused(site).copy(selection = TextRange(site.length))) {
+            return@LaunchedEffect
+        }
         val moved = value.copy(selection = TextRange(site.length - 1))
         value = moved
         withFrameNanos { }

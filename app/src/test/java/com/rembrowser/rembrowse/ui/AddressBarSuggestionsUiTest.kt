@@ -476,6 +476,33 @@ class AddressBarSuggestionsUiTest {
         field().assertTextEquals("example.com")
     }
 
+    /** And as the field gets wider in the frame before, because a private tab's sign goes: Ctrl+Tab held down. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-keysexposed-qwerty")
+    fun theKeyboardComesToTheBar_justAfterItGotWider() {
+        val (_, short) = launchWithTwoTabs()
+        lateinit var tabs: List<String>
+        composeRule.runOnUiThread {
+            fun page(url: String, isPrivate: Boolean = false) = browserVm.openNewTab(url, isPrivate = isPrivate)
+                .also { engine.sessions.getValue(it).simulatePageLoad(url, url) }
+            engine.sessions.getValue(short).simulatePageLoad("https://b.co/", "Short")
+            tabs = listOf(page("https://a.co/", isPrivate = true), short, page("https://much-longer.example/"), browserVm.openNewTab())
+        }
+        for (first in 1..3) for (second in 0..2) for (third in 0..2) {
+            composeRule.runOnUiThread { browserVm.selectTab(tabs[0]); chrome.focusContent() }
+            composeRule.waitForIdle()
+            composeRule.mainClock.autoAdvance = false
+            for ((tab, frames) in tabs.drop(1).zip(listOf(second, third, 6))) {
+                if (tab == tabs[1]) repeat(first) { frame() }
+                composeRule.runOnUiThread { browserVm.selectTab(tab) }
+                repeat(frames) { frame() }
+            }
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertTrue("$first, $second and $third frames between", browserVm.uiState.value.isAddressBarFocused)
+        }
+    }
+
     /** What a press selects it still selects once the bar has begun anew. */
     @Test
     fun aClick_selectsTheWholeAddress_alsoAfterANewTab() {
