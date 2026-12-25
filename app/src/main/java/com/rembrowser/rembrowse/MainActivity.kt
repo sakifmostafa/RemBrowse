@@ -122,6 +122,7 @@ import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
+import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
@@ -387,7 +388,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             defaultDeviceName = Build.MODEL,
-            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced))
+            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced), HistorySync(browser))
         )
         app.openSync = sync
         translation = TranslationViewModel(

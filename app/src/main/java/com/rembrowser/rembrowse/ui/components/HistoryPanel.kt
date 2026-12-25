@@ -70,7 +70,9 @@ fun HistoryPanel(
     modifier: Modifier = Modifier,
     zone: ZoneId = ZoneId.systemDefault(),
     today: LocalDate = LocalDate.now(zone),
-    closedTabs: List<ClosedTab> = emptyList()
+    closedTabs: List<ClosedTab> = emptyList(),
+    /** Clearing it clears it on the user's other devices, too. */
+    isSynced: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
@@ -138,8 +140,13 @@ fun HistoryPanel(
                     entries.size == 1 -> "The 1 page in your history"
                     else -> "All ${entries.size} pages in your history"
                 }
+                val where = when {
+                    !isSynced -> ""
+                    entries.isEmpty() -> ", here and on the devices you sync your history with"
+                    else -> ", here and on the devices you sync it with"
+                }
                 val closedToo = if (entries.isNotEmpty() && closedTabs.isNotEmpty()) " So will the list of recently closed tabs." else ""
-                Text("$what will be removed.$closedToo This can't be undone.")
+                Text("$what will be removed$where.$closedToo This can't be undone.")
             },
             confirmButton = {
                 PrimaryDialogButton(label = "Clear", onClick = {

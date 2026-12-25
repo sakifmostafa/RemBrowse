@@ -51,7 +51,7 @@ internal class SealingKey(key: ByteArray) {
  * their room on the server and the key their documents are encrypted with. The server knows the
  * room's name, from which neither can be worked out.
  */
-internal class SyncRoom(secret: ByteArray) {
+internal class SyncRoom(secret: ByteArray) : Marker {
     val name: String = SyncCrypto.derive(secret, "room").copyOf(16).toHexString()
     private val key = SealingKey(SyncCrypto.derive(secret, "documents"))
 
@@ -60,6 +60,7 @@ internal class SyncRoom(secret: ByteArray) {
      * before it looks at its name, and has no use for what is in these.
      */
     private val kindsKey = SealingKey(SyncCrypto.derive(secret, "kinds"))
+    private val marksKey = SyncCrypto.derive(secret, "marks")
 
     fun seal(docId: String, text: String): ByteArray = key.seal(SyncCrypto.zip(text), "$name/$docId")
 
@@ -68,6 +69,8 @@ internal class SyncRoom(secret: ByteArray) {
     fun sealKind(docId: String, plain: ByteArray): ByteArray = kindsKey.seal(plain, "$name/$docId")
 
     fun openKind(docId: String, sealed: ByteArray): ByteArray? = kindsKey.open(sealed, "$name/$docId")
+
+    override fun markOf(text: String): String = SyncCrypto.hmac(marksKey, text.toByteArray()).copyOf(16).toHexString()
 }
 
 /** A one-time code a new device is added with: where on the server it finds the secret, and what opens it. */
@@ -116,7 +119,7 @@ internal object SyncCrypto {
     fun derive(secret: ByteArray, purpose: String): ByteArray =
         hmac(hmac("rembrowse-sync-v1".toByteArray(), secret), purpose.toByteArray() + 1)
 
-    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
+    fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
     /** Tells whether something is what it was, without keeping it. */

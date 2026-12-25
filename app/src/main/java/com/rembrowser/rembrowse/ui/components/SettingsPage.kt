@@ -110,6 +110,7 @@ import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.sync.SyncDocs
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
 import com.rembrowser.rembrowse.model.UpdateStatus
@@ -305,6 +306,7 @@ fun SettingsPage(
                         keepHistory = settings.keepHistory,
                         actions = historyActions,
                         closedTabs = closedTabs,
+                        isSynced = sync != null && SyncDocs.HISTORY in sync.kinds,
                         modifier = Modifier.weight(1f)
                     )
                 }

@@ -162,7 +162,11 @@ class SyncViewModel(
     private var withdrawPairing: (suspend () -> Unit)? = null
 
     private val loading: Job = scope.launch {
-        val config = withContext(worker) { store.loadConfig() } ?: return@launch
+        val config = withContext(worker) { store.loadConfig() }
+        if (config == null) {
+            if (!isOver) kindDocs.turnTo(emptyMap(), room = null)
+            return@launch
+        }
         val loaded = withContext(worker) { store.loadMemory() to secrets.get(SECRET)?.let(SyncKeys::decode) }
         if (session != null || isOver) return@launch
         // Not kept up while bookmarks aren't synced
@@ -179,7 +183,7 @@ class SyncViewModel(
             _uiState.update { it.copy(error = "This device's sync key couldn't be read. Turn sync off, then add the device again.") }
         } else {
             session = sessionOf(config, keys)
-            kindDocs.turnTo(config.rounds)
+            kindDocs.turnTo(config.rounds, session?.room)
             noteBookmarks()
             runWhileShown()
         }
@@ -557,7 +561,7 @@ class SyncViewModel(
         since = 0
         serverDocs.clear()
         sentWithoutTabs = null
-        kindDocs.turnTo(emptyMap())
+        kindDocs.turnTo(emptyMap(), room = null)
     }
 
     /**
@@ -629,7 +633,7 @@ class SyncViewModel(
         running = null
         sentWithoutTabs = null
         session = Session(config, old.server, old.room, old.keys)
-        if (kindDocs.turnTo(config.rounds)) since = 0
+        if (kindDocs.turnTo(config.rounds, old.room)) since = 0
         store.saveConfig(config)
         show(config)
         runWhileShown()

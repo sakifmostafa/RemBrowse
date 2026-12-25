@@ -369,7 +369,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
-* **Sync** — keeps your bookmarks and their folders the same on all your devices, and your reading list if you like, and shows the tabs open on the others. See [What is synced](#what-is-synced). It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. **Turn off sync** takes what this device sent off the server; what you have on the device stays.
+* **Sync** — keeps your bookmarks and their folders the same on all your devices, and your reading list and history if you like, and shows the tabs open on the others. See [What is synced](#what-is-synced). It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. **Turn off sync** takes what this device sent off the server; what you have on the device stays.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
@@ -381,12 +381,15 @@ Each section has an address, shown in the address bar: `rem://settings/appearanc
 
 * **Bookmarks** and **Open tabs** are on from the start.
 * **Reading list** is off until you turn it on. Every device then has the same pages, read or unread as you last left them. A page saved on two devices is there once.
+* **History** is off until you turn it on. Every device then lists the pages you visited on any of them, the newest 1,000. New ones arrive within a few minutes, or when you leave RemBrowse on the other device. Addresses longer than 2,000 characters, or with a password in them, stay on the device they were opened on.
 
 Turning something on removes nothing: what one of your devices has, all of them get, also what you removed on one of them while it was off. From then on, what you change or remove on one device changes on the others. If two devices changed the same thing before they heard from each other, the later change counts.
 
+The history is stricter. A page you remove from it, or everything up to the time you clear it, goes from all devices that sync it, and from one where you turn it on later, too.
+
 Turning something off takes what this device sent of it off the server. What you have on the device stays, and your other devices go on without it. If one of them can't be synced, for example because the server is full, its switch says why, and the others go on.
 
-A device that still has RemBrowse 0.17 goes on syncing bookmarks and tabs only. History, passwords, terminal hosts and keys are never synced.
+A device that still has RemBrowse 0.17 goes on syncing bookmarks and tabs only. Passwords, terminal hosts and keys are never synced.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 
@@ -399,7 +402,9 @@ Back, reload and bookmark do nothing on the settings page. Typing a web address 
 * **Remove one page**: its **×** button. **Clear history** removes everything, after asking, together with the recently closed tabs, the site icons kept on this device and which icons sites named for themselves.
 * **Stop recording**: turn off **Keep browsing history**. What is already listed stays until you clear it. While it is off, the site icons kept from the last time are deleted each time RemBrowse starts.
 
-Private tabs, the start page, RemBrowse's own pages and extension pages are never recorded. History is kept only on this device.
+Private tabs, the start page, RemBrowse's own pages and extension pages are never recorded.
+
+History is kept only on this device, unless you turn it on in **Settings → Sync** (see [What is synced](#what-is-synced)). Then removing a page or clearing the history does the same on the other devices that sync it, and **Clear history** says so before it goes ahead. Of a page you remove, only a number that stands for it and the time are kept, for a year, so that it can be removed there. With **Keep browsing history** off, what you open on this device is listed nowhere, but the pages from your other devices still arrive.
 
 ### Updates
 

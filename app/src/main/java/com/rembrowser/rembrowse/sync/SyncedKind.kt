@@ -27,6 +27,12 @@ interface SyncedKind {
     val gapMillis: Long get() = 0
 
     /**
+     * Told a moment after each start, and whenever it changes, whether this is on: with the
+     * [marker] of the devices it is synced with, or null.
+     */
+    fun syncedWith(marker: Marker?) = Unit
+
+    /**
      * Brings what is here together with the [documents] of all devices, and keeps the result.
      *
      * The [round] is another one each time the user turns this kind on. The first time in a round
@@ -41,6 +47,12 @@ interface SyncedKind {
      * done in this [round]. Throws a [SyncException] as that does.
      */
     suspend fun document(round: SyncRound): ByteArray?
+}
+
+/** Makes marks that stand for a text where that must not be read. */
+fun interface Marker {
+    /** The same on all the devices, and only they can tell whether it stands for a given text. */
+    fun markOf(text: String): String
 }
 
 /** What a device last said of a [SyncedKind], sealed until it is asked for. */

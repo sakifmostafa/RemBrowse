@@ -62,13 +62,15 @@ internal class SyncedKinds(
         get() = states.mapNotNull { (name, state) -> (state.notTogether ?: state.notSent)?.let { name to it } }.toMap()
 
     /**
-     * Turns on and off by [rounds] (see [SyncConfig.rounds]). Returns whether one was turned on:
-     * nothing is known of it yet, and all there is on the server is to be asked for again.
+     * Turns on and off by [rounds] (see [SyncConfig.rounds]), in the [room] sync is on in, if it is.
+     * Returns whether one was turned on: nothing is known of it yet, and all there is on the server
+     * is to be asked for again.
      */
-    fun turnTo(rounds: Map<String, SyncRound>): Boolean {
+    fun turnTo(rounds: Map<String, SyncRound>, room: SyncRoom?): Boolean {
         states.entries.removeAll { (name, state) -> rounds[name] != state.round }
         val new = kinds.filter { it.name in rounds && it.name !in states }
         new.forEach { states[it.name] = State(rounds.getValue(it.name)) }
+        for (kind in kinds) kind.syncedWith(room.takeIf { kind.name in states })
         return new.isNotEmpty()
     }
 

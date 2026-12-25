@@ -33,6 +33,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.DeviceDocument
+import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
 import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SentPage
@@ -76,6 +77,7 @@ class SyncUiTest {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val server = FakeSyncServer()
     private val secret = ByteArray(32) { 7 }
+    private val engine = FakeBrowserEngine()
     private lateinit var browser: BrowserViewModel
     private lateinit var sync: SyncViewModel
     private val readingList = ReadingListViewModel(FakeReadingListStore())
@@ -85,7 +87,7 @@ class SyncUiTest {
 
     private fun launch(on: Boolean, dark: Boolean = false) {
         browser = BrowserViewModel(
-            FakeBrowserEngine(),
+            engine,
             FakeBrowserStateRepository(PersistedBrowserState(
                 tabs = listOf(BrowserTab(id = "t", url = "https://en.wikipedia.org/wiki/Tide", title = "Tide")), paneTabIds = listOf("t")
             ))
@@ -102,7 +104,10 @@ class SyncUiTest {
             InMemorySyncStore(if (on) SyncConfig("https://sync.example.com", "bbbbbbbbbbbbbbbb", "Googlebook") else null),
             InMemorySecretStore().apply { put("sync", SyncKeys(FakeSyncServer.KEY, secret).encode()) },
             { _, key -> server.at(key) }, uiScope, isPhone = false, defaultDeviceName = "Googlebook", worker = Dispatchers.Unconfined,
-            kinds = listOf(ReadingListSync(readingList.content, readingList::applySynced, worker = Dispatchers.Unconfined))
+            kinds = listOf(
+                ReadingListSync(readingList.content, readingList::applySynced, worker = Dispatchers.Unconfined),
+                HistorySync(browser, worker = Dispatchers.Unconfined)
+            )
         )
         composeRule.runOnUiThread { sync.setWindowShown(true) }
         composeRule.setContent {
@@ -190,6 +195,30 @@ class SyncUiTest {
         composeRule.onNodeWithText("News 1").performScrollTo().performClick()
         settle(1)
         assertTrue(browser.uiState.value.activeTab!!.url == "https://site1.example/page")
+    }
+
+    @Test
+    fun beforeASyncedHistoryIsCleared_itSaysWhereElseItGoes() {
+        launch(on = true)
+        composeRule.runOnUiThread { engine.sessions.getValue("t").simulatePageLoad("https://example.com/", "Example") }
+        fun question(ends: String) {
+            composeRule.runOnUiThread { browser.openSettings(SettingsSection.HISTORY) }
+            settle(1)
+            composeRule.onNodeWithTag("history_clear").performClick()
+            composeRule.onNodeWithText("The 1 page in your history will be removed$ends This can't be undone.").assertExists()
+        }
+        question(ends = ".")
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        openSettings()
+        composeRule.onNodeWithTag("sync_history").performScrollTo().assertIsOff().performClick()
+        settle()
+        question(ends = ", here and on the devices you sync it with.")
+        picture("clear-history")
+        composeRule.onNodeWithText("Clear").performClick()
+        settle(1)
+        assertTrue(browser.history.value.isEmpty())
+        assertTrue(browser.historyRemovals.marks.value.clearedAt > 0)
     }
 
     @Test

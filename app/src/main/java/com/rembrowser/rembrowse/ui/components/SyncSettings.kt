@@ -78,7 +78,8 @@ private enum class SyncStart { FIRST, ADD }
 
 /** What is only synced once it is turned on here, by the name of its [com.rembrowser.rembrowse.sync.SyncedKind]. */
 private enum class KindRow(val kind: String, val title: String, val description: String) {
-    READING_LIST(SyncDocs.READING_LIST, "Reading list", "The same pages to read later on every device")
+    READING_LIST(SyncDocs.READING_LIST, "Reading list", "The same pages to read later on every device"),
+    HISTORY(SyncDocs.HISTORY, "History", "The pages you visit, listed on every device")
 }
 
 /** How many of a device's tabs are listed before Show all. */
@@ -91,9 +92,9 @@ private const val TABS_SHOWN = 5
 @Composable
 fun SyncSettingsSection(state: SyncUiState, actions: SyncActions) {
     Text(
-        text = "Keeps your bookmarks and reading list the same on your phone and laptop, shows the pages open on each, and sends pages " +
-            "between them. It goes through a sync server you run yourself, encrypted so that not even the server can read it. " +
-            "History, passwords and terminal hosts are never synced.",
+        text = "Keeps your bookmarks, reading list and history the same on your phone and laptop, shows the pages open on each, and " +
+            "sends pages between them. It goes through a sync server you run yourself, encrypted so that not even the server can " +
+            "read it. Passwords and terminal hosts are never synced.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
