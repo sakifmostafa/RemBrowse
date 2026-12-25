@@ -173,7 +173,10 @@ class BuiltInExtensionAssetsTest {
         val reader = File(readerDir, "reader.js").readText()
         val wait = Regex("MAX_WAIT_MS = (\\d+)").find(reader)!!.groupValues[1].toInt()
         assertTrue("The extractor's own limit comes first", limit < wait)
-        assertFalse("Only in idle time", reader.contains("{ timeout:"))
+        // The look at the page waits for idle time, though a page that is always busy gets one too
+        val busy = Regex("LONGEST_BUSY = (\\d+)").find(reader)!!.groupValues[1].toInt()
+        assertTrue("Not while the page is still loading", busy >= 5000)
+        assertTrue(reader.contains("{ timeout: LONGEST_BUSY }"))
         assertTrue(reader.contains("isProbablyReaderable(FIRST_PARAGRAPHS)"))
     }
 

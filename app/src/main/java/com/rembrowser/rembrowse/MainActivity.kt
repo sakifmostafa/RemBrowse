@@ -80,7 +80,6 @@ import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.engine.PullAction
 import com.rembrowser.rembrowse.engine.SharedPrefsExtensionPrivateAccessStore
-import com.rembrowser.rembrowse.engine.SharedPrefsExtensionRestartStore
 import com.rembrowser.rembrowse.engine.WindowTouchpadInput
 import com.rembrowser.rembrowse.engine.WholePageShot
 import com.rembrowser.rembrowse.engine.WindowScreenshot
@@ -266,16 +265,17 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         extensionManager = GeckoExtensionManager(
             runtime = runtime,
             // Gecko doesn't say which page an extension opens a tab for. With a private page in any
-            // pane it may be that one, so the tab is private: at worst an ordinary page isn't in
-            // the history, instead of a private one being in it. An extension kept out of private
-            // tabs has seen none of them, and its tabs stay ordinary.
-            openExtensionTab = { url, worksInPrivateTabs ->
-                val inPrivate = browser.uiState.value.showsPrivateTab
-                engine.adoptNewTab(url, openerTabId = null, isPrivate = inPrivate && worksInPrivateTabs)
+            // pane, or behind Settings and still the engine's active one, it may be that one, so the
+            // tab is private: at worst an ordinary page isn't in the history, instead of a private
+            // one being in it. An extension kept out of private tabs has seen none of them, and its
+            // tabs stay ordinary.
+            openExtensionTab = { url, isActivePagePrivate, worksInPrivateTabs ->
+                val mayBeForPrivatePage = isActivePagePrivate || browser.uiState.value.showsPrivateTab
+                engine.adoptNewTab(url, openerTabId = null, isPrivate = mayBeForPrivatePage && worksInPrivateTabs)
             },
             openUrlInNewTab = ::openTabForExtension,
             privateAccess = SharedPrefsExtensionPrivateAccessStore(application),
-            restartStore = SharedPrefsExtensionRestartStore(application)
+            restarts = app.extensionRestarts
         )
         engine.onFocusedSessionChanged = extensionManager::setActiveSession
         engine.onSessionClosed = extensionManager::sessionClosed
@@ -906,11 +906,14 @@ class MainActivity : ComponentActivity() {
         browser.resolvePrompt(promptId)
     }
 
+    /** Stands for this window in what outlives it, without holding on to it. */
+    private val windowToken = Any()
+
     override fun onStart() {
         super.onStart()
         holder.browser.setWindowShown(true)
         holder.mediaPlayback.setWindowShown(true)
-        holder.keepAlive.setWindowShown(true)
+        holder.keepAlive.setWindowShown(true, windowToken)
         holder.sync.setWindowShown(true)
         holder.translation.setWindowShown(true)
         // Only a window on screen can show the system's permission dialog
@@ -927,7 +930,7 @@ class MainActivity : ComponentActivity() {
         holder.translation.setWindowShown(false)
         // Being re-created is not leaving the screen
         if (!isChangingConfigurations) {
-            holder.keepAlive.setWindowShown(false)
+            holder.keepAlive.setWindowShown(false, windowToken)
             holder.mediaPlayback.setWindowShown(false)
             holder.sync.setWindowShown(false)
         }

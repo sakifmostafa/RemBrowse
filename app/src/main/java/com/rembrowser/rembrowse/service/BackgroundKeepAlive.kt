@@ -57,6 +57,9 @@ class BackgroundKeepAlive(private val service: KeepAliveServiceControl) {
     // window is still being made
     private var windowShown = true
 
+    /** Stands for the window that was last on screen. */
+    private var lastWindow: Any? = null
+
     /** What the service shows now; null while it isn't running (or couldn't be started). */
     var current: KeepAliveReasons? = null
         private set
@@ -74,7 +77,12 @@ class BackgroundKeepAlive(private val service: KeepAliveServiceControl) {
         update()
     }
 
-    fun setWindowShown(shown: Boolean) {
+    /**
+     * [window] stands for the window that says so. One closed and opened again at once can come
+     * onto the screen before the old one says that it left; that no longer counts then.
+     */
+    fun setWindowShown(shown: Boolean, window: Any) {
+        if (shown) lastWindow = window else if (lastWindow != null && lastWindow !== window) return
         windowShown = shown
         update()
     }

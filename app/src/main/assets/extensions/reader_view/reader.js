@@ -57,6 +57,9 @@ const FIRST_PARAGRAPHS = {
   querySelectorAll: selector => Array.prototype.slice.call(document.querySelectorAll(selector), 0, MAX_PARAGRAPHS)
 };
 
+// A page full of moving parts may never be idle: it is looked at after this many milliseconds
+const LONGEST_BUSY = 5000;
+
 // A quick look at the page's paragraphs, which stops as soon as it has seen enough, and only once
 // the page has nothing better to do. The article itself is looked for only when asked for. The
 // page is looked at again only if it has grown or shrunk since, from [lastSize] elements.
@@ -76,7 +79,7 @@ function look(delays, lastSize = -1) {
       } else if (delays.length) {
         timers.push(setTimeout(() => look(delays.slice(1), size), delays[0]));
       }
-    })
+    }, { timeout: LONGEST_BUSY })
   );
 }
 

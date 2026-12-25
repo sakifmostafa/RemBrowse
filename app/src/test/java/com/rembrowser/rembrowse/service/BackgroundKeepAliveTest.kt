@@ -25,6 +25,7 @@ class BackgroundKeepAliveTest {
 
     private val control = RecordingControl()
     private val keepAlive = BackgroundKeepAlive(control)
+    private val window = Any()
 
     @Test
     fun reasons_sshSessionsAlwaysCount_pagesOnlyWithTheSettingAndTheWindowAway() {
@@ -41,7 +42,7 @@ class BackgroundKeepAliveTest {
     fun aSessionStartsTheService_eachChangeUpdatesIt_andTheLastOneStopsIt() {
         keepAlive.setOpenSshSessions(1)
         keepAlive.setOpenSshSessions(2)
-        keepAlive.setWindowShown(false)
+        keepAlive.setWindowShown(false, window)
         keepAlive.setOpenSshSessions(1)
         keepAlive.setOpenSshSessions(0)
         assertEquals(listOf("show 1 false", "show 2 false", "show 1 false", "stop"), control.calls)
@@ -50,9 +51,9 @@ class BackgroundKeepAliveTest {
 
     @Test
     fun withTheSettingOff_leavingTheScreenStartsNothing() {
-        keepAlive.setWindowShown(false)
-        keepAlive.setWindowShown(true)
-        keepAlive.setWindowShown(false)
+        keepAlive.setWindowShown(false, window)
+        keepAlive.setWindowShown(true, window)
+        keepAlive.setWindowShown(false, window)
         assertTrue(control.calls.isEmpty())
     }
 
@@ -60,12 +61,12 @@ class BackgroundKeepAliveTest {
     fun withTheSettingOn_theServiceRunsOnlyWhileTheWindowIsAway() {
         keepAlive.setKeepPagesSetting(true)
         assertTrue("On screen: nothing to keep", control.calls.isEmpty())
-        keepAlive.setWindowShown(false)
-        keepAlive.setWindowShown(true)
+        keepAlive.setWindowShown(false, window)
+        keepAlive.setWindowShown(true, window)
         assertEquals(listOf("show 0 true", "stop"), control.calls)
 
         // Turned off while away: the service stops at once
-        keepAlive.setWindowShown(false)
+        keepAlive.setWindowShown(false, window)
         keepAlive.setKeepPagesSetting(false)
         assertEquals(listOf("show 0 true", "stop", "show 0 true", "stop"), control.calls)
     }
@@ -74,10 +75,10 @@ class BackgroundKeepAliveTest {
     fun sessionsAndPagesTogether_theServiceStaysUntilNeitherNeedsIt() {
         keepAlive.setKeepPagesSetting(true)
         keepAlive.setOpenSshSessions(1)
-        keepAlive.setWindowShown(false)
+        keepAlive.setWindowShown(false, window)
         keepAlive.setOpenSshSessions(0)
         assertEquals("Pages still need it", KeepAliveReasons(0, true), keepAlive.current)
-        keepAlive.setWindowShown(true)
+        keepAlive.setWindowShown(true, window)
         assertEquals(listOf("show 1 false", "show 1 true", "show 0 true", "stop"), control.calls)
     }
 
@@ -85,7 +86,7 @@ class BackgroundKeepAliveTest {
     fun aRefusedStart_leavesNothingRecorded_andTheNextChangeTriesAgain() {
         keepAlive.setKeepPagesSetting(true)
         control.allowed = false
-        keepAlive.setWindowShown(false)
+        keepAlive.setWindowShown(false, window)
         assertNull("Nothing runs", keepAlive.current)
 
         // Still refused while away; a session opening tries again
@@ -94,7 +95,7 @@ class BackgroundKeepAliveTest {
 
         // Back on screen, where Android allows it: the session's service starts
         control.allowed = true
-        keepAlive.setWindowShown(true)
+        keepAlive.setWindowShown(true, window)
         assertEquals(KeepAliveReasons(1, false), keepAlive.current)
         assertEquals(listOf("show 0 true refused", "show 1 true refused", "show 1 false"), control.calls)
     }
@@ -104,7 +105,7 @@ class BackgroundKeepAliveTest {
         keepAlive.setOpenSshSessions(1)
         keepAlive.serviceLost()
         assertNull(keepAlive.current)
-        keepAlive.setWindowShown(true)
+        keepAlive.setWindowShown(true, window)
         assertEquals(listOf("show 1 false", "show 1 false"), control.calls)
         assertEquals(KeepAliveReasons(1, false), keepAlive.current)
     }
@@ -126,5 +127,17 @@ class BackgroundKeepAliveTest {
         val pages = KeepAliveText.of(KeepAliveReasons(0, true))
         assertEquals("RemBrowse: pages kept running", pages.title)
         assertTrue(pages.body.contains("Settings → Tabs"))
+    }
+
+    @Test
+    fun anOldWindowLeavingTheScreen_afterItsSuccessorCame_changesNothing() {
+        keepAlive.setKeepPagesSetting(true)
+        val successor = Any()
+        keepAlive.setWindowShown(true, window)
+        keepAlive.setWindowShown(true, successor)
+        keepAlive.setWindowShown(false, window)
+        assertNull(keepAlive.current)
+        keepAlive.setWindowShown(false, successor)
+        assertEquals(KeepAliveReasons(0, true), keepAlive.current)
     }
 }

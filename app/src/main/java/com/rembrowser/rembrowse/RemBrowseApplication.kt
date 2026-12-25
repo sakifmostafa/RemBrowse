@@ -20,11 +20,13 @@ import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.SharedPrefsReadingListStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
+import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
 import com.rembrowser.rembrowse.engine.MediaArtwork
+import com.rembrowser.rembrowse.engine.SharedPrefsExtensionRestartStore
 import com.rembrowser.rembrowse.engine.iconImageLoader
 import com.rembrowser.rembrowse.service.AndroidMediaOutput
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
@@ -97,6 +99,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
         val main = Handler(Looper.getMainLooper())
         MediaPlayback(mediaOutput, after = main::callLater)
     }
+
+    /** The extensions the engine is restarting (see the class). One for the process, as the engine is. */
+    val extensionRestarts: ExtensionRestarts by lazy { ExtensionRestarts(SharedPrefsExtensionRestartStore(this)) }
 
     /** Gives a media key to the media controls; false when there are none. */
     fun onMediaKey(event: KeyEvent): Boolean = mediaOutput.mediaKey(event)

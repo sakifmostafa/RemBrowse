@@ -5,6 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.model.ArchivedAdBlocker
 import com.rembrowser.rembrowse.model.DefaultAdBlocker
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /** An extension whose restart was cut short is switched on again, and no other. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class ExtensionRestartsTest {
@@ -25,18 +30,58 @@ class ExtensionRestartsTest {
     private fun ExtensionRestarts.repairsOff(id: String) = needsRepair(id, isOn = false, isOffByUser = true)
 
     @Test
-    fun oneLeftOffByAnInterruptedRestart_isRepaired_untilThatWorked() {
+    fun oneLeftOffByAnInterruptedRestart_isRepaired() {
         nextRun().begins("notes", isOn = true)
 
         val second = nextRun()
         assertTrue(second.repairsOff("notes"))
         assertFalse("once per run", second.repairsOff("notes"))
+        second.settled("notes")
+        assertFalse("It worked", nextRun().repairsOff("notes"))
+    }
 
-        // The repair failed, or the process died again: the note is still there
-        val third = nextRun()
-        assertTrue(third.repairsOff("notes"))
-        third.settled("notes")
-        assertFalse(nextRun().repairsOff("notes"))
+    @Test
+    fun aRepairThatFails_isTriedOnceMore_andThenNoLonger() {
+        nextRun().begins("notes", isOn = true)
+        assertTrue(nextRun().repairsOff("notes"))
+        // Nothing settled it: the repair failed, or the app ended during it
+        assertTrue(nextRun().repairsOff("notes"))
+        assertFalse("Were it what ends the app, no start would ever succeed", nextRun().repairsOff("notes"))
+    }
+
+    @Test
+    fun aRestartThatSucceeded_leavesNoNote_andOneThatFailedDoes() {
+        val first = nextRun()
+        first.begins("done", isOn = true)(true)
+        first.begins("failed", isOn = true)(false)
+        assertEquals(setOf("failed"), SharedPrefsExtensionRestartStore(context).load().keys)
+    }
+
+    @Test
+    fun whatTheUserDoesNext_waitsForTheRestartUnderway_whicheverWindowAskedForIt() = runTest {
+        val restarts = nextRun()
+        val ended = restarts.begins("notes", isOn = true)
+        restarts.begins("other", isOn = true)(true)
+        val next = launch { restarts.awaitEnd("notes") }
+        runCurrent()
+        assertFalse(next.isCompleted)
+        ended(true)
+        runCurrent()
+        assertTrue(next.isCompleted)
+
+        // Neither one that is done nor one never restarted keeps anybody waiting
+        restarts.awaitEnd("notes")
+        restarts.awaitEnd("other")
+        restarts.awaitEnd("never")
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aRestartTheEngineNeverAnswersFor_isNotWaitedForForever() = runTest {
+        val restarts = nextRun()
+        restarts.begins("notes", isOn = true)
+        restarts.awaitEnd("notes")
+        assertEquals(ExtensionRestarts.LONGEST_RESTART_MILLIS, testScheduler.currentTime)
     }
 
     @Test
@@ -69,7 +114,7 @@ class ExtensionRestartsTest {
         val second = nextRun()
         assertFalse(second.needsRepair("on", isOn = true, isOffByUser = false))
         assertFalse(second.needsRepair("blocked", isOn = false, isOffByUser = false))
-        assertEquals(emptySet<String>(), SharedPrefsExtensionRestartStore(context).load())
+        assertEquals(emptyMap<String, Boolean>(), SharedPrefsExtensionRestartStore(context).load())
     }
 
     @Test
