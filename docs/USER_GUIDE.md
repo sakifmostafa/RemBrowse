@@ -125,6 +125,25 @@ Choose the page, or turn the button off, in **Settings → Tabs → Home button*
 
 A password field on a web page has an eye button at its end: select it to show what you typed, and again to hide it. It is the browser engine's own button, and there is no setting for it.
 
+### Saved passwords
+
+RemBrowse can keep your passwords and put one into a page when you choose it. They stay on the device, encrypted with a key that Android's keystore holds. They are never synced or backed up, so export them before you move to another device, remove RemBrowse or clear its data.
+
+* **Saving one.** After you sign in to a site, a card at the top of the page asks whether to save the password, or to update the one you have. **Not now** leaves it for another time, and **Never for this site** stops it asking there. The question stays while you go on browsing in that tab, and leaves by itself after five minutes. When a page gives no username and you have several accounts on the site, the card asks which one the password is for.
+* **Using one.** Select the username or password field of a site while it is empty. What you have saved for the site is listed at the bottom of the page: tap one, or mark it with the arrow keys and press `Enter`. `Esc` closes the list. RemBrowse never fills in anything by itself, and a page can't tell that there is something to choose from.
+* **Where it can be used.** Only on the exact site it was saved on. A password saved on `example.com` isn't offered on `www.example.com`, on another port, or on the same site over `http://`; nor in a part of a page that belongs to another site. On an `http://` page the list warns you that others on the network could read the password.
+* **Which field to choose in.** In the username field, your choice fills in the username and the password. In the password field it fills in the password alone, so choose the one for the username that is there. The list only comes up while the field is empty: to choose again, clear it first.
+* **Codes.** Many sites ask for a code after the password. RemBrowse doesn't ask about a short number (up to eight digits) that you enter soon after a password, nor does it offer to put one in place of any other kind of password you have saved. It can't tell codes with letters, or longer ones, from passwords: if the card comes up after you entered one of those, choose **Not now**. If you change a password to a short number, change it in Settings → Passwords as well.
+* **In a private tab** you can use your saved passwords, but RemBrowse never offers to save one.
+* **With a password manager.** If an app such as Google, Bitwarden or 1Password fills in passwords on your device (Android's autofill service), RemBrowse leaves sign-in forms to it, or two lists would come up for one field. To use RemBrowse's passwords, turn on **Settings → Passwords → Use RemBrowse instead of your autofill app**. That app is then told nothing of web pages, so it doesn't fill in addresses or cards on them either.
+* **Not covered**: the small sign-in box some servers bring up before any page, and sign-in windows that close themselves as soon as you are signed in.
+
+**Settings → Passwords** lists what is saved, with a search for sites and usernames. Select one to see it, copy it, edit it or delete it. To show, copy, edit or export passwords you need the device's screen lock: your fingerprint, face or PIN. It then stays open for a minute, or until you leave RemBrowse. A device without a screen lock needs one first. A copied password leaves the clipboard after a minute; if you have left RemBrowse by then, the clipboard is emptied even if you copied something else meanwhile. The sites never asked for are at the end of the list, each with a button to be asked again.
+
+**Import and export.** The menu beside **Saved passwords** reads and writes the CSV file that Chrome, Firefox and other browsers use. **Anyone who can open such a file can read every password in it**, so delete it as soon as you have used it. An import first tells you how many passwords are new, how many would replace one you have, and how many are left out: those for apps, those that aren't for a web page, and those older than the one you have. Files from Firefox and RemBrowse say when each password was last changed, as far as they know. Those from Chrome and most others don't, so an old one can replace a newer password; the import tells you when that may happen. Nothing is saved until you select **Import**.
+
+If Android loses the key, for example after a fault, the passwords can't be opened any more by anyone. Settings → Passwords then says so and offers to start again. It never does that by itself, and when Android is only busy it says that you can try again.
+
 ### Clearing a site's cookies and data
 
 When a site keeps failing on something it saved, such as a "Verify you are human" check that comes back every time, clear what it stored and start again: **More → Page tools → Clear cookies and site data for x.com** (the row names the site you are on). It clears that site's cookies, the data its pages stored (local storage, databases, offline files), its sign-ins and what the browser cached for it, then reloads the page, and a short note at the bottom says "Cleared cookies and site data for x.com". It covers the whole site, not just the page's address: on `www.x.com` it clears `x.com` and every address under it, such as `api.x.com`. It also clears what the site stored while embedded in other sites' pages, and what other sites stored while embedded in its pages, such as a bot check's own cookies. A site under a shared address, such as `you.github.io`, is cleared alone, without the other sites under `github.io`. You are signed out of that site. Your history, bookmarks and the site's permissions (camera, notifications and so on) stay. To clear every site at once, use **Settings → Privacy → Clear cookies and site data**. The row isn't offered on the start page, Settings or a terminal, nor on an address that is itself a shared one, such as `vercel.app` opened directly, since that would clear every site under it.
@@ -222,7 +241,7 @@ Many links carry extra parts that only say where a click came from, such as `utm
 * **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, pages you add to the reading list, anything you share or send to another device yourself, and the last picture or screenshot you copied, until you copy another. A site you let through with **Open anyway** (see **Use secure connections only**) stays let through in private tabs until RemBrowse restarts.
 * **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
 * Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is open.
-* **Password managers**: one you have set up in Android works in private tabs too. It is told which site you are on when you select a sign-in field, and may offer to save what you type.
+* **Password managers**: one you have set up in Android works in private tabs too. It is told which site you are on when you select a sign-in field, and may offer to save what you type. RemBrowse's own [saved passwords](#saved-passwords) can be used there as well, but it never offers to save one.
 * **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions).
 
 ---
@@ -298,7 +317,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), bookmarks, history, downloads, extensions, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -333,7 +352,8 @@ Sections are listed down the left side (across the top on a phone-sized window):
   * **Enhanced privacy** — standard tracking protection is always on. This adds blocking of known fingerprinters, cryptominers and email trackers, and clears the cookies and site data that redirect trackers leave: sites a link sent you through on the way to the page you wanted, which you never used yourself. It is off by default; turn it off again if a site stops working.
   * **Remove tracking parts from shared links** — on by default. See [Clean links](#clean-links).
   * **Use secure connections only** — off by default. Every site is loaded over `https`. For a site that has none, RemBrowse shows a page with **Go back** and **Open anyway**; the latter lets that site through until RemBrowse restarts. A page that fails this way offers **Open anyway** again after a reload, Back, Forward or a restart, though not for an address you typed with `https://`. **Open anyway** answers a second after the page appears, so a double-click can't press it by accident. A server that never answers over `https` takes a while to show the page. `localhost` and servers on your own network keep working without asking: type an IP address such as `192.168.1.10` as it is, but put `http://` in front of a name such as `nas.local`, as a name typed on its own is loaded over `https` whether or not this setting is on.
-  * **Clear cookies and site data** — clears the cookies and stored data of every site, which signs you out of all of them. It asks first; **Clear** goes ahead and **Cancel** leaves everything as it was. Your history, bookmarks, saved SSH hosts, extensions and site permissions stay. Open pages aren't reloaded; each one starts afresh the next time it loads. To clear only the site you are on, use **More → Clear cookies and site data for …** (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)).
+  * **Clear cookies and site data** — clears the cookies and stored data of every site, which signs you out of all of them. It asks first; **Clear** goes ahead and **Cancel** leaves everything as it was. Your history, bookmarks, saved passwords and SSH hosts, extensions and site permissions stay. Open pages aren't reloaded; each one starts afresh the next time it loads. To clear only the site you are on, use **More → Clear cookies and site data for …** (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)).
+* **Passwords** — whether RemBrowse offers to save them, the ones you have saved, and the sites never asked for. See [Saved passwords](#saved-passwords).
 * **Site permissions** — what you allowed or blocked for each site. See [Site permissions](#12-site-permissions-and-notifications).
 * **History** — the web pages you have visited, newest first, grouped by day. See [History](#history) below.
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
@@ -343,7 +363,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
-Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 
@@ -538,6 +558,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `Ctrl + Alt + S` | Screenshot to the clipboard (drag an area, click a page, or `P` for the whole page) |
 | `Ctrl + click` / middle click | Open a link in a background tab (`Ctrl + Shift + click`: in front) |
 | `F3` / `Shift + F3` | Next / previous match |
+| `↑` / `↓`, then `Enter` | Choose from the saved passwords listed for a sign-in field (`Esc` closes the list) |
 | `Ctrl + R` or `F5` | Reload / stop |
 | `Alt + ←` / `Alt + →` | Back / forward (a mouse's Forward button goes forward too) |
 | `Ctrl + D` | Bookmark this page |

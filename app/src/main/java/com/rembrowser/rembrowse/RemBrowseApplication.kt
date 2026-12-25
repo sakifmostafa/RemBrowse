@@ -13,6 +13,7 @@ import com.rembrowser.rembrowse.data.BrowserStateRepository
 import com.rembrowser.rembrowse.data.BrowsingHistoryStore
 import com.rembrowser.rembrowse.data.ClosedTabStore
 import com.rembrowser.rembrowse.data.DeclaredSiteIconStore
+import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.data.ReadingListStore
 import com.rembrowser.rembrowse.data.SharedPrefsClosedTabStore
 import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
@@ -76,6 +77,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
     val closedTabStore: ClosedTabStore by lazy { SharedPrefsClosedTabStore(this) }
     val readingListStore: ReadingListStore by lazy { SharedPrefsReadingListStore(this) }
+
+    /** The saved passwords. One for the process too, but any browser may write to it: it reads what is there first. */
+    val passwordStore: PasswordStore by lazy { PasswordStore(this) }
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null

@@ -131,6 +131,9 @@ enum class SettingsSection(val path: String, val label: String) {
     TABS("tabs", "Tabs"),
     PRIVACY("privacy", "Privacy"),
 
+    /** The passwords saved on the device, and the sites never to save one for. */
+    PASSWORDS("passwords", "Passwords"),
+
     /** What each site was allowed or refused: camera, microphone, location, notifications… */
     SITE_PERMISSIONS("permissions", "Site permissions"),
     HISTORY("history", "History"),

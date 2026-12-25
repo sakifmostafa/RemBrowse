@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Ten preferences:
+ * Fifteen preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
@@ -23,6 +23,14 @@ import java.io.File
  * **Paused media keeps its controls** ([MEDIA_CONTROL_TIMER_PREF] off), on every device. The engine
  * counts media that has been paused for a minute as over, and the notification would lose its Play
  * button then. `MediaPlayback` takes the controls away itself, after five minutes.
+ *
+ * **Passwords stay with their site** ([LOGIN_PREFS], five of them, off), on every device. The engine
+ * would otherwise look for logins beyond the page's exact site (those saved for http on its https
+ * pages, and those of its other subdomains), suggest passwords of its own making, which GeckoView
+ * can't save, and catch what is typed into sign-in forms in private tabs. And it would keep a list,
+ * unsealed and for a month, of the sites that were signed in to: it starts that along with a storage
+ * delegate for logins (`GeckoViewStartup.sys.mjs`), only to pick which sites get a process of their
+ * own, which here all do. See [GeckoPagePasswords].
  *
  * **Nothing over http before the user agrees** ([HTTP_BACKGROUND_REQUEST_PREF] off), on every
  * device. It matters with secure connections only (see the preference).
@@ -118,6 +126,15 @@ internal object EngineConfig {
     /** Whether the engine drops media from its controls once it has been paused for a minute (see above). */
     const val MEDIA_CONTROL_TIMER_PREF = "media.mediacontrol.stopcontrol.timer"
 
+    /** What the engine is not to do with sign-in forms (all on by default; see above). */
+    val LOGIN_PREFS = listOf(
+        "signon.schemeUpgrades",
+        "signon.includeOtherSubdomainsInLookup",
+        "signon.generation.enabled",
+        "signon.privateBrowsingCapture.enabled",
+        "fission.highValue.login.monitor"
+    )
+
     /** Gecko on Android suspends every background tab outright (on by default; see above). */
     const val SUSPEND_INACTIVE_PREF = "dom.suspend_inactive.enabled"
 
@@ -165,6 +182,7 @@ internal object EngineConfig {
         if (!offerTranslations) put(TRANSLATIONS_PREF, false)
         put(TELEMETRY_UPLOAD_PREF, false)
         put(MEDIA_CONTROL_TIMER_PREF, false)
+        LOGIN_PREFS.forEach { put(it, false) }
         put(HTTP_BACKGROUND_REQUEST_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)

@@ -18,6 +18,15 @@ class EngineConfigTest {
 
     private var originalRuntimeName: String? = null
 
+    /** Set in every configuration: passwords stay with the site they were saved for. */
+    private val logins = arrayOf(
+        "signon.schemeUpgrades" to false,
+        "signon.includeOtherSubdomainsInLookup" to false,
+        "signon.generation.enabled" to false,
+        "signon.privateBrowsingCapture.enabled" to false,
+        "fission.highValue.login.monitor" to false
+    )
+
     @Before
     fun pretendToBeAndroid() {
         // GeckoView's YAML parser sets fields directly only when it believes it runs on Android,
@@ -66,7 +75,7 @@ class EngineConfigTest {
         // Read with the real parser, not a stand-in: this is what the engine will see
         val prefs = EngineConfig.readWithEngineParser(file)!!
         assertEquals(
-            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "browser.viewport.desktopWidth" to 320),
+            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "browser.viewport.desktopWidth" to 320),
             prefs
         )
         assertTrue("An integer, so it is written as a number preference", prefs["browser.viewport.desktopWidth"] is Int)
@@ -83,7 +92,7 @@ class EngineConfigTest {
         assertEquals(file.absolutePath, path)
         assertEquals(
             "The old file is replaced, not added to",
-            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true),
+            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true),
             EngineConfig.readWithEngineParser(file)
         )
     }
@@ -160,12 +169,12 @@ class EngineConfigTest {
             assertFalse(EngineConfig.POINTER_PREF in EngineConfig.prefsFor(width))
         }
         assertEquals(
-            mapOf<String, Any>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
+            mapOf<String, Any>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
             EngineConfig.prefsFor(411, hasMouseOrTouchpad = true)
         )
         assertEquals(
             mapOf<String, Any>(
-                "datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
+                "datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
                 "browser.viewport.desktopWidth" to 320,
                 "ui.primaryPointerCapabilities" to 6
             ),
@@ -182,7 +191,7 @@ class EngineConfigTest {
         val prefs = EngineConfig.readWithEngineParser(file)!!
         assertEquals(
             mapOf<String, Any?>(
-                "datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
+                "datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true,
                 "browser.viewport.desktopWidth" to 320,
                 "ui.primaryPointerCapabilities" to 6
             ),
@@ -195,7 +204,7 @@ class EngineConfigTest {
     fun prepare_withAMouseOnAPhone_hasThePointerPrefWithoutTheDesktopWidth() {
         EngineConfig.prepare(folder.root, smallestScreenWidthDp = 411, hasMouseOrTouchpad = true)
         assertEquals(
-            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
+            mapOf<String, Any?>("datareporting.healthreport.uploadEnabled" to false, "media.mediacontrol.stopcontrol.timer" to false, "dom.security.https_only_mode_send_http_background_request" to false, *logins, "browser.navigation.requireUserInteraction" to false, "dom.suspend_inactive.enabled" to false, "layout.forms.reveal-password-button.enabled" to true, "dom.disable_window_flip" to true, "ui.primaryPointerCapabilities" to 6),
             EngineConfig.readWithEngineParser(File(folder.root, "geckoview-config.yaml"))
         )
     }

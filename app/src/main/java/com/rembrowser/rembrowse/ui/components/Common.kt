@@ -138,6 +138,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
 import coil3.memory.MemoryCache
@@ -1292,12 +1293,17 @@ fun RemDialog(
     maxWidth: Dp = 560.dp,
     maxHeight: Dp = 640.dp,
     testTag: String? = null,
+    /** Android then keeps the dialog out of screenshots and recordings. */
+    isSecret: Boolean = false,
     headerActions: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = if (isSecret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
+        )
     ) {
         TouchpadAsMouseInDialog()
         Surface(

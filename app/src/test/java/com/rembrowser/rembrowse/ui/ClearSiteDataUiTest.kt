@@ -241,7 +241,7 @@ class ClearSiteDataUiTest {
         composeRule.onNodeWithTag("setting_clear_site_data").performScrollTo().performClick()
         composeRule.onNodeWithTag("clear_site_data_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("This signs you out", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("history, bookmarks, saved SSH hosts and extensions stay", substring = true)
+        composeRule.onNodeWithText("history, bookmarks, saved passwords, SSH hosts and extensions stay", substring = true)
             .assertIsDisplayed()
         // Asking is not clearing
         assertEquals(0, engine.allSiteDataClears)

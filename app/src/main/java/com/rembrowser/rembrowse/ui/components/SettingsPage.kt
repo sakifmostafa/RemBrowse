@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
@@ -141,6 +142,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.SEARCH -> Icons.Outlined.Search
         SettingsSection.TABS -> Icons.Outlined.Tab
         SettingsSection.PRIVACY -> Icons.Outlined.Shield
+        SettingsSection.PASSWORDS -> Icons.Outlined.Key
         SettingsSection.SITE_PERMISSIONS -> Icons.Outlined.Tune
         SettingsSection.HISTORY -> Icons.Outlined.History
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
@@ -241,7 +243,9 @@ fun SettingsPage(
     translationActions: TranslationActions = TranslationActions(),
     /** The remembered site permission decisions, for Site permissions. */
     sitePermissions: List<SitePermissionEntry> = emptyList(),
-    sitePermissionActions: SitePermissionActions = SitePermissionActions()
+    sitePermissionActions: SitePermissionActions = SitePermissionActions(),
+    /** The whole of Passwords; null leaves the section empty. */
+    passwords: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -347,6 +351,7 @@ fun SettingsPage(
                             onSetHttpsOnly = actions.onSetHttpsOnly,
                             onClearAllSiteData = actions.onClearAllSiteData
                         )
+                        SettingsSection.PASSWORDS -> passwords?.invoke()
                         SettingsSection.SITE_PERMISSIONS -> SitePermissionsSection(
                             entries = sitePermissions,
                             actions = sitePermissionActions
@@ -1140,7 +1145,7 @@ internal fun ClearAllSiteDataDialog(onConfirm: () -> Unit, onDismiss: () -> Unit
         text = {
             Text(
                 text = "This signs you out of sites and removes what they saved on this device. " +
-                    "Your history, bookmarks, saved SSH hosts and extensions stay as they are.",
+                    "Your history, bookmarks, saved passwords, SSH hosts and extensions stay as they are.",
                 color = colors.onSurfaceVariant
             )
         },
