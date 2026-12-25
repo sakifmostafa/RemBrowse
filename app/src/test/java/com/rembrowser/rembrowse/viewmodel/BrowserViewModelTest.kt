@@ -1406,6 +1406,23 @@ class BrowserViewModelTest {
         assertEquals(listOf("tab-1"), viewModel.uiState.value.tabs.map { it.id })
     }
 
+    /** And not the tab that happens to stand beside it in the rail. */
+    @Test
+    fun aTabLeftBehindByADownload_givesItsPlaceBackToThePageWithTheLink() {
+        val page = "tab-1"
+        viewModel.navigatePane(0, "https://example.org/")
+        val news = viewModel.openNewTab("https://news.example/")
+        viewModel.selectTab(page)
+
+        engine.sessions.getValue(page).simulateNewTab("https://example.org/files/report.pdf")
+        val downloadTab = viewModel.uiState.value.activeTab!!
+        viewModel.closeTabLeftBehindByDownload(
+            engine.sessions.getValue(downloadTab.id).simulateDownload("https://example.org/files/report.pdf", "report.pdf")
+        )
+        assertEquals(page, viewModel.uiState.value.activeTabId)
+        assertEquals(listOf(page, news), viewModel.uiState.value.tabs.map { it.id })
+    }
+
     /** A link that opens a new tab is clicked, an address begun meanwhile, and only then the file comes. */
     @Test
     fun aTabLeftBehindByADownload_leavesWhatIsBeingTyped() {

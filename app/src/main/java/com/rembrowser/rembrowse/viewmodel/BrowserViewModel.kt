@@ -2432,13 +2432,13 @@ class BrowserViewModel(
     }
 
     /**
-     * Closes the tab a page opened only to hand over a file. The engine never shows a document
-     * in such a tab (the response became a download instead), so it would stay behind as an
-     * empty page once the download is over.
+     * Closes the tab a page opened only to hand over a file, back to the page with the link. The
+     * engine never shows a document in such a tab (the response became a download instead), so it
+     * would stay behind as an empty page once the download is over.
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
         val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeTab(tab.id, remember = false) }
+        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeReturningToOpener(tab.id, remember = false) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {
