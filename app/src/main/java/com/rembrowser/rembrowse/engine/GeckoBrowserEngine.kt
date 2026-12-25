@@ -180,6 +180,7 @@ class GeckoSessionHandle(
                 startAgain { goOnTo(url) }
             } else {
                 page.sentTo(url)
+                if (url != BrowserTab.NEW_TAB_URL) reportLoading()
                 whenOpen { session.loadUri(url) }
             }
         }
@@ -190,6 +191,7 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { comeBack() }
             } else {
+                reportLoading()
                 whenOpen { session.reload() }
             }
         }
@@ -213,8 +215,9 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { move(by) }
             } else if (session.isOpen) {
-                page.goes(by)
+                val canGo = page.goes(by)
                 reportDoubt()
+                if (canGo) reportLoading()
                 toPage()
             }
         }
@@ -278,8 +281,21 @@ class GeckoSessionHandle(
         if (!page.isAtAddress) return
         listener.onSessionUpdated(
             tabId,
-            SessionNavigationUpdate(url = page.address, title = pageTitle.orEmpty(), isSecure = page.isSecure)
+            SessionNavigationUpdate(
+                url = page.address,
+                title = pageTitle.orEmpty(),
+                // Said of its error page: not any more
+                isLoading = page.isLoading,
+                isSecure = page.isSecure
+            )
         )
+    }
+
+    /** The user sends the tab on, or has its page loaded again. The engine tells when that starts, but not always. */
+    private fun reportLoading() {
+        if (!page.reportsNextStart) {
+            listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = true, progress = 10))
+        }
     }
 
     /** The user's Back or Forward is taking the tab to [url]. */
@@ -693,9 +709,7 @@ class GeckoBrowserEngine(
                         SessionNavigationUpdate(
                             url = url,
                             title = "".takeIf { isOther },
-                            // The engine doesn't say so of an error page it had kept; of any other
-                            // page the next progress follows at once
-                            isLoading = false.takeIf { handle.page.isTakenForErrorPage },
+                            isLoading = handle.page.isLoadingOnArrival,
                             isSecure = handle.page.isSecure
                         )
                     )
@@ -893,6 +907,7 @@ class GeckoBrowserEngine(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (!handle.page.isProgress(progress)) return
                 listener.onSessionUpdated(
                     tabId,
                     SessionNavigationUpdate(progress = progress, isLoading = progress < 100)

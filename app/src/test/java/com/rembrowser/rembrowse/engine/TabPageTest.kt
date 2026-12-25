@@ -393,6 +393,79 @@ class TabPageTest {
     }
 
     @Test
+    fun anErrorPageTheEngineKept_isNotLoading_thoughItIsPaintedAndNeverEnds() {
+        backOnErrorPage()
+        assertEquals(false, page.isLoadingOnArrival)
+        // On a screen the engine counts its painting as progress, and that is the last it says of it
+        assertFalse(page.isProgress(80))
+        assertTrue(page.isProgress(100))
+    }
+
+    @Test
+    fun whatFollowsAnErrorPageTheEngineKept_isLoading_fromWhenItIsAskedForUntilItEnds() {
+        // The page itself, by its Try again: no start is reported, only that it came
+        backOnErrorPage()
+        assertFalse(page.reportsNextStart)
+        page.shows(b)
+        assertEquals(true, page.isLoadingOnArrival)
+        assertTrue(page.isProgress(80))
+        assertTrue("From here on as ever", page.reportsNextStart)
+        page.loaded()
+        page.stopped()
+        assertFalse(page.isLoading)
+
+        // One that can't be loaded either, and the start page: both are there at once
+        for (next in listOf("https://c.example/", "about:blank")) {
+            page.comes(a, "A")
+            page.fails(b)
+            page.comes(a, "A")
+            page.canGoBack = true
+            assertTrue(page.goes(-1))
+            page.started(b)
+            page.shows(b, isSecure = false)
+            assertFalse(page.reportsNextStart)
+            page.sentTo(next)
+            if (next != "about:blank") page.failed(next)
+            page.stopped()
+            page.shows(next, isSecure = false)
+            assertEquals(next, false, page.isLoadingOnArrival)
+        }
+    }
+
+    @Test
+    fun anyOtherPage_isLoading_asTheEngineSays() {
+        visited(a)
+        assertNull(page.isLoadingOnArrival)
+        page.started(b)
+        assertTrue(page.isLoading && page.isProgress(15))
+        page.shows(b)
+        assertNull("Told by its start and its end", page.isLoadingOnArrival)
+        page.arrived("${b}part")
+        assertNull("Nor by a page moving within itself", page.isLoadingOnArrival)
+
+        // With nothing to go to, nothing starts
+        page.canGoForward = false
+        assertFalse(page.goes(1))
+    }
+
+    @Test
+    fun aPageTakenForAnErrorPage_goesOnLoading_onceItSaysItIsNone() {
+        leftErrorPage()
+        page.started(b)
+        page.shows(b)
+        assertEquals(false, page.isLoadingOnArrival)
+        assertTrue(page.titled("B"))
+        assertTrue("Only its title came yet", page.isLoading)
+
+        page.stopped()
+        page.comes(a, "A")
+        page.started(b)
+        page.shows(b)
+        assertTrue(page.loaded())
+        assertFalse("Known by its end", page.isLoading)
+    }
+
+    @Test
     fun anErrorPageAPageItselfWentBackTo_isKnownAsWell() {
         leftErrorPage()
         page.started(b)

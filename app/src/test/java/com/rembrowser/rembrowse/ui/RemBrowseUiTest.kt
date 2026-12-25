@@ -18,7 +18,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
@@ -324,6 +326,37 @@ class RemBrowseUiTest {
         assertFalse("The tab switcher must stay closed", chrome.showTabSwitcher)
         composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
         assertFalse("The address bar gives up focus", browserVm.uiState.value.isAddressBarFocused)
+    }
+
+    @Test
+    fun aPageFromOutside_takesThePlaceOfAnAddressBeingTyped_andOfWhatIsOpenOverThePage() {
+        launch()
+        loadPage(browserVm.uiState.value.activeTabId!!, "https://news.example/", "News")
+        val addressBar = composeRule.onNodeWithTag("omnibox_input")
+        fun fromOutside(url: String) = composeRule.runOnIdle {
+            chrome.makeWayForPage(wasTyping = browserVm.uiState.value.isAddressBarFocused)
+            browserVm.openNewTab(url)
+        }
+
+        addressBar.performClick()
+        addressBar.performTextInput("half typed")
+        addressBar.assertIsFocused()
+        fromOutside("https://tides.example/today")
+        composeRule.onNodeWithText("Viewport:https://tides.example/today").assertIsDisplayed()
+        addressBar.assertIsNotFocused().assert(hasText("https://tides.example/today"))
+        assertFalse(browserVm.uiState.value.isAddressBarFocused)
+
+        composeRule.runOnIdle { chrome.showTabSwitcher = true }
+        composeRule.onNodeWithTag("tab_switcher").assertIsDisplayed()
+        fromOutside("https://maps.example/")
+        composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
+        composeRule.onNodeWithText("Viewport:https://maps.example/").assertIsDisplayed()
+
+        composeRule.runOnIdle { chrome.showCommandPalette = true }
+        composeRule.onNodeWithTag("command_palette").assertIsDisplayed()
+        fromOutside("https://tides.example/week")
+        composeRule.onNodeWithTag("command_palette").assertDoesNotExist()
+        addressBar.assert(hasText("https://tides.example/week"))
     }
 
     @Test

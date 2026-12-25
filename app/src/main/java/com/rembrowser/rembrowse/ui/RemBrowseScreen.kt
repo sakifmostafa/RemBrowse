@@ -351,6 +351,19 @@ class BrowserChromeState {
     fun focusContent() {
         pendingContentFocus = true
     }
+
+    /**
+     * A page is asked for from outside: a link in another app, a page on the Home screen, a
+     * notification. What was open here to go somewhere else makes way for it, and an address being
+     * typed ([wasTyping]) is dropped, as when a link is followed.
+     */
+    fun makeWayForPage(wasTyping: Boolean) {
+        if (wasTyping || showTabSwitcher || tabRailOverlayOpen) focusContent()
+        showTabSwitcher = false
+        showCommandPalette = false
+        showGoToAddress = false
+        closeTabRailOverlay(giveFocusBack = false)
+    }
 }
 
 // isImeVisible, for the keyboard's Back

@@ -82,8 +82,19 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     /** The user pressed Back or Forward while the page shown was loading, and no page has come since. */
     private var mayBeLeft = false
 
-    /** Whether a page is loading, the one shown or the next. */
-    private var isLoading = false
+    /**
+     * Whether a page is loading, the one shown or the next, as the engine has it. An error page it
+     * had kept goes on loading for ever that way ([isTakenForErrorPage]).
+     */
+    var isLoading = false
+        private set
+
+    /**
+     * Whether the tab is loading now that the engine reported its address, for the app to show; null
+     * when that says nothing of it. An error page is there at once, and so is a blank one.
+     */
+    var isLoadingOnArrival: Boolean? = null
+        private set
 
     /**
      * Whether another page may be on screen than the one the engine reported last. It puts a page
@@ -141,6 +152,19 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     var isTakenForErrorPage = false
         private set
 
+    /**
+     * Whether the engine will say so when the next load starts. After an error page it had kept it
+     * doesn't, that one never having ended for it, and says only when the page has come, and ended.
+     */
+    val reportsNextStart: Boolean
+        get() = !isTakenForErrorPage
+
+    /**
+     * Whether [progress], in percent, is of a load that goes on, or ends. Once an error page the
+     * engine had kept is painted, that counts as progress as well, but nothing more comes.
+     */
+    fun isProgress(progress: Int): Boolean = progress >= 100 || !isTakenForErrorPage
+
     /** Whether the engine reported an address since then: another than [named] was, the same, or none (null). */
     private var isRenamed: Boolean? = null
 
@@ -170,12 +194,13 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         mayBeLeft = false
     }
 
-    /** The user goes back (-1) or forward (1). */
-    fun goes(by: Int) {
-        if (!(if (by < 0) canGoBack else canGoForward)) return
+    /** The user goes back (-1) or forward (1). Returns whether there is a page to go to. */
+    fun goes(by: Int): Boolean {
+        if (!(if (by < 0) canGoBack else canGoForward)) return false
         moves++
         failedAddress = null
         if (isLoading) mayBeLeft = true
+        return true
     }
 
     /**
@@ -248,9 +273,11 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
      * Loading ended well. The engine says so before [stopped], and never of an error page: it
      * comes when the load of its address has ended, or is there at once. Returns the same as [titled].
      */
-    fun loaded(): Boolean =
+    fun loaded(): Boolean {
+        isLoading = false
         // Unless what ended was the load of something else: a file, or where the user sent the tab
-        isErrorPage && coming == null && !isSent && provesItself()
+        return isErrorPage && coming == null && !isSent && provesItself()
+    }
 
     private fun provesItself(): Boolean {
         isErrorPage = false
@@ -288,12 +315,14 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         // start is reported of a load that follows an error page the engine had kept, nor of one it
         // doesn't even try (a blocked port): neither can be the page shown moving within its site
         val wasErrorPage = isErrorPage
+        val startWasReported = reportsNextStart
         val hasFailed = failedAddress?.let { isOnePage(it, url) } == true &&
             (coming == Coming.ERROR_PAGE || wasErrorPage || SiteOrigins.originOf(url) != SiteOrigins.originOf(shown))
         // Loaded where the user sent the tab, or where it was already, a page is what it says it is
         val mayBeKept = moves > 0 || isMove && isSent || !isSent && url != shown
         isTakenForErrorPage = !hasFailed && mayBeKept && (coming != null || wasErrorPage) && url in errorPages
         isErrorPage = hasFailed || isTakenForErrorPage
+        isLoadingOnArrival = if (isErrorPage || url == BrowserTab.NEW_TAB_URL) false else true.takeUnless { startWasReported }
         if (hasFailed) {
             failedAddress = null
             errorPages -= url
