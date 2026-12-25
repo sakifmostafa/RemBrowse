@@ -12,7 +12,6 @@ import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.CustomSearchEngine
 import com.rembrowser.rembrowse.model.CustomSearchEngines
-import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
@@ -31,6 +30,10 @@ import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.model.Workspace
+import com.rembrowser.rembrowse.model.WorkspaceIcons
+import com.rembrowser.rembrowse.model.WorkspacePanes
+import com.rembrowser.rembrowse.model.Workspaces
 import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONArray
 import org.json.JSONObject
@@ -133,6 +136,15 @@ class SharedPrefsBrowserStateRepository(
         private const val KEY_TAB_GROUPS = "tabGroups"
         private const val KEY_TAB_GROUP_ID = "groupId"
 
+        /**
+         * The workspaces, and a tab's (or, at the root, the one in front): new keys again, and none
+         * of them while there is only the first one, as it was made. An older version finds the tabs
+         * of all of them, with the panes of the one in front, and saves them so: they are one
+         * workspace then, here too.
+         */
+        private const val KEY_WORKSPACES = "workspaces"
+        private const val KEY_WORKSPACE_ID = "workspaceId"
+
         /** [PersistedBrowserState.desktopSiteSetForDevice], in the saved settings. */
         private const val KEY_DESKTOP_SITE_SET_FOR_DEVICE = "desktopSiteSetForDevice"
 
@@ -161,6 +173,7 @@ class SharedPrefsBrowserStateRepository(
                         put("title", tab.title)
                         put("desktopMode", tab.desktopMode)
                         tab.groupId?.let { put(KEY_TAB_GROUP_ID, it) }
+                        if (tab.workspaceId != Workspace.FIRST_ID) put(KEY_WORKSPACE_ID, tab.workspaceId)
                     }
                 )
             }
@@ -183,6 +196,25 @@ class SharedPrefsBrowserStateRepository(
             state.paneTabIds.forEach { paneIdsArray.put(it) }
             root.put("paneTabIds", paneIdsArray)
             state.layout?.let { root.put("layout", encodeLayout(it)) }
+
+            if (state.workspaces != listOf(Workspace.FIRST)) {
+                val workspacesArray = JSONArray()
+                state.workspaces.forEach { workspace ->
+                    workspacesArray.put(
+                        JSONObject().apply {
+                            put("id", workspace.id)
+                            put("name", workspace.name)
+                            put("icon", workspace.iconKey)
+                            state.otherPanes[workspace.id]?.let { panes ->
+                                put("layout", encodeLayout(panes.layout))
+                                put("activePaneIndex", panes.activePaneIndex)
+                            }
+                        }
+                    )
+                }
+                root.put(KEY_WORKSPACES, workspacesArray)
+                root.put(KEY_WORKSPACE_ID, state.workspaceId)
+            }
 
             val bookmarksArray = JSONArray()
             state.bookmarks.forEach { bookmark ->
@@ -283,13 +315,14 @@ class SharedPrefsBrowserStateRepository(
                             url = obj.optString("url", BrowserTab.NEW_TAB_URL),
                             title = obj.optString("title", ""),
                             desktopMode = obj.optBoolean("desktopMode", true),
-                            groupId = obj.optString(KEY_TAB_GROUP_ID, "").takeIf { it.isNotBlank() }
+                            groupId = obj.optString(KEY_TAB_GROUP_ID, "").takeIf { it.isNotBlank() },
+                            workspaceId = obj.optString(KEY_WORKSPACE_ID, "").ifBlank { Workspace.FIRST_ID }
                         )
                     )
                 }
             }
 
-            // Absent before groups. Whatever is wrong with them, every tab is kept (TabGroups.tidied)
+            // Absent before groups. Whatever is wrong with them, every tab is kept (Workspaces.tidied)
             val groups = mutableListOf<TabGroup>()
             val groupsArray = root.optJSONArray(KEY_TAB_GROUPS)
             if (groupsArray != null) {
@@ -307,7 +340,21 @@ class SharedPrefsBrowserStateRepository(
                     )
                 }
             }
-            val groupedTabs = TabGroups.tidied(GroupedTabs(tabs, groups))
+
+            // Absent while there is only the first one
+            val workspaces = mutableListOf<Workspace>()
+            val otherPanes = mutableMapOf<String, WorkspacePanes>()
+            val workspacesArray = root.optJSONArray(KEY_WORKSPACES)
+            if (workspacesArray != null) {
+                for (i in 0 until workspacesArray.length()) {
+                    val obj = workspacesArray.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: continue
+                    // An icon only a later version knows is kept, and drawn as the default
+                    workspaces.add(Workspace(id, obj.optString("name", ""), obj.optString("icon", "").ifBlank { WorkspaceIcons.DEFAULT }))
+                    val layout = obj.optJSONObject("layout")?.let { decodeLayout(it, depth = 0) } ?: continue
+                    otherPanes[id] = WorkspacePanes(layout, obj.optInt("activePaneIndex", 0).coerceAtLeast(0))
+                }
+            }
 
             val paneTabIds = mutableListOf<String>()
             val paneIdsArray = root.optJSONArray("paneTabIds")
@@ -406,10 +453,10 @@ class SharedPrefsBrowserStateRepository(
                 )
             }
 
-            return PersistedBrowserState(
+            val saved = PersistedBrowserState(
                 layoutMode = layoutMode,
                 splitRatios = splitRatios,
-                tabs = groupedTabs.tabs,
+                tabs = tabs,
                 paneTabIds = paneTabIds,
                 activePaneIndex = activePaneIndex,
                 // A bookmark whose folder is gone (dropped above, or never saved) is loose again
@@ -420,8 +467,12 @@ class SharedPrefsBrowserStateRepository(
                 // dropped the same way, and the layout is rebuilt from the fields above.
                 layout = root.optJSONObject("layout")?.let { decodeLayout(it, depth = 0) },
                 desktopSiteSetForDevice = settingsObj?.optBoolean(KEY_DESKTOP_SITE_SET_FOR_DEVICE, false) ?: false,
-                tabGroups = groupedTabs.groups
+                tabGroups = groups,
+                workspaces = workspaces,
+                workspaceId = root.optString(KEY_WORKSPACE_ID, "").ifBlank { Workspace.FIRST_ID },
+                otherPanes = otherPanes
             )
+            return Workspaces.tidied(saved)
         }
 
         /** The reader view's look; a part that is missing or makes no sense is the usual one. */

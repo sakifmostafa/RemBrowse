@@ -36,6 +36,8 @@ import com.rembrowser.rembrowse.ui.theme.screenSizeDp
  *
  * The buttons stay in sight. So does the title, which can say who is asking, unless it leaves the
  * text only a slit; then it scrolls along with it, and the icon goes.
+ *
+ * A key that was down before the dialog opened doesn't answer it ([ignoresKeyPressedBefore]).
  */
 @Composable
 fun AlertDialog(
@@ -56,7 +58,7 @@ fun AlertDialog(
     MaterialAlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = { Row(Modifier.scrollsByKeys(textFocus, scroll)) { confirmButton() } },
-        modifier = modifier,
+        modifier = Modifier.ignoresKeyPressedBefore().then(modifier),
         dismissButton = dismissButton?.let { { Row(Modifier.scrollsByKeys(textFocus, scroll)) { it() } } },
         icon = icon.takeUnless { titleScrolls },
         title = title.takeUnless { titleScrolls },

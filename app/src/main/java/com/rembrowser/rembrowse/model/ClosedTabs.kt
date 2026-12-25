@@ -9,7 +9,7 @@ data class ClosedTab(
     val id: String,
     val url: String,
     val title: String,
-    /** Where it was in the list of tabs, to go back there. */
+    /** Where it was among the tabs of its workspace, to go back there. */
     val index: Int,
     val desktopMode: Boolean,
     /** Whether it may be kept on the device: closed while the browsing history was on. */
@@ -17,7 +17,10 @@ data class ClosedTab(
     /** The group it was in, as it was then: to go back into, or to bring back when it is gone. */
     val group: TabGroup? = null,
     /** Where it was among that group's tabs. */
-    val groupIndex: Int = 0
+    val groupIndex: Int = 0,
+    /** The workspace it was in, and what that was called: to go back into it, or one made again since ([Workspaces.homeOf]). */
+    val workspaceId: String = Workspace.FIRST_ID,
+    val workspaceName: String = Workspace.FIRST.name
 ) {
     /** What a list shows: the title, or the site (or the terminal's host) when it had none. */
     val displayTitle: String
@@ -41,13 +44,14 @@ fun List<ClosedTab>.reopening(closed: ClosedTab): Reopening {
     var groupIndex = closed.groupIndex
     // From the one closed next to the one closed last
     val later = take(at).asReversed().map { tab ->
+        val isInSameWorkspace = tab.workspaceId == closed.workspaceId
         val isInSameGroup = closed.group != null && tab.group?.id == closed.group.id
         val isBehind = tab.index >= index
         val isBehindInGroup = tab.groupIndex >= groupIndex
-        if (!isBehind) index--
+        if (isInSameWorkspace && !isBehind) index--
         if (isInSameGroup && !isBehindInGroup) groupIndex--
         tab.copy(
-            index = if (isBehind) tab.index + 1 else tab.index,
+            index = if (isInSameWorkspace && isBehind) tab.index + 1 else tab.index,
             groupIndex = if (isInSameGroup && isBehindInGroup) tab.groupIndex + 1 else tab.groupIndex
         )
     }
@@ -61,11 +65,10 @@ fun List<ClosedTab>.reopening(closed: ClosedTab): Reopening {
  * the spot (`data:`, `blob:`): its address is the whole page, or means nothing once it is gone.
  */
 val BrowserTab.canBeReopened: Boolean
-    get() = when {
-        isPrivate -> false
-        isTerminal -> TerminalUrls.parse(url).let { it != null && it != TerminalTarget.Picker }
-        !isWebPage || url.isBlank() -> false
-        else -> UNKEPT_SCHEMES.none { url.startsWith(it, ignoreCase = true) }
-    }
+    get() = !isPrivate && holdsPage && UNKEPT_SCHEMES.none { url.startsWith(it, ignoreCase = true) }
+
+/** Whether a page or a terminal on a host is open in it: more than a start page, Settings or a terminal's list of hosts. */
+val BrowserTab.holdsPage: Boolean
+    get() = if (isTerminal) TerminalUrls.parse(url).let { it != null && it != TerminalTarget.Picker } else isWebPage && url.isNotBlank()
 
 private val UNKEPT_SCHEMES = listOf("about:", "data:", "blob:")

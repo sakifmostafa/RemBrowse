@@ -65,13 +65,14 @@ internal fun addressBarSuggestions(
     history: List<HistoryEntry>,
     onNavigate: (String) -> Unit,
     onSelectTab: (String) -> Unit,
-    limit: Int
+    limit: Int,
+    otherWorkspaces: Map<String, String> = emptyMap()
 ): List<PaletteCommand> {
     if (text.isBlank() || limit <= 0) return emptyList()
     // "Switch to" the tab already on screen would do nothing
     val otherTabs = tabs.filter { it.id != activeTabId }
     return limitKeepingGoRow(
-        buildPaletteResults(text, emptyList(), otherTabs, onNavigate, onSelectTab, history, emptyList()),
+        buildPaletteResults(text, emptyList(), otherTabs, onNavigate, onSelectTab, history, emptyList(), otherWorkspaces),
         limit = limit
     )
 }

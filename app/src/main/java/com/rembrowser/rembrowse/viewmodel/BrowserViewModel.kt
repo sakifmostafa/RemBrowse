@@ -71,13 +71,19 @@ import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.model.Workspace
+import com.rembrowser.rembrowse.model.WorkspaceIcons
+import com.rembrowser.rembrowse.model.WorkspacePanes
+import com.rembrowser.rembrowse.model.Workspaces
 import com.rembrowser.rembrowse.model.canBeReopened
+import com.rembrowser.rembrowse.model.changingTabs
+import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.panesOf
 import com.rembrowser.rembrowse.model.reluctanceToShow
 import com.rembrowser.rembrowse.model.reopening
-import com.rembrowser.rembrowse.model.standInFor
-import com.rembrowser.rembrowse.model.withGroupedTabs
+import com.rembrowser.rembrowse.model.tabsOf
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
@@ -315,6 +321,11 @@ class BrowserViewModel(
             if (isInternalUrl(url)) return
             val state = _uiState.value
             val opener = state.tabs.firstOrNull { it.id == openerTabId }
+            if (opener != null && opener.workspaceId != state.workspaceId) {
+                // Nobody is looking at that page: its tab opens beside it, and the view stays
+                openTabInBackground(url, opener.id, isPrivate, backToOpener = true)
+                return
+            }
             val openerPane = opener?.let { state.paneIndexOf(it.id) }?.takeIf { it >= 0 }
             val tabId = openNewTab(
                 url = url,
@@ -540,16 +551,23 @@ class BrowserViewModel(
 
     private fun restoreInitialState() {
         val persisted = forDevice(repository.loadState())
-        // In place before any tab is created: new tabs take their defaults from the settings
-        _uiState.value = BrowserUiState(settings = persisted.settings)
+        // In place before any tab is created: new tabs take their defaults from the settings, and
+        // go into the workspace in front
+        _uiState.value = BrowserUiState(
+            settings = persisted.settings,
+            workspaces = persisted.workspaces,
+            workspaceId = persisted.workspaceId
+        )
 
         // "Open a new tab" at launch: the last session's tabs and layout are dropped, while
-        // bookmarks and settings are kept.
+        // bookmarks and settings are kept, and the workspaces, each with one new tab.
         val restore = persisted.settings.restoreTabsOnStartup
-        val initialTabs = if (restore) persisted.tabs.toMutableList() else mutableListOf()
-        if (initialTabs.isEmpty()) {
-            initialTabs.add(createTabModel(BrowserTab.NEW_TAB_URL))
+        val restoredTabs = if (restore) persisted.tabs else emptyList()
+        val tabsByWorkspace = persisted.workspaces.associate { workspace ->
+            val own = restoredTabs.filter { it.workspaceId == workspace.id }
+            workspace.id to own.ifEmpty { listOf(newStartPage(workspace.id)) }.toMutableList()
         }
+        val initialTabs = tabsByWorkspace.getValue(persisted.workspaceId)
 
         val validTabIds = initialTabs.map { it.id }.toSet()
         val savedLayout = if (restore) persisted.layout?.sanitized(validTabIds) else null
@@ -564,25 +582,35 @@ class BrowserViewModel(
         val paneTabIds = layout.tabIds
         val activePane = persisted.activePaneIndex.coerceIn(0, paneTabIds.lastIndex)
         val activeTab = initialTabs.firstOrNull { it.id == paneTabIds[activePane] }
+        val otherPanes = (tabsByWorkspace - persisted.workspaceId).mapValues { (workspaceId, tabs) ->
+            val saved = persisted.otherPanes[workspaceId]
+            val panes = saved?.layout?.sanitized(tabs.map { it.id }.toSet()) ?: PaneNode.Leaf(tabs.first().id)
+            WorkspacePanes(panes, (saved?.activePaneIndex ?: 0).coerceIn(0, panes.tabIds.lastIndex))
+        }
+        val allTabs = tabsByWorkspace.values.flatten()
+        val openTabIds = allTabs.map { it.id }.toSet()
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
         engine.setHttpsOnly(persisted.settings.httpsOnly)
-        engine.onTabsRestored(validTabIds)
+        engine.onTabsRestored(openTabIds)
         // Before the first page: it loads at its zoom
         engine.setPageZoom(persisted.settings.pageZoom, persisted.settings.siteZoom)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),
-            tabs = initialTabs,
+            tabs = allTabs,
             activePaneIndex = activePane,
             bookmarks = persisted.bookmarks,
             bookmarkFolders = persisted.bookmarkFolders,
             addressBarInput = addressTextFor(activeTab),
             settings = persisted.settings,
-            tabGroups = if (restore) persisted.tabGroups else emptyList()
+            tabGroups = if (restore) persisted.tabGroups else emptyList(),
+            workspaces = persisted.workspaces,
+            workspaceId = persisted.workspaceId,
+            otherPanes = otherPanes
         )
         // The app may have ended between the two writes of a closing: such a tab is open, not closed
-        updateClosedTabs { tabs -> tabs.filterNot { it.id in validTabIds } }
+        updateClosedTabs { tabs -> tabs.filterNot { it.id in openTabIds } }
         // Only tabs that are on screen get a live engine session here. Background tabs are
         // restored the first time they are shown, so launching with many tabs stays cheap.
         syncSessions()
@@ -607,23 +635,19 @@ class BrowserViewModel(
     }
 
     /**
-     * Shows [layout] with [tabs]. Focus goes to the pane of [focusTabId]; when that tab is not
+     * Shows [current] with [layout]. Focus goes to the pane of [focusTabId]; when that tab is not
      * on screen (or none is given) it stays on the pane position it was on.
      */
-    private fun applyLayout(
-        current: BrowserUiState,
-        layout: PaneNode,
-        focusTabId: String? = null,
-        tabs: List<BrowserTab> = current.tabs
-    ) {
+    private fun applyLayout(current: BrowserUiState, layout: PaneNode = current.layout, focusTabId: String? = null) {
         val paneTabIds = layout.tabIds
         val activePane = paneTabIds.indexOf(focusTabId).takeIf { it >= 0 }
             ?: current.activePaneIndex.coerceIn(0, paneTabIds.lastIndex)
-        val activeTab = tabs.firstOrNull { it.id == paneTabIds[activePane] }
+        val activeTab = current.tabs.firstOrNull { it.id == paneTabIds[activePane] }
+        // A Back pressed for a pane of another workspace isn't meant for the one there now
+        if (current.workspaceId != _uiState.value.workspaceId) backWaitingPane = null
         _uiState.value = current.copy(
             layout = layout,
             splitRatios = current.splitRatios.following(layout),
-            tabs = tabs,
             activePaneIndex = activePane,
             addressBarInput = if (current.isAddressBarFocused) current.addressBarInput else addressTextFor(activeTab)
         )
@@ -634,7 +658,7 @@ class BrowserViewModel(
     /** Rearranges the panes into one of the fixed layouts, keeping the tabs already on screen. */
     fun setLayoutMode(mode: LayoutMode) {
         val current = _uiState.value
-        val tabs = current.tabs.toMutableList()
+        val tabs = current.tabsOf().toMutableList()
         val paneIds = current.paneTabIds.toMutableList()
         val focusedTabId = current.activeTabId
 
@@ -646,32 +670,47 @@ class BrowserViewModel(
         if (focusedTabId != null && focusedTabId !in targetPaneIds) {
             targetPaneIds[0] = focusedTabId
         }
-        applyLayout(current, PaneNode.preset(mode, targetPaneIds, current.splitRatios), focusedTabId, tabs)
+        applyLayout(
+            current.changingTabs(current.workspaceId) { it.copy(tabs = tabs) },
+            PaneNode.preset(mode, targetPaneIds, current.splitRatios),
+            focusedTabId
+        )
     }
 
+    /** Shows the tab [tabId] in the focused pane, unless it is in one already. Its workspace comes in front. */
     fun selectTab(tabId: String) {
-        val current = _uiState.value
-        if (current.tabs.none { it.id == tabId }) return
+        val before = _uiState.value
+        val tab = before.tabs.firstOrNull { it.id == tabId } ?: return
+        // In one step with the workspace, so that the page left in front there isn't loaded for nothing
+        val current = Workspaces.goTo(before, tab.workspaceId)
         val existingPane = current.paneIndexOf(tabId)
-        if (existingPane >= 0) {
+        if (existingPane >= 0 && current.workspaceId == before.workspaceId) {
             focusPane(existingPane)
-        } else {
-            // Out of sight in a collapsed group: the group opens, so the list shows where it is
-            if (TabGroups.isHidden(current.groupedTabs, tabId, current.paneTabIds)) {
-                current.groupedTabs.groupOf(tabId)?.let { setTabGroupCollapsed(it.id, false) }
-            }
-            assignTabToPane(current.activePaneIndex, tabId)
+            return
         }
+        // Out of sight in a collapsed group: the group opens, so the list shows where it is
+        val groupId = tab.groupId?.takeIf { TabGroups.isHidden(current.groupedTabs, tabId, current.paneTabIds) }
+        val shown = if (groupId == null) {
+            current
+        } else {
+            current.changingTabs(tab.workspaceId) { tabs -> TabGroups.change(tabs, groupId) { it.copy(isCollapsed = false) } }
+        }
+        val layout = if (existingPane >= 0) {
+            current.layout
+        } else {
+            current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tabId)
+        }
+        applyLayout(shown, layout, tabId)
     }
 
-    /** Moves focus to the next ([delta] = 1) or previous ([delta] = -1) tab, wrapping around. */
+    /** Moves focus to the next ([delta] = 1) or previous ([delta] = -1) tab of the workspace, wrapping around. */
     fun selectAdjacentTab(delta: Int) {
         val current = _uiState.value
-        if (current.tabs.size < 2) return
-        val index = current.tabs.indexOfFirst { it.id == current.activeTabId }
+        val tabs = current.tabsOf()
+        if (tabs.size < 2) return
+        val index = tabs.indexOfFirst { it.id == current.activeTabId }
         if (index < 0) return
-        val next = Math.floorMod(index + delta, current.tabs.size)
-        selectTab(current.tabs[next].id)
+        selectTab(tabs[Math.floorMod(index + delta, tabs.size)].id)
     }
 
     /** Resizes the split at [path] by [deltaFraction] of its length. */
@@ -884,61 +923,61 @@ class BrowserViewModel(
     }
 
     /**
-     * With [newTab] in the list: right after the tab [beside], or at the end, as Settings say. One a
-     * page opened in [openerTabId] goes into that tab's group, if it is in one (see [TabGroups.open]).
+     * With [newTab] among those of its workspace: right after the tab [beside], or at the end, as
+     * Settings say. One a page opened in [openerTabId] goes into that tab's group, if it is in one
+     * (see [TabGroups.open]).
      */
     private fun BrowserUiState.withNewTab(newTab: BrowserTab, beside: String?, openerTabId: String? = null): BrowserUiState =
-        withGroupedTabs(
-            TabGroups.open(groupedTabs, newTab, beside.takeIf { settings.openNewTabsNextToCurrent }, openerTabId)
-        )
+        changingTabs(newTab.workspaceId) {
+            TabGroups.open(it, newTab, beside.takeIf { settings.openNewTabsNextToCurrent }, openerTabId)
+        }
 
     fun closeTab(tabId: String) = closeTab(tabId, remember = true)
 
     /** Closes [tabId]; with [remember] it can be opened again ([reopenClosedTab]). */
     private fun closeTab(tabId: String, remember: Boolean) {
         val current = _uiState.value
-        val closedIndex = current.tabs.indexOfFirst { it.id == tabId }
-        if (closedIndex < 0) return
-        val closedTab = current.tabs[closedIndex]
-        if (remember) rememberClosedTab(closedTab, closedIndex)
+        val closedTab = current.tabs.firstOrNull { it.id == tabId } ?: return
+        if (remember) rememberClosedTab(closedTab)
+        letGoOf(tabId)
 
+        // The closed tab's pane is filled again in place. Every other pane keeps its tab, so the rest
+        // of the layout does not reshuffle (and its web views do not have to re-attach).
+        val remaining = Workspaces.close(current, tabId, ::newStartPage)
+        applyLayout(remaining.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId == tabId }))
+        if (closedTab.isPrivate) forgetPrivateTabs()
+    }
+
+    /** The tab [tabId] is about to go: its page closes, and what is kept of it by its id goes too. */
+    private fun letGoOf(tabId: String) {
         engine.closeSession(tabId)
         tabsWithContent -= tabId
         tabsGoingToStartPage -= tabId
         endPermissionsOf(tabId)
-        var remaining = TabGroups.close(current.groupedTabs, tabId)
-        var layout = current.layout
-
-        // Refill the closed tab's pane in place. Every other pane keeps its tab, so the rest of
-        // the layout does not reshuffle (and its web views do not have to re-attach).
-        if (layout.contains(tabId)) {
-            val replacement = current.standInFor(tabId)
-                ?: createTabModel(BrowserTab.NEW_TAB_URL).also { remaining = TabGroups.open(remaining, it) }
-            layout = layout.replaceTab(tabId, replacement.id)
-        }
-
-        applyLayout(
-            current.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId == tabId }).withGroupedTabs(remaining),
-            layout
-        )
-        if (closedTab.isPrivate && !_uiState.value.hasPrivateTabs) {
-            forgetPrivateZoom()
-            onPrivateTabsClosed?.invoke()
-        }
     }
 
-    private fun rememberClosedTab(tab: BrowserTab, index: Int) {
+    /** After a private tab closed: with the last one, in whichever workspace, goes what is kept of them. */
+    private fun forgetPrivateTabs() {
+        if (_uiState.value.hasPrivateTabs) return
+        forgetPrivateZoom()
+        onPrivateTabsClosed?.invoke()
+    }
+
+    private fun rememberClosedTab(tab: BrowserTab) {
         if (!tab.canBeReopened) return
-        val content = _uiState.value.groupedTabs
+        val state = _uiState.value
+        val content = state.contentOf(tab.workspaceId)
         val closed = ClosedTab(
             id = tab.id,
             url = engine.addressAskedFor(tab.id, tab.url),
             title = tab.title,
-            index = index,
+            index = content.tabs.indexOf(tab),
             desktopMode = tab.desktopMode,
-            isSaved = _uiState.value.settings.keepHistory,
+            isSaved = state.settings.keepHistory,
             group = content.group(tab.groupId),
-            groupIndex = tab.groupId?.let { content.tabsIn(it).indexOf(tab) } ?: 0
+            groupIndex = tab.groupId?.let { content.tabsIn(it).indexOf(tab) } ?: 0,
+            workspaceId = tab.workspaceId,
+            workspaceName = state.workspaces.first { it.id == tab.workspaceId }.name
         )
         updateClosedTabs { tabs -> (listOf(closed) + tabs).take(MAX_CLOSED_TABS) }
     }
@@ -946,28 +985,33 @@ class BrowserViewModel(
     /**
      * Opens the tab closed last again, or the closed tab [closedTabId], and takes it off the list:
      * at its old place among the tabs, in the focused pane, loading its address; in the group it
-     * was in, which comes back with it when it is gone ([TabGroups.reopen]). An untouched start
-     * page in the pane gives way to it, as it does to a bookmark, unless a group would go with it.
-     * Its history of pages is gone. Returns the new tab's id, or null when there was nothing to
-     * reopen.
+     * was in, which comes back with it when it is gone ([TabGroups.reopen]); in its workspace, which
+     * comes in front, or when that is gone at the end of the one in front ([Workspaces.homeOf]). An
+     * untouched start page in the pane gives way to it, as it does to a bookmark, unless a group
+     * would go with it. Its history of pages is gone. Returns the new tab's id, or null when there
+     * was nothing to reopen.
      */
     fun reopenClosedTab(closedTabId: String? = null): String? {
         val chosen = _closedTabs.value.firstOrNull { closedTabId == null || it.id == closedTabId } ?: return null
         val closed = _closedTabs.value.reopening(chosen).tab
         // As it was last: it may have been renamed after this tab closed, and closed since
         val group = closed.group?.let { known -> _closedTabs.value.firstNotNullOf { tab -> tab.group?.takeIf { it.id == known.id } } }
-        val tab = createTabModel(closed.url, closed.desktopMode).copy(title = closed.title)
+        val home = Workspaces.homeOf(_uiState.value, closed)
+        val tab = createTabModel(closed.url, closed.desktopMode, workspaceId = home ?: _uiState.value.workspaceId)
+            .copy(title = closed.title)
         if (!tab.isInternalPage) ensureSessionCreated(tab)
 
-        val current = _uiState.value
+        val current = Workspaces.goTo(_uiState.value, tab.workspaceId)
         val replaced = current.activeTab
         val layout = current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tab.id)
-        val withTab = TabGroups.reopen(current.groupedTabs, tab, closed.index, group, closed.groupIndex)
-        applyLayout(_uiState.value.withGroupedTabs(withTab), layout, tab.id)
+        // Its place among the tabs of a workspace that is gone says nothing about this one
+        val index = if (home == null) Int.MAX_VALUE else closed.index
+        val withTab = current.changingTabs(tab.workspaceId) { TabGroups.reopen(it, tab, index, group, closed.groupIndex) }
+        applyLayout(withTab, layout, tab.id)
         // Saved as open first, as closing puts it on the list first: if the app dies between the
         // two, the tab is in both places and not in neither
         updateClosedTabs { tabs -> tabs.reopening(chosen).others }
-        val holdsGroup = replaced?.groupId?.let { withTab.tabsIn(it).size == 1 } == true
+        val holdsGroup = replaced?.groupId?.let { withTab.groupedTabs.tabsIn(it).size == 1 } == true
         if (replaced != null && replaced.isUntouchedStartPage && !holdsGroup) closeTab(replaced.id)
         if (tab.isTerminal) TerminalUrls.parse(tab.url)?.let { onTerminalReopened?.invoke(tab.id, it) }
         return tab.id
@@ -977,11 +1021,15 @@ class BrowserViewModel(
     private val BrowserTab.isUntouchedStartPage: Boolean
         get() = isNewTabPage && !canGoBack && !canGoForward && !isPrivate
 
-    /** Closes every background tab except [tabId]. Tabs shown in a pane are left alone. */
+    /**
+     * Closes every background tab of the workspace of [tabId] except that one. Tabs shown in a pane
+     * are left alone.
+     */
     fun closeOtherTabs(tabId: String) {
         val current = _uiState.value
-        val visible = current.visibleTabIds.toSet()
-        val others = current.tabs.map { it.id }.filter { it != tabId && it !in visible }
+        val workspaceId = current.tabs.firstOrNull { it.id == tabId }?.workspaceId ?: return
+        val visible = current.panesOf(workspaceId)?.layout?.tabIds.orEmpty()
+        val others = current.tabsOf(workspaceId).map { it.id }.filter { it != tabId && it !in visible }
         savingOnce { others.forEach { closeTab(it) } }
     }
 
@@ -1001,7 +1049,7 @@ class BrowserViewModel(
     fun assignTabToPane(paneIndex: Int, tabId: String) {
         val current = _uiState.value
         val shownTabId = current.paneTabIds.getOrNull(paneIndex) ?: return
-        if (current.tabs.none { it.id == tabId }) return
+        if (current.tabsOf().none { it.id == tabId }) return
 
         val layout = if (current.layout.contains(tabId)) {
             // Swap cleanly so two GeckoView panes do not fight over the same GeckoSession
@@ -1032,7 +1080,7 @@ class BrowserViewModel(
     fun dropTabOnPane(tabId: String, targetPaneIndex: Int, zone: DropZone) {
         val current = _uiState.value
         val targetTabId = current.paneTabIds.getOrNull(targetPaneIndex) ?: return
-        if (targetTabId == tabId || current.tabs.none { it.id == tabId }) return
+        if (targetTabId == tabId || current.tabsOf().none { it.id == tabId }) return
 
         // Moving a visible tab frees its pane first; the target is another pane, so one remains
         val withoutDragged = current.layout.remove(tabId) ?: return
@@ -1288,16 +1336,26 @@ class BrowserViewModel(
      * Opens [url] in a new tab that stays in the background, next to the tab it came from (when
      * Settings say so), as a link opened in a new tab does on a desktop. It starts loading at once.
      * Private when the tab it came from is, or with [isPrivate]. From a tab in a group, several
-     * opened one after another stand in that order ([TabGroups.open]).
+     * opened one after another stand in that order ([TabGroups.open]). It goes into the workspace of
+     * the tab it came from. [backToOpener] is for a tab the page itself opened, which Back closes.
      */
-    fun openTabInBackground(url: String, openerTabId: String?, isPrivate: Boolean = false): String {
+    fun openTabInBackground(
+        url: String,
+        openerTabId: String?,
+        isPrivate: Boolean = false,
+        backToOpener: Boolean = false
+    ): String {
         val current = _uiState.value
         val opener = current.tabs.firstOrNull { it.id == openerTabId }
-        val newTab = createTabModel(resolve(url), opener?.desktopMode, isPrivate || opener?.isPrivate == true)
-            .copy(openedByPage = opener != null, openedFromTabId = opener?.id)
+        val newTab = createTabModel(
+            url = resolve(url),
+            desktopMode = opener?.desktopMode,
+            isPrivate = isPrivate || opener?.isPrivate == true,
+            workspaceId = opener?.workspaceId ?: current.workspaceId
+        ).copy(openedByPage = opener != null, openedFromTabId = opener?.id, openerTabId = opener?.id.takeIf { backToOpener })
         if (!newTab.isInternalPage) ensureSessionCreated(newTab)
         // The layout is unchanged; this pauses the new page, which nobody can see yet
-        applyLayout(current.withNewTab(newTab, beside = openerTabId, openerTabId), current.layout, current.activeTabId)
+        applyLayout(current.withNewTab(newTab, beside = openerTabId, openerTabId))
         return newTab.id
     }
 
@@ -1317,11 +1375,11 @@ class BrowserViewModel(
     }
 
     /**
-     * Shows a tab on [url]'s site, as for a tapped site notification: of several, the one focused
-     * last (then one already on screen); with none, [url] opens in a new tab. A page fullscreen in
-     * another tab leaves fullscreen, so the tab shown is not hidden behind it. A private tab is
-     * never the one: private pages show no notifications. Returns the tab shown, or null when
-     * [url] is not a web address.
+     * Shows a tab on [url]'s site, as for a tapped site notification: of several, one of the
+     * workspace in front before any other, and of those the one focused last (then one already on
+     * screen); with none, [url] opens in a new tab. A page fullscreen in another tab leaves
+     * fullscreen, so the tab shown is not hidden behind it. A private tab is never the one: private
+     * pages show no notifications. Returns the tab shown, or null when [url] is not a web address.
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
@@ -1364,8 +1422,11 @@ class BrowserViewModel(
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
         val tabs = state.tabs.filter { it.isWebPage && !it.isPrivate }
+        // One of this workspace before one of another
         val match = isWanted.firstNotNullOfOrNull { isIt ->
-            tabs.filter(isIt).maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
+            tabs.filter(isIt).maxWithOrNull(
+                compareBy<BrowserTab>({ it.workspaceId == state.workspaceId }, { tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen })
+            )
         }
         if (match == null) return openNewTab(url)
         selectTab(match.id)
@@ -1395,11 +1456,15 @@ class BrowserViewModel(
         syncSessions()
     }
 
-    /** Whether the page in [tabId] is on screen: in a pane, and not under a fullscreen page or a small window's video. */
+    /**
+     * Whether the page in [tabId] is on screen: in a pane, and not under a fullscreen page. While a
+     * video has a small window, only its page is, wherever its tab is by then: an extension can show
+     * another tab, or another workspace, behind it.
+     */
     fun isPageOnScreen(tabId: String): Boolean {
+        pictureInPictureTabId?.let { return tabId == it }
         val state = _uiState.value
-        val coveredBy = pictureInPictureTabId ?: state.fullscreenTabId
-        return tabId in state.paneTabIds && (coveredBy == null || coveredBy == tabId)
+        return tabId in state.paneTabIds && (state.fullscreenTabId == null || state.fullscreenTabId == tabId)
     }
 
     fun showVideoNotice(notice: VideoNotice) {
@@ -1545,21 +1610,12 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane. A pane behind doesn't come to the front by it.
+     * opener's pane ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
-        val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
-        val opener = tab.openerTabId?.takeIf { id -> state.tabs.any { it.id == id } }
-        val pane = state.paneIndexOf(tabId)
-        if (opener != null && pane >= 0) {
-            val openerPane = state.paneIndexOf(opener)
-            val isInFront = pane == state.activePaneIndex
-            when {
-                openerPane < 0 -> applyLayout(state, state.layout.replaceTab(tabId, opener), opener.takeIf { isInFront })
-                isInFront -> focusPane(openerPane)
-            }
-        }
+        val returned = Workspaces.returnToOpener(state, tabId)
+        if (returned !== state) applyLayout(returned)
         closeTab(tabId, remember)
     }
 
@@ -1653,7 +1709,7 @@ class BrowserViewModel(
         val newTab = createTabModel(home, besideTab.desktopMode, besideTab.isPrivate)
         ensureSessionCreated(newTab)
         // The layout is unchanged; this pauses the new page, which nobody can see yet
-        applyLayout(current.withNewTab(newTab, beside = besideTab.id), current.layout, current.activeTabId)
+        applyLayout(current.withNewTab(newTab, beside = besideTab.id))
         return newTab.id
     }
 
@@ -1833,9 +1889,14 @@ class BrowserViewModel(
         persistCurrentState()
     }
 
-    /** Changes the tabs' groups or their order by one of the rules of [TabGroups]. The panes keep their tabs. */
-    private fun changeTabGroups(change: (GroupedTabs) -> GroupedTabs) {
-        _uiState.update { it.withGroupedTabs(change(it.groupedTabs)) }
+    /**
+     * Changes the groups or the order of tabs by one of the rules of [TabGroups], in the workspace of
+     * the tab, or of a tab of the group, that is [concerned]. The panes keep their tabs.
+     */
+    private fun changeTabGroups(concerned: (BrowserTab) -> Boolean, change: (GroupedTabs) -> GroupedTabs) {
+        val state = _uiState.value
+        val workspaceId = state.tabs.firstOrNull(concerned)?.workspaceId ?: return
+        _uiState.value = state.changingTabs(workspaceId, change)
         persistCurrentState()
     }
 
@@ -1847,40 +1908,49 @@ class BrowserViewModel(
     fun createTabGroup(tabId: String, name: String, colorKey: String): String? {
         if (_uiState.value.tabs.none { it.id == tabId }) return null
         val group = TabGroup(idGenerator(), TabGroups.groupName(name), TabGroupColors.resolve(colorKey))
-        changeTabGroups { TabGroups.create(it, group, tabId) }
+        changeTabGroups({ it.id == tabId }) { TabGroups.create(it, group, tabId) }
         return group.id
     }
 
-    fun addTabToGroup(tabId: String, groupId: String) = changeTabGroups { TabGroups.add(it, tabId, groupId) }
+    fun addTabToGroup(tabId: String, groupId: String) = changeTabGroups({ it.id == tabId }) { TabGroups.add(it, tabId, groupId) }
 
-    fun removeTabFromGroup(tabId: String) = changeTabGroups { TabGroups.remove(it, tabId) }
+    fun removeTabFromGroup(tabId: String) = changeTabGroups({ it.id == tabId }) { TabGroups.remove(it, tabId) }
 
     fun renameTabGroup(groupId: String, name: String) =
-        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(name = TabGroups.groupName(name)) } }
+        changeTabGroups({ it.groupId == groupId }) { tabs -> TabGroups.change(tabs, groupId) { it.copy(name = TabGroups.groupName(name)) } }
 
     fun setTabGroupColor(groupId: String, colorKey: String) =
-        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(colorKey = TabGroupColors.resolve(colorKey)) } }
+        changeTabGroups({ it.groupId == groupId }) { tabs ->
+            TabGroups.change(tabs, groupId) { it.copy(colorKey = TabGroupColors.resolve(colorKey)) }
+        }
 
     /** Hides the tabs of the group [groupId] that aren't on screen under its heading, or shows them all again. */
     fun setTabGroupCollapsed(groupId: String, collapsed: Boolean) =
-        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(isCollapsed = collapsed) } }
+        changeTabGroups({ it.groupId == groupId }) { tabs -> TabGroups.change(tabs, groupId) { it.copy(isCollapsed = collapsed) } }
 
     /** Takes the group [groupId] apart; its tabs stay open, where they are. */
-    fun ungroupTabs(groupId: String) = changeTabGroups { TabGroups.ungroup(it, groupId) }
+    fun ungroupTabs(groupId: String) = changeTabGroups({ it.groupId == groupId }) { TabGroups.ungroup(it, groupId) }
 
     /** Moves the tab [tabId] to [slot], where it was dropped on the rail. */
-    fun moveTab(tabId: String, slot: TabSlot) = changeTabGroups { TabGroups.move(it, tabId, slot) }
+    fun moveTab(tabId: String, slot: TabSlot) = changeTabGroups({ it.id == tabId }) { TabGroups.move(it, tabId, slot) }
 
     /** Moves the whole group [groupId] before the tab [beforeTabId] (and that tab's group), or to the end. */
     fun moveTabGroup(groupId: String, beforeTabId: String?) =
-        changeTabGroups { TabGroups.moveGroup(it, groupId, beforeTabId) }
+        changeTabGroups({ it.groupId == groupId }) { TabGroups.moveGroup(it, groupId, beforeTabId) }
 
     /** Moves the tab [tabId] one step down ([delta] 1) or up (-1): dragging, for a keyboard or a phone. */
     fun stepTab(tabId: String, delta: Int) =
-        changeTabGroups { TabGroups.step(it, tabId, delta, onScreen = _uiState.value.paneTabIds) }
+        changeTabGroups({ it.id == tabId }) { TabGroups.step(it, tabId, delta, onScreen = onScreenBeside(tabId)) }
 
     /** Moves the whole group [groupId] past the tab or group next to it, as [stepTab] does a tab. */
-    fun stepTabGroup(groupId: String, delta: Int) = changeTabGroups { TabGroups.stepGroup(it, groupId, delta) }
+    fun stepTabGroup(groupId: String, delta: Int) =
+        changeTabGroups({ it.groupId == groupId }) { TabGroups.stepGroup(it, groupId, delta) }
+
+    /** The tabs in the panes of the workspace of [tabId], whether it is in front or not. */
+    private fun onScreenBeside(tabId: String): List<String> {
+        val state = _uiState.value
+        return state.tabs.firstOrNull { it.id == tabId }?.let { state.panesOf(it.workspaceId) }?.layout?.tabIds.orEmpty()
+    }
 
     /**
      * Opens a start page as the last tab of the group [groupId], private when its tabs are, and
@@ -1888,7 +1958,7 @@ class BrowserViewModel(
      */
     fun openNewTabInGroup(groupId: String): String? {
         val content = _uiState.value.groupedTabs
-        if (content.group(groupId) == null) return null
+        goToWorkspace(content.tabsIn(groupId).firstOrNull()?.workspaceId ?: return null)
         val tabId = openNewTab(isPrivate = content.isPrivate(groupId))
         addTabToGroup(tabId, groupId)
         setTabGroupCollapsed(groupId, false)
@@ -1901,8 +1971,7 @@ class BrowserViewModel(
      * them back first.
      */
     fun closeTabGroup(groupId: String) {
-        val current = _uiState.value
-        val tabs = current.groupedTabs.tabsIn(groupId).sortedBy { it.id in current.paneTabIds }
+        val tabs = _uiState.value.groupedTabs.tabsIn(groupId).sortedBy { it.id in onScreenBeside(it.id) }
         savingOnce { tabs.forEach { closeTab(it.id) } }
     }
 
@@ -1913,11 +1982,12 @@ class BrowserViewModel(
      * page below the bookmark, it goes back to the bookmarked page; on the page itself nothing
      * changes. With no such tab the page opens in place when the active tab is still empty, else
      * in a new tab. From a private tab only private tabs count, and the new tab is private; from
-     * any other, private tabs are left alone.
+     * any other, private tabs are left alone. Of the workspaces only the one in front counts, or with
+     * [inAnyWorkspace] also the others after it, and the one that has the tab comes in front.
      */
-    fun openBookmark(url: String) {
+    fun openBookmark(url: String, inAnyWorkspace: Boolean = false) {
         val bookmark = PageAddress.of(url)
-        val match = bookmark?.let(::tabForBookmark)
+        val match = bookmark?.let { tabForBookmark(it, inAnyWorkspace) }
         if (match == null) {
             openInEmptyOrNewTab(url)
             return
@@ -1934,13 +2004,98 @@ class BrowserViewModel(
      * The tab to show for a bookmark: of the web pages at or below it, one in a pane (the
      * focused one first), else the one focused last; null when there is none.
      */
-    private fun tabForBookmark(bookmark: PageAddress): BrowserTab? {
+    private fun tabForBookmark(bookmark: PageAddress, inAnyWorkspace: Boolean): BrowserTab? {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
         val inPrivate = state.activeTab?.isPrivate == true
-        return state.tabs
+        return (if (inAnyWorkspace) state.tabs else state.tabsOf())
             .filter { it.isWebPage && it.isPrivate == inPrivate && PageAddress.of(it.url)?.isUnder(bookmark) == true }
-            .maxWithOrNull(compareBy<BrowserTab>({ it.id in onScreen }, { tabFocusedAt[it.id] ?: 0L }))
+            .maxWithOrNull(
+                compareBy<BrowserTab>({ it.workspaceId == state.workspaceId }, { it.id in onScreen }, { tabFocusedAt[it.id] ?: 0L })
+            )
+    }
+
+    /** Brings the workspace [workspaceId] in front, as it was left. */
+    fun goToWorkspace(workspaceId: String) {
+        val current = _uiState.value
+        val there = Workspaces.goTo(current, workspaceId)
+        if (there.workspaceId != current.workspaceId) applyLayout(there)
+    }
+
+    /** Brings the next workspace in front ([delta] 1), or the one before ([delta] -1), going round at either end. */
+    fun stepWorkspace(delta: Int) = goToWorkspace(Workspaces.next(_uiState.value, delta))
+
+    /**
+     * Makes a workspace called [name] with the icon [iconKey], after the others. It comes in front,
+     * with a start page; or with the tab [tabId] or the group [groupId] moved into it, the view
+     * stays where it is. Returns its id, or null for a blank name and when that tab or group is
+     * gone: a page can close itself while the workspace is being named.
+     */
+    fun createWorkspace(name: String, iconKey: String, tabId: String? = null, groupId: String? = null): String? {
+        val current = _uiState.value
+        val workspaceName = Workspaces.name(name) ?: return null
+        if (tabId != null && current.tabs.none { it.id == tabId }) return null
+        if (groupId != null && current.tabGroups.none { it.id == groupId }) return null
+        val workspace = Workspace(idGenerator(), workspaceName, WorkspaceIcons.resolve(iconKey))
+        applyLayout(Workspaces.create(current, workspace, newStartPage(workspace.id)))
+        when {
+            tabId != null -> moveTabToWorkspace(tabId, workspace.id)
+            groupId != null -> moveTabGroupToWorkspace(groupId, workspace.id)
+            else -> goToWorkspace(workspace.id)
+        }
+        return workspace.id
+    }
+
+    /** Renames the workspace [workspaceId]; a blank name leaves it as it was. */
+    fun renameWorkspace(workspaceId: String, name: String) {
+        val workspaceName = Workspaces.name(name) ?: return
+        changeWorkspace(workspaceId) { it.copy(name = workspaceName) }
+    }
+
+    fun setWorkspaceIcon(workspaceId: String, iconKey: String) =
+        changeWorkspace(workspaceId) { it.copy(iconKey = WorkspaceIcons.resolve(iconKey)) }
+
+    private fun changeWorkspace(workspaceId: String, change: (Workspace) -> Workspace) {
+        _uiState.update { Workspaces.change(it, workspaceId, change) }
+        persistCurrentState()
+    }
+
+    /** Moves the tab [tabId] out of its group into the workspace [workspaceId]; what is in front stays. */
+    fun moveTabToWorkspace(tabId: String, workspaceId: String) =
+        moveToWorkspace(workspaceId) { Workspaces.moveTab(it, tabId, workspaceId, ::newStartPage) }
+
+    /** Moves the whole group [groupId] into the workspace [workspaceId]; what is in front stays. */
+    fun moveTabGroupToWorkspace(groupId: String, workspaceId: String) =
+        moveToWorkspace(workspaceId) { Workspaces.moveGroup(it, groupId, workspaceId, ::newStartPage) }
+
+    private fun moveToWorkspace(workspaceId: String, move: (BrowserUiState) -> BrowserUiState) {
+        val current = _uiState.value
+        val moved = move(current)
+        if (moved == current) return
+        applyLayout(moved)
+        // Where there was nothing but an untouched start page, what came shows in its place, unless a
+        // group would go with it
+        val startPage = current.tabsOf(workspaceId).singleOrNull()?.takeIf { it.isUntouchedStartPage && it.groupId == null }
+        if (startPage != null) closeTab(startPage.id)
+    }
+
+    /**
+     * Deletes the workspace [workspaceId] and closes its tabs, all at once: none of them comes on
+     * screen for a moment, as when they close one by one. [reopenClosedTab] brings them back in
+     * their order, the first one first. The only workspace can't be deleted.
+     */
+    fun deleteWorkspace(workspaceId: String) {
+        val current = _uiState.value
+        val remaining = Workspaces.delete(current, workspaceId)
+        if (remaining == current) return
+        val closed = current.tabsOf(workspaceId)
+        val closedIds = closed.mapTo(HashSet()) { it.id }
+        savingOnce {
+            closed.asReversed().forEach(::rememberClosedTab)
+            closed.forEach { letGoOf(it.id) }
+            applyLayout(remaining.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId in closedIds }))
+        }
+        if (closed.any { it.isPrivate }) forgetPrivateTabs()
     }
 
     /** Opens a saved page in a new tab, even when a tab on its site is open already. */
@@ -2337,12 +2492,12 @@ class BrowserViewModel(
     }
 
     /**
-     * Shows the settings page, in the tab that already has it open if there is one. Passing a
-     * [section] jumps to it; otherwise an open settings tab stays where it was.
+     * Shows the settings page, in the tab of this workspace that already has it open if there is
+     * one. Passing a [section] jumps to it; otherwise an open settings tab stays where it was.
      */
     fun openSettings(section: SettingsSection? = null) {
         val state = _uiState.value
-        val existing = state.tabs.firstOrNull { it.isSettingsPage }
+        val existing = state.tabsOf().firstOrNull { it.isSettingsPage }
         val active = state.activeTab
         val url = (section ?: SettingsSection.APPEARANCE).url
         when {
@@ -2710,16 +2865,28 @@ class BrowserViewModel(
         return tab?.takeUnless { it.isNewTabPage }?.url.orEmpty()
     }
 
-    /** A new tab. Unless told otherwise it asks for desktop or mobile sites as Settings say. */
-    private fun createTabModel(url: String, desktopMode: Boolean? = null, isPrivate: Boolean = false): BrowserTab {
+    /**
+     * A new tab. Unless told otherwise it asks for desktop or mobile sites as Settings say, and is
+     * for the workspace in front.
+     */
+    private fun createTabModel(
+        url: String,
+        desktopMode: Boolean? = null,
+        isPrivate: Boolean = false,
+        workspaceId: String = _uiState.value.workspaceId
+    ): BrowserTab {
         return BrowserTab(
             id = idGenerator(),
             url = url,
             desktopMode = desktopMode ?: _uiState.value.settings.desktopSiteByDefault,
             // The browser's own pages have nothing private about them, and Settings has one tab
-            isPrivate = isPrivate && !isInternalUrl(url)
+            isPrivate = isPrivate && !isInternalUrl(url),
+            workspaceId = workspaceId
         )
     }
+
+    private fun newStartPage(workspaceId: String): BrowserTab =
+        createTabModel(BrowserTab.NEW_TAB_URL, workspaceId = workspaceId)
 
     private fun isPrivateTab(tabId: String?): Boolean =
         tabId != null && _uiState.value.tabs.any { it.id == tabId && it.isPrivate }
@@ -2743,9 +2910,9 @@ class BrowserViewModel(
         )
 
     /**
-     * Adds tabs to [paneTabIds] until there are enough for [requiredPaneCount] panes: of those not
-     * on screen the ones that suit it best ([GroupedTabs.reluctanceToShow]), in the order of the
-     * list, and then new start pages.
+     * Adds tabs to [paneTabIds] until there are enough for [requiredPaneCount] panes: of [tabs],
+     * those of the workspace in front, the ones not on screen that suit it best
+     * ([GroupedTabs.reluctanceToShow]), in the order of the list, and then new start pages.
      */
     private fun ensurePaneSlotsFilled(
         requiredPaneCount: Int,
@@ -2841,7 +3008,10 @@ class BrowserViewModel(
             bookmarkFolders = state.bookmarkFolders,
             // Set for the device at start (forDevice), before the first save
             desktopSiteSetForDevice = true,
-            tabGroups = state.tabGroups
+            tabGroups = state.tabGroups,
+            workspaces = state.workspaces,
+            workspaceId = state.workspaceId,
+            otherPanes = state.otherPanes
         )
         if (persisted == lastPersisted) return
         lastPersisted = persisted

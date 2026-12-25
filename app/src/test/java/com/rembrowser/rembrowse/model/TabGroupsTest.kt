@@ -399,6 +399,16 @@ class TabGroupsTest {
     }
 
     @Test
+    fun aName_ofNothingToSee_isEmpty() {
+        val unseen = listOf("\u200B", "\u200B \u200D", "\u00A0", "\u2060\uFEFF", "\u00AD", "\u202E", "\u3164", "\u2800", "\uFE0F", "\u0007")
+        for (name in unseen) assertEquals(name.map { "%04X".format(it.code) }.toString(), "", TabGroups.groupName(name))
+        // What steers the characters around it stays with them: a family is one picture, and Persian needs its joiners
+        for (name in listOf("\uD83D\uDC68\u200D\uD83D\uDC67", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", "\u0995\u09BF", "!", "\u2764\uFE0F")) {
+            assertEquals(name, TabGroups.groupName(name))
+        }
+    }
+
+    @Test
     fun theInitial_isOneCharacterAsTheEyeCountsThem() {
         assertEquals("W", TabGroup("g", "work").initial)
         assertEquals("\uD83D\uDE80", TabGroup("g", "\uD83D\uDE80 launch").initial)

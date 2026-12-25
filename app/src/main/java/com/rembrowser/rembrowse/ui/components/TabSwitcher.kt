@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -80,14 +81,19 @@ import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.model.TabSound
+import com.rembrowser.rembrowse.model.Workspace
+import com.rembrowser.rembrowse.model.WorkspaceRow
+import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 
 /**
- * Grid overview of every open tab with search. Covers the content area; the toolbar and rail
+ * Grid overview of the open tabs with search. Covers the content area; the toolbar and rail
  * stay in place so the user keeps their bearings. Each group is a section under its heading, as on
  * the rail, with what stands in no group apart from it; a search shows every tab it finds, those
- * of collapsed groups too, each with its group's chip.
+ * of collapsed groups too, each with its group's chip. It shows the workspace in front, with a
+ * button for the others when there are any; a search finds the tabs of all of them, and says of
+ * those elsewhere in which one they are.
  */
 @Composable
 fun TabSwitcher(
@@ -107,35 +113,50 @@ fun TabSwitcher(
     onSearchFocusChange: (Boolean) -> Unit = {},
     /** Raised to put the keyboard back in the search field (after the screenshot overlay took it). */
     searchFocusRequests: Int = 0,
-    groupActions: TabGroupActions = TabGroupActions.None
+    groupActions: TabGroupActions = TabGroupActions.None,
+    workspaces: List<WorkspaceRow> = emptyList(),
+    workspaceActions: WorkspaceActions = WorkspaceActions.None
 ) {
     val colors = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
     DisposableEffect(Unit) {
         onDispose { onSearchFocusChange(false) }
     }
-    val tabs = remember(uiState.tabs, query) {
+    // Those of the workspace in front
+    val content = remember(uiState.tabs, uiState.tabGroups, uiState.workspaceId) { uiState.contentOf() }
+    val tabs = remember(uiState.tabs, uiState.workspaceId, query) {
         val needle = query.trim()
         if (needle.isEmpty()) {
-            uiState.tabs
+            content.tabs
         } else {
-            uiState.tabs.filter {
-                it.displayTitle.contains(needle, ignoreCase = true) || it.url.contains(needle, ignoreCase = true)
-            }
+            uiState.tabs
+                .filter { it.displayTitle.contains(needle, ignoreCase = true) || it.url.contains(needle, ignoreCase = true) }
+                .sortedBy { it.workspaceId != uiState.workspaceId }
         }
     }
     val groupedTabs = uiState.groupedTabs
+    // For the menus, which read them when they open: a card handed them would be drawn anew with every
+    // change of any tab
+    val latestState by rememberUpdatedState(uiState)
+    val latestWorkspaces by rememberUpdatedState(workspaces)
     val searching = query.isNotBlank()
     val cells = remember(tabs, groupedTabs, searching, uiState.paneTabIds) {
         if (searching) {
             tabs.map { SwitcherCell.Row(TabRow.Tab(it, groupedTabs.group(it.groupId))) }
         } else {
-            switcherCells(TabGroups.rows(groupedTabs, uiState.paneTabIds))
+            switcherCells(TabGroups.rows(content, uiState.paneTabIds))
         }
     }
     val gridState = rememberLazyGridState()
-    val place = remember { SwitcherPlace(gridState, uiState.tabs) }
-    SideEffect { place.show(cells, uiState.tabs) }
+    val place = remember(uiState.workspaceId) { SwitcherPlace(gridState, content.tabs) }
+    val places = remember { WorkspacePlaces(uiState.workspaceId) }
+    val fade = Modifier.workspaceFade(uiState.workspaceId)
+    val emptyPartMenu = remember { EmptyPartMenuState() }
+    SideEffect {
+        places.goOnFrom(uiState.workspaceId, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, searching)
+            ?.let { (index, offset) -> gridState.requestScrollToItem(index, offset) }
+        place.show(cells, content.tabs)
+    }
     val searchFocus = remember { FocusRequester() }
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     LaunchedEffect(Unit) {
@@ -197,67 +218,94 @@ fun TabSwitcher(
                 )
             }
 
-            Text(
-                text = when {
-                    query.isNotBlank() && tabs.isEmpty() -> "No open tabs match “${query.trim()}”"
-                    uiState.tabs.size == 1 -> "1 open tab"
-                    else -> "${uiState.tabs.size} open tabs"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(bottom = 12.dp)
-                    .semantics { heading() }
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 200.dp),
-                state = gridState,
-                horizontalArrangement = Arrangement.spacedBy(SwitcherGap),
-                verticalArrangement = Arrangement.spacedBy(SwitcherGap),
-                // Room for a card's keyboard focus ring, which the grid would otherwise cut
-                contentPadding = PaddingValues(start = SwitcherSidePadding, top = 4.dp, end = SwitcherSidePadding, bottom = 16.dp),
-                modifier = Modifier.fillMaxSize()
+            Row(
+                modifier = Modifier.padding(bottom = if (workspaces.size > 1) 4.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(
-                    items = cells,
-                    key = { it.key },
-                    span = { GridItemSpan(if (it is SwitcherCell.Row && it.row is TabRow.Tab) 1 else maxLineSpan) },
-                    contentType = { (it as? SwitcherCell.Row)?.row?.let { row -> row is TabRow.Tab } }
-                ) { cell ->
-                    val row = (cell as? SwitcherCell.Row)?.row
-                    if (row is TabRow.Heading) {
-                        SwitcherGroupHeading(row, groupActions, onStep = { delta ->
-                            place.stepped = row.key
-                            groupActions.stepGroup(row.group.id, delta)
-                        })
-                    }
-                    // Where a group ends, so that no loose tab stands beside its last one
-                    if (row == null) HorizontalDivider(color = colors.outlineVariant)
-                    val (tab, group) = row as? TabRow.Tab ?: return@items
-                    TabCard(
-                        tab = tab,
-                        group = group,
-                        showGroup = searching,
-                        groupedTabs = groupedTabs,
-                        groupActions = groupActions,
-                        onStep = { delta ->
-                            place.stepped = tab.id
-                            groupActions.stepTab(tab.id, delta)
-                        },
-                        isActive = tab.id == uiState.activeTabId,
-                        onSelect = { onSelectTab(tab.id) },
-                        onClose = { onCloseTab(tab.id) },
-                        onCloseOthers = { onCloseOtherTabs(tab.id) },
-                        sound = uiState.tabSounds[tab.id],
-                        onSetMuted = { muted -> onSetTabMuted(tab.id, muted) },
-                        onReopenClosed = onReopenClosedTab
-                    )
+                val nothingFound = searching && tabs.isEmpty()
+                if (workspaces.size > 1 && !nothingFound) {
+                    SwitcherWorkspaceHeader(workspaces, workspaceActions, openTabsLabel(content.tabs.size), content.tabs.size)
+                    return@Row
                 }
+                if (workspaces.size > 1) {
+                    SwitcherWorkspaceButton(workspaces, workspaceActions, Modifier.weight(1f, fill = false))
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                Text(
+                    text = if (nothingFound) "No open tabs match “${query.trim()}”" else openTabsLabel(content.tabs.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                    // What was typed can be long, and so can a workspace's name beside it
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() }
+                )
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 200.dp),
+                    state = gridState,
+                    horizontalArrangement = Arrangement.spacedBy(SwitcherGap),
+                    verticalArrangement = Arrangement.spacedBy(SwitcherGap),
+                    // Room for a card's keyboard focus ring, which the grid would otherwise cut
+                    contentPadding = PaddingValues(start = SwitcherSidePadding, top = 4.dp, end = SwitcherSidePadding, bottom = 16.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .emptyPartMenu(emptyPartMenu)
+                        .then(fade)
+                ) {
+                    items(
+                        items = cells,
+                        key = { it.key },
+                        span = { GridItemSpan(if (it is SwitcherCell.Row && it.row is TabRow.Tab) 1 else maxLineSpan) },
+                        contentType = { (it as? SwitcherCell.Row)?.row?.let { row -> row is TabRow.Tab } }
+                    ) { cell ->
+                        val row = (cell as? SwitcherCell.Row)?.row
+                        if (row is TabRow.Heading) {
+                            SwitcherGroupHeading(
+                                row = row,
+                                actions = groupActions,
+                                onStep = { delta ->
+                                    place.stepped = row.key
+                                    groupActions.stepGroup(row.group.id, delta)
+                                },
+                                workspaces = { latestWorkspaces },
+                                workspaceActions = workspaceActions
+                            )
+                        }
+                        // Where a group ends, so that no loose tab stands beside its last one
+                        if (row == null) HorizontalDivider(color = colors.outlineVariant)
+                        val (tab, group) = row as? TabRow.Tab ?: return@items
+                        TabCard(
+                            tab = tab,
+                            group = group,
+                            showGroup = searching,
+                            // Its own workspace's, which a tab found by a search need not share
+                            content = { latestState.contentOf(tab.workspaceId) },
+                            groupActions = groupActions,
+                            onStep = { delta ->
+                                place.stepped = tab.id
+                                groupActions.stepTab(tab.id, delta)
+                            },
+                            isActive = tab.id == uiState.activeTabId,
+                            onSelect = { onSelectTab(tab.id) },
+                            onClose = { onCloseTab(tab.id) },
+                            onCloseOthers = { onCloseOtherTabs(tab.id) },
+                            sound = uiState.tabSounds[tab.id],
+                            onSetMuted = { muted -> onSetTabMuted(tab.id, muted) },
+                            onReopenClosed = onReopenClosedTab,
+                            elsewhere = if (tab.workspaceId == uiState.workspaceId) null else uiState.workspaces.firstOrNull { it.id == tab.workspaceId },
+                            workspaces = { latestWorkspaces },
+                            workspaceActions = workspaceActions
+                        )
+                    }
+                }
+                EmptyPartMenu(emptyPartMenu, onNewTab = onNewTab, onReopenClosedTab = onReopenClosedTab, workspaceActions = workspaceActions)
             }
         }
     }
 }
+
+private fun openTabsLabel(count: Int): String = if (count == 1) "1 open tab" else "$count open tabs"
 
 @Composable
 private fun TabSearchField(
@@ -337,7 +385,8 @@ private fun TabCard(
     group: TabGroup?,
     /** Whether the card itself shows its group, among those a search found, with no heading above it to. */
     showGroup: Boolean,
-    groupedTabs: GroupedTabs,
+    /** The tabs and groups of its workspace, read when its menu offers the groups it can go to. */
+    content: () -> GroupedTabs,
     groupActions: TabGroupActions,
     /** One place down (1) or up (-1), for a screen reader. */
     onStep: (delta: Int) -> Unit,
@@ -347,7 +396,12 @@ private fun TabCard(
     onCloseOthers: () -> Unit,
     sound: TabSound?,
     onSetMuted: (Boolean) -> Unit,
-    onReopenClosed: (() -> Unit)?
+    onReopenClosed: (() -> Unit)?,
+    /** Its workspace, for a tab that a search found in another one than that in front. */
+    elsewhere: Workspace?,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
+    workspaceActions: WorkspaceActions
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val step by rememberUpdatedState(onStep)
@@ -363,10 +417,19 @@ private fun TabCard(
             onSelect = onSelect,
             onClose = onClose,
             onOpenMenu = { showMenu = true },
-            sound = sound
+            sound = sound,
+            elsewhere = elsewhere
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            val groupMenu = remember { TabGroupMenuState() }
+            val moving = WorkspaceMove.Tab(tab.id)
+            val otherWorkspaces = workspaces().filterNot { it.workspace.id == tab.workspaceId }
+            val workspaceMenu = remember { MenuChoiceState() }
+            if (workspaceMenu.choosing) {
+                WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })
+                return@RemDropdownMenu
+            }
+            val groupMenu = remember { MenuChoiceState() }
+            val groupedTabs = content()
             val groupChoices = TabGroups.choicesFor(groupedTabs, tab)
             if (groupMenu.choosing) {
                 TabGroupChoices(
@@ -418,6 +481,7 @@ private fun TabCard(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             TabGroupMenuItems(tab, groupChoices, groupMenu, groupActions, onDismiss = { showMenu = false })
+            MoveToWorkspaceItem(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss = { showMenu = false })
         }
     }
 }
@@ -433,7 +497,8 @@ private fun TabCardContent(
     onSelect: () -> Unit,
     onClose: () -> Unit,
     onOpenMenu: () -> Unit,
-    sound: TabSound?
+    sound: TabSound?,
+    elsewhere: Workspace?
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
@@ -489,8 +554,19 @@ private fun TabCardContent(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .semantics { contentDescription = "In ${group.displayName}" }
                         .testTag("switcher_tab_group_${tab.id}")
+                        // In words, and without the letter on the chip
+                        .clearAndSetSemantics { contentDescription = "In ${group.displayName}" }
+                )
+            }
+            if (elsewhere != null) {
+                WorkspaceMark(
+                    workspace = elsewhere,
+                    color = onCard,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp)
+                        .testTag("switcher_tab_workspace_${tab.id}")
                 )
             }
         }

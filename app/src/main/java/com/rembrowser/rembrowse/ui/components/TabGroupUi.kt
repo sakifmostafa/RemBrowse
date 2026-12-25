@@ -49,6 +49,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -68,6 +69,7 @@ import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabSlot
+import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.ui.theme.tones
 
 /** Stands for groups where one has no letter of its own, and for making one. */
@@ -202,15 +204,16 @@ internal fun TabGroupGlyph(group: TabGroup, color: Color, style: TextStyle) {
 // --- menus ---
 
 /**
- * Whether a tab's menu shows the groups to choose from in place of its own rows, and whether it
- * has come back from them. Remember it inside the menu, so that it opens at its start again.
+ * Whether a menu shows what there is to choose from (groups, workspaces) in place of its own rows,
+ * and whether it has just come back from that. Remember it inside the menu, so that it opens at its
+ * start again.
  */
 @Stable
-internal class TabGroupMenuState {
+internal class MenuChoiceState {
     var choosing by mutableStateOf(false)
         private set
 
-    /** The keyboard goes back to the row it came from. */
+    /** The keyboard goes back to the row it came from, once. */
     var cameBack = false
         private set
 
@@ -222,6 +225,44 @@ internal class TabGroupMenuState {
         cameBack = true
         choosing = false
     }
+
+    fun arrived() {
+        cameBack = false
+    }
+}
+
+/** The row of a menu that shows, in its place, what there is to choose from ([BackToMenuItem] leads back). */
+@Composable
+internal fun ChoicesMenuItem(label: String, menu: MenuChoiceState, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    if (menu.cameBack) {
+        LaunchedEffect(Unit) {
+            focus.requestFocus()
+            menu.arrived()
+        }
+    }
+    RemMenuItem(
+        text = { Text(label) },
+        trailingIcon = { MenuRowIcon(Icons.AutoMirrored.Outlined.KeyboardArrowRight) },
+        onClick = menu::choose,
+        modifier = modifier.focusRequester(focus)
+    )
+}
+
+/** The first row of what there is to choose from: its name, and the way back to the menu. */
+@Composable
+internal fun BackToMenuItem(label: String, menu: MenuChoiceState, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    // The row that was selected is gone, and the keyboard with it
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    RemMenuItem(
+        text = { Text(label) },
+        leadingIcon = { MenuRowIcon(Icons.AutoMirrored.Outlined.ArrowBack) },
+        onClick = menu::back,
+        modifier = modifier
+            .focusRequester(focus)
+            .semantics { contentDescription = "$label, back to the menu" }
+    )
 }
 
 /** What moves to a place in a group: said of a loose tab as adding it, of one in a group as moving it. */
@@ -235,7 +276,7 @@ private fun toGroupLabel(inGroup: Boolean): String = if (inGroup) "Move to group
 internal fun TabGroupMenuItems(
     tab: BrowserTab,
     choices: List<TabGroup>,
-    menu: TabGroupMenuState,
+    menu: MenuChoiceState,
     actions: TabGroupActions,
     onDismiss: () -> Unit
 ) {
@@ -243,16 +284,7 @@ internal fun TabGroupMenuItems(
     if (choices.isEmpty()) {
         NewGroupMenuItem(tab, text = if (inGroup) "Move to new group…" else "Add to new group…", actions = actions, onDismiss = onDismiss)
     } else {
-        val focus = remember { FocusRequester() }
-        if (menu.cameBack) LaunchedEffect(Unit) { focus.requestFocus() }
-        RemMenuItem(
-            text = { Text(toGroupLabel(inGroup)) },
-            trailingIcon = { GroupMenuIcon(Icons.AutoMirrored.Outlined.KeyboardArrowRight) },
-            onClick = menu::choose,
-            modifier = Modifier
-                .focusRequester(focus)
-                .testTag("tab_menu_to_group")
-        )
+        ChoicesMenuItem(toGroupLabel(inGroup), menu, Modifier.testTag("tab_menu_to_group"))
     }
     if (inGroup) {
         RemMenuItem(
@@ -273,39 +305,38 @@ internal fun TabGroupChoices(
     choices: List<TabGroup>,
     /** How many tabs a group holds. */
     tabCount: (groupId: String) -> Int,
-    menu: TabGroupMenuState,
+    menu: MenuChoiceState,
     actions: TabGroupActions,
     onDismiss: () -> Unit
 ) {
-    val title = toGroupLabel(tab.groupId != null)
-    val backFocus = remember { FocusRequester() }
-    // The row that was selected is gone, and the keyboard with it
-    LaunchedEffect(Unit) { backFocus.requestFocus() }
-    RemMenuItem(
-        text = { Text(title) },
-        leadingIcon = { GroupMenuIcon(Icons.AutoMirrored.Outlined.ArrowBack) },
-        onClick = menu::back,
-        modifier = Modifier
-            .focusRequester(backFocus)
-            .semantics { contentDescription = "$title, back to the menu" }
-            .testTag("tab_menu_groups_back")
-    )
+    BackToMenuItem(toGroupLabel(tab.groupId != null), menu, Modifier.testTag("tab_menu_groups_back"))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     NewGroupMenuItem(tab, text = "New group…", icon = TabGroupIcon, actions = actions, onDismiss = onDismiss)
     choices.forEach { group ->
         val count = tabCount(group.id)
         RemMenuItem(
-            text = { Text(group.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { TabGroupChip(group) },
-            trailingIcon = { ShortcutHint("$count") },
+            text = { CountedMenuText(group.displayName, count, label = "${group.displayName}, ${tabCountLabel(count)}") },
+            leadingIcon = { TabGroupChip(group, Modifier.clearAndSetSemantics {}) },
             onClick = {
                 onDismiss()
                 actions.add(tab.id, group.id)
             },
-            modifier = Modifier
-                .semantics { contentDescription = "${group.displayName}, ${tabCountLabel(count)}" }
-                .testTag("tab_menu_group_${group.id}")
+            modifier = Modifier.testTag("tab_menu_group_${group.id}")
         )
+    }
+}
+
+/** A name in a menu with how many tabs there are, at the row's end, and any [signs] before that; read as [label]. */
+@Composable
+internal fun CountedMenuText(name: String, count: Int, label: String, signs: @Composable () -> Unit = {}) {
+    Row(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        signs()
+        ShortcutHint("$count")
     }
 }
 
@@ -319,7 +350,7 @@ private fun NewGroupMenuItem(
 ) {
     RemMenuItem(
         text = { Text(text) },
-        leadingIcon = icon?.let { { GroupMenuIcon(it) } },
+        leadingIcon = icon?.let { { MenuRowIcon(it) } },
         onClick = {
             onDismiss()
             actions.edit(TabGroupEdit.New(tab.id))
@@ -328,9 +359,9 @@ private fun NewGroupMenuItem(
     )
 }
 
-/** As wide as a group's chip, so the names beside both start at the same place. */
+/** A menu row's icon: as wide as a group's chip, so the names beside both start at the same place. */
 @Composable
-private fun GroupMenuIcon(icon: ImageVector) {
+internal fun MenuRowIcon(icon: ImageVector) {
     Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
     }
@@ -343,13 +374,22 @@ internal fun TabGroupMenu(
     isPrivate: Boolean,
     expanded: Boolean,
     onDismiss: () -> Unit,
-    actions: TabGroupActions
+    actions: TabGroupActions,
+    workspaces: () -> List<WorkspaceRow>,
+    workspaceActions: WorkspaceActions
 ) {
     fun run(action: () -> Unit): () -> Unit = {
         onDismiss()
         action()
     }
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        val moving = WorkspaceMove.Group(group.id)
+        val otherWorkspaces = workspaces().filterNot { it.isCurrent }
+        val workspaceMenu = remember { MenuChoiceState() }
+        if (workspaceMenu.choosing) {
+            WorkspaceChoices(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss)
+            return@RemDropdownMenu
+        }
         RemMenuItem(
             text = { Text(if (isPrivate) "New private tab in group" else "New tab in group") },
             onClick = run { actions.openNewTab(group.id) },
@@ -367,6 +407,8 @@ internal fun TabGroupMenu(
             modifier = Modifier.testTag("group_menu_colour")
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // Whoever has no second workspace is offered one in a tab's menu
+        if (otherWorkspaces.isNotEmpty()) MoveToWorkspaceItem(moving, otherWorkspaces, workspaceMenu, workspaceActions, onDismiss)
         // The tabs stay open
         RemMenuItem(
             text = { Text("Ungroup") },
@@ -464,30 +506,15 @@ internal fun TabGroupEditor(
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (showsName) {
                     PrivateTyping(isPrivate) {
-                        OutlinedTextField(
+                        DialogNameField(
                             value = name,
                             onValueChange = { name = it.copy(text = it.text.take(TabGroups.MAX_NAME)) },
-                            label = { Text("Name") },
                             // What the group is called without a name of its own
-                            placeholder = { Text(TabGroup(id = "", colorKey = colorKey).displayName) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { confirm() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(nameFocus)
-                                .onPreviewKeyEvent { event ->
-                                    val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                                    if (enter && event.type == KeyEventType.KeyDown) {
-                                        onEnterTaken()
-                                        confirm()
-                                    }
-                                    enter
-                                }
-                                .testTag("group_name_field")
+                            placeholder = TabGroup(id = "", colorKey = colorKey).displayName,
+                            onConfirm = confirm,
+                            onEnterTaken = onEnterTaken,
+                            focusRequester = nameFocus,
+                            modifier = Modifier.testTag("group_name_field")
                         )
                     }
                 }
@@ -519,6 +546,43 @@ internal fun TabGroupEditor(
         modifier = Modifier
             .padding(horizontal = 24.dp)
             .testTag("group_editor")
+    )
+}
+
+/** The name of a group or a workspace in its dialog; Enter confirms. */
+@Composable
+internal fun DialogNameField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    onConfirm: () -> Unit,
+    /** Enter was taken here: its release must not reach the page once the dialog is gone. */
+    onEnterTaken: () -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text("Name") },
+        placeholder = placeholder?.let { { Text(it) } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(onDone = { onConfirm() }),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (enter && event.type == KeyEventType.KeyDown) {
+                    onEnterTaken()
+                    onConfirm()
+                }
+                enter
+            }
     )
 }
 

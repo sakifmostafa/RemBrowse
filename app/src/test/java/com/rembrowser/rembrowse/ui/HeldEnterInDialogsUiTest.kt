@@ -1,12 +1,22 @@
 package com.rembrowser.rembrowse.ui
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
@@ -14,12 +24,23 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.fakes.PhysicalKeyboard
+import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.CustomSearchEngine
+import com.rembrowser.rembrowse.model.PagePrompt
+import com.rembrowser.rembrowse.model.PrintPreview
 import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
+import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
+import com.rembrowser.rembrowse.ui.components.PagePromptDialog
+import com.rembrowser.rembrowse.ui.components.PdfPreviewDocument
+import com.rembrowser.rembrowse.ui.components.PdfPreviewInfo
+import com.rembrowser.rembrowse.ui.components.PrintScreen
 import com.rembrowser.rembrowse.ui.components.ReadingListSection
 import com.rembrowser.rembrowse.ui.components.SearchEngineDialog
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -28,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * A key held on a row of a dialog presses the row, once, and none of the buttons in it: by itself
@@ -102,6 +124,52 @@ class HeldEnterInDialogsUiTest {
         }
         hold(Key.Enter, on = "reading_item_r2")
         assertEquals(listOf("open r2"), done)
+    }
+
+    private class NoPages : PdfPreviewDocument(File("none.pdf")) {
+        override fun open(onOpened: (PdfPreviewInfo?) -> Unit): Request {
+            onOpened(null)
+            return Request()
+        }
+
+        override fun close() = Unit
+    }
+
+    /** Enter goes down in the browser's window and opens the question, which gets its repeats and its release. */
+    @Test
+    fun aKeyPressedBeforeAQuestionOpened_doesNotAnswerIt_andTheNextOneDoes() {
+        val keyboard = PhysicalKeyboard(composeRule)
+        var question by mutableStateOf<(@Composable () -> Unit)?>(null)
+        lateinit var next: @Composable () -> Unit
+        show {
+            Box(Modifier.size(48.dp).testTag("browser").onKeyEvent { question = next; true }.focusable())
+            question?.invoke()
+        }
+        fun answer(what: String) {
+            done += what
+            question = null
+        }
+        val questions = listOf<Pair<String, @Composable () -> Unit>>(
+            "of a page" to { PagePromptDialog(PagePrompt.Confirm("p", "t", "Leave this page?", null, { answer("yes") }, { answer("no") }), "a.example") {} },
+            "site data" to { ClearAllSiteDataDialog({ answer("clear") }, { answer("keep") }) },
+            "a folder" to { DeleteFolderDialog(BookmarkFolder("f", "Boats"), 12, { answer("delete") }, { answer("keep") }) },
+            "what to print" to {
+                PrintScreen(
+                    preview = PrintPreview("t", "none.pdf", "Tide tables", "https://a.example/", serial = 1),
+                    onSaveAsPdf = { answer("save").let { true } }, onPrint = {}, onCancel = { answer("cancel") }, openDocument = { NoPages() }
+                )
+            }
+        )
+        for ((name, content) in questions) {
+            next = content
+            composeRule.onNodeWithTag("browser").requestFocus()
+            composeRule.waitForIdle()
+            keyboard.hold(KeyEvent.KEYCODE_ENTER)
+            assertEquals(name, emptyList<String>(), done)
+            keyboard.press(KeyEvent.KEYCODE_ENTER)
+            assertEquals(name, 1, done.size)
+            done.clear()
+        }
     }
 
     @Test

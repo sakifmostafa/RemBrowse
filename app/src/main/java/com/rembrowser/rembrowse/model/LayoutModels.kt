@@ -349,14 +349,23 @@ data class BrowserTab(
     /** Whether its page is an article the reader view can show, or shows now. */
     val reader: ReaderState = ReaderState.NONE,
     /** The [TabGroup] it is in, or null. Changed only through [TabGroups], which keeps a group's tabs together. */
-    val groupId: String? = null
+    val groupId: String? = null,
+    /** The [Workspace] it is in. Changed only through [Workspaces], which keeps a workspace's tabs together. */
+    val workspaceId: String = Workspace.FIRST_ID
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
         get() = !openedByPage && (url.isBlank() || url == NEW_TAB_URL)
 
     /** This tab with only what is saved of it. The rest is about its page as it is loaded now. */
-    fun asSaved() = BrowserTab(id = id, url = url, title = title, desktopMode = desktopMode, groupId = groupId)
+    fun asSaved() = BrowserTab(
+        id = id,
+        url = url,
+        title = title,
+        desktopMode = desktopMode,
+        groupId = groupId,
+        workspaceId = workspaceId
+    )
 
     /** One of RemBrowse's own pages (`rem://…`), drawn by the app rather than the web engine. */
     val isInternalPage: Boolean
@@ -440,17 +449,32 @@ data class PersistedBrowserState(
      */
     val desktopSiteSetForDevice: Boolean = false,
     /** The groups [tabs] can be in. Empty in a state saved before groups: every tab is then loose, as it was. */
-    val tabGroups: List<TabGroup> = emptyList()
+    val tabGroups: List<TabGroup> = emptyList(),
+    /**
+     * The workspaces [tabs] are in; only the first one in a state saved before there were others.
+     * [layout], [paneTabIds] and [activePaneIndex] are those of the one in front, [workspaceId].
+     */
+    val workspaces: List<Workspace> = listOf(Workspace.FIRST),
+    val workspaceId: String = Workspace.FIRST_ID,
+    /** The panes of the other workspaces. */
+    val otherPanes: Map<String, WorkspacePanes> = emptyMap()
 )
 
 data class BrowserUiState(
-    /** The panes on screen. The placeholder default is replaced before anything is shown. */
+    /**
+     * The panes on screen, of the workspace in front ([workspaceId]). The placeholder default is
+     * replaced before anything is shown.
+     */
     val layout: PaneNode = PaneNode.Leaf(""),
     /**
      * The sizes the Side by side, Stacked and Grid presets are created with. They follow the
      * outermost divider of each direction, so a preset reopens at the size last used.
      */
     val splitRatios: SplitRatios = SplitRatios.DEFAULT,
+    /**
+     * Every tab, those of a workspace next to each other. To look one up by its id. Whatever lists
+     * tabs, counts them or goes from one to the next takes those of one workspace ([tabsOf]).
+     */
     val tabs: List<BrowserTab> = emptyList(),
     val activePaneIndex: Int = 0,
     val bookmarks: List<BookmarkItem> = emptyList(),
@@ -479,7 +503,13 @@ data class BrowserUiState(
      */
     val privateZoom: Map<String, Int> = emptyMap(),
     /** The groups [tabs] can be in, in the order they are shown (see [TabGroups]). */
-    val tabGroups: List<TabGroup> = emptyList()
+    val tabGroups: List<TabGroup> = emptyList(),
+    /** The workspaces [tabs] are in, in the order their menu shows them (see [Workspaces]). Never empty. */
+    val workspaces: List<Workspace> = listOf(Workspace.FIRST),
+    /** The workspace in front. */
+    val workspaceId: String = Workspace.FIRST_ID,
+    /** The panes of the other workspaces, as they were left. */
+    val otherPanes: Map<String, WorkspacePanes> = emptyMap()
 ) {
     /**
      * The web page to offer on the user's other devices: the one in front, unless it is private
@@ -500,7 +530,7 @@ data class BrowserUiState(
         get() = layout.matchingPreset()
 
     val activeTabId: String?
-        get() = paneTabIds.getOrNull(activePaneIndex) ?: tabs.firstOrNull()?.id
+        get() = paneTabIds.getOrNull(activePaneIndex) ?: tabs.firstOrNull { it.workspaceId == workspaceId }?.id
 
     val activeTab: BrowserTab?
         get() = tabs.firstOrNull { it.id == activeTabId }
@@ -514,15 +544,19 @@ data class BrowserUiState(
 
     /**
      * Whether Back can do something in [tab]: go back in its history, or, for a tab a page
-     * opened (a link with target=_blank, window.open), close it and show the tab that opened it.
-     * With the reader open, Back closes it and shows the page as it is.
+     * opened (a link with target=_blank, window.open), close it and show the tab that opened it,
+     * unless one of the two was moved to another workspace since. With the reader open, Back
+     * closes it and shows the page as it is.
      */
     fun canNavigateBack(tab: BrowserTab?): Boolean {
         tab ?: return false
         if (tab.canGoBack || tab.showsReader) return true
-        val opener = tab.openerTabId ?: return false
-        return tab.openedByPage && tabs.any { it.id == opener }
+        return tab.openedByPage && openerOf(tab) != null
     }
+
+    /** The tab whose page opened [tab], while both are in the same workspace. */
+    fun openerOf(tab: BrowserTab): BrowserTab? =
+        tab.openerTabId?.let { opener -> tabs.firstOrNull { it.id == opener && it.workspaceId == tab.workspaceId } }
 
     val visibleTabIds: List<String>
         get() = paneTabIds
@@ -557,18 +591,22 @@ data class BrowserUiState(
 // visibly wrong at once, rather than quietly out of date.
 
 /**
- * What the tab rail reads. It only needs which tab is in which pane, so the ratios are evened and
- * dragging a divider changes nothing here.
+ * What the tab rail reads: of the tabs, only those of the workspace in front. It only needs which
+ * tab is in which pane, so the ratios are evened and dragging a divider changes nothing here. What
+ * it shows of the workspaces it is handed separately ([workspaceRows]).
  */
-fun BrowserUiState.forTabRail(): BrowserUiState = BrowserUiState(
-    layout = layout.withAllRatios(0.5f),
-    tabs = tabs.withoutProgress(),
-    activePaneIndex = activePaneIndex,
-    bookmarks = bookmarks,
-    bookmarkFolders = bookmarkFolders,
-    tabSounds = tabSounds,
-    tabGroups = tabGroups
-)
+fun BrowserUiState.forTabRail(): BrowserUiState = contentOf(workspaceId).let { content ->
+    BrowserUiState(
+        layout = layout.withAllRatios(0.5f),
+        tabs = content.tabs.withoutProgress(),
+        activePaneIndex = activePaneIndex,
+        bookmarks = bookmarks,
+        bookmarkFolders = bookmarkFolders,
+        tabSounds = tabSounds,
+        tabGroups = content.groups,
+        workspaceId = workspaceId
+    )
+}
 
 /** What the grid of panes and each pane in it read: of the tabs, only the ones in a pane. */
 fun BrowserUiState.forPanes(): BrowserUiState {
@@ -578,13 +616,15 @@ fun BrowserUiState.forPanes(): BrowserUiState {
         tabs = tabs.filter { it.id in shown },
         activePaneIndex = activePaneIndex,
         settings = settings,
-        fullscreenTabId = fullscreenTabId
+        fullscreenTabId = fullscreenTabId,
+        workspaceId = workspaceId
     )
 }
 
 /**
  * What the toolbar and its menus read, with the ratios evened. The open Split menu also shows the
- * size in use, which it is handed separately ([BrowserUiState.splitRatios] is left out here).
+ * size in use, which it is handed separately ([BrowserUiState.splitRatios] is left out here). It
+ * has the tabs of every workspace, as what is typed into the address bar finds them all.
  */
 fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     layout = layout.withAllRatios(0.5f),
@@ -595,7 +635,9 @@ fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     isAddressBarFocused = isAddressBarFocused,
     addressBarStarts = addressBarStarts,
     settings = settings,
-    privateZoom = privateZoom
+    privateZoom = privateZoom,
+    workspaces = workspaces,
+    workspaceId = workspaceId
 )
 
 /**

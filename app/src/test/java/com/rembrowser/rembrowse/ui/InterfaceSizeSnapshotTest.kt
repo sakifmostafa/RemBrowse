@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
+import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.SettingsSection
 import java.io.File
 import org.junit.Assume.assumeTrue
@@ -76,6 +77,12 @@ class InterfaceSizeSnapshotTest {
                 composeRule.runOnUiThread { chrome.showCommandPalette = true }
             }
             picture("$device-groups", percent) { composeRule.runOnUiThread { showGroups() } }
+            picture("$device-workspaces", percent) { composeRule.runOnUiThread { showWorkspaces() } }
+            picture("$device-workspaces-menu", percent) {
+                composeRule.runOnUiThread { showWorkspaces() }
+                composeRule.waitForIdle()
+                node(if (chrome.showTabSwitcher) "switcher_workspace_button" else "workspace_button").performClick()
+            }
         }
     }
 
@@ -89,6 +96,18 @@ class InterfaceSizeSnapshotTest {
         browser.setTabGroupCollapsed(browser.createTabGroup(open("Presents"), "", "rose")!!, true)
         browser.setTabRailExpanded(true)
         chrome.showTabSwitcher = composeRule.onAllNodesWithTag("tab_switcher_button").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    /** The groups again, in one of three workspaces, with sound in another. */
+    private fun InterfaceBrowser.showWorkspaces() {
+        val first = browser.uiState.value.workspaceId
+        browser.createWorkspace("Everything there is to read this winter", "book")
+        browser.createWorkspace("Home", "home")
+        val radio = browser.openNewTab("https://radio.example.com/")
+        engine.sessions.getValue(radio).simulateMedia(TabMedia(playing = true))
+        browser.goToWorkspace(first)
+        browser.renameWorkspace(first, "Reading list")
+        showGroups()
     }
 
     @Test

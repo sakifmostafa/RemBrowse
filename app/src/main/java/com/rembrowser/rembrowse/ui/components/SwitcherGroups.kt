@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabRow
+import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 
 /** What the tab switcher's grid is made of: the list's lines, and the end of a group. */
@@ -121,6 +122,9 @@ internal fun SwitcherGroupHeading(
     actions: TabGroupActions,
     /** One place down (1) or up (-1), with its tabs, for a screen reader. */
     onStep: (delta: Int) -> Unit,
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
+    workspaceActions: WorkspaceActions,
     modifier: Modifier = Modifier
 ) {
     val group = row.group
@@ -199,7 +203,9 @@ internal fun SwitcherGroupHeading(
                 isPrivate = row.isPrivate,
                 expanded = showMenu,
                 onDismiss = { showMenu = false },
-                actions = actions
+                actions = actions,
+                workspaces = workspaces,
+                workspaceActions = workspaceActions
             )
         }
     }

@@ -1370,6 +1370,28 @@ class WideTabRailUiTest {
     }
 
     @Test
+    fun anotherWorkspace_hasTheKeyboardThatWasWithThePageBefore() = anotherWorkspaceHasTheKeyboard(afterATouch = false)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun anotherWorkspace_hasTheKeyboardAfterATouchToo() = anotherWorkspaceHasTheKeyboard(afterATouch = true)
+
+    private fun anotherWorkspaceHasTheKeyboard(afterATouch: Boolean) {
+        launchWithKeyboardOnThePage(afterATouch)
+        composeRule.runOnIdle { browserVm.createWorkspace("Work", "") }
+        node("browser_pane_0").assertIsFocused()
+        composeRule.runOnIdle { browserVm.navigatePane(0, "https://work.example/") }
+        composeRule.runOnIdle { assertTrue("Its first page", activePage().isFocused) }
+
+        repeat(2) {
+            composeRule.runOnIdle { browserVm.stepWorkspace(1) }
+            composeRule.runOnIdle { assertTrue(browserVm.uiState.value.workspaceId, activePage().isFocused) }
+        }
+        composeRule.runOnIdle { browserVm.deleteWorkspace(browserVm.uiState.value.workspaceId) }
+        composeRule.runOnIdle { assertTrue("After one is deleted", activePage().isFocused) }
+    }
+
+    @Test
     fun aTabWithoutAPage_hasTheKeyboardItself_andItsPageLater() {
         launchWithKeyboardOnThePage()
 

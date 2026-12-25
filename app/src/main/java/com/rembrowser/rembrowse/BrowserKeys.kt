@@ -41,9 +41,17 @@ internal class BrowserKeys(
     /** The saved passwords suggested for the page; null leaves their keys out. */
     private val passwords: PasswordsViewModel? = null
 ) {
-    // An Enter press that submitted a text field must not also deliver its key release to
-    // whatever receives focus next (the page, or a button).
+    // An Enter press that submitted a text field must not also deliver its repeats and its release
+    // to whatever receives focus next (the page, or a button).
     private var swallowEnterKeyUp = false
+
+    /** The rest of the Enter being pressed is nobody's: a text field, or a popup gone by now, has taken it. */
+    private var isEnterTaken: Boolean
+        get() = swallowEnterKeyUp || chrome.swallowNextEnterUp
+        set(value) {
+            swallowEnterKeyUp = value
+            chrome.swallowNextEnterUp = value
+        }
 
     /**
      * Presses taken by a shortcut or by the screenshot overlay: their repeats and their release
@@ -105,9 +113,8 @@ internal class BrowserKeys(
         if (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 swallowEnterKeyUp = browser.uiState.value.isAddressBarFocused || chrome.isTabSearchFocused
-            } else if (event.action == KeyEvent.ACTION_UP && (swallowEnterKeyUp || chrome.swallowNextEnterUp)) {
-                swallowEnterKeyUp = false
-                chrome.swallowNextEnterUp = false
+            } else if (isEnterTaken) {
+                if (event.action == KeyEvent.ACTION_UP) isEnterTaken = false
                 return true
             }
         }
@@ -312,29 +319,30 @@ internal class BrowserKeys(
 
     /**
      * A popup that ran its row on Enter ([BrowserChromeState.swallowNextEnterUp]) waits for that
-     * press's release here. When the row opened a dialog, the release went to the dialog instead;
-     * a fresh press of Enter in this window shows it is not coming, so it is forgotten and this
-     * press's release reaches the page.
+     * press's release here, and so does the address bar. When the row opened a dialog, the release
+     * went to the dialog instead; a fresh press of Enter in this window shows it is not coming, so
+     * it is forgotten and the rest of this press reaches the page.
      */
     private fun forgetMissedEnterRelease(event: KeyEvent) {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && PhysicalTyping.isEnter(event.keyCode)) {
-            chrome.swallowNextEnterUp = false
+            isEnterTaken = false
         }
     }
 
     /**
      * A physical keyboard's Enter goes to the focused web page as the key itself, before the keyboard
      * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]).
-     * The release of an Enter that submitted the address bar or a popup is swallowed, as in
+     * The rest of an Enter that submitted the address bar or a popup is swallowed, as in
      * [dispatch]: focus has moved to the page by then, and it must not see half a key press.
      */
-    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean =
-        keyRouter.route(event, focus as? PaneGeckoView) {
-            val swallow = swallowEnterKeyUp || chrome.swallowNextEnterUp
-            swallowEnterKeyUp = false
-            chrome.swallowNextEnterUp = false
+    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
+        if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
+        return keyRouter.route(event, focus as? PaneGeckoView) {
+            val swallow = isEnterTaken
+            isEnterTaken = false
             swallow
         }
+    }
 
     private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? = KeyboardShortcuts.resolve(
         keyCode = event.keyCode,

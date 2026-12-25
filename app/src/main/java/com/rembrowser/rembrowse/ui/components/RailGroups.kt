@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabRow
+import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -242,6 +243,12 @@ internal class KeptRoom(
         }
     }
 
+    /** At once: the lines it was kept for aren't shown any more. */
+    fun drop() {
+        givingBack?.cancel()
+        height = 0f
+    }
+
     /** What of it was scrolled out of sight is gone: there is nothing to scroll back to. */
     suspend fun shrinkWhenScrolled() {
         snapshotFlow { if (list.isScrollInProgress) inSight() else height }.collect { height = minOf(height, it) }
@@ -289,7 +296,12 @@ internal fun RailGroupHeading(
     onStep: (delta: Int) -> Unit,
     dragState: TabDragState?,
     onDrop: (TabDrop) -> Unit,
-    modifier: Modifier = Modifier
+    /** All of them, read when its menu offers those it can go to. */
+    workspaces: () -> List<WorkspaceRow>,
+    workspaceActions: WorkspaceActions,
+    modifier: Modifier = Modifier,
+    /** How the row comes in with another workspace. */
+    fade: Modifier = Modifier
 ) {
     val group = row.group
     val dragged = DraggedItem.Group(group.id)
@@ -311,7 +323,7 @@ internal fun RailGroupHeading(
                 .graphicsLayer { rotationZ = chevronTurn }
         )
     }
-    Box {
+    Box(modifier = fade) {
         RailTile(
             label = groupLabel(group, row.tabCount, row.isPrivate),
             tooltip = "${groupTitle(group, row.isPrivate)}, ${tabCountLabel(row.tabCount)}",
@@ -354,7 +366,9 @@ internal fun RailGroupHeading(
             isPrivate = row.isPrivate,
             expanded = showMenu,
             onDismiss = { showMenu = false },
-            actions = actions
+            actions = actions,
+            workspaces = workspaces,
+            workspaceActions = workspaceActions
         )
     }
 }

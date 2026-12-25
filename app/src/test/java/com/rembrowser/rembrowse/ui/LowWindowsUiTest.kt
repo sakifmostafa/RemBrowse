@@ -50,6 +50,7 @@ import com.rembrowser.rembrowse.fakes.InterfaceWindow
 import com.rembrowser.rembrowse.fakes.WindowInFront
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.CustomSearchEngine
 import com.rembrowser.rembrowse.model.DateTimeKind
 import com.rembrowser.rembrowse.model.DateTimeRequest
@@ -73,6 +74,7 @@ import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.SshKeyInfo
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TranslationLanguages
+import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
@@ -110,6 +112,8 @@ import com.rembrowser.rembrowse.ui.components.TerminalSettingsSection
 import com.rembrowser.rembrowse.ui.components.TranslateDialog
 import com.rembrowser.rembrowse.ui.components.TranslationActions
 import com.rembrowser.rembrowse.ui.components.TranslationSettingsSection
+import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
+import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.DownloadedLanguages
 import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
@@ -399,6 +403,16 @@ class LowWindowsUiTest {
         TabGroupEditor(edit, tabs, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {})
     }
 
+    private fun workspace(edit: WorkspaceEdit): @Composable () -> Unit = {
+        val tab = BrowserTab(id = "t", url = "https://tide-tables.example.com/", title = "Tide tables", workspaceId = "w")
+        val state = BrowserUiState(
+            tabs = listOf(tab, tab.copy(id = "u", isPrivate = true)),
+            workspaces = listOf(Workspace("w", "Everything about the harbours of the north", "work"), Workspace("v", "Home", "home")),
+            workspaceId = "w"
+        )
+        WorkspaceDialog(edit, state, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {})
+    }
+
     private class NoDocument : PdfPreviewDocument(File("none.pdf")) {
         override fun open(onOpened: (PdfPreviewInfo?) -> Unit): Request {
             onOpened(null)
@@ -556,6 +570,10 @@ class LowWindowsUiTest {
         Shown("rename on Home screen", "Rename", content = homeScreen(isThere = true)),
         Shown("new group", "Create", "Cancel", content = group(TabGroupEdit.New("t"))),
         Shown("rename group", "Rename", "Cancel", content = group(TabGroupEdit.Rename("g"))),
-        Shown("group colour", "Save", "Cancel", content = group(TabGroupEdit.Recolour("g")))
+        Shown("group colour", "Save", "Cancel", content = group(TabGroupEdit.Recolour("g"))),
+        Shown("new workspace", "Create", "Cancel", content = workspace(WorkspaceEdit.New())),
+        Shown("rename workspace", "Rename", "Cancel", content = workspace(WorkspaceEdit.Rename("w"))),
+        Shown("workspace icon", "Save", "Cancel", content = workspace(WorkspaceEdit.ChangeIcon("w"))),
+        Shown("delete workspace", "Delete workspace", "Cancel", content = workspace(WorkspaceEdit.Delete("w")))
     )
 }

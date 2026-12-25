@@ -6,6 +6,7 @@ import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TabGroups
+import com.rembrowser.rembrowse.model.Workspace
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -71,6 +72,9 @@ class SharedPrefsClosedTabStore(
                     .put("groupColor", group.colorKey)
                     .put("groupIndex", tab.groupIndex)
             }
+            // Not while there is only the first workspace, as it was made
+            if (tab.workspaceId != Workspace.FIRST_ID) json.put("workspace", tab.workspaceId)
+            if (tab.workspaceName != Workspace.FIRST.name) json.put("workspaceName", tab.workspaceName)
             json
         }
     ).toString()
@@ -86,7 +90,9 @@ class SharedPrefsClosedTabStore(
             index = json.optInt("index").coerceAtLeast(0),
             desktopMode = json.optBoolean("desktop", true),
             group = parseGroup(json),
-            groupIndex = json.optInt("groupIndex").coerceAtLeast(0)
+            groupIndex = json.optInt("groupIndex").coerceAtLeast(0),
+            workspaceId = json.optString("workspace").ifBlank { Workspace.FIRST_ID },
+            workspaceName = json.optString("workspaceName").ifBlank { Workspace.FIRST.name }
         )
     }
 
