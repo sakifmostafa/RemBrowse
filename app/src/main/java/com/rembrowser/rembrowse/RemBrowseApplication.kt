@@ -11,7 +11,9 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import com.rembrowser.rembrowse.data.BrowserStateRepository
 import com.rembrowser.rembrowse.data.BrowsingHistoryStore
+import com.rembrowser.rembrowse.data.ClosedTabStore
 import com.rembrowser.rembrowse.data.DeclaredSiteIconStore
+import com.rembrowser.rembrowse.data.SharedPrefsClosedTabStore
 import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
 import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
@@ -65,6 +67,7 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     val browserStateRepository: BrowserStateRepository by lazy { SharedPrefsBrowserStateRepository(this) }
     val browsingHistoryStore: BrowsingHistoryStore by lazy { SharedPrefsBrowsingHistoryStore(this) }
     val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
+    val closedTabStore: ClosedTabStore by lazy { SharedPrefsClosedTabStore(this) }
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null

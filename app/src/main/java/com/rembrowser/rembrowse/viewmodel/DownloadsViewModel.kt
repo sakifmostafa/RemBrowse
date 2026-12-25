@@ -36,6 +36,8 @@ class DownloadsViewModel(
     private val askBeforeDownloading: () -> Boolean = { true },
     /** Called on [scope] once a request is over, however it ended (saved, failed, declined). */
     private val onRequestSettled: (DownloadRequest) -> Unit = {},
+    /** Whether private tabs are open. Downloads made in them leave the list with the last one. */
+    private val privateTabsOpen: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() }
 ) {
@@ -135,7 +137,21 @@ class DownloadsViewModel(
     }
 
     fun dismissNotice() {
-        _uiState.update { it.copy(notice = null) }
+        _uiState.update { it.copy(notice = null).withoutPrivateLeftovers() }
+    }
+
+    /** The last private tab has closed: what was downloaded in private tabs leaves the list. Files are left alone. */
+    fun onPrivateTabsClosed() {
+        _uiState.update { it.withoutPrivateLeftovers() }
+    }
+
+    /**
+     * Without private downloads once no private tab is open, except one still running and one
+     * whose notice is on screen, which has a button to open the file.
+     */
+    private fun DownloadsUiState.withoutPrivateLeftovers(): DownloadsUiState {
+        if (items.none { it.isPrivate } || privateTabsOpen()) return this
+        return copy(items = items.filterNot { it.isPrivate && !it.isInProgress && it.id != notice?.itemId })
     }
 
     /** Stops everything in flight. Called when the browser window goes away. */
@@ -164,7 +180,8 @@ class DownloadsViewModel(
             sourceUrl = if (UrlResolver.isWebUrl(request.url)) request.url else request.url.substringBefore(':') + ":",
             mimeType = request.mimeType,
             totalBytes = request.contentLength.takeIf { it > 0 } ?: DownloadItem.UNKNOWN_SIZE,
-            startedAtMillis = clock()
+            startedAtMillis = clock(),
+            isPrivate = request.isPrivate
         )
         val download = Running(request)
         running[id] = download
@@ -247,7 +264,7 @@ class DownloadsViewModel(
                 } else {
                     DownloadNotice(id, fileName, status)
                 }
-            )
+            ).withoutPrivateLeftovers()
         }
         persist()
     }
@@ -261,7 +278,7 @@ class DownloadsViewModel(
     }
 
     private fun persist() {
-        history.save(_uiState.value.items.filterNot { it.isInProgress })
+        history.save(_uiState.value.items.filterNot { it.isInProgress || it.isPrivate })
     }
 
     /** Keeps the list bounded by dropping the oldest finished entries. */

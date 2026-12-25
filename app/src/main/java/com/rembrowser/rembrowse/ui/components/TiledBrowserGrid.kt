@@ -379,6 +379,7 @@ private fun BrowserPane(
             .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier.testTag("browser_pane_$paneIndex"))
     ) {
         when {
+            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = Modifier.fillMaxSize())
             tab.isNewTabPage -> NewTabPage(modifier = Modifier.fillMaxSize())
             // RemBrowse's own pages (Settings) are native too; no web view is created for them
             tab.isInternalPage -> internalPage(tab, Modifier.fillMaxSize())

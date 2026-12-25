@@ -15,10 +15,12 @@ import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
 import com.rembrowser.rembrowse.model.ExtensionPopupState
 import com.rembrowser.rembrowse.model.ExtensionPromptKind
 import com.rembrowser.rembrowse.model.InstalledExtension
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.AllowOrDeny
@@ -39,6 +41,9 @@ private const val TAG = "GeckoExtensionManager"
 /** How long a freshly installed default extension is kept from opening tabs of its own. */
 private const val WELCOME_TAB_QUIET_MS = 30_000L
 
+/** What an extension's manifest says when it refuses to run in private browsing. */
+private const val INCOGNITO_NOT_ALLOWED = "not_allowed"
+
 /** Toolbar icons are drawn at 20dp; rendering them larger keeps them sharp. */
 private const val ICON_RENDER_DP = 32
 
@@ -58,12 +63,17 @@ internal const val POPUP_VIEWPORT_EXTENSION_ID = "extension-popups@rembrowse"
 internal const val POPUP_VIEWPORT_EXTENSION_URI = "resource://android/assets/extensions/popup_viewport/"
 
 /**
- * The answer to an install prompt: [allow] grants the extension's permissions and, as RemBrowse
- * always does (see allowInPrivateBrowsing), private browsing; technical and interaction data
- * only when the extension offered it and the user ticked its box ([shareTechnicalData]).
+ * The answer to an install prompt: [allow] grants the extension's permissions; private browsing
+ * only for one that works in private tabs ([worksInPrivateTabs], see ExtensionPrivateAccess);
+ * technical and interaction data only when the extension offered it and the user ticked its box
+ * ([shareTechnicalData]).
  */
-internal fun installAnswer(allow: Boolean, shareTechnicalData: Boolean): WebExtension.PermissionPromptResponse =
-    WebExtension.PermissionPromptResponse(allow, allow, allow && shareTechnicalData)
+internal fun installAnswer(
+    allow: Boolean,
+    shareTechnicalData: Boolean,
+    worksInPrivateTabs: Boolean
+): WebExtension.PermissionPromptResponse =
+    WebExtension.PermissionPromptResponse(allow, allow && worksInPrivateTabs, allow && shareTechnicalData)
 
 /**
  * The answer for one of the browser's own default extensions, installed without a prompt: all
@@ -135,13 +145,15 @@ internal class ExtensionPromptQueue {
 
 /**
  * @param openExtensionTab creates a browser tab for [url] and returns its *unopened* session,
- *   used to honour `browser.tabs.create()`.
+ *   used to honour `browser.tabs.create()`. Told whether the extension works in private tabs.
  * @param openUrlInNewTab opens [url] in an ordinary new tab (used for extension options pages).
  */
 class GeckoExtensionManager(
     private val runtime: GeckoRuntime,
-    private val openExtensionTab: (url: String) -> GeckoSession? = { null },
-    private val openUrlInNewTab: (url: String) -> Unit = {}
+    private val openExtensionTab: (url: String, worksInPrivateTabs: Boolean) -> GeckoSession? = { _, _ -> null },
+    private val openUrlInNewTab: (url: String) -> Unit = {},
+    private val privateAccess: ExtensionPrivateAccessStore = NoExtensionPrivateAccessChoices,
+    restartStore: ExtensionRestartStore
 ) : ExtensionManager {
 
     private val controller: WebExtensionController = runtime.webExtensionController
@@ -151,6 +163,10 @@ class GeckoExtensionManager(
     private val defaultActions = HashMap<String, WebExtension.Action>()
     private val sessionActions = WeakHashMap<GeckoSession, MutableMap<String, WebExtension.Action>>()
     private var activeSession: GeckoSession? = null
+
+    // Restarts for a change of access to private tabs, noted on disk, and those underway now
+    private val restarts = ExtensionRestarts(restartStore)
+    private val restartsUnderway = HashMap<String, CompletableDeferred<Unit>>()
 
     // The popup on screen and its session, and what a click on an extension's button does
     private val popups = ExtensionPopups<GeckoSession>(ViewConfiguration.getDoubleTapTimeout().toLong())
@@ -168,8 +184,8 @@ class GeckoExtensionManager(
     // Ids of default extensions being installed right now; their permission review is skipped.
     private val trustedInstallIds = HashSet<String>()
 
-    // Extensions already asked to be allowed in private browsing this run (see
-    // allowInPrivateBrowsing), so a refusal is not retried on every refresh.
+    // Extensions whose access to private tabs was already set this run (see
+    // applyPrivateAccess), so a refusal is not retried on every refresh.
     private val privateBrowsingRequested = HashSet<String>()
 
     // Extensions that just arrived as a default must not pop open a "thanks for installing"
@@ -238,6 +254,22 @@ class GeckoExtensionManager(
         refreshActionModels()
     }
 
+    fun sessionClosed(session: GeckoSession) {
+        if (activeSession !== session) return
+        activeSession = null
+        refreshActionModels()
+    }
+
+    /**
+     * Whether [extension]'s button must do nothing now (see ExtensionPrivateAccess.isKeptFromPage).
+     * Gecko acts on the session last made active, which a page the app draws, such as Settings,
+     * leaves as it was: so [activeSession] is asked, and not the tab in front.
+     */
+    private fun isKeptFromPage(extension: WebExtension): Boolean = ExtensionPrivateAccess.isKeptFromPage(
+        isActivePagePrivate = activeSession?.settings?.usePrivateMode == true,
+        worksInPrivateTabs = extension.metaData.allowedInPrivateBrowsing
+    )
+
     private fun configureDelegates() {
         controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             // dataCollectionPermissions is what the extension's manifest says it collects and
@@ -262,7 +294,9 @@ class GeckoExtensionManager(
                     dataCollectionPermissions,
                     ExtensionPromptKind.INSTALL
                 ) { allow, shareTechnicalData ->
-                    result.complete(installAnswer(allow, shareTechnicalData))
+                    val worksInPrivateTabs = privateAccess.choiceFor(extension.id)
+                        ?: ExtensionPrivateAccess.byDefault(extension.id, permissions.toList())
+                    result.complete(installAnswer(allow, shareTechnicalData, worksInPrivateTabs))
                 }
                 return result
             }
@@ -345,6 +379,7 @@ class GeckoExtensionManager(
             runCatching {
                 // Built-in helpers are part of the browser, not the user's extensions
                 val list = (controller.list().awaitResult() ?: emptyList()).filterNot { it.isBuiltIn }
+                    .map { repairInterruptedRestart(it) }
                 rawExtensions.clear()
                 list.forEach { ext ->
                     rawExtensions[ext.id] = ext
@@ -356,7 +391,7 @@ class GeckoExtensionManager(
                 iconBitmaps.keys.retainAll(installedIds)
                 iconRendersPending.retainAll(installedIds)
                 list.forEach { requestIcon(it.id) }
-                list.forEach { allowInPrivateBrowsing(it) }
+                list.forEach { applyPrivateAccess(it) }
                 val models = list.map { toModel(it) }.sortedBy { it.name.lowercase() }
                 _installedExtensions.value = models
                 models
@@ -404,8 +439,11 @@ class GeckoExtensionManager(
     override suspend fun setEnabled(extensionId: String, enabled: Boolean): Result<Unit> =
         withContext(Dispatchers.Main.immediate) {
             runCatching {
+                // A restart ends with switching it on, which must not undo this
+                restartsUnderway[extensionId]?.await()
                 val ext = rawExtensions[extensionId]
                     ?: error("Extension $extensionId not found")
+                restarts.settled(extensionId)
                 val updated = if (enabled) {
                     controller.enable(ext, WebExtensionController.EnableSource.USER).awaitResult()
                 } else {
@@ -423,12 +461,34 @@ class GeckoExtensionManager(
             }
         }
 
+    override suspend fun setWorksInPrivateTabs(extensionId: String, allowed: Boolean): Result<Unit> =
+        withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                restartsUnderway[extensionId]?.await()
+                val ext = rawExtensions[extensionId]
+                    ?: error("Extension $extensionId not found")
+                quietUntil[extensionId] = SystemClock.uptimeMillis() + WELCOME_TAB_QUIET_MS
+                val updated = changePrivateAccess(ext, allowed).awaitResult()
+                // Remembered once the engine has done it, so the switch never says otherwise
+                privateAccess.setChoice(extensionId, allowed)
+                if (updated != null) {
+                    rawExtensions[updated.id] = updated
+                    registerDelegates(updated)
+                }
+                refreshInstalled()
+                Unit
+            }
+        }
+
     override suspend fun uninstall(extensionId: String): Result<Unit> =
         withContext(Dispatchers.Main.immediate) {
             runCatching {
                 val ext = rawExtensions[extensionId]
                     ?: error("Extension $extensionId not found")
                 controller.uninstall(ext).awaitResult()
+                privateAccess.setChoice(extensionId, null)
+                restarts.settled(extensionId)
+                privateBrowsingRequested.remove(extensionId)
                 rawExtensions.remove(extensionId)
                 defaultActions.remove(extensionId)
                 iconSources.remove(extensionId)
@@ -512,6 +572,11 @@ class GeckoExtensionManager(
     }
 
     override fun triggerBrowserAction(extensionId: String) {
+        if (rawExtensions[extensionId]?.let(::isKeptFromPage) == true) {
+            // Its popup may still be open from the page before
+            if (popups.state.value?.extensionId == extensionId) dismissPopup()
+            return
+        }
         when (popups.click(extensionId, SystemClock.uptimeMillis())) {
             ExtensionPopups.Click.IGNORE -> return
             ExtensionPopups.Click.CLOSE -> {
@@ -580,6 +645,7 @@ class GeckoExtensionManager(
                 ext: WebExtension,
                 action: WebExtension.Action
             ): GeckoResult<GeckoSession> {
+                if (rawExtensions[ext.id]?.let(::isKeptFromPage) == true) return GeckoResult.fromValue(null)
                 val popupSession = preparePopupSession(ext)
                 return GeckoResult.fromValue(popupSession)
             }
@@ -606,7 +672,10 @@ class GeckoExtensionManager(
                 createDetails: WebExtension.CreateTabDetails
             ): GeckoResult<GeckoSession>? {
                 if (SystemClock.uptimeMillis() < (quietUntil[source.id] ?: 0L)) return null
-                val session = openExtensionTab(createDetails.url ?: "about:blank") ?: return null
+                val session = openExtensionTab(
+                    createDetails.url ?: "about:blank",
+                    source.metaData.allowedInPrivateBrowsing
+                ) ?: return null
                 return GeckoResult.fromValue(session)
             }
 
@@ -673,8 +742,10 @@ class GeckoExtensionManager(
         val updated = current.map { ext ->
             requestIcon(ext.id)
             val icon = iconBitmaps[ext.id] ?: ext.icon
-            val action = effectiveAction(ext.id) ?: return@map ext.copy(icon = icon)
+            val isKept = rawExtensions[ext.id]?.let(::isKeptFromPage) == true
+            val action = effectiveAction(ext.id) ?: return@map ext.copy(icon = icon, isKeptFromPage = isKept)
             ext.copy(
+                isKeptFromPage = isKept,
                 hasBrowserAction = true,
                 badgeText = action.badgeText,
                 badgeBackgroundColor = action.badgeBackgroundColor,
@@ -688,30 +759,89 @@ class GeckoExtensionManager(
     }
 
     /**
-     * Allows [extension] in private browsing, once per run, if it is not already.
+     * Gives [extension] the access to private tabs it should have, the user's choice or else
+     * [ExtensionPrivateAccess.byDefault], once per run, if it has another.
      *
-     * RemBrowse has no private windows, so the permission does not expose anything; what it
-     * does is unlock APIs that Gecko keeps from extensions without it. VPN extensions need it:
-     * `proxy.settings` refuses them otherwise (and shows "possibly a permission is missing").
-     * Extensions installed since this change get it at install; this covers those installed
-     * before; the restart that applies it opens no tabs. If RemBrowse ever gains private
-     * windows, this must become the user's choice.
+     * Before there were private tabs every extension was allowed in them, because Gecko keeps
+     * some APIs from those that are not (`proxy.settings`, which VPNs need). Those grants were
+     * nobody's choice, so this takes them back from extensions the default leaves out.
      */
-    private fun allowInPrivateBrowsing(extension: WebExtension) {
-        if (extension.metaData.allowedInPrivateBrowsing || !privateBrowsingRequested.add(extension.id)) return
+    private fun applyPrivateAccess(extension: WebExtension) {
+        val meta = extension.metaData
+        // One that refuses private browsing itself never gets it
+        if (meta.incognito == INCOGNITO_NOT_ALLOWED) return
+        val allowed = privateAccess.choiceFor(extension.id)
+            ?: ExtensionPrivateAccess.byDefault(extension.id, permissionsOf(meta))
+        if (meta.allowedInPrivateBrowsing == allowed || !privateBrowsingRequested.add(extension.id)) return
         // Gecko restarts the extension to apply the change, and some (AdGuard) greet a restart
         // with a "thanks for installing" tab; nothing the user did calls for one
         quietUntil[extension.id] = SystemClock.uptimeMillis() + WELCOME_TAB_QUIET_MS
-        controller.setAllowedInPrivateBrowsing(extension, true).accept(
+        changePrivateAccess(extension, allowed).accept(
             { updated ->
                 if (updated != null && rawExtensions.containsKey(updated.id)) {
                     rawExtensions[updated.id] = updated
                     registerDelegates(updated)
+                    _installedExtensions.update { list ->
+                        list.map { if (it.id == updated.id) it.copy(worksInPrivateTabs = allowed) else it }
+                    }
+                    refreshActionModels()
                 }
             },
-            { error -> Log.w(TAG, "Couldn't allow ${extension.id} in private browsing", error) }
+            { error -> Log.w(TAG, "Couldn't change ${extension.id}'s access to private tabs", error) }
         )
     }
+
+    /**
+     * Has Gecko change [extension]'s access to private tabs, which restarts one that is on. Noted
+     * until it is done, for [repairInterruptedRestart]. After a failure the note stays, as there is
+     * no telling how far Gecko got.
+     */
+    private fun changePrivateAccess(extension: WebExtension, allowed: Boolean): GeckoResult<WebExtension> {
+        val id = extension.id
+        val done = CompletableDeferred<Unit>()
+        restarts.begins(id, isOn = extension.metaData.enabled)
+        restartsUnderway[id] = done
+        fun ended() {
+            if (restartsUnderway[id] === done) restartsUnderway -= id
+            done.complete(Unit)
+        }
+        return try {
+            controller.setAllowedInPrivateBrowsing(extension, allowed).also { change ->
+                change.accept(
+                    {
+                        restarts.settled(id)
+                        ended()
+                    },
+                    { ended() }
+                )
+            }
+        } catch (e: RuntimeException) {
+            ended()
+            throw e
+        }
+    }
+
+    /** Switches [extension] on again if RemBrowse ended in the middle of restarting it. */
+    private suspend fun repairInterruptedRestart(extension: WebExtension): WebExtension {
+        val meta = extension.metaData
+        val isOffByUser = meta.disabledFlags and WebExtension.DisabledFlags.USER != 0
+        if (!restarts.needsRepair(extension.id, isOn = meta.enabled, isOffByUser = isOffByUser)) return extension
+        Log.i(TAG, "Switching ${extension.id} on again: its restart was interrupted")
+        quietUntil[extension.id] = SystemClock.uptimeMillis() + WELCOME_TAB_QUIET_MS
+        return try {
+            val repaired = controller.enable(extension, WebExtensionController.EnableSource.USER).awaitResult()
+            restarts.settled(extension.id)
+            repaired ?: extension
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "Couldn't switch ${extension.id} on again", e)
+            extension
+        }
+    }
+
+    private fun permissionsOf(meta: WebExtension.MetaData): List<String> =
+        meta.requiredPermissions.orEmpty().toList() + meta.grantedOptionalPermissions.orEmpty()
 
     /** The icon [extensionId]'s button should show: its action's, else the extension's own. */
     private fun currentIcon(extensionId: String): Image? =
@@ -783,7 +913,10 @@ class GeckoExtensionManager(
             badgeText = action?.badgeText,
             icon = iconBitmaps[ext.id],
             badgeBackgroundColor = action?.badgeBackgroundColor,
-            badgeTextColor = action?.badgeTextColor
+            badgeTextColor = action?.badgeTextColor,
+            worksInPrivateTabs = meta.allowedInPrivateBrowsing,
+            isKeptFromPage = isKeptFromPage(ext),
+            canWorkInPrivateTabs = meta.incognito != INCOGNITO_NOT_ALLOWED
         )
     }
 

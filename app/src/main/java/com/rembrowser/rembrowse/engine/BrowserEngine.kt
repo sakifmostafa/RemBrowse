@@ -96,9 +96,10 @@ interface SessionEventListener {
     /**
      * Content (or an extension) asked for a new tab. The listener must create the tab's session
      * with [BrowserEngine.createSession] before returning, so the engine can hand that session
-     * back to the page that opened it and keep `window.opener` working.
+     * back to the page that opened it and keep `window.opener` working. The tab is private when
+     * its opener is, or when [isPrivate] says so (an extension's tab has no opener).
      */
-    fun onNewTabRequested(url: String, openerTabId: String?)
+    fun onNewTabRequested(url: String, openerTabId: String?, isPrivate: Boolean = false)
 
     fun onPromptRequested(prompt: PagePrompt) {}
 
@@ -232,7 +233,8 @@ interface BrowserEngine {
         tabId: String,
         initialUrl: String,
         desktopMode: Boolean,
-        listener: SessionEventListener
+        listener: SessionEventListener,
+        isPrivate: Boolean = false
     ): BrowserSessionHandle
 
     fun getSession(tabId: String): BrowserSessionHandle?
@@ -307,6 +309,9 @@ interface ExtensionManager {
      */
     suspend fun installTrusted(uri: String, expectedId: String): Result<InstalledExtension>
     suspend fun setEnabled(extensionId: String, enabled: Boolean): Result<Unit>
+
+    /** Lets [extensionId] run in private tabs, or keeps it out of them. The extension restarts. */
+    suspend fun setWorksInPrivateTabs(extensionId: String, allowed: Boolean): Result<Unit>
     suspend fun uninstall(extensionId: String): Result<Unit>
     fun triggerBrowserAction(extensionId: String)
     fun dismissPopup()

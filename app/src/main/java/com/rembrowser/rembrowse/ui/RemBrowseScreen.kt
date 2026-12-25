@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
@@ -123,6 +124,7 @@ import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
 import com.rembrowser.rembrowse.ui.components.PrintScreen
+import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.CaptureRegionLifetime
 import com.rembrowser.rembrowse.ui.components.CaptureRegionMarker
 import com.rembrowser.rembrowse.ui.components.CaptureRegions
@@ -301,8 +303,8 @@ fun RemBrowseScreen(
     onOpenDownload: (DownloadItem) -> Boolean = { false },
     onOpenDownloadsFolder: () -> Unit = {},
     onFocusWebContent: (tabId: String) -> Unit = {},
-    /** Copies the picture at an address (the page menu's Copy image), shown on the given page. */
-    onCopyImage: (imageUrl: String, pageUrl: String?) -> Unit = { _, _ -> },
+    /** Copies the picture at an address (the page menu's Copy image), shown on the given tab's page. */
+    onCopyImage: (imageUrl: String, tab: BrowserTab) -> Unit = { _, _ -> },
     /**
      * Opens the system file picker for a page's upload button. The caller answers the prompt
      * (its onResult or onDismiss) and then resolves it in [browserViewModel].
@@ -417,6 +419,16 @@ fun RemBrowseScreen(
         // Typing straight into a new tab is expected with a keyboard; on touch it would only
         // raise the on-screen keyboard over the start page.
         if (hasKeyboard) chrome.focusAddressBar()
+    }
+    val openNewPrivateTab = {
+        browserViewModel.openNewTab(isPrivate = true)
+        chrome.showTabSwitcher = false
+        if (hasKeyboard) chrome.focusAddressBar()
+    }
+    val closedTabs by browserViewModel.closedTabs.collectAsStateWithLifecycle()
+    // Null with nothing to reopen, which turns the menus' rows off
+    val reopenClosedTab: (() -> Unit)? = if (closedTabs.isEmpty()) null else {
+        { browserViewModel.reopenClosedTab() }
     }
     val closeActiveTab = {
         browserState.activeTabId?.let { browserViewModel.closeTab(it) }
@@ -623,7 +635,7 @@ fun RemBrowseScreen(
     val translatePage: (() -> Unit)? = translationViewModel?.let { translator ->
         {
             chrome.showTabSwitcher = false
-            browserViewModel.uiState.value.activeTab?.let { translator.openDialog(it) }
+            browserViewModel.uiState.value.activeTab?.let { translator.openDialog(it, isPrivate = it.isPrivate) }
         }
     }
     val otherDevices = syncState?.devices.orEmpty()
@@ -666,7 +678,8 @@ fun RemBrowseScreen(
         HistoryActions(
             onOpen = browserViewModel::openHistoryEntry,
             onRemove = browserViewModel::removeHistoryEntry,
-            onClear = browserViewModel::clearHistory
+            onClear = browserViewModel::clearHistory,
+            onReopen = { browserViewModel.reopenClosedTab(it) }
         )
     }
     val settingsActions = remember(browserViewModel, extensionsViewModel) {
@@ -715,6 +728,7 @@ fun RemBrowseScreen(
             onInstallUri = { uri -> extensionsViewModel.installFromUri(uri) },
             onPickLocalXpi = onPickLocalXpi,
             onSetEnabled = extensionsViewModel::setExtensionEnabled,
+            onSetWorksInPrivateTabs = extensionsViewModel::setExtensionWorksInPrivateTabs,
             onUninstall = extensionsViewModel::uninstallExtension,
             onOpenAction = extensionsViewModel::triggerBrowserAction,
             onClearMessages = extensionsViewModel::clearMessages,
@@ -820,6 +834,13 @@ fun RemBrowseScreen(
                     },
                     onCloseTab = browserViewModel::closeTab,
                     onCloseOtherTabs = browserViewModel::closeOtherTabs,
+                    onReopenClosedTab = reopenClosedTab?.let { reopen ->
+                        {
+                            closeTabRailOverlayForChoice()
+                            reopen()
+                            closeTabSwitcher()
+                        }
+                    },
                     onAssignTabToPane = { pane, tabId ->
                         closeTabRailOverlay()
                         browserViewModel.assignTabToPane(pane, tabId)
@@ -929,6 +950,8 @@ fun RemBrowseScreen(
                         onOpenSettings = { openSettings(null) },
                         onTriggerExtensionAction = extensionsViewModel::triggerBrowserAction,
                         onNewTerminal = { openTerminal(TerminalTarget.Picker) },
+                        onNewPrivateTab = openNewPrivateTab,
+                        onReopenClosedTab = reopenClosedTab,
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
                         onClearSiteData = browserViewModel::clearSiteData,
                         addressDisplay = terminalAddress,
@@ -994,6 +1017,7 @@ fun RemBrowseScreen(
                                     modifier = pageModifier,
                                     history = history,
                                     historyActions = historyActions,
+                                    closedTabs = closedTabs,
                                     updates = updates?.value,
                                     updateActions = updateActions,
                                     defaultBrowser = defaultBrowser,
@@ -1030,7 +1054,7 @@ fun RemBrowseScreen(
                                         pageMenu?.let { menu ->
                                             pageMenuCopyText(menu, action, tab.url)?.let { clipboard.setText(AnnotatedString(it)) }
                                             if (action == PageMenuAction.COPY_IMAGE) {
-                                                menu.copyableImageUrl?.let { onCopyImage(it, tab.url) }
+                                                menu.copyableImageUrl?.let { onCopyImage(it, tab) }
                                             }
                                             if (action == PageMenuAction.SAVE_MEDIA) {
                                                 menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
@@ -1063,6 +1087,12 @@ fun RemBrowseScreen(
                                 onNewTab = openNewTab,
                                 onCloseOtherTabs = browserViewModel::closeOtherTabs,
                                 onSetTabMuted = browserViewModel::setTabMuted,
+                                onReopenClosedTab = reopenClosedTab?.let { reopen ->
+                                    {
+                                        reopen()
+                                        closeTabSwitcher()
+                                    }
+                                },
                                 onDismiss = closeTabSwitcher,
                                 onSearchFocusChange = { chrome.isTabSearchFocused = it },
                                 searchFocusRequests = chrome.tabSearchFocusRequests,
@@ -1278,6 +1308,16 @@ fun RemBrowseScreen(
             },
             PaletteCommand("new_tab", "New tab", Icons.Outlined.Add, "Ctrl+T", action = openNewTab),
             PaletteCommand(
+                "new_private_tab", "New private tab", PrivateTabIcon, "Ctrl+Shift+N",
+                keywords = listOf("incognito"), action = openNewPrivateTab
+            ),
+            reopenClosedTab?.let {
+                PaletteCommand(
+                    "reopen_closed_tab", "Reopen closed tab", Icons.AutoMirrored.Outlined.Undo, "Alt+Shift+T",
+                    keywords = listOf("undo", "restore"), promotable = false, action = it
+                )
+            },
+            PaletteCommand(
                 "new_terminal", "New terminal", Icons.Outlined.Terminal, "Ctrl+Shift+T",
                 keywords = listOf("terminal", "ssh", "shell", "console")
             ) {
@@ -1373,7 +1413,8 @@ fun RemBrowseScreen(
                 closeTabSwitcher()
             },
             onNavigateInNewTab = { input ->
-                browserViewModel.openNewTab()
+                val inPrivate = browserViewModel.uiState.value.activeTab?.isPrivate == true
+                browserViewModel.openNewTab(isPrivate = inPrivate)
                 browserViewModel.navigatePane(browserViewModel.uiState.value.activePaneIndex, input)
                 closeTabSwitcher()
             },

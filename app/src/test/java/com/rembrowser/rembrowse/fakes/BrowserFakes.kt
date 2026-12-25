@@ -31,7 +31,8 @@ class FakeSessionHandle(
     override val tabId: String,
     initialUrl: String,
     initialDesktopMode: Boolean,
-    val listener: SessionEventListener
+    val listener: SessionEventListener,
+    val isPrivate: Boolean = false
 ) : BrowserSessionHandle {
     val loadedUrls = mutableListOf(initialUrl)
 
@@ -293,7 +294,8 @@ class FakeSessionHandle(
             mimeType = mimeType,
             contentLength = bytes.size.toLong(),
             skipConfirmation = skipConfirmation,
-            body = TrackedInputStream(bytes)
+            body = TrackedInputStream(bytes),
+            isPrivate = isPrivate
         )
         listener.onDownloadRequested(request)
         return request
@@ -509,9 +511,10 @@ class FakeBrowserEngine : BrowserEngine {
         tabId: String,
         initialUrl: String,
         desktopMode: Boolean,
-        listener: SessionEventListener
+        listener: SessionEventListener,
+        isPrivate: Boolean
     ): BrowserSessionHandle {
-        val handle = FakeSessionHandle(tabId, initialUrl, desktopMode, listener)
+        val handle = FakeSessionHandle(tabId, initialUrl, desktopMode, listener, isPrivate)
         sessions[tabId] = handle
         return handle
     }
@@ -640,6 +643,13 @@ class FakeExtensionManager : ExtensionManager {
         if (extensionId in setEnabledFailureFor) return Result.failure(java.io.IOException("cannot switch $extensionId"))
         installedExtensions.value = installedExtensions.value.map {
             if (it.id == extensionId) it.copy(enabled = enabled) else it
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun setWorksInPrivateTabs(extensionId: String, allowed: Boolean): Result<Unit> {
+        installedExtensions.value = installedExtensions.value.map {
+            if (it.id == extensionId) it.copy(worksInPrivateTabs = allowed) else it
         }
         return Result.success(Unit)
     }

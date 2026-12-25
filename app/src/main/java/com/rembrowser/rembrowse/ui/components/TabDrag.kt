@@ -196,9 +196,9 @@ fun BoxScope.TabDragGhost(dragState: TabDragState, tabs: List<BrowserTab>) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SiteIcon(url = tab.url, title = tab.displayTitle, isNewTab = tab.isNewTabPage)
+            TabIcon(tab = tab)
             Text(
-                text = tab.displayTitle,
+                text = tabTitle(tab),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurface,
                 maxLines = 1,

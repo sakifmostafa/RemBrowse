@@ -87,4 +87,29 @@ class UploadCacheTest {
         // Bare extensions or broken values cannot filter the picker
         assertEquals(listOf("*/*"), UploadCache.pickerMimeTypes(listOf(".pdf", "image/", "")))
     }
+
+    @Test
+    fun copiesForPrivateTabs_goOnTheirOwn_andAtTheNextStart() {
+        val ordinary = cache.copy(listOf(picked("ordinary.txt", "one"))).single()
+        val secret = cache.copy(listOf(picked("secret.txt", "two")), isPrivate = true).single()
+        assertTrue(secret.canonicalPath.startsWith(root.canonicalPath))
+
+        cache.clearPrivate()
+        assertFalse(secret.exists())
+        assertTrue("another tab may still be sending its file", ordinary.exists())
+
+        val left = cache.copy(listOf(picked("left.txt", "three")), isPrivate = true).single()
+        cache.clearPrevious()
+        assertFalse(left.exists())
+    }
+
+    @Test
+    fun aCopyStillWaitingWhenTheLastPrivateTabCloses_isDeletedToo() {
+        val work = mutableListOf<Runnable>()
+        val slow = UploadCache(context, root, worker = { work += it }, deliver = { it.run() })
+        slow.copyInBackground(listOf(picked("secret.txt", "text")), isPrivate = true) {}
+        slow.clearPrivate()
+        work.forEach { it.run() }
+        assertTrue(root.walk().none { it.isFile })
+    }
 }

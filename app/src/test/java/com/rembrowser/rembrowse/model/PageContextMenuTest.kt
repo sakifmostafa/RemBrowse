@@ -18,6 +18,7 @@ class PageContextMenuTest {
             listOf(
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
+                    PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.COPY_LINK_TEXT,
@@ -29,10 +30,26 @@ class PageContextMenuTest {
     }
 
     @Test
+    fun aLinkInAPrivateTab_hasOneRowForANewTab_whichIsPrivateAnyway() {
+        val menu = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a")
+        val inPrivate = BrowserTab(id = "t", url = "https://example.com/", isPrivate = true)
+        val rows = pageMenuSections(menu, inPrivate, canSplit = true).flatten().map { it.action }
+        assertEquals(true, PageMenuAction.OPEN_LINK_IN_NEW_TAB in rows)
+        assertEquals(false, PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB in rows)
+    }
+
+    @Test
     fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit() {
         val menu = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a")
         assertEquals(
-            listOf(listOf(PageMenuAction.OPEN_LINK_IN_NEW_TAB, PageMenuAction.COPY_LINK, PageMenuAction.SHARE_LINK)),
+            listOf(
+                listOf(
+                    PageMenuAction.OPEN_LINK_IN_NEW_TAB,
+                    PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.COPY_LINK,
+                    PageMenuAction.SHARE_LINK
+                )
+            ),
             actions(menu, canSplit = false)
         )
     }
@@ -49,6 +66,7 @@ class PageContextMenuTest {
             listOf(
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
+                    PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.SHARE_LINK

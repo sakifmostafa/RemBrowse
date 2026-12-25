@@ -20,9 +20,17 @@ class GeckoMediaFetcher(runtime: GeckoRuntime) {
 
     /**
      * Fetches [url] (http(s), or a picture in a `data:` address), shown on the page at [pageUrl]
-     * in tab [tabId], and hands it to [onReady], or calls [onFailed]. Main thread, both ways.
+     * in tab [tabId], and hands it to [onReady], or calls [onFailed]. Main thread, both ways. For a
+     * private tab ([isPrivate]) it goes with that tab's cookies, and leaves nothing in the cache.
      */
-    fun fetch(url: String, pageUrl: String?, tabId: String, onReady: (DownloadRequest) -> Unit, onFailed: () -> Unit) {
+    fun fetch(
+        url: String,
+        pageUrl: String?,
+        tabId: String,
+        isPrivate: Boolean = false,
+        onReady: (DownloadRequest) -> Unit,
+        onFailed: () -> Unit
+    ) {
         if (url.startsWith("data:", ignoreCase = true)) {
             val image = ClipboardImages.fromDataUrl(url) ?: return onFailed()
             onReady(
@@ -33,7 +41,8 @@ class GeckoMediaFetcher(runtime: GeckoRuntime) {
                     mimeType = image.mimeType,
                     contentLength = image.bytes.size.toLong(),
                     skipConfirmation = true,
-                    body = image.bytes.inputStream()
+                    body = image.bytes.inputStream(),
+                    isPrivate = isPrivate
                 )
             )
             return
@@ -44,7 +53,8 @@ class GeckoMediaFetcher(runtime: GeckoRuntime) {
             Log.w(TAG, "Not an address to fetch", e)
             return onFailed()
         }
-        executor.fetch(request).accept({ response ->
+        val flags = if (isPrivate) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
+        executor.fetch(request, flags).accept({ response ->
             val body = response?.body
             if (response == null || body == null || response.statusCode !in 200..299) {
                 runCatching { body?.close() }
@@ -58,6 +68,7 @@ class GeckoMediaFetcher(runtime: GeckoRuntime) {
                 headers = response.headers,
                 skipConfirmation = skipConfirmation,
                 body = body,
+                isPrivate = isPrivate,
                 extensionForMime = types::getExtensionFromMimeType
             )
             // Asked for from the menu: asking again would be one question too many. But the site

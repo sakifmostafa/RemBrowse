@@ -2,8 +2,10 @@ package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.data.BrowserStateRepository
 import com.rembrowser.rembrowse.data.BrowsingHistoryStore
+import com.rembrowser.rembrowse.data.ClosedTabStore
 import com.rembrowser.rembrowse.data.DeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.NoBrowsingHistory
+import com.rembrowser.rembrowse.data.NoClosedTabs
 import com.rembrowser.rembrowse.data.NoDeclaredSiteIcons
 import com.rembrowser.rembrowse.data.NoSiteIconCache
 import com.rembrowser.rembrowse.data.SiteIconCache
@@ -20,6 +22,7 @@ import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ClearableSite
+import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
@@ -27,6 +30,7 @@ import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
+import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PagePrompt
@@ -54,6 +58,10 @@ import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.model.canBeReopened
+import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.standInFor
+import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -61,7 +69,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,7 +120,9 @@ class BrowserViewModel(
      * The icons each site names for itself, kept between launches with the history and cleared
      * with it, like [siteIcons].
      */
-    private val declaredIconStore: DeclaredSiteIconStore = NoDeclaredSiteIcons
+    private val declaredIconStore: DeclaredSiteIconStore = NoDeclaredSiteIcons,
+    /** The tabs closed last, kept between launches with the history and cleared with it. */
+    private val closedTabStore: ClosedTabStore = NoClosedTabs
 ) : SyncedBrowser {
     private val _uiState = MutableStateFlow(BrowserUiState())
     override val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
@@ -121,6 +130,10 @@ class BrowserViewModel(
     /** Pages visited, most recent first; one entry per address (see [HistoryEntry]). */
     private val _history = MutableStateFlow(historyStore.load())
     val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+
+    /** The tabs closed last, newest first, for "Reopen closed tab" ([reopenClosedTab]). */
+    private val _closedTabs = MutableStateFlow(closedTabStore.load().take(MAX_CLOSED_TABS))
+    val closedTabs: StateFlow<List<ClosedTab>> = _closedTabs.asStateFlow()
 
     /**
      * The icons each site's pages name for themselves (`<link rel="icon">` and the like), by
@@ -272,7 +285,7 @@ class BrowserViewModel(
             recordHistory(tabId, shownUrl.takeUnless { update.isAddressOnly }, update.title)
         }
 
-        override fun onNewTabRequested(url: String, openerTabId: String?) {
+        override fun onNewTabRequested(url: String, openerTabId: String?, isPrivate: Boolean) {
             // Web content and extensions cannot open the browser's own pages. No tab is
             // created, so the engine reports the window as not opened.
             if (isInternalUrl(url)) return
@@ -284,7 +297,8 @@ class BrowserViewModel(
                 assignToPane = openerPane ?: state.activePaneIndex,
                 desktopMode = opener?.desktopMode,
                 openedByPage = true,
-                openerTabId = opener?.id
+                openerTabId = opener?.id,
+                isPrivate = isPrivate
             )
         }
 
@@ -292,7 +306,8 @@ class BrowserViewModel(
             val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
             // A page may close only a tab a page opened, never one the user opened
             if (!tab.openedByPage) return
-            closeReturningToOpener(tabId)
+            // Nothing the user closed, so nothing to offer again: a sign-in popup, mostly
+            closeReturningToOpener(tabId, remember = false)
         }
 
         override fun onPromptRequested(prompt: PagePrompt) {
@@ -353,7 +368,8 @@ class BrowserViewModel(
                 pdfPath = pdfPath,
                 documentName = documentName,
                 pageUrl = tab.url,
-                serial = ++printPreviewSerial
+                serial = ++printPreviewSerial,
+                isPrivate = tab.isPrivate
             )
         }
 
@@ -378,7 +394,9 @@ class BrowserViewModel(
         }
 
         override fun onSiteIconsDeclared(tabId: String, pageUrl: String, icons: List<DeclaredSiteIcon>) {
-            if (_uiState.value.tabs.none { it.id == tabId }) return
+            val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+            // Which sites a private tab was on is nobody's to know once it has closed
+            if (tab.isPrivate) return
             val origin = SiteOrigins.originOf(pageUrl) ?: return
             _declaredSiteIcons.value = SiteIcons.withSite(_declaredSiteIcons.value, origin, icons)
             // With history off they are kept for this run only, like the history itself
@@ -435,6 +453,12 @@ class BrowserViewModel(
     /** Receives the files that pages offer to save. Set by whoever owns the downloads. */
     var downloadHandler: ((DownloadRequest) -> Unit)? = null
 
+    /** Told when the last private tab has closed, for whoever else still lists something of it. */
+    var onPrivateTabsClosed: (() -> Unit)? = null
+
+    /** Told of a terminal tab opened again ([reopenClosedTab]), which connects to its host once more. */
+    var onTerminalReopened: ((tabId: String, target: TerminalTarget) -> Unit)? = null
+
     /** Whether the browser window is on screen at all (false while it is minimised or covered). */
     private var windowShown = true
 
@@ -470,6 +494,7 @@ class BrowserViewModel(
         if (!_uiState.value.settings.keepHistory) {
             siteIcons.clear()
             forgetDeclaredIcons()
+            forgetClosedTabs()
         }
     }
 
@@ -748,10 +773,12 @@ class BrowserViewModel(
         desktopMode: Boolean? = null,
         openedByPage: Boolean = false,
         /** The tab whose page asked for this one, when a page did. */
-        openerTabId: String? = null
+        openerTabId: String? = null,
+        /** A private tab. One that a private tab's page asked for is private either way. */
+        isPrivate: Boolean = false
     ): String {
         val resolved = url?.let { if (isInternalUrl(it)) it.trim() else resolve(it) } ?: BrowserTab.NEW_TAB_URL
-        val newTab = createTabModel(resolved, desktopMode)
+        val newTab = createTabModel(resolved, desktopMode, isPrivate || isPrivateTab(openerTabId))
             .copy(openedByPage = openedByPage, openerTabId = openerTabId.takeIf { openedByPage })
         // Created before anything else so the engine can hand this exact session back to a
         // page that asked for a new window. An internal page has no session at all.
@@ -773,10 +800,15 @@ class BrowserViewModel(
         return newTab.id
     }
 
-    fun closeTab(tabId: String) {
+    fun closeTab(tabId: String) = closeTab(tabId, remember = true)
+
+    /** Closes [tabId]; with [remember] it can be opened again ([reopenClosedTab]). */
+    private fun closeTab(tabId: String, remember: Boolean) {
         val current = _uiState.value
         val closedIndex = current.tabs.indexOfFirst { it.id == tabId }
         if (closedIndex < 0) return
+        val closedTab = current.tabs[closedIndex]
+        if (remember) rememberClosedTab(closedTab, closedIndex)
 
         engine.closeSession(tabId)
         tabsWithContent -= tabId
@@ -788,14 +820,7 @@ class BrowserViewModel(
         // Refill the closed tab's pane in place. Every other pane keeps its tab, so the rest of
         // the layout does not reshuffle (and its web views do not have to re-attach).
         if (layout.contains(tabId)) {
-            val onScreen = current.paneTabIds
-            val replacement = current.tabs
-                .filter { it.id != tabId && it.id !in onScreen }
-                .minByOrNull { candidate ->
-                    val distance = current.tabs.indexOf(candidate) - closedIndex
-                    // Prefer the neighbour just after the closed tab, then the one before it
-                    abs(distance) * 2 - if (distance > 0) 1 else 0
-                }
+            val replacement = current.tabs.standInFor(tabId, onScreen = current.paneTabIds)
                 ?: createTabModel(BrowserTab.NEW_TAB_URL).also { remainingTabs.add(it) }
             layout = layout.replaceTab(tabId, replacement.id)
         }
@@ -805,7 +830,48 @@ class BrowserViewModel(
             layout,
             tabs = remainingTabs
         )
+        if (closedTab.isPrivate && !_uiState.value.hasPrivateTabs) onPrivateTabsClosed?.invoke()
     }
+
+    private fun rememberClosedTab(tab: BrowserTab, index: Int) {
+        if (!tab.canBeReopened) return
+        val closed = ClosedTab(
+            id = tab.id,
+            url = tab.url,
+            title = tab.title,
+            index = index,
+            desktopMode = tab.desktopMode,
+            isSaved = _uiState.value.settings.keepHistory
+        )
+        updateClosedTabs { tabs -> (listOf(closed) + tabs).take(MAX_CLOSED_TABS) }
+    }
+
+    /**
+     * Opens the tab closed last again, or the closed tab [closedTabId], and takes it off the list:
+     * at its old place among the tabs, in the focused pane, loading its address. An untouched
+     * start page there gives way to it, as it does to a bookmark. Its history of pages is gone.
+     * Returns the new tab's id, or null when there was nothing to reopen.
+     */
+    fun reopenClosedTab(closedTabId: String? = null): String? {
+        val closed = _closedTabs.value.firstOrNull { closedTabId == null || it.id == closedTabId } ?: return null
+        updateClosedTabs { tabs -> tabs.filterNot { it.id == closed.id } }
+        val tab = createTabModel(closed.url, closed.desktopMode).copy(title = closed.title)
+        if (!tab.isInternalPage) ensureSessionCreated(tab)
+
+        val current = _uiState.value
+        val replaced = current.activeTab
+        val tabs = current.tabs.toMutableList().apply { add(closed.index.coerceIn(0, size), tab) }
+        val layout = current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tab.id)
+        if (current.fullscreenTabId != null) exitFullscreen()
+        applyLayout(_uiState.value, layout, tab.id, tabs)
+        if (replaced != null && replaced.isUntouchedStartPage) closeTab(replaced.id)
+        if (tab.isTerminal) TerminalUrls.parse(tab.url)?.let { onTerminalReopened?.invoke(tab.id, it) }
+        return tab.id
+    }
+
+    /** A start page nothing has been opened in, which can go without anything being lost. */
+    private val BrowserTab.isUntouchedStartPage: Boolean
+        get() = isNewTabPage && !canGoBack && !canGoForward && !isPrivate
 
     /** Closes every background tab except [tabId]. Tabs shown in a pane are left alone. */
     fun closeOtherTabs(tabId: String) {
@@ -1021,6 +1087,7 @@ class BrowserViewModel(
         closePrintPreview()
         handler(
             DownloadRequest(
+                isPrivate = preview.isPrivate,
                 // Not tied to the tab: saving it must never close the tab as a download can
                 tabId = null,
                 url = preview.pageUrl.orEmpty(),
@@ -1061,6 +1128,9 @@ class BrowserViewModel(
         val pane = _uiState.value.paneIndexOf(menu.tabId)
         when (action) {
             PageMenuAction.OPEN_LINK_IN_NEW_TAB -> menu.openableLinkUrl?.let { openTabInBackground(it, menu.tabId) }
+            PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB -> menu.openableLinkUrl?.let {
+                openTabInBackground(it, menu.tabId, isPrivate = true)
+            }
             PageMenuAction.OPEN_LINK_IN_SPLIT -> menu.openableLinkUrl?.let { openBeside(it, menu.tabId) }
             PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> menu.openableMediaUrl?.let { openTabInBackground(it, menu.tabId) }
             PageMenuAction.BACK -> if (pane >= 0) goBack(pane)
@@ -1098,11 +1168,13 @@ class BrowserViewModel(
     /**
      * Opens [url] in a new tab that stays in the background, next to the tab it came from (when
      * Settings say so), as a link opened in a new tab does on a desktop. It starts loading at once.
+     * Private when the tab it came from is, or with [isPrivate].
      */
-    fun openTabInBackground(url: String, openerTabId: String?): String {
+    fun openTabInBackground(url: String, openerTabId: String?, isPrivate: Boolean = false): String {
         val current = _uiState.value
         val opener = current.tabs.firstOrNull { it.id == openerTabId }
-        val newTab = createTabModel(resolve(url), opener?.desktopMode).copy(openedByPage = opener != null)
+        val newTab = createTabModel(resolve(url), opener?.desktopMode, isPrivate || opener?.isPrivate == true)
+            .copy(openedByPage = opener != null)
         if (!newTab.isInternalPage) ensureSessionCreated(newTab)
         val openerIndex = current.tabs.indexOfFirst { it.id == openerTabId }
         val tabs = if (current.settings.openNewTabsNextToCurrent && openerIndex >= 0) {
@@ -1133,15 +1205,16 @@ class BrowserViewModel(
     /**
      * Shows a tab on [url]'s site, as for a tapped site notification: of several, the one focused
      * last (then one already on screen); with none, [url] opens in a new tab. A page fullscreen in
-     * another tab leaves fullscreen, so the tab shown is not hidden behind it. Returns the tab
-     * shown, or null when [url] is not a web address.
+     * another tab leaves fullscreen, so the tab shown is not hidden behind it. A private tab is
+     * never the one: private pages show no notifications. Returns the tab shown, or null when
+     * [url] is not a web address.
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
         val match = state.tabs
-            .filter { it.isWebPage && SiteOrigins.originOf(it.url) == origin }
+            .filter { it.isWebPage && !it.isPrivate && SiteOrigins.originOf(it.url) == origin }
             .maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
         val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
@@ -1217,6 +1290,7 @@ class BrowserViewModel(
         repository.flush()
         historyStore.flush()
         declaredIconStore.flush()
+        closedTabStore.flush()
     }
 
     /**
@@ -1308,7 +1382,7 @@ class BrowserViewModel(
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
      * opener's pane.
      */
-    private fun closeReturningToOpener(tabId: String) {
+    private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
         val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
         val opener = tab.openerTabId?.takeIf { id -> state.tabs.any { it.id == id } }
@@ -1317,7 +1391,7 @@ class BrowserViewModel(
             val openerPane = state.paneIndexOf(opener)
             if (openerPane < 0) assignTabToPane(pane, opener) else if (pane == state.activePaneIndex) focusPane(openerPane)
         }
-        closeTab(tabId)
+        closeTab(tabId, remember)
     }
 
     fun goForward(paneIndex: Int = _uiState.value.activePaneIndex) {
@@ -1402,11 +1476,12 @@ class BrowserViewModel(
 
     /**
      * Opens [home] in a new background tab beside [besideTab] (or at the end of the list, as
-     * Settings say for new tabs), asking for desktop or mobile sites as that tab does.
+     * Settings say for new tabs), asking for desktop or mobile sites as that tab does, and private
+     * when that tab is.
      */
     private fun openHomeBeside(besideTab: BrowserTab, home: String): String {
         val current = _uiState.value
-        val newTab = createTabModel(home, besideTab.desktopMode)
+        val newTab = createTabModel(home, besideTab.desktopMode, besideTab.isPrivate)
         ensureSessionCreated(newTab)
         val besideIndex = current.tabs.indexOfFirst { it.id == besideTab.id }
         val tabs = if (current.settings.openNewTabsNextToCurrent && besideIndex >= 0) {
@@ -1564,7 +1639,8 @@ class BrowserViewModel(
      * first, else the one used last. When that is the active tab and it has moved on to another
      * page below the bookmark, it goes back to the bookmarked page; on the page itself nothing
      * changes. With no such tab the page opens in place when the active tab is still empty, else
-     * in a new tab.
+     * in a new tab. From a private tab only private tabs count, and the new tab is private; from
+     * any other, private tabs are left alone.
      */
     fun openBookmark(url: String) {
         val bookmark = PageAddress.of(url)
@@ -1590,15 +1666,23 @@ class BrowserViewModel(
     private fun tabForBookmark(bookmark: PageAddress): BrowserTab? {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
+        val inPrivate = state.activeTab?.isPrivate == true
         return state.tabs
-            .filter { it.isWebPage && PageAddress.of(it.url)?.isUnder(bookmark) == true }
+            .filter { it.isWebPage && it.isPrivate == inPrivate && PageAddress.of(it.url)?.isUnder(bookmark) == true }
             .maxWithOrNull(compareBy<BrowserTab>({ it.id in onScreen }, { tabFocusedAt[it.id] ?: 0L }))
     }
 
     /** Opens a saved page in a new tab, even when a tab on its site is open already. */
     fun openBookmarkInNewTab(url: String) {
-        openNewTab(url)
+        openInNewTabLikeActive(url)
     }
+
+    /**
+     * Opens [url], chosen in the browser itself (a bookmark, an address typed), in a new tab:
+     * a private one from a private tab, so nobody leaves private browsing without meaning to.
+     */
+    fun openInNewTabLikeActive(url: String): String =
+        openNewTab(url, isPrivate = _uiState.value.activeTab?.isPrivate == true)
 
     /** Opens [url] in place when the active tab is still empty, otherwise in a new tab. */
     private fun openInEmptyOrNewTab(url: String) {
@@ -1606,7 +1690,7 @@ class BrowserViewModel(
         if (current.activeTab?.isNewTabPage == true) {
             navigatePane(current.activePaneIndex, url)
         } else {
-            openNewTab(url)
+            openInNewTabLikeActive(url)
         }
     }
 
@@ -1749,19 +1833,41 @@ class BrowserViewModel(
 
     fun removeHistoryEntry(url: String) {
         updateHistory { entries -> entries.filterNot { it.url == url } }
+        updateClosedTabs { tabs -> tabs.filterNot { it.url == url } }
         // What the user removes is gone from the device now, not when the store gets to it
         historyStore.flush()
+        closedTabStore.flush()
     }
 
     /**
-     * Forgets every page visited, and the site icons kept with them: an icon is kept under its
-     * site's address, so the icons left behind would still say where the user had been.
+     * Forgets every page visited, the closed tabs, and the site icons kept with them: an icon is
+     * kept under its site's address, so the icons left behind would still say where the user had
+     * been.
      */
     fun clearHistory() {
         updateHistory { emptyList() }
         historyStore.flush()
         siteIcons.clear()
         forgetDeclaredIcons()
+        forgetClosedTabs()
+    }
+
+    private fun forgetClosedTabs() {
+        _closedTabs.value = emptyList()
+        if (handedOver) return
+        closedTabStore.save(emptyList())
+        closedTabStore.flush()
+    }
+
+    /** Tabs closed while history is off can be reopened, but are never written to the device. */
+    private fun updateClosedTabs(change: (List<ClosedTab>) -> List<ClosedTab>) {
+        val updated = change(_closedTabs.value)
+        if (updated == _closedTabs.value) return
+        _closedTabs.value = updated
+        if (handedOver) return
+        closedTabStore.save(updated.filter { it.isSaved })
+        // The process may be killed at any time while the window is hidden
+        if (!windowShown) closedTabStore.flush()
     }
 
     /** Forgets which icons the sites visited named for themselves, here and on the device. */
@@ -1781,11 +1887,13 @@ class BrowserViewModel(
 
     /**
      * A tab showed a page ([shownUrl]) or learned its title. Only ordinary web pages are kept:
-     * the start page, the settings page, extension pages and other internal addresses are not.
+     * the start page, the settings page, extension pages and other internal addresses are not, and
+     * nothing from a private tab is.
      */
     private fun recordHistory(tabId: String, shownUrl: String?, title: String?) {
         if (!_uiState.value.settings.keepHistory) return
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        if (tab.isPrivate) return
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
             val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
@@ -1817,7 +1925,7 @@ class BrowserViewModel(
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
         val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) closeTab(tab.id)
+        if (tab.openedByPage && tab.id !in tabsWithContent) closeTab(tab.id, remember = false)
     }
 
     fun setSearchEngine(engine: SearchEngine) {
@@ -1840,7 +1948,7 @@ class BrowserViewModel(
                 selectTab(existing.id)
             }
             // An untouched start page becomes the settings page instead of being left behind
-            active != null && active.isNewTabPage && !active.canGoBack && !active.canGoForward ->
+            active != null && active.isUntouchedStartPage ->
                 showInternalPage(active.id, url)
             else -> openNewTab(url)
         }
@@ -1853,7 +1961,7 @@ class BrowserViewModel(
     fun openTerminal(target: TerminalTarget = TerminalTarget.Picker): String {
         val url = TerminalUrls.urlFor(target)
         val active = _uiState.value.activeTab
-        return if (active != null && active.isNewTabPage && !active.canGoBack && !active.canGoForward) {
+        return if (active != null && active.isUntouchedStartPage) {
             showInternalPage(active.id, url)
             active.id
         } else {
@@ -2189,13 +2297,18 @@ class BrowserViewModel(
     }
 
     /** A new tab. Unless told otherwise it asks for desktop or mobile sites as Settings say. */
-    private fun createTabModel(url: String, desktopMode: Boolean? = null): BrowserTab {
+    private fun createTabModel(url: String, desktopMode: Boolean? = null, isPrivate: Boolean = false): BrowserTab {
         return BrowserTab(
             id = idGenerator(),
             url = url,
-            desktopMode = desktopMode ?: _uiState.value.settings.desktopSiteByDefault
+            desktopMode = desktopMode ?: _uiState.value.settings.desktopSiteByDefault,
+            // The browser's own pages have nothing private about them, and Settings has one tab
+            isPrivate = isPrivate && !isInternalUrl(url)
         )
     }
+
+    private fun isPrivateTab(tabId: String?): Boolean =
+        tabId != null && _uiState.value.tabs.any { it.id == tabId && it.isPrivate }
 
     private fun isInternalUrl(url: String): Boolean =
         url.trim().startsWith(BrowserTab.INTERNAL_SCHEME, ignoreCase = true)
@@ -2211,7 +2324,8 @@ class BrowserViewModel(
             // session starts empty and the caller loads the address.
             initialUrl = if (tab.isInternalPage) "" else tab.url,
             desktopMode = tab.desktopMode,
-            listener = sessionListener
+            listener = sessionListener,
+            isPrivate = tab.isPrivate
         )
 
     private fun ensurePaneSlotsFilled(
@@ -2289,10 +2403,10 @@ class BrowserViewModel(
         }
     }
 
-    /** Saves the state, unless what is saved of it is the same as last time. */
+    /** Saves the state without its private tabs, unless what is saved of it is the same as last time. */
     private fun persistCurrentState() {
         if (handedOver) return
-        val state = _uiState.value
+        val state = _uiState.value.withoutPrivateTabs()
         val persisted = PersistedBrowserState(
             // For a version that only knows the first fixed layouts: the nearest one
             layoutMode = state.layoutMode?.takeUnless { it == LayoutMode.SPLIT_1_2 } ?: LayoutMode.GRID_2X2,

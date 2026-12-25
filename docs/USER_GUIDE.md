@@ -22,7 +22,7 @@ RemBrowse is a minimal, tiled web browser with Firefox extension support, built 
 * **Home** (optional, on by default) — goes to your home page, the start page unless you chose an address. See [The Home button](#the-home-button).
 * **Address bar** — type an address (`github.com`, `localhost:3000`, `about:config`) or a search and press Enter. Searches use Google unless you choose another engine in Settings. Clicking into the bar selects the whole address, ready to replace; click again to place the cursor, double-click a word to select it (it stops at dots, slashes and hyphens, so double-clicking `example` in `www.example.com` selects just `example`), drag to select part of the address, or triple-click to select all of it. Right-click the bar for **Cut**, **Copy**, **Paste**, **Paste and go** and **Select all**. All of this works the same with a mouse and with the touchpad. Suggestions open as you type (see [Address suggestions](#address-suggestions)). Esc cancels the edit. After Enter or Esc, keyboard focus moves to the page. The bar shows the address of the page on screen. One you typed shows at once, and gives way again if no page comes of it (a file to download, say). A lock means the connection is verified secure; an open red lock means it is not.
 * **Star** — bookmarks the current page.
-* **More (⋯)** — new tab, new terminal, close tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, clear cookies and site data for the site you are on (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)), keyboard shortcuts (with a keyboard attached), settings. A row that is also a command in the command palette has the icon the palette shows for it.
+* **More (⋯)** — new tab, new private tab, new terminal, close tab, reopen closed tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, clear cookies and site data for the site you are on (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)), keyboard shortcuts (with a keyboard attached), settings. A row that is also a command in the command palette has the icon the palette shows for it.
 * **Split** — opens the current tab beside another one. While a split is open the button is filled, and its menu holds the split's controls.
 
 ### The expanded tab rail
@@ -136,7 +136,7 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**.
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**.
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
 * **A video** also has **Picture-in-picture**, where the device can do it; see [Picture-in-picture](#picture-in-picture).
 * **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address**, **Find in page** and **Print…**.
@@ -157,7 +157,7 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 
 ## 4. Tabs
 
-* **Tab switcher**: select **Tab switcher** under the menu button at the top of the rail (or the tab counter). Type to filter by title or address, press Enter to open the first match, select a card to switch to it, or use **×** on a card to close it. Right-click or long-press a card for **Close tab** and **Close other tabs** (the tabs on screen stay), or middle-click it to close it.
+* **Tab switcher**: select **Tab switcher** under the menu button at the top of the rail (or the tab counter). Type to filter by title or address, press Enter to open the first match, select a card to switch to it, or use **×** on a card to close it. Right-click or long-press a card for **Close tab**, **Close other tabs** (the tabs on screen stay) and **Reopen closed tab**, or middle-click it to close it.
 * `Ctrl+Tab` / `Ctrl+Shift+Tab` move to the next or previous tab.
 * Tabs in the background keep running at a slower pace, as in a desktop browser, so a chat or mail app open in another tab keeps working (and Telegram open in several tabs no longer hangs). They stop drawing until you show them again. When Android closes a background tab to free memory, it is reloaded when you return to it, and tabs are restored after a restart.
 * While RemBrowse is minimised its pages keep running as long as it is the last app you used; once you use other apps, Android pauses RemBrowse until you come back. To keep the pages on screen running while you use other apps, turn on **Settings → Tabs → In the background → Keep pages running in the background** (off by default, as it uses more battery). A notification, "RemBrowse: pages kept running", shows while it is at work; tapping it brings RemBrowse back. Tabs that weren't on screen pause as before.
@@ -168,6 +168,25 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 * Your extensions run in a process of their own. If Android keeps ending it, for example to free memory while RemBrowse is in the background, RemBrowse starts it again as soon as you come back, or after a few seconds if you are using RemBrowse at the time, so a VPN or ad blocker carries on. If it keeps stopping while you are using RemBrowse, it waits longer before each try (up to half an hour) until it stays up.
 * **Site icons**: tabs, pinned sites, bookmarks and History show each site's icon: the one the site names for itself in its pages, sharp at the rail's size where the site has one, or else its `/favicon.ico`, or its first letter when neither loads. A pinned site shows the icon its pages name once you have visited the site. Sites whose only icon is an SVG drawing show their `/favicon.ico` or letter, as RemBrowse can't draw SVG icons. Icons are fetched through the browser engine without your cookies for that site, and never from your device or home network for a site on the internet.
 * Each site's pages run in a process of their own, as in desktop Firefox and Chrome, so a page can't read another site's data through attacks such as Spectre. With several sites open, as in a split view, this takes more memory.
+
+### Reopening a closed tab
+
+`Alt+Shift+T`, **More → Reopen closed tab**, the command palette (`reopen`) or a tab's own menu brings back the tab you closed last, at its old place, and loads its address again. Do it again for the one before that, so **Close other tabs** can be undone one tab at a time. What you had typed in the page and its Back history don't come back.
+
+* The last 25 are remembered, also after a restart. **Settings → History** lists the latest five under **Recently closed**; select one to open it again.
+* A terminal on a host is remembered too, and connects again when you reopen it. Start pages, settings pages and private tabs are not remembered.
+* **Clear history** empties the list, and removing a page from the history removes its closed tabs. With **Keep browsing history** off, closed tabs can be reopened until RemBrowse closes, but nothing is written down.
+
+### Private tabs
+
+`Ctrl+Shift+N`, **More → New private tab**, the command palette (`private`) or **Open link in private tab** in a link's menu opens a private tab. In a terminal `Ctrl+Shift+N` opens an ordinary tab, as before. A crossed-out eye and the word "Private" mark it in the address bar and the tab switcher (a phone's address bar shows the eye alone, to leave room for the site's name); the rail shows the eye, and the word when it is expanded. Pages a private tab opens are private too.
+
+* **What RemBrowse doesn't keep**: the tab's address and title are left out of the history and its suggestions, closed tabs, saved tabs, sync, Continue On and the site icons kept on the device. Cookies and other site data are kept apart from your other tabs, so you start signed out, and are gone when you close the last private tab. Private tabs don't come back after a restart.
+* **Permissions**: private pages can't use the camera, the microphone or your location, or show notifications.
+* **What stays**: files you download (they leave the downloads list when the last private tab closes, but the files stay in Downloads), bookmarks you make, and anything you share or send to another device yourself.
+* **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
+* Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is open.
+* **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions).
 
 ---
 
@@ -242,7 +261,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, close tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), bookmarks, history, downloads, extensions, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), bookmarks, history, downloads, extensions, keyboard shortcuts, settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -294,10 +313,10 @@ Back, reload and bookmark do nothing on the settings page. Typing a web address 
 
 * **Open a page**: select it, or middle-click it. It opens in a new tab. Right-click or long-press it for **Open** and **Remove from history**.
 * **Search**: type in **Search history**; pages whose title or address contain every word you type are listed.
-* **Remove one page**: its **×** button. **Clear history** removes everything, after asking, together with the site icons kept on this device and which icons sites named for themselves.
+* **Remove one page**: its **×** button. **Clear history** removes everything, after asking, together with the recently closed tabs, the site icons kept on this device and which icons sites named for themselves.
 * **Stop recording**: turn off **Keep browsing history**. What is already listed stays until you clear it. While it is off, the site icons kept from the last time are deleted each time RemBrowse starts.
 
-The start page, RemBrowse's own pages and extension pages are never recorded. History is kept only on this device.
+Private tabs, the start page, RemBrowse's own pages and extension pages are never recorded. History is kept only on this device.
 
 ### Updates
 
@@ -342,7 +361,9 @@ Enabled extensions with a toolbar button appear at the bottom of the tab rail, w
 
 **Tabs from extensions.** An extension may open tabs, bring one to the front, give it a new address and close it, as in Firefox. A tab an extension closes goes as if you had closed it.
 
-**VPN and proxy extensions.** Extensions such as Proton VPN work by taking control of the browser's proxy setting. Firefox's engine refuses that on Android; RemBrowse ships the engine with that refusal removed, so these extensions can connect. Extensions are also allowed in private browsing, which Firefox requires for this: RemBrowse has no private windows, so the permission exposes nothing, and an extension's "allow in private windows" hint can be ignored. Site and add-on icons are fetched through the browser engine's own network stack, as pages are, without your cookies for that site; notification icons are still fetched by RemBrowse itself.
+**VPN and proxy extensions.** Extensions such as Proton VPN work by taking control of the browser's proxy setting. Firefox's engine refuses that on Android; RemBrowse ships the engine with that refusal removed, so these extensions can connect. Firefox also requires that they are allowed in private tabs, so RemBrowse allows it for them from the start (see below). Site and add-on icons are fetched through the browser engine's own network stack, as pages are, without your cookies for that site; notification icons are still fetched by RemBrowse itself.
+
+**In private tabs.** uBlock Origin works in private tabs from the start, and so do VPN and proxy extensions, as a private tab would otherwise go round the VPN. So does AdGuard AdBlocker, for those who still use it. Other extensions don't, because they could remember or send what they see there; on a private page their buttons are off and say so. With a private tab on screen, a tab opened by an extension that works there is private too. To change it, use **Works in private tabs** under the extension in **Installed**. An extension that was allowed automatically by an earlier version is set to this once; your own choice is kept after that.
 
 **Updates.** Add-ons keep themselves up to date, as in desktop Firefox. Shortly after RemBrowse starts, if a day has passed since the last check or RemBrowse itself was updated since then (the first start after an update always checks), and then once a day while it keeps running, every add-on you installed (on or off) is checked on addons.mozilla.org and a newer version is installed. Nothing is checked while RemBrowse is closed; without a connection, the check waits until there is one. RemBrowse's own built-in helpers come with the app and are never checked.
 
@@ -378,7 +399,7 @@ Good to know:
 * A download that receives nothing for 30 seconds is treated as failed.
 * A link that opens an empty tab only to hand over a file has that tab closed once the download is over.
 
-**Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts. Uploading a whole folder is not supported yet.
+**Uploading files.** A page's upload button (Google Drive, Proton Drive, X…) opens the system file picker. Pick one file, or several when the page allows it; the picker shows the kinds of file the page accepts. Cancelling sends nothing. RemBrowse hands the page a private copy of each file, which is removed the next time the browser starts, or for a private tab when the last private tab closes. Uploading a whole folder is not supported yet.
 
 
 ---
@@ -462,8 +483,10 @@ Some requests are answered without asking: sites may keep their data on the devi
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl + T` | New tab |
+| `Ctrl + Shift + N` | New private tab |
 | `Ctrl + Shift + T` | New terminal |
 | `Ctrl + W` | Close tab |
+| `Alt + Shift + T` | Reopen closed tab |
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
 | `Ctrl + L` or `Alt + D` | Focus the address bar |
 | `Ctrl + G` | Go to address (a popup over the page) |

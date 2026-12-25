@@ -59,6 +59,7 @@ data class PageContextMenu(
 /** What a page's context menu can do. */
 enum class PageMenuAction {
     OPEN_LINK_IN_NEW_TAB,
+    OPEN_LINK_IN_PRIVATE_TAB,
     OPEN_LINK_IN_SPLIT,
     COPY_LINK,
     COPY_LINK_TEXT,
@@ -106,6 +107,8 @@ fun pageMenuSections(
     val link = buildList {
         if (menu.openableLinkUrl != null) {
             add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_NEW_TAB))
+            // From a private tab the row above already opens one
+            if (tab?.isPrivate != true) add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB))
             if (canSplit) add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_SPLIT))
         }
         if (menu.copyableLinkUrl != null) add(PageMenuEntry(PageMenuAction.COPY_LINK))

@@ -123,7 +123,8 @@ class ExtensionsPanelActions(
     val onOpenAction: (String) -> Unit,
     val onClearMessages: () -> Unit,
     val onSetUpdateAddonsAutomatically: (Boolean) -> Unit = {},
-    val onCheckForAddonUpdates: () -> Unit = {}
+    val onCheckForAddonUpdates: () -> Unit = {},
+    val onSetWorksInPrivateTabs: (String, Boolean) -> Unit = { _, _ -> }
 )
 
 /**
@@ -188,6 +189,7 @@ fun ExtensionsPanel(
                     onSetUpdateAddonsAutomatically = actions.onSetUpdateAddonsAutomatically,
                     onCheckForAddonUpdates = actions.onCheckForAddonUpdates,
                     onSetEnabled = actions.onSetEnabled,
+                    onSetWorksInPrivateTabs = actions.onSetWorksInPrivateTabs,
                     onUninstall = actions.onUninstall,
                     onOpenAction = actions.onOpenAction,
                     onGoToDiscover = { actions.onSelectTab(ExtensionsTab.DISCOVER_AMO) }
@@ -338,6 +340,7 @@ private fun InstalledExtensionsList(
     onSetUpdateAddonsAutomatically: (Boolean) -> Unit,
     onCheckForAddonUpdates: () -> Unit,
     onSetEnabled: (String, Boolean) -> Unit,
+    onSetWorksInPrivateTabs: (String, Boolean) -> Unit,
     onUninstall: (String) -> Unit,
     onOpenAction: (String) -> Unit,
     onGoToDiscover: () -> Unit
@@ -365,7 +368,7 @@ private fun InstalledExtensionsList(
             )
         }
         items(extensions, key = { it.id }) { ext ->
-            ListCard {
+            ListCard { Column {
                 Row(
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -397,7 +400,12 @@ private fun InstalledExtensionsList(
                     if (ext.hasBrowserAction && ext.enabled) {
                         RemIconButton(
                             icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                            label = "Open ${ext.name}",
+                            label = if (ext.isKeptFromPage) {
+                                "Open ${ext.name}: ${KEPT_FROM_PRIVATE_TABS.replaceFirstChar(Char::lowercase)}"
+                            } else {
+                                "Open ${ext.name}"
+                            },
+                            enabled = !ext.isKeptFromPage,
                             onClick = { onOpenAction(ext.id) }
                         )
                     }
@@ -419,7 +427,10 @@ private fun InstalledExtensionsList(
                         onClick = { pendingRemoval = ext }
                     )
                 }
-            }
+                if (ext.enabled && ext.canWorkInPrivateTabs) {
+                    PrivateAccessRow(ext, onChange = { onSetWorksInPrivateTabs(ext.id, it) })
+                }
+            } }
         }
     }
 
@@ -449,6 +460,37 @@ private fun InstalledExtensionsList(
             dismissButton = {
                 TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+/** Whether [ext] works in private tabs: the whole row switches it. */
+@Composable
+private fun PrivateAccessRow(ext: InstalledExtension, onChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = ext.worksInPrivateTabs, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp)
+            .testTag("extension_private_${ext.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Works in private tabs",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = ext.worksInPrivateTabs,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = colors.primaryContainer,
+                checkedThumbColor = colors.onPrimaryContainer,
+                checkedBorderColor = colors.primaryContainer
+            )
         )
     }
 }

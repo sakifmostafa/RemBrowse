@@ -27,8 +27,11 @@ private const val TAG = "ImageClipboard"
 
 /** Puts a picture from a page on the clipboard (the page menu's Copy image). */
 fun interface ImageClipboard {
-    /** Copies the picture at [url] (http(s) or a `data:` address), shown on the page at [pageUrl]. */
-    fun copyImage(url: String, pageUrl: String?)
+    /**
+     * Copies the picture at [url] (http(s) or a `data:` address), shown on the page at [pageUrl].
+     * For a private tab ([isPrivate]) it is fetched with that tab's cookies and not cached.
+     */
+    fun copyImage(url: String, pageUrl: String?, isPrivate: Boolean)
 }
 
 /** Puts a screenshot of the window on the clipboard, for pasting into a page or another app. */
@@ -403,7 +406,7 @@ class GeckoImageClipboard(context: Context, runtime: GeckoRuntime) : ImageClipbo
     override fun copyPageImage(base64: String, onDone: (Boolean) -> Unit) =
         pageImages.copyPageImage(base64, onDone)
 
-    override fun copyImage(url: String, pageUrl: String?) {
+    override fun copyImage(url: String, pageUrl: String?, isPrivate: Boolean) {
         ClipboardImages.fromDataUrl(url)?.let { image ->
             Thread({ finish(image) }, "copy-image").start()
             return
@@ -416,7 +419,8 @@ class GeckoImageClipboard(context: Context, runtime: GeckoRuntime) : ImageClipbo
             .header("Accept", "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5")
             .apply { pageUrl?.let { referrer(it) } }
             .build()
-        executor.fetch(request).accept({ response ->
+        val flags = if (isPrivate) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
+        executor.fetch(request, flags).accept({ response ->
             if (response == null) {
                 failed(null)
                 return@accept

@@ -5,9 +5,15 @@ import android.view.KeyEvent
 enum class BrowserShortcut {
     NEW_TAB,
 
+    /** Ctrl+Shift+N, as in Chrome. In a terminal those keys are the shell window's "new tab". */
+    NEW_PRIVATE_TAB,
+
     /** A new terminal tab (Ctrl+Shift+T everywhere, as in terminal apps). */
     NEW_TERMINAL,
     CLOSE_TAB,
+
+    /** Alt+Shift+T: Ctrl+Shift+T, which other browsers use, opens a terminal here. */
+    REOPEN_CLOSED_TAB,
     FOCUS_ADDRESS_BAR,
     RELOAD,
     BACK,
@@ -118,8 +124,17 @@ object KeyboardShortcuts {
     val HELP_GROUPS: List<Pair<String, List<ShortcutHelp>>> = listOf(
         "Tabs" to listOf(
             ShortcutHelp("New tab", KeyEvent.KEYCODE_T, shortcut = BrowserShortcut.NEW_TAB),
+            ShortcutHelp("New private tab", KeyEvent.KEYCODE_N, shift = true, shortcut = BrowserShortcut.NEW_PRIVATE_TAB),
             ShortcutHelp("New terminal", KeyEvent.KEYCODE_T, shift = true, shortcut = BrowserShortcut.NEW_TERMINAL),
             ShortcutHelp("Close tab", KeyEvent.KEYCODE_W, shortcut = BrowserShortcut.CLOSE_TAB),
+            ShortcutHelp(
+                "Reopen closed tab",
+                KeyEvent.KEYCODE_T,
+                ctrl = false,
+                shift = true,
+                alt = true,
+                shortcut = BrowserShortcut.REOPEN_CLOSED_TAB
+            ),
             ShortcutHelp("Next tab", KeyEvent.KEYCODE_TAB, shortcut = BrowserShortcut.NEXT_TAB),
             ShortcutHelp("Previous tab", KeyEvent.KEYCODE_TAB, shift = true, shortcut = BrowserShortcut.PREVIOUS_TAB)
         ),
@@ -239,7 +254,7 @@ object KeyboardShortcuts {
      * tab, Back, Reload, a layout...).
      */
     fun placesFocus(shortcut: BrowserShortcut): Boolean = when (shortcut) {
-        BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
+        BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
         BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.GO_TO_ADDRESS, BrowserShortcut.FIND_IN_PAGE,
         BrowserShortcut.FIND_NEXT, BrowserShortcut.FIND_PREVIOUS, BrowserShortcut.PRINT,
         BrowserShortcut.SCREENSHOT -> true
@@ -292,6 +307,8 @@ object KeyboardShortcuts {
             }
         }
 
+        if (alt && shift && !ctrl) return if (keyCode == KeyEvent.KEYCODE_T) BrowserShortcut.REOPEN_CLOSED_TAB else null
+
         if (!ctrl || alt) return null
 
         if (keyCode == KeyEvent.KEYCODE_TAB) {
@@ -304,6 +321,7 @@ object KeyboardShortcuts {
         }
         // A new terminal, as in terminal apps: the same keys inside a terminal and out
         if (keyCode == KeyEvent.KEYCODE_T && shift) return BrowserShortcut.NEW_TERMINAL
+        if (keyCode == KeyEvent.KEYCODE_N && shift) return BrowserShortcut.NEW_PRIVATE_TAB
         // Other Ctrl+Shift+<key> combinations belong to the page or the system, not to us.
         if (shift) return null
 

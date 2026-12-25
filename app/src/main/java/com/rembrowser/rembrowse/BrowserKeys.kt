@@ -311,6 +311,12 @@ internal class BrowserKeys(
                 browser.openNewTab()
                 chrome.focusAddressBar()
             }
+            BrowserShortcut.NEW_PRIVATE_TAB -> {
+                chrome.showTabSwitcher = false
+                browser.openNewTab(isPrivate = true)
+                chrome.focusAddressBar()
+            }
+            BrowserShortcut.REOPEN_CLOSED_TAB -> browser.reopenClosedTab()
             BrowserShortcut.NEW_TERMINAL -> {
                 // Opens on the host picker, as More -> New terminal does
                 chrome.showTabSwitcher = false

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
@@ -94,6 +95,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -181,6 +183,9 @@ fun BrowserTopBar(
     /** Puts the screenshot overlay up (Ctrl+Alt+S). */
     onTakeScreenshot: () -> Unit = {},
     onNewTerminal: () -> Unit = {},
+    onNewPrivateTab: () -> Unit = {},
+    /** Opens the tab closed last again; null while there is none. */
+    onReopenClosedTab: (() -> Unit)? = null,
     /** Opens the system's Keyboard Shortcuts sheet; offered in More only with a keyboard attached. */
     onShowKeyboardShortcuts: () -> Unit = {},
     /** What the unfocused address bar shows instead of the address (a terminal's `ssh user@host`). */
@@ -324,6 +329,8 @@ fun BrowserTopBar(
                 extensions = installedExtensions.filter { it.enabled && it.hasBrowserAction },
                 onNewTab = onNewTab,
                 onNewTerminal = onNewTerminal,
+                onNewPrivateTab = onNewPrivateTab,
+                onReopenClosedTab = onReopenClosedTab,
                 onCloseActiveTab = onCloseActiveTab,
                 onOpenCommandPalette = onOpenCommandPalette,
                 onOpenBookmarks = onOpenBookmarks,
@@ -501,6 +508,7 @@ private fun AddressPill(
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
+    var fieldWidth by remember { mutableStateOf(0) }
 
     LaunchedEffect(isFocused) {
         if (!isFocused) {
@@ -518,6 +526,16 @@ private fun AddressPill(
             // Focused (the short form giving way to the full address), the selection stays
             value = if (isFocused) value.withTextKeepingSelection(shown) else unfocused(shown)
         }
+    }
+
+    // A text field scrolls to its caret only when the caret moves, not when the field gets narrower
+    // (a private tab's sign beside it), which would cut the end of the site: move it and back
+    LaunchedEffect(fieldWidth) {
+        if (isFocused || site.isNullOrEmpty() || value.text != site) return@LaunchedEffect
+        val moved = value.copy(selection = TextRange(site.length - 1))
+        value = moved
+        withFrameNanos { }
+        if (value == moved) value = unfocused(site)
     }
 
     // Focus selects the whole address, as in desktop browsers, but only once the press that gave
@@ -599,8 +617,15 @@ private fun AddressPill(
             .padding(start = AddressPillPadding, end = if (showTranslate) 0.dp else AddressPillPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // On a phone the sign alone, closer to its neighbours: the room is the site's name's, which
+        // says where you are
+        val isPrivate = activeTab?.isPrivate == true
+        if (isPrivate) {
+            PrivateMark(showWord = !compact, color = colors.onSurface)
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 10.dp))
+        }
         AddressStatusIcon(activeTab = activeTab, isEditing = isFocused)
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(if (isPrivate && compact) 6.dp else 10.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             // The TextFieldState BasicTextField replaces this one; moving to it is a change of its own
             @Suppress("DEPRECATION")
@@ -642,6 +667,7 @@ private fun AddressPill(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { fieldWidth = it.width }
                     .testTag("omnibox_input")
                     .semantics { contentDescription = "Address and search bar" }
                     .focusRequester(focusRequester)
@@ -943,6 +969,8 @@ private fun MoreMenu(
     extensions: List<InstalledExtension>,
     onNewTab: () -> Unit,
     onNewTerminal: () -> Unit,
+    onNewPrivateTab: () -> Unit,
+    onReopenClosedTab: (() -> Unit)?,
     onCloseActiveTab: () -> Unit,
     onOpenCommandPalette: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -1029,6 +1057,13 @@ private fun MoreMenu(
             modifier = Modifier.testTag("menu_new_tab")
         )
         RemMenuItem(
+            text = { Text("New private tab") },
+            leadingIcon = { MenuIcon(PrivateTabIcon) },
+            trailingIcon = hint("Ctrl+Shift+N"),
+            onClick = run(onNewPrivateTab),
+            modifier = Modifier.testTag("menu_new_private_tab")
+        )
+        RemMenuItem(
             text = { Text("New terminal") },
             leadingIcon = { MenuIcon(Icons.Outlined.Terminal) },
             trailingIcon = hint("Ctrl+Shift+T"),
@@ -1040,6 +1075,14 @@ private fun MoreMenu(
             leadingIcon = { MenuIcon(Icons.Outlined.Close) },
             trailingIcon = hint("Ctrl+W"),
             onClick = run(onCloseActiveTab)
+        )
+        RemMenuItem(
+            text = { Text("Reopen closed tab") },
+            leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.Undo) },
+            trailingIcon = hint("Alt+Shift+T"),
+            enabled = onReopenClosedTab != null,
+            onClick = run { onReopenClosedTab?.invoke() },
+            modifier = Modifier.testTag("menu_reopen_closed_tab")
         )
         RemMenuItem(
             text = { Text("Command palette") },

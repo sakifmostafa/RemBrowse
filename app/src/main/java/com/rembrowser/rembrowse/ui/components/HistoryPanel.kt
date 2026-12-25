@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.time.Instant
@@ -48,12 +49,18 @@ import java.util.Locale
 data class HistoryActions(
     val onOpen: (url: String) -> Unit,
     val onRemove: (url: String) -> Unit,
-    val onClear: () -> Unit
+    val onClear: () -> Unit,
+    /** Opens the closed tab with this id again. */
+    val onReopen: (closedTabId: String) -> Unit = {}
 )
+
+/** How many closed tabs are listed: the ones most likely wanted, without pushing the pages down a phone's screen. */
+internal const val MAX_CLOSED_TABS_SHOWN = 5
 
 /**
  * The browsing history: a search box, then the pages visited, most recent first, under a
- * heading for each day. Selecting a page opens it; each can be removed, or all cleared.
+ * heading for each day. Selecting a page opens it; each can be removed, or all cleared. While
+ * nothing is searched for, the tabs closed last come first, to open again.
  */
 @Composable
 fun HistoryPanel(
@@ -62,13 +69,15 @@ fun HistoryPanel(
     actions: HistoryActions,
     modifier: Modifier = Modifier,
     zone: ZoneId = ZoneId.systemDefault(),
-    today: LocalDate = LocalDate.now(zone)
+    today: LocalDate = LocalDate.now(zone),
+    closedTabs: List<ClosedTab> = emptyList()
 ) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
     val shown = remember(entries, query) { filterHistory(entries, query) }
     val groups = remember(shown, zone) { groupByDay(shown, zone) }
+    val closed = if (query.isBlank()) closedTabs.take(MAX_CLOSED_TABS_SHOWN) else emptyList()
 
     Column(modifier = modifier.testTag("history_panel")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -85,28 +94,26 @@ fun HistoryPanel(
             Spacer(modifier = Modifier.width(8.dp))
             TextButton(
                 onClick = { confirmClear = true },
-                enabled = entries.isNotEmpty(),
+                enabled = entries.isNotEmpty() || closedTabs.isNotEmpty(),
                 modifier = Modifier.testTag("history_clear")
             ) { Text("Clear history") }
         }
         Spacer(modifier = Modifier.padding(top = 8.dp))
 
         when {
-            entries.isEmpty() -> EmptyHistoryText(
-                if (keepHistory) "Pages you visit will be listed here." else "Browsing history is off."
-            )
-            shown.isEmpty() -> EmptyHistoryText("No pages match “${query.trim()}”.")
+            entries.isEmpty() && closed.isEmpty() -> EmptyHistoryText(noHistoryText(keepHistory))
+            shown.isEmpty() && closed.isEmpty() -> EmptyHistoryText("No pages match “${query.trim()}”.")
             else -> LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                if (closed.isNotEmpty()) {
+                    item(key = "closed-heading") { HistoryHeading("Recently closed") }
+                    items(closed, key = { "closed-${it.id}" }) { tab ->
+                        ClosedTabRow(tab, onReopen = { actions.onReopen(tab.id) })
+                    }
+                    if (entries.isEmpty()) item(key = "no-history") { EmptyHistoryText(noHistoryText(keepHistory)) }
+                }
                 groups.forEach { (day, dayEntries) ->
                     item(key = "day-$day") {
-                        Text(
-                            text = dayLabel(day, today),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.primary,
-                            modifier = Modifier
-                                .padding(top = 16.dp, bottom = 4.dp)
-                                .semantics { heading() }
-                        )
+                        HistoryHeading(dayLabel(day, today))
                     }
                     items(dayEntries, key = { "entry-${it.url}" }) { entry ->
                         HistoryRow(
@@ -126,13 +133,13 @@ fun HistoryPanel(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear browsing history?") },
             text = {
-                Text(
-                    if (entries.size == 1) {
-                        "The 1 page in your history will be removed. This can't be undone."
-                    } else {
-                        "All ${entries.size} pages in your history will be removed. This can't be undone."
-                    }
-                )
+                val what = when {
+                    entries.isEmpty() -> "The list of recently closed tabs"
+                    entries.size == 1 -> "The 1 page in your history"
+                    else -> "All ${entries.size} pages in your history"
+                }
+                val closedToo = if (entries.isNotEmpty() && closedTabs.isNotEmpty()) " So will the list of recently closed tabs." else ""
+                Text("$what will be removed.$closedToo This can't be undone.")
             },
             confirmButton = {
                 PrimaryDialogButton(label = "Clear", onClick = {
@@ -141,6 +148,49 @@ fun HistoryPanel(
                 })
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+private fun noHistoryText(keepHistory: Boolean) =
+    if (keepHistory) "Pages you visit will be listed here." else "Browsing history is off."
+
+@Composable
+private fun HistoryHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(top = 16.dp, bottom = 4.dp)
+            .semantics { heading() }
+    )
+}
+
+/** A tab closed lately. Selecting it opens it again, at its old place among the tabs. */
+@Composable
+private fun ClosedTabRow(tab: ClosedTab, onReopen: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(
+                interactionSource = null,
+                indication = ripple(focusRingShape = MaterialTheme.shapes.small),
+                onClickLabel = "Open again",
+                onClick = onReopen
+            )
+            .padding(start = 4.dp, end = 12.dp)
+            .testTag("closed_tab_${tab.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SiteIcon(url = tab.url, title = tab.displayTitle)
+        Text(
+            text = tab.displayTitle,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
