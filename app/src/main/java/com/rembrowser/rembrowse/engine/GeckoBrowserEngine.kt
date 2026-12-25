@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ArrivedPageListener
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.ExperimentalGeckoViewApi
@@ -153,6 +154,9 @@ class GeckoSessionHandle(
     /** The page the tab is on, as opposed to one it was only sent to. */
     internal val page = TabPage()
 
+    /** Made with the handle, so before the session gets the delegate that asks it what arrived. */
+    internal val arrivals = ArrivedPageListener(session)
+
     /**
      * True for a session created on behalf of `window.open` / `target=_blank` / `tabs.create`.
      * GeckoView insists on opening those itself, so we must not open or load them first.
@@ -181,10 +185,11 @@ class GeckoSessionHandle(
                 startAgain { goOnTo(url) }
             } else {
                 page.sentTo(url)
-                if (url != BrowserTab.NEW_TAB_URL) reportLoading()
+                reportLoading(url)
                 whenOpen {
                     leavingPage()
-                    session.loadUri(url)
+                    val flags = if (page.needsFreshLoad(url)) GeckoSession.LOAD_FLAGS_BYPASS_CACHE else GeckoSession.LOAD_FLAGS_NONE
+                    session.load(GeckoSession.Loader().uri(url).flags(flags))
                 }
             }
         }
@@ -283,24 +288,12 @@ class GeckoSessionHandle(
         reportAddress(url, title = pageTitle, isSecure = page.isSecure)
     }
 
-    /** The page shown, taken for an error page until now, is a page after all: the user has just come to it. */
-    internal fun reportProven() {
-        if (!page.isAtAddress) return
-        listener.onSessionUpdated(
-            tabId,
-            SessionNavigationUpdate(
-                url = page.address,
-                title = pageTitle.orEmpty(),
-                // Said of its error page: not any more
-                isLoading = page.isLoading,
-                isSecure = page.isSecure
-            )
-        )
-    }
-
-    /** The user sends the tab on, or has its page loaded again. The engine tells when that starts, but not always. */
-    private fun reportLoading() {
-        if (!page.reportsNextStart) {
+    /**
+     * The tab is about to load [url], or its page again. The engine tells when that starts, but not
+     * always. A blank page is there at once: a new tab would only flash as loading.
+     */
+    internal fun reportLoading(url: String? = null) {
+        if (!page.reportsNextStart && url != BrowserTab.NEW_TAB_URL) {
             listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = true, progress = 10))
         }
     }
@@ -721,7 +714,7 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank() && !handle.window.isOwnBlankPage(url, handle.page.target)) {
-                    val isOther = handle.page.arrived(url)
+                    val isOther = handle.page.arrived(url, handle.arrivals.last)
                     if (isOther) handle.lastTitle = null
                     handle.window.pageChanged()
                     listener.onSessionUpdated(
@@ -749,6 +742,20 @@ class GeckoBrowserEngine(
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoForward = canGoForward))
             }
 
+            // Asked before every load but those through the history, the app's own included. The
+            // answer is always yes. What counts is that one is about to begin: after an error page
+            // it had kept, the engine reports no start of it.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
+                    handle.page.begins(request.uri)
+                    handle.reportLoading(request.uri)
+                }
+                return null
+            }
+
             override fun onNewSession(
                 session: GeckoSession,
                 uri: String
@@ -765,7 +772,7 @@ class GeckoBrowserEngine(
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri.orEmpty()
-                handle.page.failed(failed)
+                handle.page.failed()
                 // An upgraded address asked for again fails like any other: see HttpsUpgrades
                 if (error.code == WebRequestError.ERROR_HTTPS_ONLY ||
                     httpsOnly && HttpsUpgrades.couldBeForWantOfHttps(error.code) && upgrades.wasUpgraded(tabId, failed)
@@ -810,9 +817,7 @@ class GeckoBrowserEngine(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 handle.lastTitle = title
-                if (handle.page.titled(title.orEmpty())) {
-                    handle.reportProven()
-                } else if (handle.pageTitle != null && handle.page.isAtAddress) {
+                if (handle.pageTitle != null && handle.page.isAtAddress) {
                     listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title))
                 }
             }
@@ -937,7 +942,6 @@ class GeckoBrowserEngine(
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 handle.window.pageStopped()
-                if (success && handle.page.loaded()) handle.reportProven()
                 // Whether it was a success says nothing of a page: that a file came is one, too
                 handle.page.stopped()?.let(handle::reportStayed)
                 handle.awaitErrorPage()
@@ -956,16 +960,12 @@ class GeckoBrowserEngine(
                 session: GeckoSession,
                 securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
-                val isOther = handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
                 // Said of every new page, and of none that only moved within itself
                 handle.atNewPage()
                 if (securityInfo.isSecure) upgrades.loadedSecurely(tabId, securityInfo.origin.orEmpty())
-                if (isOther) handle.lastTitle = null
                 if (!handle.page.isAtAddress) return
-                listener.onSessionUpdated(
-                    tabId,
-                    SessionNavigationUpdate(title = "".takeIf { isOther }, isSecure = handle.page.isSecure)
-                )
+                listener.onSessionUpdated(tabId, SessionNavigationUpdate(isSecure = handle.page.isSecure))
             }
 
             override fun onSessionStateChange(
