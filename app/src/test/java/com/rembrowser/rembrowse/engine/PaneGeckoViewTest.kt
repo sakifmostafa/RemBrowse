@@ -268,6 +268,25 @@ class PaneGeckoViewTest {
         heard.clear()
         press(KeyEvent.KEYCODE_ENTER)
         assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to false), heard)
+
+        // Shift+Tab goes from the text box to a link, and Shift is let go there
+        fun physical(action: Int, code: Int, meta: Int = 0) {
+            val event = KeyEvent(0, 0, action, code, 0, meta, KeyCharacterMap.BUILT_IN_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            if (!keys.beforeIme(event, view)) {
+                if (action == KeyEvent.ACTION_DOWN) view.onKeyDown(code, event) else view.onKeyUp(code, event)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, shift)
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        ReflectionHelpers.setField(input, "mIMEState", 0)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, shift)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+        heard.clear()
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_TAB to false, KeyEvent.KEYCODE_ENTER to false), heard)
         view.releaseSession()
     }
 

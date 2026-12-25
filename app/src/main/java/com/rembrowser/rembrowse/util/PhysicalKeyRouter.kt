@@ -14,6 +14,9 @@ interface PageKeyTarget {
     val losesWhatKeyboardAppTypes: Boolean
         get() = false
 
+    /** Before each key pressed on the page: a Shift or an Alt it comes without isn't held any more, whatever the page noted. */
+    fun forgetModifiersLetGo(key: KeyEvent) = Unit
+
     /** An accent typed with a dead key waits in the keyboard app for its letter, so that one has to go there, too. */
     fun accentWaitsInKeyboardApp() = Unit
 
@@ -64,6 +67,7 @@ class PhysicalKeyRouter {
         if (event.repeatCount > 0) return taken[event.keyCode]?.sendKeyPastKeyboardApp(event) ?: false
         val page = focusedPage ?: return false
         if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
+        page.forgetModifiersLetGo(event)
         if (PhysicalTyping.isAccent(event.unicodeChar)) page.accentWaitsInKeyboardApp()
         val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
             page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))

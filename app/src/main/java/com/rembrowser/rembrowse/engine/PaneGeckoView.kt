@@ -22,6 +22,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.forgetModifiersLetGo
 import org.mozilla.geckoview.isTextBoxCutOff
 import org.mozilla.geckoview.sendKeyToWindow
 import org.mozilla.geckoview.tellKeyboardHeight
@@ -244,6 +245,10 @@ class PaneGeckoView(
 
     override fun accentWaitsInKeyboardApp() {
         keyboardAppBackAt = 0
+    }
+
+    override fun forgetModifiersLetGo(key: KeyEvent) {
+        session?.forgetModifiersLetGo(key)
     }
 
     private var keyboardAppBackAt = 0L
