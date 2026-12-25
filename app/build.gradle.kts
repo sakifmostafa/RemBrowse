@@ -384,7 +384,7 @@ dependencies {
 }
 
 /**
- * Changes two of the scripts inside GeckoView's `omni.ja` (see [PATCHES]). Every other entry of
+ * Changes four of the scripts inside GeckoView's `omni.ja` (see [PATCHES]). Every other entry of
  * the archive is copied unchanged, in the same order and with the same compression method.
  *
  * - [PROXY_SCRIPT] lets extensions use the WebExtensions `proxy.settings` API, which GeckoView
@@ -397,6 +397,10 @@ dependencies {
  * - [NAVIGATION_SCRIPT] says of each address it reports whether the page there is one that only
  *   says that it couldn't be loaded, and whether it is a new page at all. The engine knows, and
  *   GeckoView tells the app neither (see ArrivedPageListener).
+ * - [WINDOW_SCRIPT] and [EXTENSION_TABS_SCRIPT] give back the memory of a closed tab. The engine
+ *   keeps a tab's window for as long as anything holds on to it, and two things did: GeckoView's own
+ *   listeners, and what is noted for the tab about each extension's button. About 0.5 MB stayed of
+ *   every tab ever closed, until the app ended. Either change alone does nothing.
  *
  * The task checks its own result and fails the build if the code it expects is not found
  * exactly once, so a GeckoView update that changes a script is noticed instead of shipping
@@ -495,6 +499,8 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
         const val OMNI_JA = "omni.ja"
         const val PROXY_SCRIPT = "chrome/toolkit/content/extensions/parent/ext-proxy.js"
         const val NAVIGATION_SCRIPT = "modules/GeckoViewNavigation.sys.mjs"
+        const val WINDOW_SCRIPT = "chrome/geckoview/content/geckoview.js"
+        const val EXTENSION_TABS_SCRIPT = "chrome/geckoview/content/ext-android.js"
         const val PATCH_MARKER = "RemBrowse: proxy.settings is allowed on Android"
 
         /**
@@ -547,6 +553,34 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
                     "      isTopLevel: aWebProgress.isTopLevel,\n" +
                     "      arrivedPage: aWebProgress.isTopLevel ? this._arrivedPage(aFlags) : null,\n" +
                     "      permissions,\n"
+            ),
+            WINDOW_SCRIPT to listOf(
+                // As the window unloads: the listeners its modules still have, then its own
+                """
+                    |        module.onDestroy();
+                    |      });
+                    |
+                    |      this._modules.clear();
+                    |    });
+                """.trimMargin() to """
+                    |        module.onDestroy();
+                    |        // RemBrowse: whatever still listens to a closed window keeps it in memory
+                    |        module.impl?.unregisterListener();
+                    |      });
+                    |
+                    |      this._modules.clear();
+                    |      WindowEventDispatcher.unregisterListener(this, [
+                    |        "GeckoView:UpdateModuleState",
+                    |        "GeckoView:UpdateInitData",
+                    |        "GeckoView:UpdateSettings",
+                    |      ]);
+                    |    });
+                """.trimMargin()
+            ),
+            EXTENSION_TABS_SCRIPT to listOf(
+                // Its keys are the tabs themselves, and each has its window
+                "    this.tabData = new Map();\n" to
+                    "    this.tabData = new WeakMap(); // RemBrowse: a Map kept every closed tab in memory\n"
             )
         )
 
