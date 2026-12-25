@@ -71,7 +71,7 @@ class CommandPaletteResultsTest {
     @Test
     fun matchingPagesFromTheHistory_areOfferedAfterTabs_unlessAlreadyOpen() {
         val history = listOf(
-            HistoryEntry("https://github.com/sakif/repo", "My repo", 3L),
+            HistoryEntry("https://github.com/maria/repo", "My repo", 3L),
             HistoryEntry(tabs[1].url, tabs[1].title, 2L),
             HistoryEntry("https://news.example/", "News", 1L)
         )
@@ -81,7 +81,7 @@ class CommandPaletteResultsTest {
         val fromHistory = results.filter { it.id.startsWith("history-") }
         assertEquals(listOf("My repo"), fromHistory.map { it.label })
         fromHistory.single().action()
-        assertEquals("https://github.com/sakif/repo", navigated)
+        assertEquals("https://github.com/maria/repo", navigated)
 
         // A page already open in a tab is offered as that tab, not again from the history
         val openQuery = buildPaletteResults("Mozilla", commands, tabs, {}, {}, history)
@@ -253,7 +253,7 @@ class CommandPaletteResultsTest {
         PaletteHost("h1", "my-server", "root@10.0.0.5") {},
         PaletteHost("h2", "master", "pi@192.168.1.20:2222") {},
         PaletteHost("h3", "", "root@nas") {},
-        PaletteHost("h4", "Home server", "sakif@home.example") {},
+        PaletteHost("h4", "Home server", "maria@home.example") {},
         PaletteHost("h5", "Phone", "u0_a123@localhost:8022") {}
     )
 

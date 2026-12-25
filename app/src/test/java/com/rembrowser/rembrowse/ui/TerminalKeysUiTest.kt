@@ -145,7 +145,7 @@ class TerminalKeysUiTest {
 
     /** A terminal tab connected to a saved host, its screen with the keyboard; returns its shell. */
     private fun connectedTerminal(): FakeSshConnector.FakeShell {
-        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "sakif"), password = "secret")
+        val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = "secret")
         composeRule.runOnUiThread {
             val target = TerminalTarget.SavedHost(host.id)
             val tab = browserVm.openTerminal(target)

@@ -26,7 +26,7 @@ class TerminalStoreTest {
     @Test
     fun everythingComesBackAsItWasSaved() {
         val hosts = listOf(
-            SshHost("h1", "Home", "home.example", 2222, "sakif", SshAuthMethod.KEY, keyId = "k1"),
+            SshHost("h1", "Home", "home.example", 2222, "maria", SshAuthMethod.KEY, keyId = "k1"),
             SshHost("h2", "", "10.0.0.2", 22, "root", SshAuthMethod.PASSWORD, hasSavedPassword = true)
         )
         val keys = listOf(SshKeyInfo("k1", "googlebook", "ssh-ed25519 AAAA googlebook", "SHA256:abc", 42))
