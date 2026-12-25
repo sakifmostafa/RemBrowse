@@ -50,6 +50,8 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.tellKeyboardHeight
+import org.mozilla.geckoview.tellNoKeyboard
 import java.util.UUID
 import java.util.WeakHashMap
 import java.net.URL
@@ -181,7 +183,10 @@ class GeckoSessionHandle(
             } else {
                 page.sentTo(url)
                 if (url != BrowserTab.NEW_TAB_URL) reportLoading()
-                whenOpen { session.loadUri(url) }
+                whenOpen {
+                    leavingPage()
+                    session.loadUri(url)
+                }
             }
         }
     }
@@ -218,6 +223,7 @@ class GeckoSessionHandle(
                 val canGo = page.goes(by)
                 reportDoubt()
                 if (canGo) reportLoading()
+                leavingPage()
                 toPage()
             }
         }
@@ -324,6 +330,18 @@ class GeckoSessionHandle(
     internal fun awaitErrorPage() {
         val awaited = page.awaitedErrorPage ?: return
         mainHandler.postDelayed({ page.errorPageOverdue(awaited)?.let(::reportStayed) }, ERROR_PAGE_WAIT_MS)
+    }
+
+    /**
+     * The tab may be about to leave its page. The engine can keep that page for Back, tells it
+     * nothing of the on-screen keyboard once it returns, and would lay it out for a window too high
+     * by the keyboard it was left with (a search sent with its Enter key). So it is left with none.
+     */
+    internal fun leavingPage() = session.tellNoKeyboard()
+
+    /** Whichever page is there after a load, or instead of one, hears of the keyboard as it is. */
+    internal fun atPage() {
+        shownIn()?.tellKeyboardHeight()
     }
 
     /** Tells the engine whether the page is active, unless it has been told already. */
@@ -714,6 +732,7 @@ class GeckoBrowserEngine(
                         )
                     )
                 }
+                handle.atPage()
                 sitePermissions.onLocationChange(handle, url, perms)
                 pageTranslator.onLocationChange(tabId, url)
                 loginForms.onLocationChange(tabId, url)
@@ -887,6 +906,7 @@ class GeckoBrowserEngine(
 
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                handle.leavingPage()
                 sitePermissions.onPageStart(handle, url)
                 pageTranslator.onPageStart(tabId, url)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
@@ -915,6 +935,7 @@ class GeckoBrowserEngine(
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
+                handle.atPage()
                 handle.window.pageStopped()
                 if (success && handle.page.loaded()) handle.reportProven()
                 // Whether it was a success says nothing of a page: that a file came is one, too

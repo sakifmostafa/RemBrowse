@@ -18,6 +18,7 @@ import android.view.PointerIcon
 import android.view.View
 import android.view.ViewConfiguration
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.tellKeyboardHeight
 import com.rembrowser.rembrowse.util.PageKeyTarget
 
 /**
@@ -115,6 +116,12 @@ class PaneGeckoView(
     // holds a word it is still composing
     @Volatile
     private var pageInput: ComposingAwareInputConnection? = null
+
+    /** The page takes in the on-screen keyboard's height when its own size changes, so it hears of it first. */
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        tellKeyboardHeight()
+        super.onSizeChanged(w, h, oldw, oldh)
+    }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val connection = super.onCreateInputConnection(outAttrs)

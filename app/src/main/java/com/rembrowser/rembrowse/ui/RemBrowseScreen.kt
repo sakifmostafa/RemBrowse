@@ -19,8 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
@@ -917,7 +921,7 @@ fun RemBrowseScreen(
             .keepsHeldKeyInPlace()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
-            .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
+            .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(contentInsets()))
     ) {
         // A phone-sized window: no tab rail, a touch-sized toolbar
         val compact = WindowWidthClass.of(maxWidth) == WindowWidthClass.Compact
@@ -1905,6 +1909,16 @@ private fun KeyboardFirstBackHandler(keyboardUp: Boolean, anotherBackHandlerOn: 
 @Composable
 internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> BrowserUiState): State<BrowserUiState> =
     remember(this) { derivedStateOf(structuralEqualityPolicy()) { part(value) } }
+
+/**
+ * What the window's content keeps clear of: as [WindowInsets.safeDrawing], but with the room for the
+ * on-screen keyboard made in one step, as soon as it comes or goes. Following its slide laid out
+ * everything again on every frame, the web page included, which hears of each new size.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun contentInsets(): WindowInsets =
+    WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
 private fun View.hideSoftKeyboard() {

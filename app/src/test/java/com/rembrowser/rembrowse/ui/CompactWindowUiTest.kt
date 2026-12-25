@@ -1,5 +1,11 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onSizeChanged
+import android.view.WindowInsetsAnimation
+import android.view.WindowInsets
+import android.view.View
+import android.graphics.Insets
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -79,8 +85,13 @@ class CompactWindowUiTest {
 
     private val shared = mutableListOf<SharedContent>()
 
+    /** Every height the page was laid out at. */
+    private val pageHeights = mutableListOf<Int>()
+    private lateinit var composeView: View
+
     private fun launch() {
         composeRule.setContent {
+            composeView = LocalView.current
             CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
                 RemBrowseTheme {
                     RemBrowseScreen(
@@ -89,7 +100,9 @@ class CompactWindowUiTest {
                         downloadsViewModel = downloadsVm,
                         onPickLocalXpi = {},
                         onShare = { shared += it },
-                        paneViewport = { tab, modifier -> Box(modifier) { Text(tab.displayTitle) } },
+                        paneViewport = { tab, modifier ->
+                            Box(modifier.onSizeChanged { pageHeights += it.height }) { Text(tab.displayTitle) }
+                        },
                         extensionPopupContent = { Box(it) }
                     )
                 }
@@ -308,5 +321,42 @@ class CompactWindowUiTest {
         val field = composeRule.onNodeWithTag("omnibox_input").fetchSemanticsNode().config
         val end = "accounts.google.com.sign-in.session.check.example".length
         assertEquals("The bar scrolls to its caret", TextRange(end), field[SemanticsProperties.TextSelectionRange])
+    }
+
+    /** A web page hears of each new size, and lays itself out again. */
+    @Test
+    fun theOnScreenKeyboard_resizesThePageOnce_howeverLongItSlides() {
+        browserVm.openNewTab("https://one.example/")
+        launch()
+        composeRule.waitForIdle()
+        val whole = pageHeights.last()
+
+        slideKeyboard(from = 0, to = 300)
+        assertEquals("Coming up", listOf(whole, whole - 300), pageHeights)
+        slideKeyboard(from = 300, to = 0)
+        assertEquals("Going", listOf(whole, whole - 300, whole), pageHeights)
+    }
+
+    /** As Android does: the insets of the end come first, then the slide towards them. */
+    private fun slideKeyboard(from: Int, to: Int) {
+        fun insets(height: Int) = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+            .setVisible(WindowInsets.Type.ime(), height > 0)
+            .build()
+        val slide = WindowInsetsAnimation(WindowInsets.Type.ime(), null, 300)
+        val steps = listOf<() -> Unit>(
+            { composeView.dispatchWindowInsetsAnimationPrepare(slide) },
+            { composeView.dispatchApplyWindowInsets(insets(to)) },
+            {
+                val bounds = WindowInsetsAnimation.Bounds(Insets.NONE, Insets.of(0, 0, 0, 300))
+                composeView.dispatchWindowInsetsAnimationStart(slide, bounds)
+            }
+        ) + (1..5).map { step ->
+            { composeView.dispatchWindowInsetsAnimationProgress(insets(from + (to - from) * step / 5), listOf(slide)); Unit }
+        } + { composeView.dispatchWindowInsetsAnimationEnd(slide) }
+        for (step in steps) {
+            composeRule.runOnUiThread(step)
+            composeRule.waitForIdle()
+        }
     }
 }
