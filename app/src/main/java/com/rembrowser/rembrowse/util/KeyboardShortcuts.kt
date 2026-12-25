@@ -58,7 +58,13 @@ enum class BrowserShortcut {
     READER_VIEW,
 
     /** The page's developer tools, open or closed (F12 and Ctrl+Shift+I, as in every other browser). */
-    DEV_TOOLS
+    DEV_TOOLS,
+
+    /** Choosing an element of the page to see in them, or no more (Ctrl+Shift+C, which copies in a terminal). */
+    PICK_ELEMENT,
+
+    /** The page's console, in them (Ctrl+Shift+J). */
+    PAGE_CONSOLE
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -168,7 +174,9 @@ object KeyboardShortcuts {
             ShortcutHelp("Take screenshot", KeyEvent.KEYCODE_S, alt = true, shortcut = BrowserShortcut.SCREENSHOT)
         ),
         "Developer tools" to listOf(
-            ShortcutHelp("Developer tools", KeyEvent.KEYCODE_I, shift = true, shortcut = BrowserShortcut.DEV_TOOLS)
+            ShortcutHelp("Developer tools", KeyEvent.KEYCODE_I, shift = true, shortcut = BrowserShortcut.DEV_TOOLS),
+            ShortcutHelp("Pick an element to inspect", KeyEvent.KEYCODE_C, shift = true, shortcut = BrowserShortcut.PICK_ELEMENT),
+            ShortcutHelp("Page console", KeyEvent.KEYCODE_J, shift = true, shortcut = BrowserShortcut.PAGE_CONSOLE)
         ),
         "Split view" to listOf(
             ShortcutHelp("Split view on or off", KeyEvent.KEYCODE_BACKSLASH, shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW),
@@ -278,7 +286,7 @@ object KeyboardShortcuts {
         BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
         BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.GO_TO_ADDRESS, BrowserShortcut.FIND_IN_PAGE,
         BrowserShortcut.FIND_NEXT, BrowserShortcut.FIND_PREVIOUS, BrowserShortcut.PRINT,
-        BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS -> true
+        BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS, BrowserShortcut.PICK_ELEMENT, BrowserShortcut.PAGE_CONSOLE -> true
         else -> false
     }
 
@@ -291,7 +299,8 @@ object KeyboardShortcuts {
         BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.CLOSE_TAB,
         BrowserShortcut.REOPEN_CLOSED_TAB, BrowserShortcut.NEXT_TAB, BrowserShortcut.PREVIOUS_TAB,
         BrowserShortcut.FOCUS_ADDRESS_BAR, BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.OPEN_SETTINGS,
-        BrowserShortcut.RELOAD, BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS
+        BrowserShortcut.RELOAD, BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS, BrowserShortcut.PICK_ELEMENT,
+        BrowserShortcut.PAGE_CONSOLE
     )
 
     fun resolve(
@@ -376,6 +385,8 @@ object KeyboardShortcuts {
         if (keyCode == KeyEvent.KEYCODE_T && shift) return BrowserShortcut.NEW_TERMINAL
         if (keyCode == KeyEvent.KEYCODE_N && shift) return BrowserShortcut.NEW_PRIVATE_TAB
         if (keyCode == KeyEvent.KEYCODE_I && shift) return BrowserShortcut.DEV_TOOLS
+        if (keyCode == KeyEvent.KEYCODE_C && shift) return BrowserShortcut.PICK_ELEMENT
+        if (keyCode == KeyEvent.KEYCODE_J && shift) return BrowserShortcut.PAGE_CONSOLE
         // Other Ctrl+Shift+<key> combinations belong to the page or the system, not to us.
         if (shift) return null
 

@@ -482,7 +482,8 @@ class KeyboardShortcutsTest {
                 // Ctrl+Shift+N is a terminal's New tab, and Alt+Shift+T the shell's
                 "New private tab", "Reopen closed tab",
                 "Back", "Forward", "Home page", "Reload", "Find in page", "Print", "Reader view", "Bookmark this page",
-                "Developer tools", "Single pane", "Side by side", "Stacked", "Grid", "One left, two right", "History", "Downloads"
+                "Developer tools", "Pick an element to inspect", "Page console",
+                "Single pane", "Side by side", "Stacked", "Grid", "One left, two right", "History", "Downloads"
             ),
             leftOut.map { it.label }
         )
@@ -510,6 +511,14 @@ class KeyboardShortcutsTest {
         assertEquals("Held, they open them once", listOf(null, null), inspect(repeatCount = 1))
         assertEquals(listOf(null, null), inspect(inTerminal = true))
         assertNull("Italics are the page's", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_I, ctrl = true))
+        for ((code, shortcut) in listOf(KeyEvent.KEYCODE_C to BrowserShortcut.PICK_ELEMENT, KeyEvent.KEYCODE_J to BrowserShortcut.PAGE_CONSOLE)) {
+            assertEquals(shortcut, KeyboardShortcuts.resolve(code, ctrl = true, shift = true))
+            assertEquals(shortcut, KeyboardShortcuts.resolve(code, ctrl = true, shift = true, inDevTools = true))
+            assertNull("It copies in a terminal, or is the shell's", KeyboardShortcuts.resolve(code, ctrl = true, shift = true, inTerminal = true))
+            assertNull(KeyboardShortcuts.resolve(code, ctrl = true, shift = true, repeatCount = 1))
+        }
+        assertNull("Copying is the page's", KeyboardShortcuts.resolve(KeyEvent.KEYCODE_C, ctrl = true))
+        assertEquals(BrowserShortcut.OPEN_DOWNLOADS, KeyboardShortcuts.resolve(KeyEvent.KEYCODE_J, ctrl = true))
         assertNull(KeyboardShortcuts.resolve(KeyEvent.KEYCODE_F12, ctrl = false, shift = true))
     }
 

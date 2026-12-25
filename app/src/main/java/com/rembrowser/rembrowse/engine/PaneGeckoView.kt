@@ -176,7 +176,13 @@ class PaneGeckoView(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val connection = super.onCreateInputConnection(outAttrs)
-        if (takesCode) outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
+        if (takesCode) {
+            outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
+            // The engine says it of a page; the tools of a private one are a window of their own
+            if (session?.settings?.usePrivateMode == true) {
+                outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+        }
         val wrapped = connection?.let(::ComposingAwareInputConnection)
         pageInput = wrapped
         return wrapped

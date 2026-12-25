@@ -431,6 +431,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             sizes = SharedPrefsDevToolsSizeStore(application),
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application))
         )
+        browser.onScriptStoppedUnseen = devTools::onStoppedUnseen
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
             browser.uiState
@@ -895,6 +896,8 @@ class MainActivity : ComponentActivity() {
                         takesCode = true
                         usePageRendering(textured)
                         coverUntilFirstPaint(background)
+                        // What is typed there is code, nothing for a password app to fill in or keep
+                        setAutofillEnabled(false)
                         // As a press does
                         onAccessibilityClick = { holder.browser.selectTab(tabId) }
                         shown[0] = this

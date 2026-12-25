@@ -465,6 +465,12 @@ class BrowserViewModel(
             refreshSitePermissions()
         }
 
+        override fun onDevToolsAttention(tabId: String) {
+            val state = _uiState.value
+            val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
+            if (tabId !in state.paneTabIds || state.fullscreenTabId != null) onScriptStoppedUnseen?.invoke(tabId, tab.displayTitle)
+        }
+
         override fun onRecordingChanged(tabId: String, recording: Boolean) {
             val changed = if (recording) recordingTabIds.add(tabId) else recordingTabIds.remove(tabId)
             if (changed) syncSessions()
@@ -508,6 +514,9 @@ class BrowserViewModel(
 
     /** Told of a terminal tab opened again ([reopenClosedTab]), which connects to its host once more. */
     var onTerminalReopened: ((tabId: String, target: TerminalTarget) -> Unit)? = null
+
+    /** Told of a script that the developer tools have stopped in a tab where nobody sees them. */
+    var onScriptStoppedUnseen: ((tabId: String, title: String) -> Unit)? = null
 
     /** Whether the browser window is on screen at all (false while it is minimised or covered). */
     private var windowShown = true

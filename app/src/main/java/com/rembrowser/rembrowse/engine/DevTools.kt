@@ -44,6 +44,8 @@ data class DevToolsState(
     val isReady: Boolean = false,
     /** The next click or tap on the page chooses an element or a colour, and doesn't reach the page. */
     val isPicking: Boolean = false,
+    /** With [isPicking]: it is a colour, not an element. */
+    val isPickingColour: Boolean = false,
     /** The page isn't one from the web, so the tools have nothing to show until the tab is on one again. */
     val isPageOutOfReach: Boolean = false,
     /** The tools didn't open. [DevTools.show] tries again. */

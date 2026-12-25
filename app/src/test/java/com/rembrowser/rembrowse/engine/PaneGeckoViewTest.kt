@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.gecko.GeckoAppShell
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -184,6 +186,21 @@ class PaneGeckoViewTest {
     fun takesKeysPastTheKeyboardApp_isFalseWithoutAPage() {
         assertEquals(false, view.takesKeysPastKeyboardApp(enter = false))
         assertEquals(false, view.takesKeysPastKeyboardApp(enter = true))
+    }
+
+    /** A page's own fields say it themselves, through the engine, when their tab is private. */
+    @Test
+    fun theDeveloperToolsOfAPrivatePage_askTheKeyboardAppNotToLearn() {
+        GeckoAppShell.setApplicationContext(context)
+        for (isPrivate in listOf(false, true)) {
+            val tools = PaneGeckoView(context).apply {
+                takesCode = true
+                setSession(GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(isPrivate).build()))
+            }
+            val told = EditorInfo()
+            tools.onCreateInputConnection(told)
+            assertEquals(isPrivate, told.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        }
     }
 
     // A web view keeps Compose's made-up hover moves from the page only during a two-finger

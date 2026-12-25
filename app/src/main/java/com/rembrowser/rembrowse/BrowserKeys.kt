@@ -126,6 +126,7 @@ internal class BrowserKeys(
         }
         if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptEscapeForPicking(event)) return true
         if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -154,6 +155,7 @@ internal class BrowserKeys(
         if (interceptKeyForScreenCapture(event)) return true
         if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptEscapeForPicking(event)) return true
         if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (interceptTypingBeforeIme(event, focus)) return true
@@ -193,6 +195,14 @@ internal class BrowserKeys(
         if (!closes) return false
         takenKeys.take(event.keyCode)
         chrome.closeTabRailOverlay()
+        return true
+    }
+
+    /** Esc ends choosing something in a page for its developer tools, whatever has the focus. */
+    private fun interceptEscapeForPicking(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_ESCAPE || event.action != KeyEvent.ACTION_DOWN) return false
+        if (!event.hasNoModifiers() || devTools?.stopPicking() != true) return false
+        takenKeys.take(event.keyCode)
         return true
     }
 
@@ -441,6 +451,8 @@ internal class BrowserKeys(
                 browser.toggleReader()
             }
             BrowserShortcut.DEV_TOOLS -> devTools?.toggle()
+            BrowserShortcut.PICK_ELEMENT -> devTools?.pickElement()
+            BrowserShortcut.PAGE_CONSOLE -> devTools?.showConsole()
         }
     }
 

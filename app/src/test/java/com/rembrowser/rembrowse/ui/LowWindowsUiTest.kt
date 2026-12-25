@@ -86,6 +86,7 @@ import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
 import com.rembrowser.rembrowse.ui.components.DevToolsPane
+import com.rembrowser.rembrowse.ui.components.DevToolsPickingBar
 import com.rembrowser.rembrowse.ui.components.DownloadPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionInstallPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionsPanel
@@ -352,6 +353,7 @@ class LowWindowsUiTest {
     private fun developerTools(state: DevToolsState) = overPage {
         val actions = object : PaneDevToolsActions {
             override fun isOpen(tabId: String) = true
+            override fun stopPicking(tabId: String) = Unit
             override fun tryAgain(tabId: String) = Unit
             override fun close(tabId: String) = Unit
             override fun resize(isBeside: Boolean, share: Float) = Unit
@@ -553,6 +555,9 @@ class LowWindowsUiTest {
             content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true)),
         Shown("save password", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save)),
         Shown("developer tools that didn't open", "Try again", "Close developer tools", content = developerTools(DevToolsState(hasFailed = true))),
+        Shown("choosing an element for the developer tools", "Cancel", content = overPage {
+            DevToolsPickingBar(isColour = false, onCancel = {}, modifier = Modifier.align(Alignment.BottomCenter))
+        }),
         Shown("developer tools out of reach", "Close developer tools", content = developerTools(DevToolsState(isPageOutOfReach = true))),
         Shown("save password, may be a code", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save, username = "")),
         Shown("save password, not saved", "Never for this site", "Not now", "Save", news = "It couldn't be saved just now. Try again.",

@@ -218,6 +218,12 @@
     min-height: 44px;
   }
 
+  /* The way out for whoever opened the tools by accident */
+  #toolbox-close {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
   .devtools-button:empty,
   .command-bar-button {
     min-width: 36px;

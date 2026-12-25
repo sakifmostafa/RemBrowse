@@ -79,6 +79,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -96,6 +97,7 @@ import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PaneDropTarget
 import com.rembrowser.rembrowse.model.PaneTyping
 import com.rembrowser.rembrowse.model.SplitOrientation
+import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import kotlin.math.abs
 import kotlin.math.sign
@@ -134,22 +136,28 @@ class ContentFocus {
     /** What gets it when the pane showing [tabId] does: the page's developer tools, or else the page. */
     internal fun prefer(tabId: String, devTools: Boolean) {
         if (devTools) inDevTools += tabId else inDevTools -= tabId
-        if (devTools) isForPage = false
     }
 
-    /** What was asked for is the page itself, also where its developer tools had the keyboard last. */
-    internal var isForPage = false
-        private set
+    /**
+     * Whether the developer tools were asked for by name, or the page was; null for whichever had it
+     * last. Kept apart from [prefer]: GeckoView can let go of the focus and take it back a moment
+     * after it got it, when the keyboard app has lost sight of it, and that doesn't undo what was
+     * asked for meanwhile.
+     */
+    private var isForDevTools: Boolean? = null
 
-    internal fun request(forPage: Boolean = false) {
-        if (forPage) isForPage = true
+    /** Whether the developer tools of the pane showing [tabId] get it, not the page. */
+    internal fun goesToDevTools(tabId: String): Boolean = isForDevTools ?: isInDevTools(tabId)
+
+    internal fun request(forDevTools: Boolean? = null) {
+        if (forDevTools != null) isForDevTools = forDevTools
         requests++
     }
 
     /** What was asked for is done, or something else is to have the keyboard after all. */
     internal fun settle() {
         settled = requests
-        isForPage = false
+        isForDevTools = null
     }
 
     /**
@@ -474,7 +482,12 @@ private fun BrowserPane(
     val bounds = if (devTools == null || toolsState == null) {
         null
     } else {
-        devToolsBounds(size, devTools.shares, takenByKeyboard, if (takenByKeyboard == 0) PaneTyping.NEITHER else focusNow.typing)
+        devToolsBounds(
+            size = size,
+            shares = devTools.shares.whilePicking(toolsState.isPicking, compact),
+            keyboard = takenByKeyboard,
+            typing = if (takenByKeyboard == 0) PaneTyping.NEITHER else focusNow.typing
+        )
     }
     val latestBounds by rememberUpdatedState(bounds)
     val latestDevTools by rememberUpdatedState(devTools)
@@ -488,8 +501,7 @@ private fun BrowserPane(
     LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden, toolsContent) {
         if (!isActive || hidden) return@LaunchedEffect
         // Asked now: they may have been opened, and be meant, before the pane shows them
-        val toTools = !contentFocus.isForPage && contentFocus.isInDevTools(tab.id) &&
-            latestDevTools?.actions?.isOpen(tab.id) == true
+        val toTools = contentFocus.goesToDevTools(tab.id) && latestDevTools?.actions?.isOpen(tab.id) == true
         // A pane that comes to the front takes the keyboard along if it was in another one, and by a
         // press from anywhere: an address half typed was for the other one, too. (A page's or a
         // terminal's view, or a field here, has taken it itself by now.)
@@ -508,6 +520,20 @@ private fun BrowserPane(
             }
         }
         contentFocus.settle()
+    }
+
+    // What was chosen in the page shows in its tools, and the next key is for them
+    val isPicking = toolsState?.isPicking == true
+    val wasPicking = remember { booleanArrayOf(false) }
+    val view = LocalView.current
+    LaunchedEffect(isPicking) {
+        // To see as much of the page as there is
+        if (isPicking && focusNow.within && takenByKeyboard > 0) view.hideSoftKeyboard()
+        if (wasPicking[0] && !isPicking && latestDevTools?.actions?.isOpen(tab.id) == true && focusNow.within) {
+            contentFocus.prefer(tab.id, devTools = true)
+            contentFocus.request(forDevTools = true)
+        }
+        wasPicking[0] = isPicking
     }
 
     Box(
@@ -607,6 +633,14 @@ private fun BrowserPane(
                     // dot at its end, which would sit alone at the top right of a square pane
                     gapSize = 0.dp,
                     drawStopIndicator = {}
+                )
+            }
+
+            if (isPicking) {
+                DevToolsPickingBar(
+                    isColour = toolsState.isPickingColour,
+                    onCancel = { latestDevTools?.actions?.stopPicking(tab.id) },
+                    modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
 

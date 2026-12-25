@@ -16,6 +16,7 @@ const {
 } = require("resource://devtools/client/rembrowse/settings.js");
 const { MemoryStorage } = require("resource://devtools/client/rembrowse/memory-storage.js");
 const asyncStorage = require("resource://devtools/shared/async-storage.js");
+const { EYEDROPPER } = require("resource://devtools/shared/picker-constants.js");
 
 const { isPageFromTheWeb } = ChromeUtils.importESModule(
   "resource://devtools/server/actors/watcher/browsing-context-helpers.sys.mjs"
@@ -308,17 +309,19 @@ class ToolsWindow {
 
   /**
    * The next click or tap on the page chooses something, or not any more. One picker switches the
-   * others off when it starts, so the app is told only when the first starts and the last ends.
+   * others off when it starts, so the app is told only what is new after both.
    *
    * @param {string} kind
    * @param {boolean} on
    */
   picking(kind, on) {
-    const before = this.#pickers.size > 0;
+    const chosen = () =>
+      [this.#pickers.size > 0, this.#pickers.has(EYEDROPPER)];
+    const before = chosen();
     this.#pickers[on ? "add" : "delete"](kind);
-    const now = this.#pickers.size > 0;
-    if (now !== before) {
-      this.#tell("picking", { on: now });
+    const [now, colour] = chosen();
+    if (now !== before[0] || colour !== before[1]) {
+      this.#tell("picking", { on: now, colour });
     }
   }
 

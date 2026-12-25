@@ -398,7 +398,7 @@ class DevToolsUiTest {
         fun fail() = composeRule.runOnIdle { app.engine.devTools.report(tab) { DevToolsState(hasFailed = true) } }
         fail()
         node("dev_tools_failed").assertIsDisplayed()
-        composeRule.onNodeWithText("The developer tools didn’t open. They may do if you try again.").assertIsDisplayed()
+        composeRule.onNodeWithText("The developer tools didn’t open. Trying again may help.").assertIsDisplayed()
         if (!afterATouch) node("dev_tools_try_again").assertIsFocused()
 
         node("dev_tools_try_again").performClick()

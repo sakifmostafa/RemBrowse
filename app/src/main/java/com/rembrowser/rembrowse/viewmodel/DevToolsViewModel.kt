@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 data class DevToolsNotice(
     val message: String,
     /** Tells it from one before it that said the same. */
-    val serial: Int
+    val serial: Int,
+    /** The tab it is about, to go to; null when there is nothing to see. */
+    val tabId: String? = null
 )
 
 /**
@@ -41,6 +43,11 @@ class DevToolsViewModel(
 
     fun isOpen(tabId: String): Boolean = tabId in tools.open.value
 
+    /** Whether the next click or tap on [tabId]'s page chooses something for the tools. */
+    fun isPicking(tabId: String): Boolean = tools.open.value[tabId]?.isPicking == true
+
+    fun stopPicking(tabId: String) = tools.stopPicking(tabId)
+
     /** Whether [tabId] shows a page the tools can look into. */
     fun canInspect(tabId: String): Boolean = tools.canInspect(tabId)
 
@@ -52,9 +59,15 @@ class DevToolsViewModel(
      * there it is false, and a notice says why.
      */
     fun show(tabId: String, task: DevToolsTask = DevToolsTask.Show()): Boolean {
-        val shown = tools.show(tabId, task)
+        // The open tools stay with a page they can't look into, but there is nothing to choose in it
+        val shown = (task != DevToolsTask.PickElement || tools.canInspect(tabId)) && tools.show(tabId, task)
         _notice.value = if (shown) null else DevToolsNotice("The developer tools work on web pages.", ++notices)
         return shown
+    }
+
+    /** A script has stopped in [tabId], called [title], whose tools nobody sees: the page would only seem to hang. */
+    fun onStoppedUnseen(tabId: String, title: String) {
+        if (isOpen(tabId)) _notice.value = DevToolsNotice("The debugger has stopped a script in “$title”.", ++notices, tabId)
     }
 
     fun close(tabId: String) = tools.close(tabId)

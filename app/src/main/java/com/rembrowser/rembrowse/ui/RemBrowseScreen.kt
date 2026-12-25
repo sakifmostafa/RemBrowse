@@ -388,7 +388,7 @@ class BrowserChromeState {
 
     /** As [focusContent], but to the page in any case: an address was sent, or a search in it is over. */
     fun focusPage() {
-        contentFocus.request(forPage = true)
+        contentFocus.request(forDevTools = false)
     }
 
     /**
@@ -538,7 +538,14 @@ fun RemBrowseScreen(
     val devToolsShares = devToolsViewModel?.shares?.collectAsStateWithLifecycle()?.value ?: DevToolsShares()
     val devToolsNotice = devToolsViewModel?.notice?.collectAsStateWithLifecycle()?.value
     val paneDevTools = remember(devTools, devToolsOpen, devToolsShares, devToolsViewport) {
-        devTools?.let { PaneDevTools(devToolsOpen, devToolsShares, it, devToolsViewport) }
+        devTools?.let {
+            PaneDevTools(devToolsOpen, devToolsShares, it) { tabId, modifier ->
+                Box(modifier = modifier) {
+                    devToolsViewport(tabId, Modifier.matchParentSize())
+                    CaptureRegionMarker(chrome.screenCapture, CaptureRegions.devTools(tabId))
+                }
+            }
+        }
     }
     // Before the page's: a menu open in them closes first. Then, where a finger is all there is to work
     // them, the tools do; with a mouse Back is the page's, as in every browser.
@@ -1484,7 +1491,14 @@ fun RemBrowseScreen(
                     }
                 )
                 VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
-                DevToolsNoticeBar(notice = devToolsNotice, onDismiss = { devToolsViewModel?.dismissNotice() })
+                // That a script has stopped is said until its tools are seen, or gone
+                val isSeen = devToolsNotice?.tabId?.let { it !in devToolsOpen || (!fullscreen && it in browserState.paneTabIds) } == true
+                LaunchedEffect(isSeen) { if (isSeen) devToolsViewModel?.dismissNotice() }
+                DevToolsNoticeBar(
+                    notice = devToolsNotice?.takeUnless { isSeen },
+                    onShow = { tabId -> devTools?.goTo(tabId) },
+                    onDismiss = { devToolsViewModel?.dismissNotice() }
+                )
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
                 ReaderFailureBar(failure = readerFailure, onDismiss = browserViewModel::dismissReaderFailure)
@@ -1755,7 +1769,7 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        ) + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
+        ) + devTools?.let(::devToolsCommands).orEmpty() + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
             interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->

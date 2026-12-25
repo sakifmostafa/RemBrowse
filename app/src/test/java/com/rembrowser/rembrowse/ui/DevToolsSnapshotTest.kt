@@ -169,6 +169,32 @@ class DevToolsSnapshotTest {
         save("dev-tools-split-dark")
     }
 
+    private fun whilePicking(size: String, dark: Boolean) {
+        launch(dark)
+        openThem(DevToolsState(isReady = true, isPicking = true))
+        save("dev-tools-picking-$size-${if (dark) "dark" else "light"}")
+    }
+
+    @Test
+    fun picking() = whilePicking("laptop", dark = true)
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun pickingOnAPhone() = whilePicking("phone", dark = false)
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun theNoticeOfAStoppedScript() {
+        launch(dark = false)
+        openThem()
+        val stopped = tab
+        composeRule.runOnIdle { browserVm.openNewTab("https://second.example/") }
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread { devTools.onStoppedUnseen(stopped, "A page whose title is as long as those of many shops") }
+        composeRule.mainClock.advanceTimeBy(700)
+        save("dev-tools-stopped-phone-light")
+    }
+
     @Test
     fun theNotice() {
         launch(dark = true)

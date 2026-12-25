@@ -19,13 +19,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.zIndex
 import com.rembrowser.rembrowse.engine.DevToolsState
+import com.rembrowser.rembrowse.engine.PointerDevices
 import com.rembrowser.rembrowse.model.DevToolsPlace
 import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.model.PaneTyping
@@ -96,6 +101,7 @@ class PaneDevTools(
 interface PaneDevToolsActions {
     /** Whether [tabId]'s are open now: a pane may hear of it a frame later. */
     fun isOpen(tabId: String): Boolean
+    fun stopPicking(tabId: String)
     fun tryAgain(tabId: String)
     fun close(tabId: String)
 
@@ -113,6 +119,57 @@ class DevToolsMenuEntry(
     val canInspect: () -> Boolean,
     val onToggle: () -> Unit
 )
+
+/** The most the tools have of a small window while something is chosen in the page above them. */
+private const val SHARE_WHILE_PICKING = 0.3f
+
+/** What the tools get of their pane now. */
+internal fun DevToolsShares.whilePicking(isPicking: Boolean, compact: Boolean): DevToolsShares =
+    if (isPicking && compact) with(isBeside = false, share = minOf(below, SHARE_WHILE_PICKING)) else this
+
+/**
+ * Over the page while the next click or tap in it is for its tools. At the bottom, as a page can be
+ * scrolled up from under it, and not down.
+ */
+@Composable
+internal fun DevToolsPickingBar(isColour: Boolean, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val byMouse = remember(context) { PointerDevices.hasMouseOrTouchpad(context) }
+    // On the inverse surface of a notice, with the ring that goes with it
+    CompositionLocalProvider(
+        LocalFocusRingColor provides colors.inversePrimary,
+        LocalRippleConfiguration provides noticeFocusRing(colors)
+    ) {
+        Surface(
+            modifier = modifier.padding(8.dp).widthIn(max = NoticeMaxWidth).testTag("dev_tools_picking"),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.inverseSurface,
+            contentColor = colors.inverseOnSurface,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .heightIn(min = 48.dp)
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = (if (byMouse) "Click" else "Tap") + if (isColour) " a colour in the page" else " an element to inspect it",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f, fill = false).padding(vertical = 4.dp)
+                )
+                TextButton(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.inversePrimary),
+                    modifier = Modifier.testTag("dev_tools_picking_cancel")
+                ) { Text("Cancel") }
+            }
+        }
+    }
+}
 
 /** What is in the developer tools' place, each of which takes the keyboard its own way. */
 internal enum class DevToolsContent {
@@ -320,7 +377,7 @@ private fun DevToolsFailed(compact: Boolean, keyboard: PaneKeyboard, onTryAgain:
     val again = remember { FocusRequester() }
     TakesPaneKeyboard(keyboard, again)
     Box(modifier = Modifier.fillMaxSize().testTag("dev_tools_failed")) {
-        DevToolsBar("The developer tools didn’t open. They may do if you try again.", compact, onClose) {
+        DevToolsBar("The developer tools didn’t open. Trying again may help.", compact, onClose) {
             TextButton(
                 onClick = onTryAgain,
                 modifier = Modifier.focusRequester(again).testTag("dev_tools_try_again")

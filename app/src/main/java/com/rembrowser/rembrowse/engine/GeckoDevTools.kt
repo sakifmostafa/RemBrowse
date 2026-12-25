@@ -273,7 +273,8 @@ class GeckoDevTools internal constructor(
             if (isFromTheWeb) giveUpLater()
         }
 
-        override fun onPicking(on: Boolean) = report(state.copy(isPicking = on))
+        override fun onPicking(on: Boolean, isColour: Boolean) =
+            report(state.copy(isPicking = on, isPickingColour = on && isColour))
 
         override fun onAttention() {
             if (tools[tabId] === this) page.listener.onDevToolsAttention(tabId)
@@ -371,7 +372,7 @@ internal interface DevToolsWindow {
         /** The tools closed by themselves or, when they [failed], didn't open. */
         fun onEnded(failed: Boolean)
         fun onPageChanged(isFromTheWeb: Boolean)
-        fun onPicking(on: Boolean)
+        fun onPicking(on: Boolean, isColour: Boolean = false)
 
         /** They want to be seen, as when a script stops at a breakpoint. */
         fun onAttention()
@@ -519,7 +520,7 @@ internal class GeckoDevToolsWindows(
                 "closed" -> listener.onEnded(failed = false)
                 "failed" -> listener.onEnded(failed = true)
                 "page" -> listener.onPageChanged(isFromTheWeb = message.getBoolean("web"))
-                "picking" -> listener.onPicking(message.getBoolean("on"))
+                "picking" -> listener.onPicking(message.getBoolean("on"), message.getBoolean("colour"))
                 "raise" -> listener.onAttention()
                 "link" -> listener.onLink(message.getString("address").orEmpty())
                 else -> Log.w(TAG, "The developer tools said \"$what\"")

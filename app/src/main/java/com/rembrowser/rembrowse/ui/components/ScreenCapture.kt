@@ -121,6 +121,9 @@ object CaptureRegions {
     /** The pane showing [tabId]: its page, terminal or Settings. */
     fun pane(tabId: String): String = "$PANE$tabId"
 
+    /** The developer tools of [tabId]'s page, beside or below it. */
+    fun devTools(tabId: String): String = "dev_tools:$tabId"
+
     /** The tab a pane's region [key] shows, or null for a region that is no pane. */
     fun tabIdOf(key: String): String? = key.takeIf { it.startsWith(PANE) }?.removePrefix(PANE)
 }

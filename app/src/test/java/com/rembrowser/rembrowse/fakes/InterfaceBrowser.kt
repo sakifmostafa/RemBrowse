@@ -78,7 +78,7 @@ internal class InterfaceBrowser(
         PasswordsViewModel(signIns, store, InMemoryPasswordSettingsStore(), scope, Dispatchers.Unconfined).apply { setAutofillApp(false) }
     }
 
-    val devTools = DevToolsViewModel(engine.devTools, devToolsSizes, isPhone)
+    val devTools = DevToolsViewModel(engine.devTools, devToolsSizes, isPhone).also { browser.onScriptStoppedUnseen = it::onStoppedUnseen }
 
     /** Every page view made, with its tab: a tab with two has had its view made again. */
     val pages = mutableListOf<Pair<String, PaneGeckoView>>()

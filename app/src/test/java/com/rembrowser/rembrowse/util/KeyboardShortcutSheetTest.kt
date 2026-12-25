@@ -54,7 +54,8 @@ class KeyboardShortcutSheetTest {
         assertEquals(
             setOf(
                 "New tab", "New private tab", "New terminal", "Close tab", "Reopen closed tab", "Next tab", "Previous tab",
-                "Address bar", "Reload", "Take screenshot", "Developer tools", "Command palette", "Settings"
+                "Address bar", "Reload", "Take screenshot", "Developer tools", "Pick an element to inspect", "Page console",
+                "Command palette", "Settings"
             ),
             rows.keys
         )
