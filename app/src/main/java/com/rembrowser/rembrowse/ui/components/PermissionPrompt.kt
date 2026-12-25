@@ -382,7 +382,7 @@ private fun PromptContent(
 /**
  * The [ActionGuard] of what is asked about [subject], which waits anew for each. While it is still
  * [appearing] (fading in) the wait doesn't begin. The actions take [guardedBy], and each asks
- * [ActionGuard.takesInput] first.
+ * [ActionGuard.takesInput] or [ActionGuard.takesTap] first.
  */
 @Composable
 internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing: Boolean = false): ActionGuard {
@@ -408,7 +408,7 @@ internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing:
     return guard
 }
 
-/** Tells [guard] where these actions are drawn, and dims them while it holds them back. */
+/** Tells [guard] where these actions are drawn and when they are pressed, and dims them while it holds them back. */
 internal fun Modifier.guardedBy(guard: ActionGuard): Modifier = this
     .onGloballyPositioned { guard.onPlaced(it) }
     .drawWithContent {
@@ -416,19 +416,17 @@ internal fun Modifier.guardedBy(guard: ActionGuard): Modifier = this
         guard.onDrawn()
     }
     .graphicsLayer { alpha = guard.displayAlpha }
-
-/** Tells [guard] when a press on these actions begins and ends, which [ActionGuard.takesTap] needs to know. */
-internal fun Modifier.followingPresses(guard: ActionGuard): Modifier = pointerInput(guard) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        guard.onPress()
-        // In the last pass: the action hears of the release before that
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Final)
-        } while (event.changes.any { it.pressed })
-        guard.onRelease()
+    .pointerInput(guard) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            guard.onPress()
+            // In the last pass: the action hears of the release before that
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+            } while (event.changes.any { it.pressed })
+            guard.onRelease()
+        }
     }
-}
 
 /**
  * Keeps a request's answers from taking a tap or click aimed at something else (click-jacking):
@@ -498,17 +496,12 @@ internal class ActionGuard(
         if (from.movedBeyond(now, slackPx)) restart()
     }
 
-    /** Whether a tap now may answer: the wait is over and the answers are still where it began. */
-    fun takesInput(): Boolean {
-        checkPosition()
-        return armed
-    }
-
-    /** Whether the press going on now may answer as it ends; null while there is none (see [followingPresses]). */
+    /** Whether the press going on now may answer as it ends; null while there is none. */
     private var press: Boolean? = null
 
     fun onPress() {
-        press = takesInput()
+        checkPosition()
+        press = armed
     }
 
     fun onRelease() {
@@ -516,13 +509,22 @@ internal class ActionGuard(
     }
 
     /**
-     * Like [takesInput], and more careful with a page that can guess when the answers come up. A
-     * press counts as it ends, so it must have begun after the wait, too: the user may be holding on
-     * to something in the page. And one that comes too early starts the wait again, or one of several
-     * fast taps in the same place would get through right after it.
+     * Whether a tap now may answer: the wait is over and the answers are still where it began. A
+     * press counts as it ends, so it must have begun after the wait, too: the page may have asked
+     * the user to press and hold.
+     */
+    fun takesInput(): Boolean {
+        checkPosition()
+        return armed && press != false
+    }
+
+    /**
+     * Like [takesInput], and more careful with a page that can guess when the answers come up: a tap
+     * that comes too early starts the wait again, or one of several fast ones in the same place
+     * would get through right after it.
      */
     fun takesTap(): Boolean {
-        val takes = takesInput() && press != false
+        val takes = takesInput()
         if (!takes && waitStartedAt != null) restart()
         return takes
     }

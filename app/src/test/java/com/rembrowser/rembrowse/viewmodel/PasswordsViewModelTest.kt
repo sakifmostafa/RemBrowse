@@ -297,13 +297,6 @@ class PasswordsViewModelTest {
         runCurrent()
         assertEquals(mapOf("alice" to "hunter2"), saved())
 
-        // Forgotten, and set anew: such a form often has no user name
-        signIn(LoginWithPassword("https://forum.example", "alice", "forgotten"), tabId = "b")
-        signIn(LoginWithPassword("https://forum.example", "", "set anew"), tabId = "b")
-        model.save(model.offer("b")!!)
-        runCurrent()
-        assertEquals(mapOf("" to "set anew"), saved("https://forum.example"))
-
         // Not wanted a moment ago, so it isn't asked about; but nor is the wrong one any more
         val bob = LoginWithPassword("https://bank.example", "bob", "correct horse")
         signIn(bob, tabId = "c")
@@ -317,6 +310,28 @@ class PasswordsViewModelTest {
         signIn(bob.copy(username = "carol", password = "mistyped"), tabId = "c")
         signIn(bob.copy(username = "carol", password = "1234"), tabId = "c")
         assertTrue(model.offer("c")!!.isBeforeNumber)
+    }
+
+    @Test
+    fun aForgottenPasswordSetAnewWithACode_takesTheQuestionOver() = runTest {
+        val model = model()
+        for ((site, code) in listOf("https://forum.example" to "123456", "https://bank.example" to "KX79-QZ")) {
+            signIn(LoginWithPassword(site, "alice", "forgotten"))
+            val wrong = model.offer()!!
+            signIn(LoginWithPassword(site, "", code))
+            // The form for the new one has no user name either, and the page may send it twice
+            repeat(2) { signIn(LoginWithPassword(site, "", "set anew")) }
+
+            val offer = model.offer()!!
+            assertEquals("", offer.username)
+            assertFalse("It is about what came last", offer.isBeforeNumber)
+            model.save(wrong)
+            runCurrent()
+            assertEquals("The first question is gone", emptyMap<String, String>(), saved(site))
+            model.save(offer)
+            runCurrent()
+            assertEquals(mapOf("" to "set anew"), saved(site))
+        }
     }
 
     @Test

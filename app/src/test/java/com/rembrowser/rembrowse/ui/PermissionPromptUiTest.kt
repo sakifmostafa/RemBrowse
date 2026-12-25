@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.IntOffset
@@ -267,6 +268,24 @@ class PermissionPromptUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun allowIgnoresTapsForHalfASecondThenWorks() =
         tapAnswerBeforeAndAfterTheDelay("permission_allow", PermissionAnswer.ALLOW)
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPressThatBeganInTheFirstHalfSecondDoesNotAnswerHoweverLongItIsHeld() {
+        composeRule.mainClock.autoAdvance = false
+        showCard(request(setOf(LOCATION), id = "held"))
+        fun hold(after: Long) {
+            runFrames(after)
+            composeRule.onNodeWithTag("permission_allow").performTouchInput { down(center) }
+            runFrames(PermissionActionDelayMillis * 2)
+            composeRule.onNodeWithTag("permission_allow").performTouchInput { up() }
+        }
+        hold(after = 200)
+        assertTrue("a press begun too early answered as it ended: $answers", answers.isEmpty())
+
+        hold(after = 100)
+        assertEquals("begun in time, it may take as long as it likes", listOf("held" to PermissionAnswer.ALLOW), answers)
+    }
 
     @Test
     fun theDelayIsHalfASecond() {

@@ -23,6 +23,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 
 ### Fixed
 * **The mouse in a split.** When the mouse went over quickly from one page to the other, that page could stop hearing it: the wheel didn't scroll it, nothing reacted under the pointer, and the first click on it was lost. The same happened with a terminal beside a page.
+* **The permission card and a button held down.** The card's buttons ignore taps for half a second after it appears or moves, but a press that began in that time still counted when it was let go later. Now it doesn't.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
