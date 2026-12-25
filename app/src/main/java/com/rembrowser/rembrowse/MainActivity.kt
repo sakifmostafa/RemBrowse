@@ -889,7 +889,7 @@ class MainActivity : ComponentActivity() {
      */
     private var browserKeys: BrowserKeys? = null
     private val keys: BrowserKeys
-        get() = browserKeys ?: BrowserKeys(holder.browser, chrome).also { browserKeys = it }
+        get() = browserKeys ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText).also { browserKeys = it }
 
     @VisibleForTesting
     internal fun useKeys(keys: BrowserKeys) {

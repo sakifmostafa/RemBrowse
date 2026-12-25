@@ -69,6 +69,14 @@ A long page takes a moment: a notice says the whole page is being captured, and 
 
 A PDF form prints with what you typed into it. The buttons inside a PDF form (such as "Print Form" or "Clear Form") do nothing, because the built-in PDF viewer doesn't run the form's own scripts; use `Ctrl+P` instead. A page can't keep reopening the print screen: while it is open, and for a few seconds after it closes, a page's own print requests are ignored. Only web pages can be printed, not the start page, Settings or a terminal.
 
+### Page zoom
+
+`Ctrl + Plus` and `Ctrl + Minus` make the page larger and smaller, `Ctrl + 0` puts it back; the number pad's keys do the same, and so does `Ctrl` with the mouse wheel. Without a keyboard, use **More → Zoom**: minus, plus, and the size between them. There are eleven sizes, from 50% to 200%.
+
+The page is laid out again at the new size, so its text still fits the window. That is different from pinching on a touchscreen, which magnifies the page as it is; you can do both. RemBrowse remembers the zoom for each site and uses it on all of that site's pages, in every tab. The zoom for every other site is in **Settings → Appearance → Page zoom**, where you can also put all sites back to it. Some pages, such as maps, use `Ctrl` with the wheel themselves; there it does what the page wants.
+
+In a terminal tab, the same keys change the terminal's text size.
+
 ### Address suggestions
 
 Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …**, and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
@@ -227,7 +235,7 @@ Settings are a page of their own. **More → Settings** (or `Ctrl+,`) opens them
 
 Sections are listed down the left side (across the top on a phone-sized window):
 
-* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. Last, **Page rendering**, how web pages are put on the screen:
+* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. **Page zoom** is how large pages are shown on sites you haven't zoomed yourself (see [Page zoom](#page-zoom)); once you have, a button there puts those sites back to it. Last, **Page rendering**, how web pages are put on the screen:
   * **Standard** (the default) — pages are drawn inside the window, set up once rather than again for every frame as before 0.13.3.
   * **Direct (experimental)** — pages go straight to the screen, which may scroll more smoothly still; a pane may flicker while it is resized or opens.
   * **As in 0.13.2 and earlier** — the old way, to compare against if scrolling is still not smooth, or if pages ever stay blank on the others.
@@ -441,6 +449,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `Ctrl + K` | Command palette |
 | `Ctrl + F` | Find in page (Esc closes it) |
 | `Ctrl + P` | Print or save as PDF |
+| `Ctrl + Plus` / `Ctrl + Minus` / `Ctrl + 0` | Zoom in / out / back to the usual size (also `Ctrl` + mouse wheel) |
 | `Ctrl + Alt + S` | Screenshot to the clipboard (drag an area, click a page, or `P` for the whole page) |
 | `Ctrl + click` / middle click | Open a link in a background tab (`Ctrl + Shift + click`: in front) |
 | `F3` / `Shift + F3` | Next / previous match |
@@ -468,6 +477,7 @@ These work anywhere in the window, also while you are typing in a web page's tex
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
 | `Ctrl + Shift + L` / `Ctrl + Shift + G` / `Ctrl + Shift + K` | Address bar / Go to address / command palette |
 | `Ctrl + Shift + ,` / `Ctrl + Shift + \` | Settings / toggle split view |
+| `Ctrl + Plus` / `Ctrl + Minus` / `Ctrl + 0` | Larger / smaller / usual text size |
 | `Ctrl + C` (with text selected) / `Ctrl + V` | Copy / paste (`Ctrl + V` can go to the program instead, in Settings) |
 | `Ctrl + Shift + C` or `Ctrl + Insert` / `Ctrl + Shift + V` or `Shift + Insert` | Copy / paste, always |
 | `Shift + Page Up` / `Shift + Page Down` | Scroll back through earlier output |

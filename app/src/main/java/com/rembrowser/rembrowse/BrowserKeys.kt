@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.util.BrowserShortcut
@@ -33,7 +34,9 @@ import java.util.WeakHashMap
  */
 internal class BrowserKeys(
     private val browser: BrowserViewModel,
-    private val chrome: BrowserChromeState
+    private val chrome: BrowserChromeState,
+    /** The zoom keys in a terminal tab, whose text they resize. */
+    private val onZoomTerminal: (ZoomChange) -> Unit = {}
 ) {
     // An Enter press that submitted a text field must not also deliver its key release to
     // whatever receives focus next (the page, or a button).
@@ -375,7 +378,14 @@ internal class BrowserKeys(
                 if (browser.findInPage.value == null) browser.openFindInPage() else browser.findNext()
             BrowserShortcut.FIND_PREVIOUS ->
                 if (browser.findInPage.value == null) browser.openFindInPage() else browser.findPrevious()
+            BrowserShortcut.ZOOM_IN -> zoom(ZoomChange.LARGER)
+            BrowserShortcut.ZOOM_OUT -> zoom(ZoomChange.SMALLER)
+            BrowserShortcut.ZOOM_RESET -> zoom(ZoomChange.RESET)
         }
+    }
+
+    private fun zoom(change: ZoomChange) {
+        if (browser.uiState.value.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change)
     }
 }
 

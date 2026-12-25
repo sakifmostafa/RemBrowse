@@ -11,6 +11,7 @@ import com.rembrowser.rembrowse.model.TerminalCursorStyle
 import com.rembrowser.rembrowse.model.TerminalFont
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalThemePreset
+import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.terminal.CommandSuggestions
 import com.rembrowser.rembrowse.terminal.HostKeyCheck
 import com.rembrowser.rembrowse.terminal.HostKeyStore
@@ -283,6 +284,13 @@ class TerminalViewModel(
 
     fun setFontSize(sp: Int) {
         updateSettings { it.copy(fontSizeSp = sp.coerceIn(TerminalSettings.MIN_FONT_SIZE_SP, TerminalSettings.MAX_FONT_SIZE_SP)) }
+    }
+
+    /** The keys that zoom a page change a terminal's text size instead. */
+    fun zoomText(change: ZoomChange) = when (change) {
+        ZoomChange.LARGER -> setFontSize(_uiState.value.settings.fontSizeSp + 1)
+        ZoomChange.SMALLER -> setFontSize(_uiState.value.settings.fontSizeSp - 1)
+        ZoomChange.RESET -> setFontSize(TerminalSettings.DEFAULT_FONT_SIZE_SP)
     }
 
     fun setTheme(theme: TerminalThemePreset) = updateSettings { it.copy(theme = theme) }

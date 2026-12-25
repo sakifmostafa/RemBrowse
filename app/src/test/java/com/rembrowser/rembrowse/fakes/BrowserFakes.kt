@@ -257,6 +257,11 @@ class FakeSessionHandle(
         listener.onOpenLinkRequested(fromTabId, url, inForeground)
     }
 
+    /** Ctrl and the mouse wheel over this page. */
+    fun simulateZoomWheel(change: com.rembrowser.rembrowse.model.ZoomChange) {
+        listener.onZoomRequested(tabId, change)
+    }
+
     fun simulateNewTab(url: String) {
         listener.onNewTabRequested(url, tabId)
     }
@@ -335,6 +340,13 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun setEnhancedPrivacy(enabled: Boolean) {
         enhancedPrivacy = enabled
+    }
+
+    /** The zoom levels in force: the one for all sites, and each site's own. */
+    var pageZoom: Pair<Int, Map<String, Int>>? = null
+
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>) {
+        pageZoom = standard to sites
     }
 
     /**

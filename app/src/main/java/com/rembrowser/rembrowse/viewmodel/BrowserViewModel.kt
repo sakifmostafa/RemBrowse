@@ -31,6 +31,7 @@ import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PageRendering
+import com.rembrowser.rembrowse.model.PageZoom
 import com.rembrowser.rembrowse.model.PageAddress
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PermissionAnswer
@@ -50,6 +51,7 @@ import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -359,6 +361,11 @@ class BrowserViewModel(
             }
         }
 
+        override fun onZoomRequested(tabId: String, change: ZoomChange) {
+            // Only a page on screen can have the pointer over it
+            if (_uiState.value.paneIndexOf(tabId) >= 0) zoomPage(change, tabId)
+        }
+
         override fun onSiteIconsDeclared(tabId: String, pageUrl: String, icons: List<DeclaredSiteIcon>) {
             if (_uiState.value.tabs.none { it.id == tabId }) return
             val origin = SiteOrigins.originOf(pageUrl) ?: return
@@ -474,6 +481,8 @@ class BrowserViewModel(
         val activeTab = initialTabs.firstOrNull { it.id == paneTabIds[activePane] }
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
+        // Before the first page: it loads at its zoom
+        engine.setPageZoom(persisted.settings.pageZoom, persisted.settings.siteZoom)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),
@@ -1657,6 +1666,43 @@ class BrowserViewModel(
     /** Whether visited pages are recorded. Turning it off keeps the history already there. */
     fun setKeepHistory(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(keepHistory = enabled)) }
+        persistCurrentState()
+    }
+
+    /**
+     * Zooms the page in [tabId], and with it every page of its site, now and later. The site keeps
+     * that zoom until it is set back to the one for all sites ([ZoomChange.RESET], or by stepping
+     * there); then it follows that one again.
+     */
+    fun zoomPage(change: ZoomChange, tabId: String? = _uiState.value.activeTabId) {
+        val state = _uiState.value
+        val tab = state.tabs.firstOrNull { it.id == tabId }?.takeIf { it.isWebPage } ?: return
+        val site = PageZoom.siteOf(tab.url) ?: return
+        val standard = state.settings.pageZoom
+        val current = state.settings.zoomFor(tab.url)
+        val next = when (change) {
+            ZoomChange.LARGER -> PageZoom.larger(current)
+            ZoomChange.SMALLER -> PageZoom.smaller(current)
+            ZoomChange.RESET -> standard
+        }
+        if (next == current) return
+        val others = state.settings.siteZoom - site
+        val sites = if (next == standard) others else others + (site to next)
+        setZoomLevels(standard, sites.entries.toList().takeLast(PageZoom.MAX_SITES).associate { it.toPair() })
+    }
+
+    /** The zoom for every site without one of its own. A site already at it stops having its own. */
+    fun setDefaultPageZoom(percent: Int) {
+        val level = PageZoom.levelOrNull(percent) ?: return
+        setZoomLevels(level, _uiState.value.settings.siteZoom.filterValues { it != level })
+    }
+
+    /** Every site goes back to the zoom for all sites. */
+    fun forgetSiteZoom() = setZoomLevels(_uiState.value.settings.pageZoom, emptyMap())
+
+    private fun setZoomLevels(standard: Int, sites: Map<String, Int>) {
+        _uiState.update { it.copy(settings = it.settings.copy(pageZoom = standard, siteZoom = sites)) }
+        engine.setPageZoom(standard, sites)
         persistCurrentState()
     }
 

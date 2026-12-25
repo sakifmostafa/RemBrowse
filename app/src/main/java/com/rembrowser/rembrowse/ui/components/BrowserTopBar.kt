@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -125,6 +127,7 @@ import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.SplitRatios
+import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -200,6 +203,8 @@ fun BrowserTopBar(
      * the one the menu showed.
      */
     onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> },
+    /** The active page larger or smaller, from the menu's zoom row. */
+    onZoom: (ZoomChange) -> Unit = {},
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -320,6 +325,8 @@ fun BrowserTopBar(
                 onOpenHistory = onOpenHistory,
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
+                zoomPercent = activeTab?.takeIf { it.isWebPage }?.let { uiState.settings.zoomFor(it.url) } ?: uiState.settings.pageZoom,
+                onZoom = onZoom,
                 onShare = onShare,
                 onSendToDevice = onSendToDevice,
                 onShowOtherDevices = onShowOtherDevices,
@@ -931,6 +938,8 @@ private fun MoreMenu(
     onOpenHistory: () -> Unit,
     onFindInPage: () -> Unit,
     onPrint: () -> Unit,
+    zoomPercent: Int,
+    onZoom: (ZoomChange) -> Unit,
     onShare: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
     onShowOtherDevices: (() -> Unit)?,
@@ -1035,6 +1044,7 @@ private fun MoreMenu(
             onClick = run(onFindInPage),
             modifier = Modifier.testTag("menu_find_in_page")
         )
+        ZoomMenuRow(percent = zoomPercent, enabled = pageActionsEnabled, onZoom = onZoom)
         RemMenuItem(
             text = { Text("Print…") },
             leadingIcon = { MenuIcon(Icons.Outlined.Print) },
@@ -1151,6 +1161,35 @@ private fun MoreMenu(
             onClick = run(onOpenSettings),
             modifier = Modifier.testTag("menu_settings")
         )
+    }
+}
+
+/** More → "Zoom  −  100%  +". Not a row to click: its buttons are, and the menu stays open for them. */
+@Composable
+private fun ZoomMenuRow(percent: Int, enabled: Boolean, onZoom: (ZoomChange) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val alpha = if (enabled) 1f else 0.38f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp, end = 4.dp)
+            .testTag("menu_zoom"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.ZoomIn,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant.copy(alpha = alpha),
+            modifier = Modifier.size(RemDimens.IconSize)
+        )
+        Text(
+            text = "Zoom",
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurface.copy(alpha = alpha),
+            modifier = Modifier.weight(1f).padding(start = 8.dp)
+        )
+        ZoomStepper(percent = percent, onChange = onZoom, tag = "menu_zoom", enabled = enabled, showKeys = true)
     }
 }
 

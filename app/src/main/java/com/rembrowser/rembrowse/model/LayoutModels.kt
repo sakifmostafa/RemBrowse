@@ -220,8 +220,18 @@ data class BrowserSettings(
      * `https://example.com`). Kept while the start page is chosen, for when Custom is picked again.
      * Empty until one is saved.
      */
-    val customHomePageUrl: String = ""
+    val customHomePageUrl: String = "",
+    /** How large web pages are laid out, in percent: one of [PageZoom.LEVELS]. */
+    val pageZoom: Int = PageZoom.STANDARD,
+    /**
+     * The sites with a zoom of their own, by [PageZoom.siteOf], the one set last at the end. A site
+     * set back to [pageZoom] is not in it, and follows it from then on.
+     */
+    val siteZoom: Map<String, Int> = emptyMap()
 ) {
+    /** The zoom the page at [url] is shown at. */
+    fun zoomFor(url: String): Int = PageZoom.siteOf(url)?.let(siteZoom::get) ?: pageZoom
+
     /**
      * The address Home goes to: [customHomePageUrl] when that is chosen and one is saved,
      * otherwise the start page ([BrowserTab.NEW_TAB_URL]).

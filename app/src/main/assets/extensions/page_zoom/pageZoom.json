@@ -1,0 +1,33 @@
+[
+  {
+    "namespace": "pageZoom",
+    "description": "Zoom levels of RemBrowse's tabs.",
+    "functions": [
+      {
+        "name": "setLevels",
+        "type": "function",
+        "description": "Shows every page at its site's level from here on, those open now included.",
+        "async": true,
+        "parameters": [
+          {
+            "name": "levels",
+            "type": "object",
+            "properties": {
+              "standard": {
+                "type": "integer",
+                "minimum": 30,
+                "maximum": 300,
+                "description": "Percent, for sites without a level of their own."
+              },
+              "sites": {
+                "type": "object",
+                "description": "Percent by host name.",
+                "additionalProperties": { "type": "integer", "minimum": 30, "maximum": 300 }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

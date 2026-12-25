@@ -159,6 +159,9 @@ class SettingsActions(
     val onSetKeepPagesRunningInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
+    val onSetPageZoom: (Int) -> Unit = {},
+    /** Every site goes back to the zoom for all sites. */
+    val onForgetSiteZoom: () -> Unit = {},
     val onSetPullToReload: (Boolean) -> Unit = {},
     val onSetContinueOnOtherDevices: (Boolean) -> Unit = {},
     val onSetSwipeNavigation: (Boolean) -> Unit = {},
@@ -301,7 +304,9 @@ fun SettingsPage(
                             onSetThemeMode = actions.onSetThemeMode,
                             onSetAccent = actions.onSetAccent,
                             onSetSystemColors = actions.onSetSystemColors,
-                            onSetPageRendering = actions.onSetPageRendering
+                            onSetPageRendering = actions.onSetPageRendering,
+                            onSetPageZoom = actions.onSetPageZoom,
+                            onForgetSiteZoom = actions.onForgetSiteZoom
                         )
                         SettingsSection.SEARCH -> SearchSection(
                             selected = settings.searchEngine,
@@ -715,7 +720,9 @@ private fun AppearanceSection(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetAccent: (AccentColor) -> Unit,
     onSetSystemColors: (Boolean) -> Unit,
-    onSetPageRendering: (PageRendering) -> Unit
+    onSetPageRendering: (PageRendering) -> Unit,
+    onSetPageZoom: (Int) -> Unit,
+    onForgetSiteZoom: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     GroupTitle("Theme")
@@ -798,6 +805,23 @@ private fun AppearanceSection(
                         .background(accent.tones().swatch)
                 )
             }
+        }
+    }
+    Spacer(modifier = Modifier.height(24.dp))
+
+    GroupTitle("Page zoom")
+    Text(
+        text = "How large web pages are shown. To change one site only, use Zoom in the More menu; " +
+            "RemBrowse remembers it.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp)
+    )
+    DefaultZoomRow(percent = settings.pageZoom, onChange = onSetPageZoom)
+    if (settings.siteZoom.isNotEmpty()) {
+        val count = settings.siteZoom.size
+        TextButton(onClick = onForgetSiteZoom, modifier = Modifier.testTag("forget_site_zoom")) {
+            Text(if (count == 1) "Reset the zoom of 1 site" else "Reset the zoom of $count sites")
         }
     }
     Spacer(modifier = Modifier.height(24.dp))

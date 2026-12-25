@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Added
+* **Page zoom.** `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` (also on the number pad), `Ctrl` with the mouse wheel, and **Zoom** in the More menu make a page larger or smaller, from 50% to 200%. The page is laid out again at that size, as in a desktop browser. RemBrowse remembers the zoom of each site; Settings → Appearance has the one for all the others. In a terminal the same keys change the text size.
+
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
 ### Security

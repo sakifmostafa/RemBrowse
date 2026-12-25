@@ -254,6 +254,24 @@ class BrowserStorageRobolectricTest {
     }
 
     @Test
+    fun zoom_isSavedInTheOrderTheSitesWereSet_andLevelsThereAreNotAreDropped() {
+        saveRawSettings("""{"accent":"GREEN"}""")
+        assertEquals("Saved by an older version", 100, repository.loadState().settings.pageZoom)
+        assertEquals(emptyMap<String, Int>(), repository.loadState().settings.siteZoom)
+
+        val sites = linkedMapOf("z.example" to 150, "a.example" to 80)
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(pageZoom = 110, siteZoom = sites)))
+        val restored = repository.loadState().settings
+        assertEquals(110, restored.pageZoom)
+        assertEquals(sites.toList(), restored.siteZoom.toList())
+
+        saveRawSettings("""{"pageZoom":7,"siteZoom":[{"site":"a.example","percent":9000},{"percent":80},"x",{"site":"b.example","percent":80}]}""")
+        val odd = repository.loadState().settings
+        assertEquals(100, odd.pageZoom)
+        assertEquals(mapOf("b.example" to 80), odd.siteZoom)
+    }
+
+    @Test
     fun homeButton_dropsASavedPageThatIsNotAWebAddress() {
         saveRawSettings("""{"homeButtonShown":true,"homePage":"CUSTOM","customHomePageUrl":"rem://settings"}""")
         val settings = repository.loadState().settings

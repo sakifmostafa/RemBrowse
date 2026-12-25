@@ -12,6 +12,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageRendering
+import com.rembrowser.rembrowse.model.PageZoom
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SearchEngine
@@ -166,6 +167,13 @@ class SharedPrefsBrowserStateRepository(
                     put("homeButtonShown", state.settings.showHomeButton)
                     put("homePage", state.settings.homePage.name)
                     put("customHomePageUrl", state.settings.customHomePageUrl)
+                    put("pageZoom", state.settings.pageZoom)
+                    // An array, not an object by site: the order says which were set longest ago
+                    put("siteZoom", JSONArray().apply {
+                        state.settings.siteZoom.forEach { (site, percent) ->
+                            put(JSONObject().put("site", site).put("percent", percent))
+                        }
+                    })
                 }
             )
 
@@ -278,7 +286,9 @@ class SharedPrefsBrowserStateRepository(
                     showHomeButton = settingsObj.optBoolean("homeButtonShown", defaults.showHomeButton),
                     homePage = HomePage.fromNameOrDefault(settingsObj.optString("homePage", "")),
                     // Saved only after it passed the check, but read back through it all the same
-                    customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty()
+                    customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty(),
+                    pageZoom = PageZoom.levelOrNull(settingsObj.optInt("pageZoom")) ?: defaults.pageZoom,
+                    siteZoom = decodeSiteZoom(settingsObj.optJSONArray("siteZoom"))
                 )
             }
 
@@ -297,6 +307,15 @@ class SharedPrefsBrowserStateRepository(
                 layout = root.optJSONObject("layout")?.let { decodeLayout(it, depth = 0) },
                 desktopSiteSetForDevice = settingsObj?.optBoolean(KEY_DESKTOP_SITE_SET_FOR_DEVICE, false) ?: false
             )
+        }
+
+        /** The zoom of each site; an entry that makes no sense is left out. */
+        private fun decodeSiteZoom(saved: JSONArray?): Map<String, Int> = buildMap {
+            for (i in 0 until (saved?.length() ?: 0)) {
+                val entry = saved?.optJSONObject(i) ?: continue
+                val site = entry.optString("site", "").ifBlank { null } ?: continue
+                PageZoom.levelOrNull(entry.optInt("percent"))?.let { put(site, it) }
+            }
         }
 
         /**

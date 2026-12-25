@@ -2,6 +2,8 @@ package com.rembrowser.rembrowse.engine
 
 import com.rembrowser.rembrowse.data.ClipboardImages
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
+import com.rembrowser.rembrowse.model.PageZoom
+import com.rembrowser.rembrowse.model.ZoomChange
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -103,6 +105,55 @@ class BuiltInExtensionAssetsTest {
     }
 
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
+
+    // --- Page zoom ---
+
+    private val pageZoomDir = File(assets, PAGE_ZOOM_EXTENSION_URI.removePrefix("resource://android/assets/"))
+    private val pageZoomManifest by lazy { JSONObject(File(pageZoomDir, "manifest.json").readText()) }
+
+    @Test
+    fun pageZoom_isBundledUnderItsId_andMayReachTheApp() {
+        assertTrue(PAGE_ZOOM_EXTENSION_URI.endsWith("/"))
+        assertEquals(
+            PAGE_ZOOM_EXTENSION_ID,
+            pageZoomManifest.getJSONObject("browser_specific_settings").getJSONObject("gecko").getString("id")
+        )
+        assertEquals(
+            setOf("nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"),
+            pageZoomManifest.getJSONArray("permissions").strings().toSet()
+        )
+        val background = File(pageZoomDir, pageZoomManifest.getJSONObject("background").getJSONArray("scripts").getString(0)).readText()
+        val wheel = File(pageZoomDir, pageZoomManifest.getJSONArray("content_scripts").getJSONObject(0).getJSONArray("js").getString(0)).readText()
+        listOf(background, wheel).forEach { assertTrue(it.contains("const NATIVE_APP = \"$PAGE_ZOOM_NATIVE_APP\"")) }
+        assertTrue("A page that uses the wheel itself keeps it", wheel.contains("event.defaultPrevented"))
+        assertTrue("Scrolling never waits for the script", wheel.contains("passive: true"))
+    }
+
+    @Test
+    fun pageZoom_takesTheLevelsTheAppSends() {
+        val api = pageZoomManifest.getJSONObject("experiment_apis").getJSONObject("pageZoom")
+        val parent = api.getJSONObject("parent")
+        assertEquals(listOf("addon_parent"), parent.getJSONArray("scopes").strings())
+        assertTrue(File(pageZoomDir, parent.getString("script")).readText().contains("this.pageZoom = class extends ExtensionAPI"))
+        val function = JSONArray(File(pageZoomDir, api.getString("schema")).readText())
+            .getJSONObject(0).getJSONArray("functions").getJSONObject(0)
+        val levels = function.getJSONArray("parameters").getJSONObject(0).getJSONObject("properties")
+        val sent = GeckoPageZoom.levelsMessage(100, mapOf("example.com" to 150))
+        assertEquals(levels.keys().asSequence().toSet(), sent.keys().asSequence().toSet())
+        assertEquals(150, sent.getJSONObject("sites").getInt("example.com"))
+        // Every level there is passes the schema, which refuses the whole message otherwise
+        val range = levels.getJSONObject("standard").let { it.getInt("minimum")..it.getInt("maximum") }
+        assertTrue(PageZoom.LEVELS.all { it in range })
+    }
+
+    @Test
+    fun pageZoom_wheelMessagesAreRecognised() {
+        fun message(type: String, larger: Boolean) = JSONObject().put("type", type).put("larger", larger)
+        assertEquals(ZoomChange.LARGER, GeckoPageZoom.wheelZoom(message("zoomWheel", true)))
+        assertEquals(ZoomChange.SMALLER, GeckoPageZoom.wheelZoom(message("zoomWheel", false)))
+        assertNull(GeckoPageZoom.wheelZoom(message("pageMenu", true)))
+        assertNull(GeckoPageZoom.wheelZoom("zoomWheel"))
+    }
 
     // --- The page menu helper ---
 

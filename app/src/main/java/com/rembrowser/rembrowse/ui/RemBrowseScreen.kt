@@ -644,6 +644,8 @@ fun RemBrowseScreen(
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
+            onSetPageZoom = browserViewModel::setDefaultPageZoom,
+            onForgetSiteZoom = browserViewModel::forgetSiteZoom,
             onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
             onSetShowHomeButton = browserViewModel::setShowHomeButton,
             onSetHomePage = browserViewModel::setHomePage,
@@ -882,6 +884,7 @@ fun RemBrowseScreen(
                         onNewTerminal = { openTerminal(TerminalTarget.Picker) },
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
                         onClearSiteData = browserViewModel::clearSiteData,
+                        onZoom = { change -> browserViewModel.zoomPage(change) },
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->

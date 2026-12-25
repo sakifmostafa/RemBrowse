@@ -54,7 +54,7 @@ class KeyboardShortcutSheetTest {
         assertEquals(
             listOf(
                 "New tab", "New terminal", "Close tab", "Next tab", "Previous tab", "Address bar", "Go to address",
-                "Take screenshot", "Split view on or off", "Command palette", "Settings"
+                "Zoom in", "Zoom out", "Reset zoom", "Take screenshot", "Split view on or off", "Command palette", "Settings"
             ),
             labels
         )

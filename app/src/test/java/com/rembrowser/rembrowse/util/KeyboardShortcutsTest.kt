@@ -193,7 +193,10 @@ class KeyboardShortcutsTest {
 
     @Test
     fun shortcutsThatMoveTheFocusOrOpenSomething_closeTheTabRailOverThePageFirst() {
-        val keepItOpen = setOf(BrowserShortcut.CLOSE_TAB, BrowserShortcut.TOGGLE_BOOKMARK, BrowserShortcut.SCREENSHOT)
+        val keepItOpen = setOf(
+            BrowserShortcut.CLOSE_TAB, BrowserShortcut.TOGGLE_BOOKMARK, BrowserShortcut.SCREENSHOT,
+            BrowserShortcut.ZOOM_IN, BrowserShortcut.ZOOM_OUT, BrowserShortcut.ZOOM_RESET
+        )
         BrowserShortcut.entries.forEach { shortcut ->
             assertEquals(shortcut.name, shortcut !in keepItOpen, KeyboardShortcuts.closesTabRail(shortcut))
         }
@@ -353,6 +356,25 @@ class KeyboardShortcutsTest {
     }
 
     @Test
+    fun zoomKeys_workOnTheRowAndTheNumberPad_inATerminalToo() {
+        for (inTerminal in listOf(false, true)) {
+            fun key(code: Int, shift: Boolean = false, alt: Boolean = false, ctrl: Boolean = true) =
+                KeyboardShortcuts.resolve(code, ctrl = ctrl, shift = shift, alt = alt, inTerminal = inTerminal)
+            assertEquals(BrowserShortcut.ZOOM_IN, key(KeyEvent.KEYCODE_EQUALS))
+            assertEquals("Plus is Shift with = on many keyboards", BrowserShortcut.ZOOM_IN, key(KeyEvent.KEYCODE_EQUALS, shift = true))
+            assertEquals(BrowserShortcut.ZOOM_IN, key(KeyEvent.KEYCODE_PLUS))
+            assertEquals(BrowserShortcut.ZOOM_IN, key(KeyEvent.KEYCODE_NUMPAD_ADD))
+            assertEquals(BrowserShortcut.ZOOM_OUT, key(KeyEvent.KEYCODE_MINUS))
+            assertEquals(BrowserShortcut.ZOOM_OUT, key(KeyEvent.KEYCODE_NUMPAD_SUBTRACT))
+            assertEquals(BrowserShortcut.ZOOM_RESET, key(KeyEvent.KEYCODE_0))
+            assertEquals(BrowserShortcut.ZOOM_RESET, key(KeyEvent.KEYCODE_NUMPAD_0))
+            assertNull("Ctrl+_ undoes in a shell", key(KeyEvent.KEYCODE_MINUS, shift = true))
+            assertNull(key(KeyEvent.KEYCODE_EQUALS, ctrl = false))
+            assertNull(key(KeyEvent.KEYCODE_EQUALS, alt = true))
+        }
+    }
+
+    @Test
     fun everyShortcutInTheSystemSheet_pressesWhatItSays() {
         val all = KeyboardShortcuts.HELP_GROUPS.flatMap { it.second }
         all.forEach { help ->
@@ -377,6 +399,9 @@ class KeyboardShortcutsTest {
                 KeyEvent.KEYCODE_TAB -> "Tab"
                 KeyEvent.KEYCODE_BACKSLASH -> "\\"
                 KeyEvent.KEYCODE_COMMA -> ","
+                KeyEvent.KEYCODE_EQUALS -> "="
+                KeyEvent.KEYCODE_MINUS -> "-"
+                KeyEvent.KEYCODE_0 -> "0"
                 in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('A' + (keyCode - KeyEvent.KEYCODE_A)).toString()
                 else -> "key $keyCode"
             }
@@ -398,7 +423,12 @@ class KeyboardShortcutsTest {
                 ),
                 // The shell keeps Ctrl+L and Ctrl+G; Alt+arrows and Ctrl+R are its too
                 "Navigation" to listOf("Address bar" to "Ctrl+Shift+L", "Go to address" to "Ctrl+Shift+G"),
-                "Page" to listOf("Take screenshot" to "Ctrl+Alt+S"),
+                "Page" to listOf(
+                    "Zoom in" to "Ctrl+=",
+                    "Zoom out" to "Ctrl+-",
+                    "Reset zoom" to "Ctrl+0",
+                    "Take screenshot" to "Ctrl+Alt+S"
+                ),
                 "Split view" to listOf("Split view on or off" to "Ctrl+Shift+\\"),
                 "RemBrowse" to listOf("Command palette" to "Ctrl+Shift+K", "Settings" to "Ctrl+Shift+,")
             ),

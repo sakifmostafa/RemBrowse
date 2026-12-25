@@ -13,6 +13,7 @@ import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
+import com.rembrowser.rembrowse.model.ZoomChange
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.StateFlow
 
@@ -138,6 +139,9 @@ interface SessionEventListener {
      */
     fun onOpenLinkRequested(tabId: String, url: String, inForeground: Boolean) {}
 
+    /** Ctrl and the mouse wheel over [tabId]'s page, which left it to the browser, ask for [change]. */
+    fun onZoomRequested(tabId: String, change: ZoomChange) {}
+
     /**
      * The page at [pageUrl], in [tabId], names [icons] for itself (`<link rel="icon">` and
      * `apple-touch-icon`): raster icons at addresses the icon client may fetch, never empty.
@@ -231,6 +235,13 @@ interface BrowserEngine {
      * trackers (bounce-tracking protection).
      */
     fun setEnhancedPrivacy(enabled: Boolean) {}
+
+    /**
+     * Lays web pages out at [standard] percent, and those of the hosts in [sites]
+     * ([com.rembrowser.rembrowse.model.PageZoom.siteOf]) at their own, from now on and in every
+     * tab open. The pages see a smaller or larger window, as with a desktop browser's zoom.
+     */
+    fun setPageZoom(standard: Int, sites: Map<String, Int>) {}
 
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {

@@ -454,6 +454,8 @@ class GeckoBrowserEngine(
     /** The page menu helper once it is installed (main thread only); null until then, or if it failed. */
     private var pageMenuHelper: WebExtension? = null
 
+    private val pageZoom = GeckoPageZoom(runtime)
+
     /** Tells context menus apart, so the same menu asked for twice opens twice. */
     private var contextMenuSerial = 0L
 
@@ -464,6 +466,7 @@ class GeckoBrowserEngine(
     init {
         GeckoPagePrinter.clearLeftoverPrintFiles(appContext)
         installPageMenuHelper()
+        pageZoom.install(onReady = { sessions.values.forEach(::listenForZoom) })
         sitePermissions.start()
     }
 
@@ -512,6 +515,7 @@ class GeckoBrowserEngine(
         handle.page.opensOn(initialUrl, byPage = adopt)
         installDelegates(geckoSession, handle, listener)
         listenForPageMenus(handle)
+        listenForZoom(handle)
         sessions[tabId] = handle
         onGeckoSessionCreated?.invoke(geckoSession)
 
@@ -886,6 +890,12 @@ class GeckoBrowserEngine(
             }.onFailure { Log.w(TAG, "Could not listen for page menus in tab ${handle.tabId}", it) }
         }
     }
+
+    private fun listenForZoom(handle: GeckoSessionHandle) = runOnMain {
+        pageZoom.listenTo(handle.session) { change -> handle.listener.onZoomRequested(handle.tabId, change) }
+    }
+
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>) = runOnMain { pageZoom.setLevels(standard, sites) }
 
     override fun getSession(tabId: String): BrowserSessionHandle? = sessions[tabId]
 
