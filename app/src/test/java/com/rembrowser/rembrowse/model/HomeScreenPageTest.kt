@@ -107,11 +107,12 @@ class HomeScreenPageTest {
         val plain = "http://example.com/story?id=7"
         val secure = "https://example.com/story?id=7"
         // Or each tap would open one more tab
-        assertTrue(HomeScreenPage.isAt(secure, plain))
-        assertTrue(HomeScreenPage.isAt("$secure&utm_source=mail", plain))
-        assertTrue(HomeScreenPage.isAt("https://example.com:8443/story", "http://example.com:8443/story"))
-        assertFalse("less secure than asked for", HomeScreenPage.isAt(plain, secure))
-        assertFalse(HomeScreenPage.isAt("https://example.com/story?id=8", plain))
-        assertFalse(HomeScreenPage.isAt("https://www.example.com/story?id=7", plain))
+        assertTrue(HomeScreenPage.isSecurelyAt(secure, plain))
+        assertTrue(HomeScreenPage.isSecurelyAt("$secure&utm_source=mail", plain))
+        assertTrue(HomeScreenPage.isSecurelyAt("https://example.com:8443/story", "http://example.com:8443/story"))
+        assertFalse("less secure than asked for", HomeScreenPage.isSecurelyAt(plain, secure) || HomeScreenPage.isAt(plain, secure))
+        assertFalse("not the very address", HomeScreenPage.isAt(secure, plain) || HomeScreenPage.isSecurelyAt(plain, plain))
+        assertFalse(HomeScreenPage.isSecurelyAt("https://example.com/story?id=8", plain))
+        assertFalse(HomeScreenPage.isSecurelyAt("https://www.example.com/story?id=7", plain))
     }
 }

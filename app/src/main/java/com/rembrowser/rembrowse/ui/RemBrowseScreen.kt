@@ -362,15 +362,16 @@ class BrowserChromeState {
     }
 
     /**
-     * A page is asked for from outside: a link in another app, a page on the Home screen, a
-     * notification. What was open here to go somewhere else makes way for it, and an address being
-     * typed ([wasTyping]) is dropped, as when a link is followed.
+     * A page comes to the front from outside: from a link in another app, a page on the Home screen,
+     * a notification, another device. What was open here to go somewhere else makes way for it. It
+     * has the keyboard, so an address half typed is dropped, as when a link is followed.
      */
-    fun makeWayForPage(wasTyping: Boolean) {
-        if (wasTyping || showTabSwitcher || tabRailOverlayOpen) focusContent()
+    fun makeWayForPage() {
+        focusContent()
         showTabSwitcher = false
         showCommandPalette = false
         showGoToAddress = false
+        closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
 }
@@ -1394,6 +1395,7 @@ fun RemBrowseScreen(
                     onShow = { tabId ->
                         syncViewModel?.dismissNotice()
                         browserViewModel.selectTab(tabId)
+                        chrome.makeWayForPage()
                     },
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
@@ -1748,6 +1750,8 @@ fun RemBrowseScreen(
         undoImport = browserViewModel::undoBookmarkImport
     )
     if (chrome.showBookmarks) {
+        // What it said last goes with it, also when a page from outside closes it
+        DisposableEffect(Unit) { onDispose { bookmarkFiles.clearMessage() } }
         BookmarksDialog(
             bookmarks = browserState.bookmarks,
             onOpenBookmark = { url ->
@@ -1755,10 +1759,7 @@ fun RemBrowseScreen(
                 closeTabSwitcher()
             },
             onRemoveBookmark = browserViewModel::removeBookmark,
-            onDismiss = {
-                chrome.closeBookmarks()
-                bookmarkFiles.clearMessage()
-            },
+            onDismiss = chrome::closeBookmarks,
             files = bookmarkFiles,
             atFolderId = chrome.bookmarksFolder,
             onOpenBookmarkInNewTab = { url ->

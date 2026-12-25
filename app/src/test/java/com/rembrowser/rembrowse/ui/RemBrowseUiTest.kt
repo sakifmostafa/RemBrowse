@@ -334,8 +334,8 @@ class RemBrowseUiTest {
         loadPage(browserVm.uiState.value.activeTabId!!, "https://news.example/", "News")
         val addressBar = composeRule.onNodeWithTag("omnibox_input")
         fun fromOutside(url: String) = composeRule.runOnIdle {
-            chrome.makeWayForPage(wasTyping = browserVm.uiState.value.isAddressBarFocused)
             browserVm.openNewTab(url)
+            chrome.makeWayForPage()
         }
 
         addressBar.performClick()
@@ -357,6 +357,12 @@ class RemBrowseUiTest {
         fromOutside("https://tides.example/week")
         composeRule.onNodeWithTag("command_palette").assertDoesNotExist()
         addressBar.assert(hasText("https://tides.example/week"))
+
+        composeRule.runOnIdle { chrome.openReadingList() }
+        composeRule.onNodeWithTag("bookmarks_dialog").assertIsDisplayed()
+        fromOutside("https://tides.example/month")
+        composeRule.onNodeWithTag("bookmarks_dialog").assertDoesNotExist()
+        addressBar.assert(hasText("https://tides.example/month"))
     }
 
     @Test
