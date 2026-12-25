@@ -9,19 +9,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -506,8 +503,7 @@ internal fun TabGroupEditor(
         },
         text = {
             TouchpadAsMouseInDialog()
-            // Scrolls where the on-screen keyboard leaves little room
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (showsName) {
                     PrivateTyping(isPrivate) {
                         DialogNameField(
@@ -592,20 +588,27 @@ internal fun DialogNameField(
 }
 
 /**
- * The colours a group can have, side by side in 48dp cells, on a phone 360dp wide in 44dp ones. One
- * is chosen, as a radio button is, and ticked as well as outlined; screen readers hear each by name.
+ * The colours a group can have, side by side in 48dp cells, on a phone 360dp wide in 44dp ones, and
+ * in two rows where they would be smaller still. One is chosen, as a radio button is, and ticked as
+ * well as outlined; screen readers hear each by name.
  */
 @Composable
 private fun TabGroupColorPicker(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier) {
+        val keys = TabGroupColors.keys
+        val inRow = if (maxWidth < 44.dp * keys.size) (keys.size + 1) / 2 else keys.size
+        Column(modifier = Modifier.selectableGroup().testTag("group_colour_picker")) {
+            keys.chunked(inRow).forEach { TabGroupColorRow(it, selected, onSelect) }
+        }
+    }
+}
+
+@Composable
+private fun TabGroupColorRow(keys: List<String>, selected: String, onSelect: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup()
-            .testTag("group_colour_picker")
-    ) {
-        TabGroupColors.keys.forEach { key ->
+    Row(modifier = Modifier.fillMaxWidth()) {
+        keys.forEach { key ->
             val chosen = key == selected
             val tones = tabGroupTones(key, colors)
             Box(

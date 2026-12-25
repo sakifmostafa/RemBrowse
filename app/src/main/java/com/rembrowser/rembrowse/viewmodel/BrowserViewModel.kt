@@ -34,6 +34,7 @@ import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.HomeScreenPage
+import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
 import com.rembrowser.rembrowse.model.PageContextMenu
@@ -355,10 +356,12 @@ class BrowserViewModel(
         override fun onFullScreenChanged(tabId: String, fullScreen: Boolean) {
             if (!fullScreen) {
                 _uiState.update { if (it.fullscreenTabId == tabId) it.copy(fullscreenTabId = null) else it }
-            } else if (_uiState.value.paneIndexOf(tabId) >= 0) {
+            } else if (_uiState.value.activeTabId == tabId) {
                 _uiState.update { it.copy(fullscreenTabId = tabId) }
             } else {
-                // A page nobody can see has no business taking over the window
+                // Only the tab in front takes the window, and the keyboard with it. A page in a pane
+                // behind can ask seconds after it was clicked, when a terminal is being typed into
+                // beside it, and one nobody can see has no business with either.
                 engine.getSession(tabId)?.exitFullScreen()
             }
             // The panes behind a fullscreen page pause, and wake again when it ends
@@ -585,10 +588,11 @@ class BrowserViewModel(
             WorkspacePanes(panes, (saved?.activePaneIndex ?: 0).coerceIn(0, panes.tabIds.lastIndex))
         }
         val allTabs = tabsByWorkspace.values.flatten()
+        val openTabIds = allTabs.map { it.id }.toSet()
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
         engine.setHttpsOnly(persisted.settings.httpsOnly)
-        engine.onTabsRestored(allTabs.map { it.id }.toSet())
+        engine.onTabsRestored(openTabIds)
         // Before the first page: it loads at its zoom
         engine.setPageZoom(persisted.settings.pageZoom, persisted.settings.siteZoom)
         _uiState.value = BrowserUiState(
@@ -605,6 +609,8 @@ class BrowserViewModel(
             workspaceId = persisted.workspaceId,
             otherPanes = otherPanes
         )
+        // The app may have ended between the two writes of a closing: such a tab is open, not closed
+        updateClosedTabs { tabs -> tabs.filterNot { it.id in openTabIds } }
         // Only tabs that are on screen get a live engine session here. Background tabs are
         // restored the first time they are shown, so launching with many tabs stays cheap.
         syncSessions()
@@ -904,7 +910,11 @@ class BrowserViewModel(
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
         val layout = current.layout.replaceTab(replacedTabId, newTab.id)
         when {
-            openedByPage -> leavingTypingAlone { applyLayout(withNewTab, layout, newTab.id) }
+            // A pane behind doesn't come to the front by itself: what is typed in the one there,
+            // a password for a terminal perhaps, would go on in the page's new tab
+            openedByPage -> leavingTypingAlone {
+                applyLayout(withNewTab, layout, newTab.id.takeIf { targetPane == current.activePaneIndex })
+            }
             // At once, not when the window comes to it: the first letters may follow within a frame
             url == null -> applyLayout(withNewTab.withAddressBarFor(newTab), layout, newTab.id)
             else -> applyLayout(withNewTab, layout, newTab.id)
@@ -991,7 +1001,6 @@ class BrowserViewModel(
             .copy(title = closed.title)
         if (!tab.isInternalPage) ensureSessionCreated(tab)
 
-        if (_uiState.value.fullscreenTabId != null) exitFullscreen()
         val current = Workspaces.goTo(_uiState.value, tab.workspaceId)
         val replaced = current.activeTab
         val layout = current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tab.id)
@@ -1419,21 +1428,17 @@ class BrowserViewModel(
                 compareBy<BrowserTab>({ it.workspaceId == state.workspaceId }, { tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen })
             )
         }
-        val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
         if (match == null) return openNewTab(url)
         selectTab(match.id)
         return match.id
     }
 
     /**
-     * Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page
-     * gives way. Returns the tab, or null when it has been closed since.
+     * Brings [tabId] to the front, as its media controls were tapped, or the notice of a page sent
+     * from another device. Returns the tab, or null when it has been closed since.
      */
-    fun showPlayingTab(tabId: String): String? {
-        val state = _uiState.value
-        if (state.tabs.none { it.id == tabId }) return null
-        if (state.fullscreenTabId != null && state.fullscreenTabId != tabId) exitFullscreen()
+    fun showTab(tabId: String): String? {
+        if (_uiState.value.tabs.none { it.id == tabId }) return null
         selectTab(tabId)
         return tabId
     }
@@ -1605,7 +1610,7 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane ([Workspaces.returnToOpener]).
+     * opener's pane ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
@@ -1988,8 +1993,6 @@ class BrowserViewModel(
             return
         }
         val state = _uiState.value
-        val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId != match.id) exitFullscreen()
         if (match.id != state.activeTabId) {
             selectTab(match.id)
         } else if (PageAddress.of(match.url)?.isSamePageAs(bookmark) != true) {
@@ -2289,6 +2292,13 @@ class BrowserViewModel(
 
     fun dismissReaderFailure() {
         _readerFailure.value = null
+    }
+
+    /** How large RemBrowse's own interface is; MainActivity shows it ([InterfaceSize]). Pages keep their size. */
+    fun setInterfaceSize(percent: Int) {
+        val step = InterfaceSize.stepOrNull(percent) ?: return
+        _uiState.update { it.copy(settings = it.settings.copy(interfaceSize = step)) }
+        persistCurrentState()
     }
 
     /** The zoom for every site without one of its own. A site already at it stops having its own. */
@@ -2936,9 +2946,9 @@ class BrowserViewModel(
     private fun syncSessions() {
         val state = _uiState.value
         val visibleIds = state.visibleTabIds.toSet()
-        // Fullscreen ends with the tab, or when its pane goes on to show something else
+        // Fullscreen ends with the tab, or when another one comes to the front
         val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId !in visibleIds) {
+        if (fullscreenId != null && fullscreenId != state.activeTabId) {
             engine.getSession(fullscreenId)?.exitFullScreen()
             _uiState.update { it.copy(fullscreenTabId = null) }
         }

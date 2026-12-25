@@ -859,7 +859,10 @@ fun RemDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
-    if (expanded) LocalOpenMenus.current?.NoteOne()
+    if (expanded) {
+        LocalOpenMenus.current?.NoteOne()
+        NotesItsGoing()
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -1101,7 +1104,9 @@ fun <T> ConnectedChoiceGroup(
     onSelect: (T) -> Unit,
     label: (T) -> String,
     testTag: (T) -> String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: (T) -> Boolean = { true },
+    optionModifier: (T) -> Modifier = { Modifier }
 ) {
     @Composable
     fun choice(index: Int, option: T, connected: Boolean) {
@@ -1111,7 +1116,7 @@ fun <T> ConnectedChoiceGroup(
         } else {
             null
         }
-        val buttonModifier = Modifier
+        val buttonModifier = optionModifier(option)
             .semantics { role = Role.RadioButton }
             .testTag(testTag(option))
         val text: @Composable RowScope.() -> Unit = { Text(text = label(option), maxLines = 1) }
@@ -1120,6 +1125,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -1133,6 +1139,7 @@ fun <T> ConnectedChoiceGroup(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 modifier = buttonModifier,
+                enabled = enabled(option),
                 icon = icon,
                 content = text
             )
@@ -1305,6 +1312,7 @@ internal fun NoticeSnackbar(
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    NotesItsGoing()
     // The accent is meant for the normal surfaces; on the inverse one the ring takes the inverse accent
     CompositionLocalProvider(
         LocalFocusRingColor provides colors.inversePrimary,

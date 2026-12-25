@@ -1437,6 +1437,40 @@ class WideTabRailUiTest {
         composeRule.runOnIdle { assertTrue(activePage().isFocused) }
     }
 
+    /** Each time the page's view goes with the keyboard, however soon after the last one. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun twoTabsInQuickSuccession_leaveThePageInFrontTheKeyboard() {
+        launchWithKeyboardOnThePage(afterATouch = true)
+        for (frames in 0..5) {
+            aFingerTouches()
+            composeRule.mainClock.autoAdvance = false
+            composeRule.runOnUiThread { browserVm.selectAdjacentTab(-1) }
+            repeat(frames) { composeRule.mainClock.advanceTimeByFrame() }
+            composeRule.runOnUiThread { browserVm.selectAdjacentTab(1) }
+            composeRule.mainClock.autoAdvance = true
+
+            composeRule.runOnIdle { assertTrue("With $frames frames between them", activePage().isFocused) }
+        }
+    }
+
+    /** One that loses it and gets it back closes the list it has open. */
+    @Test
+    fun aPageThatHasTheKeyboard_keepsItWithoutAGap_whenItIsGivenIt() {
+        launchWithKeyboardOnThePage()
+        val changes = mutableListOf<Boolean>()
+        composeRule.runOnIdle { activePage().setOnFocusChangeListener { _, has -> changes += has } }
+
+        composeRule.runOnIdle { chrome.makeWayForPage() }
+        composeRule.runOnIdle { assertEquals(emptyList<Boolean>(), changes) }
+
+        // A bar over it has it: that one is not the page
+        composeRule.runOnIdle { browserVm.openFindInPage() }
+        node("find_input").assertIsFocused()
+        composeRule.runOnIdle { chrome.focusContent() }
+        composeRule.runOnIdle { assertEquals(listOf(false, true), changes) }
+    }
+
     /** The rail opened over the page gives the keyboard back when it closes, but not to the wrong tab. */
     @Test
     @Config(qualifiers = "w800dp-h600dp-land-mdpi")

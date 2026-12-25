@@ -4,16 +4,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
@@ -24,6 +28,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -35,10 +40,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.engine.LoginField
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
@@ -47,6 +55,7 @@ import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
 import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.PermissionRequest
+import com.rembrowser.rembrowse.model.SavedLogin
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionKind.CAMERA
 import com.rembrowser.rembrowse.model.SitePermissionKind.LOCAL_DEVICE
@@ -56,22 +65,30 @@ import com.rembrowser.rembrowse.model.SitePermissionKind.MICROPHONE
 import com.rembrowser.rembrowse.model.SitePermissionKind.NOTIFICATIONS
 import com.rembrowser.rembrowse.model.SitePermissionKind.PROTECTED_CONTENT
 import com.rembrowser.rembrowse.model.SitePermissionKind.STORAGE_ACCESS
+import com.rembrowser.rembrowse.ui.components.AddressBarSuggestionsPopup
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
+import com.rembrowser.rembrowse.ui.components.NoticeSnackbar
+import com.rembrowser.rembrowse.ui.components.PagePasswordActions
+import com.rembrowser.rembrowse.ui.components.PaletteCommand
+import com.rembrowser.rembrowse.ui.components.PasswordSuggestionsOverlay
 import com.rembrowser.rembrowse.ui.components.PermissionActionDelayMillis
 import com.rembrowser.rembrowse.ui.components.PermissionPromptCard
 import com.rembrowser.rembrowse.ui.components.PermissionPromptOverlay
+import com.rembrowser.rembrowse.ui.components.RemDropdownMenu
 import com.rembrowser.rembrowse.ui.components.permissionAskText
 import com.rembrowser.rembrowse.ui.components.permissionIcon
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.LoginSuggestions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -479,6 +496,88 @@ class PermissionPromptUiTest {
         assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
     }
 
+    /**
+     * What lies over the panes without taking the focus covers a part of them, and may stay: the card
+     * beside it answers. But the second tap of a double tap that closes it goes on to the card.
+     */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theHalfSecondStartsAnewWhenSomethingWithoutTheFocusHasGone() {
+        composeRule.mainClock.autoAdvance = false
+        val things = listOf<Pair<String, @Composable BoxScope.() -> Unit>>(
+            "a notice" to { NoticeSnackbar(testTag = "notice", dismissLabel = "Dismiss", onDismiss = {}) { Text("Saved") } },
+            "a menu on a text field" to {
+                RemDropdownMenu(expanded = true, onDismissRequest = {}, properties = PopupProperties(focusable = false)) { Text("Copy") }
+            },
+            "the address bar's list" to {
+                AddressBarSuggestionsPopup(
+                    rows = listOf(PaletteCommand("page", "Tide tables", Icons.Outlined.Router) {}),
+                    highlighted = null, width = 200.dp, anchorInset = 0.dp, onRun = {}, onDismiss = {}
+                )
+            },
+            "the saved logins" to {
+                val field = LoginField("tab-1", "https://web.example.org")
+                PasswordSuggestionsOverlay(
+                    LoginSuggestions(field, listOf(SavedLogin("id", field.origin, "alice", changedMillis = 0))),
+                    PagePasswordActions(onChoose = {}, onCloseSuggestions = {}, onSave = { _, _ -> }, onNeverSave = {}, onNotNow = {})
+                )
+            }
+        )
+        var shown by mutableStateOf<(@Composable BoxScope.() -> Unit)?>(null)
+        var asked by mutableStateOf(request())
+        composeRule.setContent {
+            RemBrowseTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PermissionPromptCard(asked, onAnswer = { id, answer -> answers += id to answer }, onReturnFocus = {})
+                    shown?.invoke(this)
+                }
+            }
+        }
+        fun allow() = composeRule.onNodeWithTag("permission_allow").performSemanticsAction(SemanticsActions.OnClick)
+        things.forEach { (what, thing) ->
+            answers.clear()
+            composeRule.runOnUiThread {
+                asked = request(id = what)
+                shown = thing
+            }
+            runFrames(PermissionActionDelayMillis + 500)
+            allow()
+            assertEquals("Beside $what", listOf(what to PermissionAnswer.ALLOW), answers)
+
+            composeRule.runOnUiThread { shown = null }
+            runFrames(120)
+            allow()
+            assertEquals("Right after $what", 1, answers.size)
+            runFrames(PermissionActionDelayMillis + 50)
+            allow()
+            assertEquals("Half a second after $what", 2, answers.size)
+        }
+    }
+
+    /** The address bar's list closes at a press elsewhere. On the card that press is an answer, not the end of a double tap. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPressOnTheCard_answers_thoughItClosedWhatLayBesideIt() {
+        composeRule.mainClock.autoAdvance = false
+        var isOpen by mutableStateOf(true)
+        composeRule.setContent {
+            RemBrowseTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PermissionPromptCard(request(), onAnswer = { id, answer -> answers += id to answer }, onReturnFocus = {})
+                    if (isOpen) NoticeSnackbar(testTag = "notice", dismissLabel = "Dismiss", onDismiss = {}, modifier = Modifier.align(Alignment.BottomEnd)) { Text("Saved") }
+                }
+            }
+        }
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        runFrames(PermissionActionDelayMillis + 500)
+        allow.performTouchInput { down(center) }
+        isOpen = false
+        runFrames(100)
+        composeRule.onNodeWithTag("notice").assertDoesNotExist()
+        allow.performTouchInput { up() }
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun theHalfSecondStartsWhenTheCardIsFirstDrawnNotWhenItIsComposed() {
@@ -653,6 +752,36 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag("permission_prompt").assertDoesNotExist()
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun whereTheAnswersScrollAlong_theyWaitAnewOnceInSight_andThenStayThere() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            RemBrowseTheme {
+                // What the keyboard leaves of a page on a phone held sideways
+                Box(Modifier.size(580.dp, 90.dp)) {
+                    PermissionPromptOverlay(request(), findBarOpen = false, onAnswer = { id, answer -> answers += id to answer })
+                }
+            }
+        }
+        runFrames(PermissionActionDelayMillis + 700)
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        allow.assertIsNotDisplayed()
+        // A finger brings them in sight, bit by bit
+        fun inSight() = allow.fetchSemanticsNode().let { it.boundsInRoot.height >= it.size.height - 1 }
+        repeat(8) {
+            if (inSight()) return@repeat
+            composeRule.onNodeWithTag("permission_prompt").performTouchInput { swipeUp() }
+            runFrames(300)
+        }
+        assertTrue(inSight())
+        allow.performClick()
+        assertTrue("The tap was on its way as the answer came under it", answers.isEmpty())
+        runFrames(PermissionActionDelayMillis + 300)
+        allow.performClick()
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
+    }
+
     // --- in the whole screen ---
 
     private val chrome = BrowserChromeState()
@@ -771,6 +900,33 @@ class PermissionPromptUiTest {
             choose()
             runFrames(500)
             assertEquals(what, PermissionAnswer.ALLOW, ask.answer)
+        }
+    }
+
+    /** Under the page nobody sees them: they go, or its question would wait for as long as they are open. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w700dp-h800dp-port-mdpi")
+    fun aFullscreenPagesQuestion_doesNotWaitForWhatWasOpenOverThePanes() {
+        val (engine, tab) = showScreen()
+        composeRule.mainClock.autoAdvance = false
+        // Another permission each time: an answer is remembered
+        listOf<Triple<String, SitePermissionKind, () -> Unit>>(
+            Triple("the tab switcher", CAMERA) { chrome.showTabSwitcher = true },
+            Triple("the rail over the page", MICROPHONE) { chrome.tabRailOverlayOpen = true }
+        ).forEach { (what, kind, open) ->
+            composeRule.runOnUiThread(open)
+            runFrames(500)
+            composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateFullScreen(true) }
+            runFrames(100)
+            val ask = engine.simulatePermissionRequest(tab, "https://meet.example.org", setOf(kind))
+            runFrames(1_500)
+            composeRule.onNodeWithTag("permission_allow").performClick()
+            runFrames(500)
+            assertEquals(what, PermissionAnswer.ALLOW, ask.answer)
+            composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateFullScreen(false) }
+            runFrames(500)
+            assertFalse("$what has gone", chrome.isOverPanes)
         }
     }
 }

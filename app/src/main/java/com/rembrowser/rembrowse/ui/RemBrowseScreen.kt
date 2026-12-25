@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -124,7 +123,9 @@ import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.model.workspaceRows
 import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.BoxWithConstraints
 import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
+import com.rembrowser.rembrowse.ui.components.interfaceSizeCommands
 import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
@@ -201,6 +202,7 @@ import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
 import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.components.WorkspaceMove
 import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
+import com.rembrowser.rembrowse.ui.components.windowNarrowerSideDp
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -351,13 +353,13 @@ class BrowserChromeState {
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
         showTabSwitcher = false
-        contentFocus.requested = false
+        contentFocus.settle()
         addressFocusRequests++
     }
 
     /** Gives the address bar the keyboard back, leaving the tab switcher as it is. */
     fun refocusAddressBar() {
-        contentFocus.requested = false
+        contentFocus.settle()
         addressFocusRequests++
     }
 
@@ -375,7 +377,7 @@ class BrowserChromeState {
      * somewhere deliberate instead of on whichever button happens to be first in the window.
      */
     fun focusContent() {
-        contentFocus.requested = true
+        contentFocus.request()
     }
 
     /**
@@ -391,6 +393,8 @@ class BrowserChromeState {
         showTabSwitcher = false
         showCommandPalette = false
         showGoToAddress = false
+        pageToSend = null
+        pageForHomeScreen = null
         closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
@@ -531,6 +535,13 @@ fun RemBrowseScreen(
     // Back leaves it before doing anything else.
     val fullscreen = browserState.fullscreenTabId != null
     BackHandler(enabled = fullscreen, onBack = browserViewModel::exitFullscreen)
+    // What was open over the panes goes: under the page nobody sees it, but it would count as in
+    // front of what the page asks (LocalPanesCovered), and Back would close it first
+    LaunchedEffect(fullscreen) {
+        if (!fullscreen) return@LaunchedEffect
+        chrome.showTabSwitcher = false
+        chrome.closeTabRailOverlay(giveFocusBack = false)
+    }
     val tabDrag = chrome.tabDrag
 
     val openNewTab = {
@@ -886,6 +897,7 @@ fun RemBrowseScreen(
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
+            onSetInterfaceSize = browserViewModel::setInterfaceSize,
             onSetPageZoom = browserViewModel::setDefaultPageZoom,
             onForgetSiteZoom = browserViewModel::forgetSiteZoom,
             onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
@@ -959,9 +971,9 @@ fun RemBrowseScreen(
         if (browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
-    // Whether the page is what the keyboard goes to when nothing has it. On a narrow window without
-    // a page that is the address bar, its first control.
-    fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isWebPage == true)
+    // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
+    // well. With a start page in a narrow window that is the address bar, the window's first control.
+    fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isNewTabPage == false)
 
     // After a finger's touch or a mouse's press Android gives it to nobody, and a shortcut doesn't
     // change that: RemBrowse takes those keys before Android has looked at them. So Ctrl+Tab right
@@ -1000,10 +1012,9 @@ fun RemBrowseScreen(
         val extensionButtons = remember { ExtensionButtonTargets() }
         // The window's first focus is put somewhere on purpose too. Android gives it to the first
         // control there is: on a wide window a button of the rail, which Space then presses instead
-        // of scrolling the page. On a narrow one that is the address bar, right as long as there is
-        // no page.
+        // of scrolling the page. On a narrow one that is the address bar, right for a start page.
         LaunchedEffect(Unit) {
-            if (!compact || browserState.activeTab?.isWebPage == true) chrome.focusContent()
+            if (!compact || browserState.activeTab?.isNewTabPage == false) chrome.focusContent()
         }
         val showRail = !compact && !fullscreen
         val besidePage = WindowWidthClass.of(maxWidth) >= WindowWidthClass.Expanded
@@ -1229,6 +1240,7 @@ fun RemBrowseScreen(
                                     TerminalPage(
                                         tab = tab,
                                         terminal = terminalViewModel,
+                                        isInFront = browserState.activeTabId == tab.id,
                                         isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
@@ -1444,8 +1456,7 @@ fun RemBrowseScreen(
                     notice = syncNotice,
                     onShow = { tabId ->
                         syncViewModel?.dismissNotice()
-                        browserViewModel.selectTab(tabId)
-                        chrome.makeWayForPage()
+                        if (browserViewModel.showTab(tabId) != null) chrome.makeWayForPage()
                     },
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
@@ -1554,6 +1565,7 @@ fun RemBrowseScreen(
     // The dialogs below have windows of their own, which would cover the small one
     if (pictureInPicture) return
 
+    val narrowerSide = windowNarrowerSideDp()
     // The commands of the palette (Ctrl+K) and Go to address (Ctrl+G), and the saved SSH hosts
     // both connect to: built here only, when one of them is open
     fun paletteCommands(): List<PaletteCommand> {
@@ -1571,6 +1583,7 @@ fun RemBrowseScreen(
                 chrome.toggleGoToAddress()
             },
             PaletteCommand("switch_tab", "Switch to tab…", Icons.Outlined.Tab, keywords = listOf("tabs")) {
+                browserViewModel.exitFullscreen()
                 chrome.showTabSwitcher = true
             },
             PaletteCommand(
@@ -1696,7 +1709,8 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        ) + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions)
+        ) + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
+            interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -2026,7 +2040,7 @@ private fun contentInsets(): WindowInsets =
     WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
-private fun View.hideSoftKeyboard() {
+internal fun View.hideSoftKeyboard() {
     val window = context.findActivity()?.window ?: return
     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
 }

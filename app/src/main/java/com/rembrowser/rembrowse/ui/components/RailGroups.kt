@@ -185,6 +185,8 @@ internal class KeptRoom(
         isPressed = event.changes.any { it.pressed }
         when (event.type) {
             PointerEventType.Press -> mouseRests = !isFingerPress(change.type, event.buttons)
+            // Hovering events follow if it is still here. After a press the system took away it may not be
+            PointerEventType.Release -> mouseRests = false
             // Unpressed, so it hovers, which no finger does
             PointerEventType.Enter, PointerEventType.Move, PointerEventType.Scroll -> if (!change.pressed) mouseRests = true
             PointerEventType.Exit -> {

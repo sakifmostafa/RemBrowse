@@ -186,7 +186,7 @@ class WorkspacesViewModelTest {
         launch(">a | c d")
         viewModel.showTabForPage(page("d"))
         assertLine("a! | >c d!")
-        viewModel.showPlayingTab("a")
+        viewModel.showTab("a")
         assertLine(">a! | c d!")
     }
 
@@ -393,6 +393,20 @@ class WorkspacesViewModelTest {
         assertLine(">a! b | c! e")
         viewModel.reopenClosedTab()
         assertLine("a! b | >c d! e")
+    }
+
+    /** RemBrowse ended when the closings were half written: the tabs are among the closed ones, and saved as open still. */
+    @Test
+    fun aTabOpenAtTheStart_inWhicheverWorkspace_isNotOfferedAsClosed() {
+        launch(">a b | c d e")
+        viewModel.closeTab("e")
+        val open = repository.storedState
+        viewModel.closeTab("b")
+        viewModel.closeTab("d")
+        repository.storedState = open
+        restart()
+        assertLine(">a! b | c! d")
+        assertEquals(listOf(page("e")), viewModel.closedTabs.value.map { it.url })
     }
 
     @Test

@@ -3,7 +3,11 @@ package com.rembrowser.rembrowse.ui.components
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,11 +28,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.TimePickerDialogDefaults
 import androidx.compose.material3.TimePickerDisplayMode
 import androidx.compose.material3.Typography
@@ -42,8 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -51,8 +58,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.rembrowser.rembrowse.model.DateTimeKind
 import com.rembrowser.rembrowse.model.DateTimeRequest
 import com.rembrowser.rembrowse.model.PageDateTime
@@ -67,6 +77,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.time.temporal.IsoFields
+import kotlin.math.roundToInt
 
 /** Below this window height the calendar has no room, and a date is typed (a phone held sideways). */
 private val CalendarMinHeight: Dp = 560.dp
@@ -169,7 +180,7 @@ private fun DayStep(
     val chosen = state.selectedDateMillis?.let(::dayOf)?.takeIf(request::allowsDay)
     DatePickerDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("date_prompt"),
+        modifier = Modifier.testTag("date_prompt").shrunkToFit(),
         confirmButton = {
             PrimaryDialogButton(if (request.kind.hasTime) "Next" else "OK", enabled = chosen != null) { chosen?.let(onDay) }
         },
@@ -202,6 +213,28 @@ private fun DayStep(
                 )
             }
         )
+    }
+}
+
+/**
+ * Material's calendar takes its 360dp even in a narrower window, which cuts it off at both sides.
+ * There it is drawn as much smaller as it needs to be.
+ */
+private fun Modifier.shrunkToFit(): Modifier = layout { measurable, constraints ->
+    val scale = constraints.maxWidth / 360.dp.toPx()
+    if (scale >= 1f) {
+        val whole = measurable.measure(constraints)
+        layout(whole.width, whole.height) { whole.place(0, 0) }
+    } else {
+        fun room(most: Int) = if (most == Constraints.Infinity) most else (most / scale).roundToInt()
+        val whole = measurable.measure(Constraints(maxWidth = room(constraints.maxWidth), maxHeight = room(constraints.maxHeight)))
+        layout((whole.width * scale).roundToInt(), (whole.height * scale).roundToInt()) {
+            whole.placeWithLayer(0, 0) {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
     }
 }
 
@@ -309,33 +342,29 @@ private fun TimeStep(
 
     val roomForClock = screenSizeDp().height >= CalendarMinHeight
     var clock by remember(request) { mutableStateOf(roomForClock) }
-    TimePickerDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("time_prompt"),
-        title = {
-            Text(
-                text = "Choose a time",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(bottom = 20.dp)
-            )
-        },
-        confirmButton = { PrimaryDialogButton("OK", enabled = allowed) { if (time != null) onTime(time) } },
-        dismissButton = {
-            if (onBack != null) TextButton(onClick = onBack) { Text("Back") }
-            ClearAndCancel(onClear, onDismiss)
-        },
-        modeToggleButton = if (roomForClock) {
-            {
+    TimeDialog(
+        onDismiss = onDismiss,
+        buttons = {
+            if (roomForClock) {
                 TimePickerDialogDefaults.DisplayModeToggle(
                     onDisplayModeChange = { clock = !clock },
                     displayMode = if (clock) TimePickerDisplayMode.Picker else TimePickerDisplayMode.Input
                 )
             }
-        } else {
-            null
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.weight(1f)) {
+                if (onBack != null) TextButton(onClick = onBack) { Text("Back") }
+                if (onClear != null) TextButton(onClick = onClear) { Text("Clear") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                PrimaryDialogButton("OK", enabled = allowed) { if (time != null) onTime(time) }
+            }
         }
     ) {
         TouchpadAsMouseInDialog()
+        Text(
+            text = "Choose a time",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(bottom = 20.dp)
+        )
         // Material's clock is laid out for its own large text styles; RemBrowse's are the start
         // page's, whose digits it would cut off
         val digits = remember { Typography() }
@@ -352,7 +381,10 @@ private fun TimeStep(
                 singleLine = true,
                 isError = second == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(120.dp).padding(bottom = 8.dp).testTag("time_prompt_seconds")
+                modifier = Modifier
+                    .width(120.dp * LocalDensity.current.fontScale)
+                    .padding(bottom = 8.dp)
+                    .testTag("time_prompt_seconds")
             )
         }
         if (time != null && !allowed) {
@@ -362,6 +394,41 @@ private fun TimeStep(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }
             )
+        }
+    }
+}
+
+/**
+ * Material's dialog for a clock, but one that scrolls in a low window, with its [buttons] in sight.
+ * Material's own pushes them out of it, and gives them no more width than the clock's, which with
+ * large text, or with "Back" among them, leaves none for "OK".
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeDialog(
+    onDismiss: () -> Unit,
+    buttons: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = TimePickerDialogDefaults.shape,
+            color = TimePickerDialogDefaults.containerColor,
+            modifier = Modifier.testTag("time_prompt")
+        ) {
+            val scroll = rememberScrollState()
+            // As wide as the clock, or as the buttons beside each other
+            Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .linesWhereCut(scroll)
+                        .verticalScroll(scroll)
+                        .padding(start = 24.dp, top = 24.dp, end = 24.dp),
+                    content = content
+                )
+                Row(modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), content = buttons)
+            }
         }
     }
 }

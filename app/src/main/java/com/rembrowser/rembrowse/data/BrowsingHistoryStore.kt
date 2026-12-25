@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import com.rembrowser.rembrowse.model.HistoryEntry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,7 +43,7 @@ class SharedPrefsBrowsingHistoryStore(
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable browsing history", e)
+            logUnreadable(TAG, "a browsing history", e)
             emptyList()
         }
     }

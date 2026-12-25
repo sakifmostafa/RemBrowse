@@ -25,12 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -107,6 +104,7 @@ import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.ui.theme.interfaceDpPerScreenDp
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -766,10 +764,7 @@ fun ExtensionInstallPromptDialog(
         onDismissRequest = { onDecision(false, false) },
         title = { Text(text = title, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = if (prompt.permissions.isEmpty()) {
                         "It doesn't ask for any special permissions."
@@ -924,6 +919,9 @@ fun ExtensionPopupDialog(
     val pageHeight = popup.contentHeight?.dp?.coerceIn(PopupMinPageHeight, PopupMaxPageHeight)
         ?: PopupDefaultPageHeight
     val atDefaultSize = width == PopupDefaultWidth && pageHeight == PopupDefaultPageHeight
+    // Those are sizes of a page, in the screen's own dp: the interface's size leaves it the room
+    // it asked for, and changes the frame around it only
+    val pageDp = interfaceDpPerScreenDp()
     val shown = rememberPopupShown(popup, atDefaultSize)
     val shownNotice by rememberUpdatedState(onShown)
     LaunchedEffect(popup.sessionId, shown) {
@@ -984,7 +982,7 @@ fun ExtensionPopupDialog(
                 modifier = Modifier
                     .padding(PopupShadowMargin)
                     .onPlaced { bounds.popup = it }
-                    .width(width)
+                    .width(width * pageDp)
                     .graphicsLayer { this.alpha = alpha }
                     .testTag("extension_popup"),
                 shape = MaterialTheme.shapes.large,
@@ -1022,7 +1020,7 @@ fun ExtensionPopupDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .height(pageHeight)
+                            .height(pageHeight * pageDp)
                             .testTag("extension_popup_page")
                     ) {
                         popupContent(Modifier.fillMaxSize())

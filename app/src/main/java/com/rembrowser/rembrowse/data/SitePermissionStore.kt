@@ -2,7 +2,6 @@ package com.rembrowser.rembrowse.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
@@ -131,7 +130,7 @@ class SharedPrefsSitePermissionStore(
                 if (decisions.isNotEmpty()) result[origin] = decisions
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable site permissions", e)
+            logUnreadable(TAG, "site permissions", e)
         }
         return result
     }

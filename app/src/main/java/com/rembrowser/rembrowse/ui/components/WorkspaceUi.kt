@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material.icons.outlined.Workspaces
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,7 +60,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -741,9 +738,7 @@ internal fun WorkspaceDialog(
         },
         text = {
             TouchpadAsMouseInDialog()
-            // Scrolls where the on-screen keyboard, or a phone lying on its side, leaves little room
-            val scroll = rememberScrollState()
-            Column(modifier = Modifier.linesWhereCut(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (showsName) {
                     DialogNameField(
                         value = name,
@@ -785,19 +780,6 @@ internal fun WorkspaceDialog(
             .padding(horizontal = 24.dp)
             .testTag("workspace_dialog")
     )
-}
-
-/** A line along the edge of what [scroll] scrolls where there is more behind it. Often nothing else tells of that. */
-@Composable
-private fun Modifier.linesWhereCut(scroll: ScrollState): Modifier {
-    val color = MaterialTheme.colorScheme.outline
-    return drawWithContent {
-        drawContent()
-        val width = 1.dp.toPx()
-        fun lineAt(y: Float) = drawLine(color, Offset(0f, y), Offset(size.width, y), width)
-        if (scroll.canScrollBackward) lineAt(width / 2)
-        if (scroll.canScrollForward) lineAt(size.height - width / 2)
-    }
 }
 
 /** What becomes of the pages open in [tabs] when their workspace is deleted: how many come back, and which don't. */

@@ -13,13 +13,17 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.KeyEvent
 import android.os.Build
+import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.tellKeyboardHeight
 import com.rembrowser.rembrowse.util.PageKeyTarget
+import com.rembrowser.rembrowse.util.unscaled
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -33,6 +37,9 @@ import com.rembrowser.rembrowse.util.PageKeyTarget
  * for goes back or forward ([swipeNavigation]), with an arrow drawn by [swipeFeedback]. Hover
  * moves made up during a two-finger scroll are kept from the page ([TouchpadGestureHoverGuard]).
  * On a touchscreen, a page pulled down from its top is loaded again ([PullToReload]).
+ *
+ * It keeps the screen's own density whatever the interface's size, so that distances swiped and
+ * scrolled are the same, GeckoView's among them: hence [unscaled], and [getContext] below.
  */
 @SuppressLint("ViewConstructor") // Only ever created in code
 class PaneGeckoView(
@@ -40,18 +47,18 @@ class PaneGeckoView(
     private val chromeHasPointer: () -> Boolean = { false },
     swipeFeedback: SwipeFeedback? = null,
     pullFeedback: PullFeedback? = null
-) : GeckoView(context), PageKeyTarget {
+) : GeckoView(context.unscaled), PageKeyTarget {
 
     private val touchpad = TouchpadInputFilter(
         TouchpadInputFilter.scrollSlopPx(
             dpi = resources.displayMetrics.let { maxOf(it.densityDpi.toFloat(), it.xdpi, it.ydpi) },
-            touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
+            touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop
         )
     )
 
     private val swipe = TouchpadSwipeNavigator(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         sendDown = ::sendDownForResult,
         feedback = swipeFeedback,
         haptic = ::tickAtThreshold,
@@ -60,7 +67,7 @@ class PaneGeckoView(
 
     private val pull = PullToReload(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         longPressMs = ViewConfiguration.getLongPressTimeout().toLong(),
         sendDown = ::sendDownForResult,
         feedback = pullFeedback,
@@ -110,6 +117,20 @@ class PaneGeckoView(
     // off by the toolbar and the tab rail. (gatherTransparentRegion is the call GeckoView looks in.)
     init {
         addOnAttachStateChangeListener(PlaceWatcher { gatherTransparentRegion(null) })
+    }
+
+    /**
+     * Told before a screen reader, or whatever else works the window through Android's accessibility,
+     * clicks something on the page: nothing in the window is pressed then.
+     */
+    var onAccessibilityClick: () -> Unit = {}
+
+    private var clicksHeard: ClickHearingNodes? = null
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val ofPage = super.getAccessibilityNodeProvider() ?: return null
+        return clicksHeard?.takeIf { it.nodes === ofPage }
+            ?: ClickHearingNodes(ofPage) { onAccessibilityClick() }.also { clicksHeard = it }
     }
 
     // The keyboard app's connection to the page's focused text box, wrapped to see whether it
@@ -408,6 +429,30 @@ internal class ComposingAwareInputConnection(
         }
         return true
     }
+}
+
+/** The [nodes] a page shows to screen readers, with [onClick] told before one of them is clicked. */
+private class ClickHearingNodes(val nodes: AccessibilityNodeProvider, private val onClick: () -> Unit) : AccessibilityNodeProvider() {
+
+    override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+        if (action == AccessibilityNodeInfo.ACTION_CLICK) onClick()
+        return nodes.performAction(virtualViewId, action, arguments)
+    }
+
+    override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+        nodes.createAccessibilityNodeInfo(virtualViewId)
+
+    override fun addExtraDataToAccessibilityNodeInfo(
+        virtualViewId: Int,
+        info: AccessibilityNodeInfo,
+        extraDataKey: String,
+        arguments: Bundle?
+    ) = nodes.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments)
+
+    override fun findAccessibilityNodeInfosByText(text: String, virtualViewId: Int): List<AccessibilityNodeInfo>? =
+        nodes.findAccessibilityNodeInfosByText(text, virtualViewId)
+
+    override fun findFocus(focus: Int): AccessibilityNodeInfo? = nodes.findFocus(focus)
 }
 
 /**

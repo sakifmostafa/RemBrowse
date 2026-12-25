@@ -13,6 +13,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.CustomSearchEngine
 import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.HomePage
+import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PageZoom
@@ -273,6 +274,7 @@ class SharedPrefsBrowserStateRepository(
                     put("homeButtonShown", state.settings.showHomeButton)
                     put("homePage", state.settings.homePage.name)
                     put("customHomePageUrl", state.settings.customHomePageUrl)
+                    put("interfaceSize", state.settings.interfaceSize)
                     put("pageZoom", state.settings.pageZoom)
                     put("reader", JSONObject().apply {
                         put("size", state.settings.reader.size)
@@ -444,6 +446,7 @@ class SharedPrefsBrowserStateRepository(
                     homePage = HomePage.fromNameOrDefault(settingsObj.optString("homePage", "")),
                     // Saved only after it passed the check, but read back through it all the same
                     customHomePageUrl = UrlResolver.homePageAddress(settingsObj.optString("customHomePageUrl", "")).orEmpty(),
+                    interfaceSize = InterfaceSize.stepOrNull(settingsObj.optInt("interfaceSize")) ?: defaults.interfaceSize,
                     pageZoom = PageZoom.levelOrNull(settingsObj.optInt("pageZoom")) ?: defaults.pageZoom,
                     siteZoom = decodeSiteZoom(settingsObj.optJSONArray("siteZoom")),
                     reader = decodeReaderStyle(settingsObj.optJSONObject("reader"))

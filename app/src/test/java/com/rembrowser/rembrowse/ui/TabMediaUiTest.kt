@@ -287,6 +287,7 @@ class TabMediaUiTest {
         assertEquals("Stacked, above", 0.7f, shareOf(one), 0.001f)
         assertEquals("Stacked, below", 0.3f, shareOf(two), 0.001f)
 
+        browserVm.focusPane(1)
         engine.sessions.getValue(two).simulateFullScreen(true)
         assertEquals("A page that has the whole window", 0f, shareOf(two), 0f)
         engine.sessions.getValue(two).simulateFullScreen(false)

@@ -247,11 +247,11 @@ class BackNavigationUiTest {
             engine.sessions.getValue(tab).simulateFullScreen(true)
         }
         composeRule.waitForIdle()
+        assertFalse("The page has the whole window: what was open over it goes", chrome.showTabSwitcher)
 
         pressBack()
         assertEquals(1, engine.sessions.getValue(tab).exitFullScreenCount)
         assertNull(browserVm.uiState.value.fullscreenTabId)
-        assertTrue("The switcher is back, still open", chrome.showTabSwitcher)
         assertNotNull(browserVm.findInPage.value)
         assertEquals(0, goBackCount(tab))
     }

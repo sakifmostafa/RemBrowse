@@ -80,6 +80,14 @@ The page is laid out again at the new size, so its text still fits the window. T
 
 In a terminal tab, the same keys change the terminal's text size.
 
+### Interface size
+
+If RemBrowse itself is too small or too large for you, choose another size in **Settings → Appearance → Interface size**: 80, 90, 100, 110, 125 or 150%. The toolbar, the tabs, menus, dialogs, Settings and the other pages of RemBrowse's own all change together, at once, on top of the display and font size set in Android. Web pages stay as they are, as they have [Page zoom](#page-zoom), and so does the text in a terminal, which has its own setting.
+
+A larger interface needs room. A size that would leave too little of it can't be chosen, and a line below the sizes says so; on most phones the largest is 110 or 125%. If you chose a larger one in a larger window, RemBrowse uses the largest that fits, and yours again as soon as there is room.
+
+The command palette has **Interface larger**, **Interface smaller** and, at any other size, **Interface size 100%**. Each of your devices keeps its own size.
+
 ### Reader view
 
 On a page that is an article, a small page icon appears at the end of the address bar. Click it, press `Ctrl + Alt + R` or `F9`, or use **More → Reader view**, and the article is shown alone: its title, author, text and pictures, without menus, adverts and videos.
@@ -344,7 +352,7 @@ On a phone-sized window there is no rail to drag from, but any layout is shown, 
 
 A page's fullscreen button (a video's, for example) gives it the whole screen: the rail, the toolbar, the other panes and Android's status and navigation bars are hidden. On a Googlebook with Android 15 or newer, a RemBrowse window that is not already full-screen is enlarged to fill the screen, and returns to its size afterwards. Swipe from the edge of the screen to see the system bars for a moment.
 
-To leave, press **Back** or **Esc**, or the page's own button. The split comes back exactly as it was.
+To leave, press **Back** or **Esc**, or the page's own button. The split comes back exactly as it was. Going to another tab, with `Ctrl+Tab` say, ends fullscreen too.
 
 ### Picture-in-picture
 
@@ -361,7 +369,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**, in whichever [workspace](#workspaces) it is;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -373,7 +381,7 @@ Settings are a page of their own. **More → Settings** (or `Ctrl+,`) opens them
 
 Sections are listed down the left side (across the top on a phone-sized window):
 
-* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. **Page zoom** is how large pages are shown on sites you haven't zoomed yourself (see [Page zoom](#page-zoom)); once you have, a button there puts those sites back to it. Last, **Page rendering**, how web pages are put on the screen:
+* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. **Interface size** is how large RemBrowse itself is shown, web pages aside (see [Interface size](#interface-size)). **Page zoom** is how large pages are shown on sites you haven't zoomed yourself (see [Page zoom](#page-zoom)); once you have, a button there puts those sites back to it. Last, **Page rendering**, how web pages are put on the screen:
   * **Standard** (the default) — pages are drawn inside the window, set up once rather than again for every frame as before 0.13.3.
   * **Direct (experimental)** — pages go straight to the screen, which may scroll more smoothly still; a pane may flicker while it is resized or opens.
   * **As in 0.13.2 and earlier** — the old way, to compare against if scrolling is still not smooth, or if pages ever stay blank on the others.

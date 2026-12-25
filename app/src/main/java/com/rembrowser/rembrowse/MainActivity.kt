@@ -21,6 +21,7 @@ import android.os.LocaleList
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
@@ -108,6 +109,7 @@ import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
+import com.rembrowser.rembrowse.ui.components.GoneFromPanes
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
 import com.rembrowser.rembrowse.ui.components.LocalKeyboardShare
@@ -651,7 +653,14 @@ class MainActivity : ComponentActivity() {
         val inPrivateFlow = holder.browser.uiState.map { it.activeTab?.isPrivate == true }.distinctUntilChanged()
         val passwordsOnFlow = holder.passwords.uiState.map { it.isOn }.distinctUntilChanged()
 
-        val content = ComposeView(this).apply {
+        // The interface's size is that of the context its view is made with, which the windows it
+        // opens (menus, dialogs, tooltips) then have as well
+        val interfaceScale = InterfaceScale(this, initialSettings.interfaceSize)
+        lifecycleScope.launch {
+            settingsFlow.map { it.interfaceSize }.distinctUntilChanged().collect(interfaceScale::choose)
+        }
+
+        val content = ComposeView(interfaceScale.context).apply {
             setContent {
                 val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
                 // The activity handles uiMode changes itself, so the device switching between
@@ -782,6 +791,8 @@ class MainActivity : ComponentActivity() {
                                                     keyboardShare = { if (engine.isMovingOn(tab.id)) 0f else shareOfPane() }
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
+                                                    // As a press does
+                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::selectTab) }
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },
@@ -840,7 +851,7 @@ class MainActivity : ComponentActivity() {
         }
         // The window's content sits in a layout that reads the browser's shortcuts before the
         // keyboard app (input method) sees them: see BrowserKeys.windowContent
-        setContentView(keys.windowContent(content) { currentFocus })
+        setContentView(keys.windowContent(interfaceScale.host(content)) { currentFocus })
     }
 
     /**
@@ -1295,6 +1306,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The toolbar for selected text has gone, a page's, a field's or a terminal's: Copy in it was tapped, perhaps. */
+    override fun onActionModeFinished(mode: ActionMode?) {
+        super.onActionModeFinished(mode)
+        GoneFromPanes.note()
+    }
+
     private fun openDownloadsFolder() {
         try {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
@@ -1305,7 +1322,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == AndroidMediaOutput.ACTION_SHOW_TAB) {
-            intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let { tabId -> showFromOutside { showPlayingTab(tabId) } }
+            intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let { tabId -> showFromOutside { showTab(tabId) } }
             return
         }
         if (intent?.action == GeckoSiteNotifications.ACTION_OPEN) {
@@ -1348,12 +1365,12 @@ class MainActivity : ComponentActivity() {
      * the page handles the click as it would on a desktop (Telegram opens the chat), told which
      * button it was (`event.action`). The page must be showing first, since its handler may only
      * switch what it shows. After a restart the notification is no longer live, and its page is
-     * just shown.
+     * just shown. An add-on's has no page: what opens for it comes to the front by itself.
      */
     private fun openSiteNotification(intent: Intent) {
         val tap = GeckoSiteNotifications.takeTapOf(this, intent)
         val page = tap?.notification?.source ?: GeckoSiteNotifications.sourceOf(intent)
-        if (page != null) showFromOutside { showTabForSite(page) }
+        if (page != null) showFromOutside { showTabForSite(page) } else if (tap != null) chrome.makeWayForPage()
         tap?.let {
             runCatching {
                 val action = it.action

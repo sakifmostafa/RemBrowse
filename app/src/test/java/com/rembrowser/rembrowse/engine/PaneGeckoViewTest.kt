@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.graphics.Insets
 import android.graphics.PointF
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -12,6 +13,8 @@ import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.View
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +22,8 @@ import com.rembrowser.rembrowse.fakes.TouchpadGestures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.gecko.GeckoAppShell
@@ -96,6 +101,29 @@ class PaneGeckoViewTest {
         content.removeView(pane)
         pane.layout(0, 0, 400, 300)
         assertEquals("Not once it has left the window", 2, seen.size)
+    }
+
+    /** Nothing in the window is pressed by it, so its pane couldn't tell that the page is in use. */
+    @Test
+    fun aScreenReadersClick_isToldOf_beforeThePageHearsIt() {
+        val heard = mutableListOf<String>()
+        val ofPage = object : AccessibilityNodeProvider() {
+            override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+                heard += "$action at $virtualViewId"
+                return true
+            }
+        }
+        view.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+            override fun getAccessibilityNodeProvider(host: View): AccessibilityNodeProvider = ofPage
+        })
+        view.onAccessibilityClick = { heard += "told" }
+
+        val nodes = view.accessibilityNodeProvider!!
+        assertTrue(nodes.performAction(7, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+        assertTrue(nodes.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+
+        assertEquals(listOf("64 at 7", "told", "16 at 7"), heard)
+        assertSame("Android asks for it anew each time", nodes, view.accessibilityNodeProvider)
     }
 
     /** The engine lays a page out for its view and what the page was last told, once the view's size changes. */

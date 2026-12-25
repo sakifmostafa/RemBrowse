@@ -51,6 +51,7 @@ import kotlinx.coroutines.cancel
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -219,6 +220,23 @@ class SyncUiTest {
     @Test
     fun aPageThatArrivesIsShownFromItsNotice() {
         launch(on = true)
+        sendAPageFromThePhone()
+        assertEquals("https://en.wikipedia.org/wiki/Tide", browser.uiState.value.activeTab!!.url)
+        picture("notice")
+        composeRule.runOnUiThread {
+            chrome.showTabSwitcher = true
+            chrome.pageToSend = SyncedPage("https://en.wikipedia.org/wiki/Tide", "Tide")
+        }
+        composeRule.onNodeWithTag("tab_switcher").assertExists()
+        composeRule.onNodeWithTag("sync_notice_show").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://sent.example/", browser.uiState.value.activeTab!!.url)
+        composeRule.onNodeWithTag("sync_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
+        assertNull("Nor is anything open that would lie over it", chrome.pageToSend)
+    }
+
+    private fun sendAPageFromThePhone() {
         val room = SyncRoom(secret)
         val phone = DeviceDocument("Pixel 9", isPhone = true, at = 1, sent = listOf(
             SentPage("s1", "bbbbbbbbbbbbbbbb", SyncedPage("https://sent.example/", "Sent page"), System.currentTimeMillis())
@@ -227,15 +245,22 @@ class SyncUiTest {
         composeRule.runOnUiThread { sync.syncNow() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("From Pixel 9: Sent page").assertExists()
-        assertEquals("https://en.wikipedia.org/wiki/Tide", browser.uiState.value.activeTab!!.url)
-        picture("notice")
-        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
-        composeRule.onNodeWithTag("tab_switcher").assertExists()
+    }
+
+    /** There is nothing to make way for then. */
+    @Test
+    fun theNoticeOfAPageClosedSince_leavesWhatIsOpenAsItIs() {
+        launch(on = true)
+        sendAPageFromThePhone()
+        composeRule.runOnUiThread {
+            browser.closeTab(browser.uiState.value.tabs.single { it.url == "https://sent.example/" }.id)
+            chrome.showTabSwitcher = true
+        }
         composeRule.onNodeWithTag("sync_notice_show").performClick()
         composeRule.waitForIdle()
-        assertEquals("https://sent.example/", browser.uiState.value.activeTab!!.url)
         composeRule.onNodeWithTag("sync_notice").assertDoesNotExist()
-        composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_switcher").assertExists()
+        assertEquals("https://en.wikipedia.org/wiki/Tide", browser.uiState.value.activeTab!!.url)
     }
 
     @Test
