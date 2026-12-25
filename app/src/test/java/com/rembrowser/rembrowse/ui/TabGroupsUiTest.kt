@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rembrowser.rembrowse.BrowserKeys
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
@@ -89,6 +90,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -96,6 +98,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Tab groups on screen: their headings on the rail, collapsed and expanded, with a mouse, a finger
@@ -1299,6 +1302,24 @@ class TabGroupsUiTest {
         composeRule.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("tab_switcher")))
             .performScrollToNode(hasTestTag(tag))
         return node(tag)
+    }
+
+    /** Each row of cards draws its own part of it. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onAPhone_theLineBesideAGroup_isWholeBetweenTwoOfItsCards() {
+        launch("w:b w:c d", panes = listOf("b"))
+        openSwitcher()
+        val (first, second) = listOf("b", "c").map { card(it).fetchSemanticsNode() }
+        val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        // 3 dp wide, and 4 dp from the cards: the outermost of its pixels
+        val x = first.positionOnScreen.x.toInt() - 14
+        val top = first.positionOnScreen.y.toInt()
+        val line = screen.getPixel(x, top + first.size.height / 2)
+        assertNotEquals("There is a line", screen.getPixel(x - 4, top + first.size.height / 2), line)
+        val between = top..second.positionOnScreen.y.toInt() + 40
+        assertEquals("Where it is broken", emptyList<Int>(), between.filter { screen.getPixel(x, it) != line })
     }
 
     @Test

@@ -1072,6 +1072,19 @@ class WorkspacesUiTest {
         card("c31").assertIsDisplayed()
     }
 
+    /** Also when it finds the same tabs as before that letter. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_withEachLetterTyped_theSwitcherShowsWhatItFindsFromTheTop() {
+        launch(">" + (1..20).joinToString(" ") { "a$it" })
+        openSwitcher()
+        find("pag")
+        reach("switcher_tab_a12")
+        find("e")
+        node("switcher_search").assertTextEquals("page")
+        card("a1").assertIsDisplayed()
+    }
+
     @Test
     @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
     fun onAPhone_withNoMoreTabsThanFit_theSwitcherShowsThemFromTheTop() {
