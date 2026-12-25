@@ -692,6 +692,56 @@ class TabPageTest {
         assertTrue(page.isSecure)
     }
 
+    /** A page that may be left hears of no on-screen keyboard: the engine would keep it with that height. */
+    @Test
+    fun aTab_isMovingOn_untilAnotherPageIsThere_orItStays() {
+        visited(a)
+        assertFalse(page.isMovingOn)
+        fun TabPage.isMovingOnFrom(move: TabPage.() -> Unit, until: TabPage.() -> Unit) {
+            move()
+            assertTrue(isMovingOn)
+            until()
+            assertFalse(isMovingOn)
+        }
+
+        // The user sends it on, and the page comes. That goes on loading, but it is there
+        page.isMovingOnFrom({ sentTo(b) }) { started(b); arrived(b); secured(true) }
+        // A link within the site, which only the engine tells from a move within the page
+        page.isMovingOnFrom({ started("${b}next") }) {
+            arrived("$b#moved")
+            assertTrue("The page still there has moved within itself", isMovingOn)
+            arrived("${b}next")
+            assertTrue(isMovingOn)
+            secured(true)
+        }
+        // Nothing came of it, or a file
+        page.isMovingOnFrom({ sentTo(a); started(a) }) { stopped() }
+        page.isMovingOnFrom({ started(file); gotFile() }) { stopped() }
+
+        // It fails: the page is still there when loading has ended, and left for one that says so
+        page.isMovingOnFrom({ sentTo(a); started(a) }) {
+            failed(a)
+            stopped()
+            assertTrue(isMovingOn)
+            arrived(a)
+            secured(false)
+        }
+
+        // Back, to another page and to a place in the same one, and Back from a page that asks and is kept
+        page.canGoBack = true
+        page.isMovingOnFrom({ goes(-1) }) { started(b); arrived(b); secured(true); stopped() }
+        page.isMovingOnFrom({ goes(-1) }) { arrived("$b#top") }
+        page.isMovingOnFrom({ goes(-1) }) { stayed() }
+        // The engine doesn't report where Back leads while the page shown is still loading
+        page.started(b)
+        page.shows(b)
+        page.isMovingOnFrom({ goes(-1) }) {
+            arrived("$b#moved")
+            assertTrue(isMovingOn)
+            shows(a)
+        }
+    }
+
     @Test
     fun aPageLoadedMeanwhile_isNotWhereBackLeads() {
         visited(a, b)

@@ -19,8 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
@@ -53,6 +57,8 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -72,6 +78,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
@@ -115,7 +122,10 @@ import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.otherWorkspaceNames
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.model.workspaceRows
+import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
+import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
@@ -156,6 +166,7 @@ import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.CaptureRegionLifetime
 import com.rembrowser.rembrowse.ui.components.CaptureRegionMarker
 import com.rembrowser.rembrowse.ui.components.CaptureRegions
+import com.rembrowser.rembrowse.ui.components.ContentFocus
 import com.rembrowser.rembrowse.ui.components.FocusBeforeCapture
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
@@ -309,11 +320,14 @@ class BrowserChromeState {
 
     val addressBarFocusRequester = FocusRequester()
 
+    /** Tells the address bar of presses elsewhere in the window. */
+    internal val addressBarPresses = AddressBarPresses()
+
     internal var addressFocusRequests by mutableIntStateOf(0)
         private set
 
-    /** Set while keyboard focus is waiting to be handed to the page in the focused pane. */
-    internal var pendingContentFocus by mutableStateOf(false)
+    /** The keyboard's way to the page in the focused pane. */
+    internal val contentFocus = ContentFocus()
 
     /** True while the tab switcher's search field has keyboard focus. */
     var isTabSearchFocused by mutableStateOf(false)
@@ -321,19 +335,23 @@ class BrowserChromeState {
     /** The screenshot overlay (Ctrl+Alt+S) and the notice after it. */
     val screenCapture = ScreenCaptureState()
 
+    /** Whether something in the window itself lies over the panes: the tab switcher, the rail opened over the page, the screenshot overlay. */
+    internal val isOverPanes: Boolean
+        get() = showTabSwitcher || tabRailOverlayOpen || screenCapture.isSelecting
+
     /** A tab or a group being dragged from the rail. */
     val tabDrag = TabDragState()
 
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
         showTabSwitcher = false
-        pendingContentFocus = false
+        contentFocus.requested = false
         addressFocusRequests++
     }
 
     /** Gives the address bar the keyboard back, leaving the tab switcher as it is. */
     fun refocusAddressBar() {
-        pendingContentFocus = false
+        contentFocus.requested = false
         addressFocusRequests++
     }
 
@@ -351,19 +369,20 @@ class BrowserChromeState {
      * somewhere deliberate instead of on whichever button happens to be first in the window.
      */
     fun focusContent() {
-        pendingContentFocus = true
+        contentFocus.requested = true
     }
 
     /**
-     * A page is asked for from outside: a link in another app, a page on the Home screen, a
-     * notification. What was open here to go somewhere else makes way for it, and an address being
-     * typed ([wasTyping]) is dropped, as when a link is followed.
+     * A page comes to the front from outside: from a link in another app, a page on the Home screen,
+     * a notification, another device. What was open here to go somewhere else makes way for it. It
+     * has the keyboard, so an address half typed is dropped, as when a link is followed.
      */
-    fun makeWayForPage(wasTyping: Boolean) {
-        if (wasTyping || showTabSwitcher || tabRailOverlayOpen) focusContent()
+    fun makeWayForPage() {
+        focusContent()
         showTabSwitcher = false
         showCommandPalette = false
         showGoToAddress = false
+        closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
 }
@@ -535,6 +554,8 @@ fun RemBrowseScreen(
     val workspaceRows by remember(wholeState) { derivedStateOf(structuralEqualityPolicy()) { wholeState.value.workspaceRows } }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
+        // An address half typed was for the tab before
+        if (browserViewModel.uiState.value.isAddressBarFocused) chrome.focusContent()
         browserViewModel.openSettings(section)
     }
     val openExtensions = {
@@ -921,13 +942,37 @@ fun RemBrowseScreen(
         }
     }
 
+    // Whether the page is what the keyboard goes to when nothing has it. On a narrow window without
+    // a page that is the address bar, its first control.
+    fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isWebPage == true)
+
+    // After a finger's touch or a mouse's press Android gives it to nobody, and a shortcut doesn't
+    // change that: RemBrowse takes those keys before Android has looked at them. So Ctrl+Tab right
+    // after a tap left a page that heard no keys. Without a keyboard a page has no use for it before
+    // it is tapped.
+    val pageIsLeftOut = hasKeyboard && chrome.contentFocus.isNowhere && pageIsNext()
+    LaunchedEffect(pageIsLeftOut) {
+        if (pageIsLeftOut && chrome.contentFocus.isNowhere) chrome.contentFocus.fallBack()
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .keepsHeldKeyInPlace()
+            .focusProperties {
+                // What had the keyboard is gone, and Android is about to give it to the first
+                // control there is, a button of the rail: see ContentFocus.fallBack. (The Tab key
+                // comes in with another direction, and whatever asks for the focus itself with Enter.)
+                onEnter = {
+                    if (requestedFocusDirection == FocusDirection.Down && pageIsNext()) chrome.contentFocus.fallBack()
+                }
+            }
+            .onFocusChanged { chrome.contentFocus.isNowhere = !it.hasFocus }
+            .focusGroup()
+            .tellsOfPresses(chrome.addressBarPresses)
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
-            .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
+            .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(contentInsets()))
     ) {
         // A phone-sized window: no tab rail, a touch-sized toolbar
         val compact = WindowWidthClass.of(maxWidth) == WindowWidthClass.Compact
@@ -1082,6 +1127,7 @@ fun RemBrowseScreen(
                         compact = compact,
                         installedExtensions = extensionsState.installedExtensions,
                         addressBarFocusRequester = chrome.addressBarFocusRequester,
+                        addressBarPresses = chrome.addressBarPresses,
                         onAddressBarChange = browserViewModel::onAddressBarChange,
                         onAddressBarFocusChange = browserViewModel::onAddressBarFocusChange,
                         onSubmitAddressBar = {
@@ -1159,8 +1205,7 @@ fun RemBrowseScreen(
                             onResetSplit = browserViewModel::resetSplit,
                             dragState = tabDrag,
                             onReloadPane = browserViewModel::reloadOrStop,
-                            contentFocusRequested = chrome.pendingContentFocus,
-                            onContentFocusHandled = { chrome.pendingContentFocus = false },
+                            contentFocus = chrome.contentFocus,
                             onFocusWebContent = onFocusWebContent,
                             internalPage = { tab, pageModifier ->
                                 if (tab.isTerminal && terminalViewModel != null) {
@@ -1220,24 +1265,26 @@ fun RemBrowseScreen(
                                 if (pictureInPicture) return@TiledBrowserGrid
                                 // A click on the screenshot overlay over this pane takes all of it
                                 CaptureRegionMarker(chrome.screenCapture, CaptureRegions.pane(tab.id))
-                                // The oldest question of this pane's tab, under the find bar if both are open
-                                PermissionPromptOverlay(
-                                    request = permissionRequests.firstOrNull { it.tabId == tab.id },
-                                    findBarOpen = findInPage?.tabId == tab.id,
-                                    onAnswer = browserViewModel::answerPermission,
-                                    onReturnFocus = chrome::focusContent
-                                )
-                                // In the same place, so it waits for the page's questions
-                                PasswordOfferOverlay(
-                                    offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
-                                    findBarOpen = findInPage?.tabId == tab.id,
-                                    actions = passwordActions,
-                                    onReturnFocus = chrome::focusContent
-                                )
-                                PasswordSuggestionsOverlay(
-                                    suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
-                                    actions = passwordActions
-                                )
+                                CompositionLocalProvider(LocalPanesCovered provides chrome.isOverPanes) {
+                                    // The oldest question of this pane's tab, under the find bar if both are open
+                                    PermissionPromptOverlay(
+                                        request = permissionRequests.firstOrNull { it.tabId == tab.id },
+                                        findBarOpen = findInPage?.tabId == tab.id,
+                                        onAnswer = browserViewModel::answerPermission,
+                                        onReturnFocus = chrome::focusContent
+                                    )
+                                    // In the same place, so it waits for the page's questions
+                                    PasswordOfferOverlay(
+                                        offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
+                                        findBarOpen = findInPage?.tabId == tab.id,
+                                        actions = passwordActions,
+                                        onReturnFocus = chrome::focusContent
+                                    )
+                                    PasswordSuggestionsOverlay(
+                                        suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
+                                        actions = passwordActions
+                                    )
+                                }
                                 ReaderControlsOverlay(
                                     tab = tab,
                                     style = browserState.settings.reader,
@@ -1381,6 +1428,7 @@ fun RemBrowseScreen(
                     onShow = { tabId ->
                         syncViewModel?.dismissNotice()
                         browserViewModel.selectTab(tabId)
+                        chrome.makeWayForPage()
                     },
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
@@ -1765,6 +1813,8 @@ fun RemBrowseScreen(
         undoImport = browserViewModel::undoBookmarkImport
     )
     if (chrome.showBookmarks) {
+        // What it said last goes with it, also when a page from outside closes it
+        DisposableEffect(Unit) { onDispose { bookmarkFiles.clearMessage() } }
         BookmarksDialog(
             bookmarks = browserState.bookmarks,
             onOpenBookmark = { url ->
@@ -1772,10 +1822,7 @@ fun RemBrowseScreen(
                 closeTabSwitcher()
             },
             onRemoveBookmark = browserViewModel::removeBookmark,
-            onDismiss = {
-                chrome.closeBookmarks()
-                bookmarkFiles.clearMessage()
-            },
+            onDismiss = chrome::closeBookmarks,
             files = bookmarkFiles,
             atFolderId = chrome.bookmarksFolder,
             onOpenBookmarkInNewTab = { url ->
@@ -1949,6 +1996,16 @@ private fun KeyboardFirstBackHandler(keyboardUp: Boolean, anotherBackHandlerOn: 
 @Composable
 internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> BrowserUiState): State<BrowserUiState> =
     remember(this) { derivedStateOf(structuralEqualityPolicy()) { part(value) } }
+
+/**
+ * What the window's content keeps clear of: as [WindowInsets.safeDrawing], but with the room for the
+ * on-screen keyboard made in one step, as soon as it comes or goes. Following its slide laid out
+ * everything again on every frame, the web page included, which hears of each new size.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun contentInsets(): WindowInsets =
+    WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
 private fun View.hideSoftKeyboard() {

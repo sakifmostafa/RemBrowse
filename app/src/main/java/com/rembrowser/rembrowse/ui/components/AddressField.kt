@@ -1,6 +1,10 @@
 package com.rembrowser.rembrowse.ui.components
 
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
@@ -125,5 +129,41 @@ internal class AddressFieldPresses {
         val caret = lastCaret ?: return false
         return pressed && clickCount == 2 && !moved && !wordNarrowed && !selection.collapsed &&
             caret in selection.min..selection.max
+    }
+}
+
+/**
+ * Tells the address bar of presses elsewhere in the window, which put its list of suggestions away.
+ * The bar can't go by its focus for that: a press on the toolbar, the tab rail or a page of
+ * RemBrowse's own leaves the keyboard with it. A tap on the on-screen keyboard is no press in the
+ * window, so the list stays open through typing there. The window's outermost layout has
+ * [tellsOfPresses], the bar [ownsPresses].
+ */
+class AddressBarPresses {
+    internal var isInBar = false
+
+    /** What the bar does about a press elsewhere, as long as there is something to do. */
+    internal var onElsewhere: (() -> Unit)? = null
+}
+
+/** Tells the address bar, by [presses], of each press in this layout that isn't in the bar, and takes none of them. */
+internal fun Modifier.tellsOfPresses(presses: AddressBarPresses): Modifier = pointerInput(presses) {
+    awaitPointerEventScope {
+        while (true) {
+            // The first pass comes here before it comes to the bar, the second one after that
+            awaitPointerEvent(PointerEventPass.Initial)
+            presses.isInBar = false
+            if (awaitPointerEvent(PointerEventPass.Main).type == PointerEventType.Press && !presses.isInBar) presses.onElsewhere?.invoke()
+        }
+    }
+}
+
+/** For the address bar itself, whose presses are not to be told of. */
+internal fun Modifier.ownsPresses(presses: AddressBarPresses): Modifier = pointerInput(presses) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial)
+            presses.isInBar = true
+        }
     }
 }

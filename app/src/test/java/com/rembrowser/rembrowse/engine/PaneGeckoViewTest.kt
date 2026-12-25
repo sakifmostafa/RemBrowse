@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.engine
 
 import android.app.Activity
 import android.app.Application
+import android.graphics.Insets
 import android.graphics.PointF
 import android.os.Looper
 import android.os.SystemClock
@@ -10,6 +11,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.View
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,9 +21,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.gecko.GeckoAppShell
+import org.mozilla.geckoview.GeckoSession
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Android asks the innermost view under the mouse for the cursor. A web view always has the one
@@ -91,6 +96,45 @@ class PaneGeckoViewTest {
         content.removeView(pane)
         pane.layout(0, 0, 400, 300)
         assertEquals("Not once it has left the window", 2, seen.size)
+    }
+
+    /** The engine lays a page out for its view and what the page was last told, once the view's size changes. */
+    @Test
+    fun aPage_hearsWhatItsViewLosesToTheOnScreenKeyboard_withEachNewSize() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        fun told(): Int = ReflectionHelpers.getField(session, "mKeyboardHeight")
+        val view = PaneGeckoView(activity)
+        activity.setContentView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(400, 600)) })
+        shadowOf(Looper.getMainLooper()).idle()
+        view.setSession(session)
+
+        // The keyboard covers Android's own bar, which the window's content keeps clear of anyway
+        fun keyboard(height: Int) {
+            val insets = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 24))
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+                .build()
+            ReflectionHelpers.setField(view.rootView.parent, "mLastWindowInsets", insets)
+            activity.window.decorView.dispatchApplyWindowInsets(insets)
+        }
+        keyboard(324)
+        view.layout(0, 0, 400, 300)
+        assertEquals("Nobody says that the view loses anything to it", 0, told())
+
+        var share = 1f
+        view.keyboardShare = { share }
+        view.layout(0, 0, 400, 310)
+        assertEquals(300, told())
+        share = 0.25f
+        view.layout(0, 0, 400, 320)
+        assertEquals(75, told())
+
+        keyboard(0)
+        assertEquals("Only with a new size", 75, told())
+        view.layout(0, 0, 400, 600)
+        assertEquals(0, told())
     }
 
     @Test

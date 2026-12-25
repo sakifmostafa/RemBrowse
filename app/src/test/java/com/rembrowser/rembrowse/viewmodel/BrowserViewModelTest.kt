@@ -81,6 +81,23 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun aNewTab_dropsAnAddressHalfTyped_butOneAPageOpensDoesNot() {
+        viewModel.onAddressBarFocusChange(true)
+        viewModel.onAddressBarChange("half typ")
+        val starts = viewModel.uiState.value.addressBarStarts
+
+        val popup = viewModel.openNewTab("https://popup.example/", openedByPage = true, openerTabId = "tab-1")
+        assertEquals(popup, viewModel.uiState.value.activeTabId)
+        assertEquals("half typ", viewModel.uiState.value.addressBarInput)
+        assertEquals(starts, viewModel.uiState.value.addressBarStarts)
+
+        viewModel.openNewTab()
+        assertEquals("", viewModel.uiState.value.addressBarInput)
+        assertTrue(viewModel.uiState.value.isAddressBarFocused)
+        assertEquals(starts + 1, viewModel.uiState.value.addressBarStarts)
+    }
+
+    @Test
     fun init_onlyCreatesEngineSessionsForTabsShownInAPane() {
         repository.storedState = PersistedBrowserState(
             tabs = listOf(

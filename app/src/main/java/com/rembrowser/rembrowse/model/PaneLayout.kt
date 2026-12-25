@@ -45,6 +45,16 @@ sealed interface PaneNode {
         is Split -> first.contains(tabId) || second.contains(tabId)
     }
 
+    /** What part of a change in the whole area's height the pane showing [tabId] gets: all of it, unless panes are stacked. */
+    fun heightShareOf(tabId: String): Float = when (this) {
+        is Leaf -> 1f
+        is Split -> {
+            val isInFirst = first.contains(tabId)
+            val share = if (orientation == SplitOrientation.ROW) 1f else if (isInFirst) ratio else 1f - ratio
+            share * (if (isInFirst) first else second).heightShareOf(tabId)
+        }
+    }
+
     /** Shows [newTabId] in the pane that showed [oldTabId]. */
     fun replaceTab(oldTabId: String, newTabId: String): PaneNode = mapTabs { if (it == oldTabId) newTabId else it }
 

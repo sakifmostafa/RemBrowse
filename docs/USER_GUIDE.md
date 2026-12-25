@@ -113,7 +113,7 @@ It is there for web pages only, not in private tabs, and not when your Home scre
 Type in the address bar and a list opens under it. The first row opens what you typed (or searches the web for it, when it isn't an address); then come your other open tabs that match, as **Switch to …** (with the name of its [workspace](#workspaces) for one that is in another), and pages from your history that aren't open. Commands and saved SSH hosts are not offered here; use [Go to address](#go-to-address-ctrlg) or the command palette for those.
 
 * **Down** and **Up** move the highlight. Past either end it goes back to your typed text. **Enter** opens the highlighted row, or, with none highlighted, goes where the typed text goes. Selecting a row with the mouse, the touchpad or a finger does the same.
-* The first **Esc** closes the list and keeps your text; a second one abandons the edit. The list also closes when the address bar loses focus, and returns when you type again.
+* The first **Esc** closes the list and keeps your text; a second one abandons the edit. A click or a tap anywhere else in the window closes the list too, and it returns when you type again.
 * It opens only after you change the text: clicking into the bar shows nothing. Nothing is offered for empty text.
 * There are up to 8 rows, 5 in a narrow window, and fewer when the on-screen keyboard leaves little room (never fewer than 2). The list is as wide as the address bar, or 480 dp where the window has room, and stays inside the window.
 * The list never takes focus, so the caret, the selection and the keyboard stay as they were.
@@ -568,7 +568,7 @@ When a site asks to use your camera, microphone or location, to show notificatio
 * **Allow** and **Block** are remembered for that site; it is not asked again.
 * **Allow this time** lasts while the tab stays on that site, and ends when it moves to another site, closes, or RemBrowse restarts.
 * **×** or Esc (with the card focused) answers no for now, without remembering anything.
-* The buttons ignore taps in the first half second after the card appears or moves, and each tap in that time, on the card or on the page beside it, starts the half second again. So clicks meant for the page can't answer it by accident, however fast they come.
+* The buttons ignore taps in the first half second after the card appears or moves, or after something in front of it closes. Each tap in that time, on the card or on the page beside it, starts the half second again. So clicks meant for something else can't answer it by accident, however fast they come.
 * The card names the site in the address bar, even when the request comes from something embedded in that page. A site you allowed is not let in through another site's page.
 * The first time, Android also asks whether RemBrowse itself may use the camera, microphone, location or notifications.
 

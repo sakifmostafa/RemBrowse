@@ -198,6 +198,35 @@ class HomeScreenShortcutsTest {
         assertEquals(tabs, state.tabs.size)
     }
 
+    /** Typed with https, say, on a site that has none: loading that again would fail with every tap. */
+    @Test
+    fun whereHttpsFailed_theShortcutsOwnAddressIsLoaded() {
+        val plain = "http://plain.example/tides"
+        val tab = browser.openNewTab("https://plain.example/tides")
+        val session = engine.sessions.getValue(tab)
+        session.simulateErrorPage("https://plain.example/tides")
+        browser.openNewTab("https://example.com/")
+        val tabs = state.tabs.size
+        open(shortcutTo(plain))
+        assertEquals(tab, state.activeTabId)
+        assertEquals(plain, session.loadedUrls.last())
+        assertEquals(plain, state.activeTab?.url)
+        assertEquals(0, session.reloadCount)
+        assertEquals(tabs, state.tabs.size)
+    }
+
+    @Test
+    fun aTabAtTheVeryAddress_goesBeforeOneThatIsThereOverHttps() {
+        val plain = browser.openNewTab("http://router.example/")
+        val secure = browser.openNewTab("https://router.example/")
+        open(shortcutTo("http://router.example/"))
+        assertEquals("The site can have another page there", plain, state.activeTabId)
+        browser.closeTab(plain)
+        browser.openNewTab("https://example.com/")
+        open(shortcutTo("http://router.example/"))
+        assertEquals(secure, state.activeTabId)
+    }
+
     @Test
     fun ofSeveralTabs_theOneUsedLastIsShown() {
         browser.openNewTab(PAGE)

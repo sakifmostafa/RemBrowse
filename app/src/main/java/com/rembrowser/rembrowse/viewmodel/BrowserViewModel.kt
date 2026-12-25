@@ -869,7 +869,12 @@ class BrowserViewModel(
         // that asked for it, or else the tab it replaces on screen.
         val replacedTabId = current.paneTabIds[targetPane]
         val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
-        applyLayout(withNewTab, current.layout.replaceTab(replacedTabId, newTab.id), newTab.id)
+        applyLayout(
+            // The user asked for an empty one: an address half typed was for the tab before
+            if (url == null) withNewTab.copy(addressBarInput = "", addressBarStarts = current.addressBarStarts + 1) else withNewTab,
+            current.layout.replaceTab(replacedTabId, newTab.id),
+            newTab.id
+        )
         return newTab.id
     }
 
@@ -1263,11 +1268,12 @@ class BrowserViewModel(
         }
     }
 
-    /** Another app shared [text]: the address in it, or a search for it, opens in a new tab. */
-    fun openShared(text: String) {
-        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl) ?: return
-        openNewTab(url)
-    }
+    /**
+     * Another app shared [text]: the address in it, or a search for it, opens in a new tab. Returns
+     * that tab, or null when there is nothing in the text.
+     */
+    fun openShared(text: String): String? =
+        UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl)?.let { openNewTab(it) }
 
     /**
      * Opens [url] in a new tab that stays in the background, next to the tab it came from (when
@@ -1320,7 +1326,7 @@ class BrowserViewModel(
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
-        return showTabOr(url) { SiteOrigins.originOf(it.url) == origin }
+        return showTabOr(url, { SiteOrigins.originOf(it.url) == origin })
     }
 
     /**
@@ -1330,8 +1336,13 @@ class BrowserViewModel(
      */
     fun showTabForPage(url: String): String? {
         val address = HomeScreenPage.addressIn(url) ?: return null
-        val tabId = showTabOr(address) { HomeScreenPage.isAt(it.url, address) }
-        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.reload()
+        // The very page first: a site can have another one behind https
+        val tabId = showTabOr(address, { HomeScreenPage.isAt(it.url, address) }, { HomeScreenPage.isSecurelyAt(it.url, address) })
+        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.let { session ->
+            val tab = _uiState.value.activeTab
+            // Where https is what failed, that would fail each time
+            if (tab != null && HomeScreenPage.isAt(tab.url, address)) session.reload() else navigatePane(_uiState.value.activePaneIndex, address)
+        }
         return tabId
     }
 
@@ -1349,14 +1360,17 @@ class BrowserViewModel(
     fun titleToKeep(tab: BrowserTab): String =
         if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
 
-    private fun showTabOr(url: String, isWanted: (BrowserTab) -> Boolean): String {
+    /** Shows one of the tabs the first of [isWanted] finds any with, or else [url] in a new one. */
+    private fun showTabOr(url: String, vararg isWanted: (BrowserTab) -> Boolean): String {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
-        val match = state.tabs
-            .filter { it.isWebPage && !it.isPrivate && isWanted(it) }
-            .maxWithOrNull(
+        val tabs = state.tabs.filter { it.isWebPage && !it.isPrivate }
+        // One of this workspace before one of another
+        val match = isWanted.firstNotNullOfOrNull { isIt ->
+            tabs.filter(isIt).maxWithOrNull(
                 compareBy<BrowserTab>({ it.workspaceId == state.workspaceId }, { tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen })
             )
+        }
         val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
         if (match == null) return openNewTab(url)
@@ -1364,12 +1378,16 @@ class BrowserViewModel(
         return match.id
     }
 
-    /** Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page gives way. */
-    fun showPlayingTab(tabId: String) {
+    /**
+     * Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page
+     * gives way. Returns the tab, or null when it has been closed since.
+     */
+    fun showPlayingTab(tabId: String): String? {
         val state = _uiState.value
-        if (state.tabs.none { it.id == tabId }) return
+        if (state.tabs.none { it.id == tabId }) return null
         if (state.fullscreenTabId != null && state.fullscreenTabId != tabId) exitFullscreen()
         selectTab(tabId)
+        return tabId
     }
 
     fun setTabMuted(tabId: String, muted: Boolean) = performMedia(tabId, MediaCommand.Mute(muted))

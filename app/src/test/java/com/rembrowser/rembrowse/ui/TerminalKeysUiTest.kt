@@ -218,4 +218,38 @@ class TerminalKeysUiTest {
         assertTrue("A new terminal, shown", opened.isTerminal && opened.id != terminalTab)
         assertEquals("Nothing more typed", "\u001b\u0003\u000c", shell.typed())
     }
+
+    /** The tab switcher over the terminal, with the keyboard in its search field, closed with Esc. */
+    private fun openAndCloseTheTabSwitcher() {
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { chrome.focusTabSearch() }
+        composeRule.waitForIdle()
+        assertFalse("The search field has the keyboard", focus() is TerminalScreenView)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertFalse("Closed", chrome.showTabSwitcher)
+    }
+
+    @Test
+    fun afterTheTabSwitcher_whatIsTypedIsTheShellsAgain() {
+        launch()
+        val shell = connectedTerminal()
+        openAndCloseTheTabSwitcher()
+        press(KeyEvent.KEYCODE_L)
+        press(KeyEvent.KEYCODE_S)
+        waitFor { shell.typed().length >= 2 }
+        assertEquals("ls", shell.typed())
+    }
+
+    @Test
+    fun afterTheTabSwitcher_enterStillReconnects() {
+        launch()
+        connectedTerminal().end("Connection lost")
+        val terminal = terminalVm.session(browserVm.uiState.value.activeTabId!!)
+        waitFor { terminal.status.value is TerminalStatus.Disconnected }
+        openAndCloseTheTabSwitcher()
+        press(KeyEvent.KEYCODE_ENTER)
+        waitFor { terminal.status.value is TerminalStatus.Connected }
+        assertEquals("Connected anew", 2, connector.shells.size)
+    }
 }

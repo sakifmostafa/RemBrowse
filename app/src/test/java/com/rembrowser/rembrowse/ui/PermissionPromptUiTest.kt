@@ -79,6 +79,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /** The permission card: what it says, which answers it gives, and the half second it ignores taps. */
 @OptIn(ExperimentalTestApi::class)
@@ -408,6 +409,76 @@ class PermissionPromptUiTest {
         assertEquals("second" to PermissionAnswer.ALLOW, answers.last())
     }
 
+    /** Tells the window that another one came in front of it, or has gone again: Android does, Robolectric doesn't. */
+    private fun setInFront(isInFront: Boolean) = composeRule.runOnUiThread {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            composeRule.activity.window.decorView.viewTreeObserver, "dispatchOnWindowFocusChange",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, isInFront)
+        )
+    }
+
+    /** A page opens its list to choose from while the card is up: the double tap that closes it goes on to the card. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theHalfSecondStartsWhenAWindowInFrontOfTheCardHasGone() {
+        composeRule.mainClock.autoAdvance = false
+        showCard(request())
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        runFrames(PermissionActionDelayMillis + 100)
+        setInFront(false)
+        runFrames(2_000)
+        setInFront(true)
+        runFrames(120)
+        allow.performClick()
+        runFrames(PermissionActionDelayMillis - 100)
+        allow.performClick()
+        assertEquals("a tap meant for the window in front answered", emptyList<Any>(), answers)
+
+        runFrames(PermissionActionDelayMillis + 50)
+        allow.performClick()
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aCardThatCameUpBehindAWindowWaitsUntilThatHasGone() {
+        composeRule.mainClock.autoAdvance = false
+        setInFront(false)
+        showCard(request())
+        setInFront(false)
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        runFrames(2_000)
+        allow.performClick()
+        setInFront(true)
+        runFrames(120)
+        allow.performClick()
+        assertEquals(emptyList<Any>(), answers)
+
+        runFrames(PermissionActionDelayMillis + 50)
+        allow.performClick()
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPressGoingOnWhenAWindowComesInFrontDoesNotAnswer() {
+        composeRule.mainClock.autoAdvance = false
+        showCard(request())
+        val allow = composeRule.onNodeWithTag("permission_allow")
+        runFrames(PermissionActionDelayMillis + 100)
+        allow.performTouchInput { down(center) }
+        setInFront(false)
+        runFrames(50)
+        setInFront(true)
+        runFrames(PermissionActionDelayMillis + 100)
+        allow.performTouchInput { up() }
+        assertEquals(emptyList<Any>(), answers)
+
+        runFrames(PermissionActionDelayMillis + 100)
+        allow.performClick()
+        assertEquals(listOf("r1" to PermissionAnswer.ALLOW), answers)
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun theHalfSecondStartsWhenTheCardIsFirstDrawnNotWhenItIsComposed() {
@@ -584,6 +655,8 @@ class PermissionPromptUiTest {
 
     // --- in the whole screen ---
 
+    private val chrome = BrowserChromeState()
+
     /** The whole screen with a page from meet.example.org in it: the engine, and the page's tab. */
     private fun showScreen(): Pair<FakeBrowserEngine, String> {
         val engine = FakeBrowserEngine()
@@ -604,6 +677,7 @@ class PermissionPromptUiTest {
                         downloadsViewModel = downloadsVm,
                         versionName = "test",
                         onPickLocalXpi = {},
+                        chrome = chrome,
                         paneViewport = { _, modifier -> Box(modifier) },
                         extensionPopupContent = { Box(it) }
                     )
@@ -668,5 +742,35 @@ class PermissionPromptUiTest {
         tap(allow.center)
         runFrames(100)
         assertEquals(PermissionAnswer.ALLOW, ask.answer)
+    }
+
+    /** A tab chosen there with a double tap: the second tap goes on to what comes up behind it. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w700dp-h800dp-port-mdpi")
+    fun theHalfSecondStartsWhenWhatLiesOverThePanesHasGone() {
+        val (engine, tab) = showScreen()
+        composeRule.mainClock.autoAdvance = false
+        var asked = 0
+        listOf<Pair<String, (Boolean) -> Unit>>(
+            "the tab switcher" to { chrome.showTabSwitcher = it },
+            "the rail over the page" to { chrome.tabRailOverlayOpen = it }
+        ).forEach { (what, show) ->
+            val ask = engine.simulatePermissionRequest(tab, "https://meet${asked++}.example.org", setOf(CAMERA))
+            runFrames(1_500)
+            composeRule.runOnUiThread { show(true) }
+            runFrames(2_000)
+            composeRule.runOnUiThread { show(false) }
+            // The card's own button, wherever something else on its way out may still be
+            fun choose() = composeRule.onNodeWithTag("permission_allow").performSemanticsAction(SemanticsActions.OnClick)
+            runFrames(120)
+            choose()
+            runFrames(100)
+            assertNull(what, ask.answer)
+            runFrames(PermissionActionDelayMillis + 50)
+            choose()
+            runFrames(500)
+            assertEquals(what, PermissionAnswer.ALLOW, ask.answer)
+        }
     }
 }
