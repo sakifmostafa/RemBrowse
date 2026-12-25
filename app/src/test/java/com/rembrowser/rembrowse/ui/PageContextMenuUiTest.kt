@@ -173,4 +173,23 @@ class PageContextMenuUiTest {
         composeRule.onNodeWithTag("page_menu_copy_image").assertDoesNotExist()
         assertEquals(emptyList<Pair<String, String?>>(), copiedImages)
     }
+
+    @Test
+    fun aTrackedLinkAndPageCanBeCopiedClean() {
+        val tab = launchOnAWebPage()
+        composeRule.runOnUiThread {
+            engine.sessions.getValue(tab).simulateContextMenu(linkUrl = "https://example.com/story?utm_source=x&id=4")
+        }
+        composeRule.onNodeWithTag("page_menu_copy_clean_link").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://example.com/story?id=4", clipboard.copied?.text)
+
+        composeRule.runOnUiThread {
+            engine.sessions.getValue(tab).simulatePageLoad("https://example.com/?fbclid=1", "Example", canGoBack = false)
+            engine.sessions.getValue(tab).simulateContextMenu()
+        }
+        composeRule.onNodeWithTag("page_menu_copy_clean_page_address").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://example.com/", clipboard.copied?.text)
+    }
 }

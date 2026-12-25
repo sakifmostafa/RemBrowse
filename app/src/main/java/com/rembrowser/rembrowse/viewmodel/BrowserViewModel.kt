@@ -17,8 +17,11 @@ import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
+import com.rembrowser.rembrowse.model.BookmarkHtml
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BookmarkShelf
+import com.rembrowser.rembrowse.model.CustomSearchEngine
+import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ClearableSite
@@ -526,6 +529,7 @@ class BrowserViewModel(
         val activeTab = initialTabs.firstOrNull { it.id == paneTabIds[activePane] }
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
+        engine.setHttpsOnly(persisted.settings.httpsOnly)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),
@@ -1152,6 +1156,8 @@ class BrowserViewModel(
             PageMenuAction.SAVE_MEDIA,
             PageMenuAction.PICTURE_IN_PICTURE,
             PageMenuAction.COPY_LINK,
+            PageMenuAction.COPY_CLEAN_LINK,
+            PageMenuAction.COPY_CLEAN_PAGE_ADDRESS,
             PageMenuAction.COPY_LINK_TEXT,
             PageMenuAction.COPY_IMAGE,
             PageMenuAction.COPY_MEDIA_ADDRESS,
@@ -1161,7 +1167,7 @@ class BrowserViewModel(
 
     /** Another app shared [text]: the address in it, or a search for it, opens in a new tab. */
     fun openShared(text: String) {
-        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchEngine.queryUrl) ?: return
+        val url = UrlResolver.resolveShared(text, _uiState.value.settings.searchUrl) ?: return
         openNewTab(url)
     }
 
@@ -1548,6 +1554,43 @@ class BrowserViewModel(
         persistCurrentState()
     }
 
+    /** The bookmarks and folders as a file other browsers can read ([BookmarkHtml]). */
+    fun exportBookmarks(): String = _uiState.value.let { BookmarkHtml.export(it.bookmarks, it.bookmarkFolders) }
+
+    /** Adds the bookmarks of a file, as if each had been bookmarked here, so sync carries them. */
+    fun importBookmarks(file: BookmarkHtml.Parsed): BookmarkHtml.Result {
+        val current = _uiState.value
+        val here = BookmarkShelfContent(current.bookmarks, current.bookmarkFolders)
+        val (content, result) = BookmarkHtml.merge(here, file, idGenerator, System.currentTimeMillis())
+        _uiState.value = current.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders)
+        persistCurrentState()
+        lastImport = BookmarkShelfContent(
+            content.bookmarks.drop(here.bookmarks.size),
+            content.folders.drop(here.folders.size)
+        )
+        return result
+    }
+
+    /** What the last import added, until it is undone or another is made. */
+    private var lastImport: BookmarkShelfContent? = null
+
+    /**
+     * Removes what the last import added and nothing else: its bookmarks, and its folders unless
+     * the user has since put other bookmarks in them.
+     */
+    fun undoBookmarkImport() {
+        val added = lastImport ?: return
+        lastImport = null
+        _uiState.update { state ->
+            val ids = added.bookmarks.mapTo(HashSet()) { it.id }
+            val bookmarks = state.bookmarks.filterNot { it.id in ids }
+            val used = bookmarks.mapNotNullTo(HashSet()) { it.folderId }
+            val emptied = added.folders.mapTo(HashSet()) { it.id }.apply { removeAll(used) }
+            state.copy(bookmarks = bookmarks, bookmarkFolders = state.bookmarkFolders.filterNot { it.id in emptied })
+        }
+        persistCurrentState()
+    }
+
     /** The bookmarks and folders as the user's other devices have changed them, too (see SyncViewModel). */
     override fun applySyncedBookmarks(content: BookmarkShelfContent) {
         _uiState.update { it.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders) }
@@ -1929,7 +1972,52 @@ class BrowserViewModel(
     }
 
     fun setSearchEngine(engine: SearchEngine) {
-        _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine)) }
+        _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine, customSearchEngineId = null)) }
+        persistCurrentState()
+    }
+
+    /** Uses one of the user's own search engines. */
+    fun setCustomSearchEngine(engineId: String) {
+        _uiState.update { state ->
+            if (state.settings.customSearchEngines.none { it.id == engineId }) return@update state
+            state.copy(settings = state.settings.copy(customSearchEngineId = engineId))
+        }
+        persistCurrentState()
+    }
+
+    /**
+     * Adds a search engine of the user's own, or changes the one with [engineId]. Returns false,
+     * saving nothing, when the name or address won't do ([CustomSearchEngines]).
+     */
+    fun saveSearchEngine(engineId: String?, name: String, address: String): Boolean {
+        if (CustomSearchEngines.nameProblem(name) != null) return false
+        if (CustomSearchEngines.addressProblem(address) != null) return false
+        val engines = _uiState.value.settings.customSearchEngines
+        if (engineId == null && engines.size >= CustomSearchEngines.MAX_ENGINES) return false
+        val engine = CustomSearchEngine(
+            id = engineId ?: idGenerator(),
+            name = name.trim().take(CustomSearchEngines.MAX_NAME),
+            template = CustomSearchEngines.address(address)
+        )
+        val changed = if (engineId == null) engines + engine else engines.map { if (it.id == engineId) engine else it }
+        _uiState.update { it.copy(settings = it.settings.copy(customSearchEngines = changed)) }
+        persistCurrentState()
+        return true
+    }
+
+    /** Removes one of the user's own engines. If it was in use, searches go to the default again. */
+    fun removeSearchEngine(engineId: String) {
+        _uiState.update { state ->
+            val settings = state.settings
+            val wasChosen = settings.customSearchEngineId == engineId
+            state.copy(
+                settings = settings.copy(
+                    customSearchEngines = settings.customSearchEngines.filterNot { it.id == engineId },
+                    customSearchEngineId = settings.customSearchEngineId.takeUnless { wasChosen },
+                    searchEngine = if (wasChosen) SearchEngine.DEFAULT else settings.searchEngine
+                )
+            )
+        }
         persistCurrentState()
     }
 
@@ -2024,6 +2112,17 @@ class BrowserViewModel(
             val address = if (!state.isAddressBarFocused && updated.activeTabId == tabId) url else state.addressBarInput
             updated.copy(addressBarInput = address)
         }
+        persistCurrentState()
+    }
+
+    fun setCleanSharedLinks(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(cleanSharedLinks = enabled)) }
+        persistCurrentState()
+    }
+
+    fun setHttpsOnly(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(httpsOnly = enabled)) }
+        engine.setHttpsOnly(enabled)
         persistCurrentState()
     }
 
@@ -2315,7 +2414,7 @@ class BrowserViewModel(
 
     /** Typed text to an address, using the search engine chosen in Settings. */
     private fun resolve(input: String): String =
-        UrlResolver.resolveInput(input, _uiState.value.settings.searchEngine.queryUrl)
+        UrlResolver.resolveInput(input, _uiState.value.settings.searchUrl)
 
     private fun ensureSessionCreated(tab: BrowserTab): BrowserSessionHandle =
         engine.getSession(tab.id) ?: engine.createSession(

@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Nine preferences:
+ * Ten preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
@@ -96,6 +96,14 @@ internal object EngineConfig {
     const val TELEMETRY_UPLOAD_PREF = "datareporting.healthreport.uploadEnabled"
 
     /**
+     * With secure connections only, Gecko asks a server whose https is slow for `/` over http
+     * after a few seconds, to show its error page sooner (on by default). Off: nothing is sent
+     * over http before the user has agreed, and a server that never answers takes the usual
+     * connection timeout to be given up on.
+     */
+    const val HTTP_BACKGROUND_REQUEST_PREF = "dom.security.https_only_mode_send_http_background_request"
+
+    /**
      * Gecko's Back skips history entries it hasn't seen the user interact with (on by default).
      * It notes one interaction per entry from mouse, touch and key events, and on single-page
      * sites that change address without reloading (X) it misses entries the user did use: Back
@@ -154,6 +162,7 @@ internal object EngineConfig {
         if (!offerTranslations) put(TRANSLATIONS_PREF, false)
         put(TELEMETRY_UPLOAD_PREF, false)
         put(MEDIA_CONTROL_TIMER_PREF, false)
+        put(HTTP_BACKGROUND_REQUEST_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)

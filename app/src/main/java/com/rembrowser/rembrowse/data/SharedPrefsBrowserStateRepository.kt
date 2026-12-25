@@ -9,6 +9,8 @@ import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.CustomSearchEngine
+import com.rembrowser.rembrowse.model.CustomSearchEngines
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageRendering
@@ -38,14 +40,24 @@ class SharedPrefsBrowserStateRepository(
     )
 
     private val latest = LatestWriter<PersistedBrowserState>(writer) { state ->
-        prefs.edit().putString(KEY_STATE_JSON, encode(state)).apply()
+        prefs.edit()
+            .putString(KEY_STATE_JSON, encode(state))
+            .putString(KEY_SEARCH_ENGINES, encodeSearchEngines(state.settings.customSearchEngines))
+            .apply()
     }
 
     override fun loadState(): PersistedBrowserState {
         // The browser can be opened again in the same process, before the last save was written
         flush()
         val raw = prefs.getString(KEY_STATE_JSON, null) ?: return PersistedBrowserState()
-        return runCatching { decode(raw) }.getOrElse { PersistedBrowserState() }
+        val state = runCatching { decode(raw) }.getOrElse { PersistedBrowserState() }
+        val engines = decodeSearchEngines(prefs.getString(KEY_SEARCH_ENGINES, null))
+        return state.copy(
+            settings = state.settings.copy(
+                customSearchEngines = engines,
+                customSearchEngineId = state.settings.customSearchEngineId?.takeIf { id -> engines.any { it.id == id } }
+            )
+        )
     }
 
     override fun saveState(state: PersistedBrowserState) = latest.submit(state)
@@ -55,6 +67,34 @@ class SharedPrefsBrowserStateRepository(
     companion object {
         private const val PREFS_NAME = "rembrowse_state_v1"
         private const val KEY_STATE_JSON = "browser_state_json"
+
+        // The user's own search engines, apart from the state: an older version saves the state
+        // without what it doesn't know, and would drop them
+        private const val KEY_SEARCH_ENGINES = "search_engines_json"
+
+        /**
+         * Saved as the engine's name while one of the user's own is in use. An older version knows
+         * no such engine, and so searches with the default.
+         */
+        private const val CUSTOM_ENGINE_NAME = "CUSTOM"
+        private const val KEY_CUSTOM_ENGINE = "customSearchEngine"
+
+        internal fun encodeSearchEngines(engines: List<CustomSearchEngine>): String =
+            JSONArray(engines.map { JSONObject().put("id", it.id).put("name", it.name).put("address", it.template) })
+                .toString()
+
+        /** The engines saved, without any that no longer pass the check they were added under. */
+        internal fun decodeSearchEngines(json: String?): List<CustomSearchEngine> {
+            val array = runCatching { JSONArray(json.orEmpty()) }.getOrNull() ?: return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                val obj = array.optJSONObject(index) ?: return@mapNotNull null
+                val engine = CustomSearchEngine(obj.optString("id"), obj.optString("name"), obj.optString("address"))
+                engine.takeIf {
+                    it.id.isNotBlank() && CustomSearchEngines.nameProblem(it.name) == null &&
+                        CustomSearchEngines.addressProblem(it.template) == null
+                }
+            }.distinctBy { it.id }.take(CustomSearchEngines.MAX_ENGINES)
+        }
 
         // v0.02 saved "enhancedPrivacy": true for everyone without asking, and that mode broke
         // Cloudflare-protected sites. The value is stored under a new key so those installs
@@ -146,8 +186,12 @@ class SharedPrefsBrowserStateRepository(
                     put(KEY_LEGACY_DARK_THEME, legacyDarkThemeSwitch(state.settings.themeMode))
                     put("accent", state.settings.accent.name)
                     put("systemColors", state.settings.useSystemColors)
-                    put("searchEngine", state.settings.searchEngine.name)
+                    val custom = state.settings.customSearchEngineId
+                    put("searchEngine", if (custom != null) CUSTOM_ENGINE_NAME else state.settings.searchEngine.name)
+                    custom?.let { put(KEY_CUSTOM_ENGINE, it) }
                     put(KEY_ENHANCED_PRIVACY, state.settings.enhancedPrivacy)
+                    put("cleanSharedLinks", state.settings.cleanSharedLinks)
+                    put("httpsOnly", state.settings.httpsOnly)
                     put("restoreTabsOnStartup", state.settings.restoreTabsOnStartup)
                     put("openNewTabsNextToCurrent", state.settings.openNewTabsNextToCurrent)
                     put("desktopSiteByDefault", state.settings.desktopSiteByDefault)
@@ -257,7 +301,12 @@ class SharedPrefsBrowserStateRepository(
                     accent = AccentColor.fromNameOrDefault(settingsObj.optString("accent", "")),
                     useSystemColors = settingsObj.optBoolean("systemColors", defaults.useSystemColors),
                     searchEngine = SearchEngine.fromNameOrDefault(settingsObj.optString("searchEngine", "")),
+                    customSearchEngineId = settingsObj.optString(KEY_CUSTOM_ENGINE, "").takeIf {
+                        it.isNotBlank() && settingsObj.optString("searchEngine") == CUSTOM_ENGINE_NAME
+                    },
                     enhancedPrivacy = settingsObj.optBoolean(KEY_ENHANCED_PRIVACY, defaults.enhancedPrivacy),
+                    cleanSharedLinks = settingsObj.optBoolean("cleanSharedLinks", defaults.cleanSharedLinks),
+                    httpsOnly = settingsObj.optBoolean("httpsOnly", defaults.httpsOnly),
                     restoreTabsOnStartup = settingsObj.optBoolean("restoreTabsOnStartup", defaults.restoreTabsOnStartup),
                     openNewTabsNextToCurrent = settingsObj.optBoolean(
                         "openNewTabsNextToCurrent",

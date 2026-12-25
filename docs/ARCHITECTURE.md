@@ -262,6 +262,24 @@ The page menu offers **Copy image** for a picture at an `http(s)` or `data:image
 
 Standard protection (`AntiTracking.DEFAULT`) is always on. The optional enhanced level adds the cryptomining, fingerprinting and email-tracker lists, and (since 0.16.0) turns bounce-tracking protection from standby to on (`setBounceTrackingProtectionMode`, `ENABLED` against `ENABLED_STANDBY`, in `GeckoBrowserEngine.applyTrackingProtection`): Gecko then clears the cookies and site data of sites a link only redirected through, while on standby it neither notes such sites nor clears anything, and only goes on recording which sites the user has used (GeckoView: "Disabled, but collects user interaction data"), so that the level already knows which sites to leave alone when it is turned on. Firefox itself runs it as a dry run outside Nightly, which is why it stays under the enhanced level. Neither uses `AntiTracking.CONTENT`/`STRICT` or `EtpLevel.STRICT`: that list contains general-purpose hosts (`cloudflare.com`, `gstatic.com`, `google.com`, `cdn.jsdelivr.net`), and blocking it breaks Cloudflare's bot check, reCAPTCHA and much of the web.
 
+### Search engines
+
+The built-in engines are the `SearchEngine` enum; the user's own are `CustomSearchEngine`s, and `BrowserSettings.searchUrl` is whichever is chosen. `UrlResolver.searchAddress` puts the words after a built-in engine's address and in place of `%s` in one of the user's own. The list is saved under its own preferences key, and while one of them is chosen the state's `searchEngine` is `CUSTOM`: an older version knows no such name, so it uses Google, and since it rewrites only the state, the engines are still there afterwards.
+
+### Clean links
+
+`LinkCleaner` cuts known tracking parameters out of an address's text, so nothing else is re-encoded or reordered, and leaves signed addresses alone. The list is RemBrowse's own. GeckoView ships Mozilla's lists (`antitracking/StripOnShare.json`, MPL 2.0, and `StripOnShareLGPL.json`, LGPL) inside `omni.ja`, but the app can't ask the engine to apply them, reading them would mean opening the engine's private archive, whose layout can change with any version, and copying them would take on their licences. Extend the list in `LinkCleaner`.
+
+### Secure connections only
+
+`GeckoRuntimeSettings.allowInsecureConnections` is `HTTPS_ONLY` while the setting is on. Gecko itself never upgrades `localhost`, loopback or private IP addresses (`dom.security.https_only_mode.upgrade_local` is off), but it does upgrade local names such as `nas.local` or `router`. Their error page lets them through by itself, once per tab and server (`PrivateAddress`). The page's **Open anyway** calls `document.reloadWithHttpsOnlyException()`, which on Android any error page may call, `data:` ones included; the exception Gecko adds lasts for the session. The button waits a second after the page shows or regains the focus, as Firefox's own does.
+
+Gecko reports `ERROR_HTTPS_ONLY` only for the load it upgraded. A reload, Back, Forward or a restored tab asks for the https address outright, so `HttpsUpgrades` keeps, per tab and as hashes, which addresses were upgraded and failed, and shows the same page for their connection errors; an address the app is asked to open as https is forgotten, and so is a server once it answers securely. Gecko's background request for `/` over http while https is slow is switched off (`EngineConfig.HTTP_BACKGROUND_REQUEST_PREF`).
+
+### Bookmark files
+
+`BookmarkHtml` reads and writes the Netscape bookmark file. The file read is untrusted: it is scanned once, only http and https addresses are taken, and the file, the number of bookmarks, the folders and the text kept are all limited. The text is limited in bytes (`MAX_TEXT_BYTES`), so that even text that hardly compresses fits in one sync document. `undoBookmarkImport` removes what the last import added, and the rail shows only the first folders and sites (`MAX_RAIL_FOLDERS`, `MAX_RAIL_FOLDER_SITES`). Imported bookmarks are added through `BrowserViewModel.importBookmarks`, so saving and sync see them as any other. The file picker's launchers belong to the screen, not to the bookmarks dialog, so an answer survives a re-created window.
+
 ### Page prompts and load errors
 
 * `GeckoPagePrompts` turns Gecko's prompt requests (`alert`, `confirm`, `prompt`, HTTP authentication, `<select>`, file inputs) into `PagePrompt` models. The view model queues them and the UI shows the oldest one that belongs to a visible tab.

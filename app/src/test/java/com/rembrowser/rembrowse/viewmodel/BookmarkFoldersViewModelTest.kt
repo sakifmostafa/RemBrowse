@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.viewmodel
 
+import com.rembrowser.rembrowse.model.BookmarkHtml
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.model.BookmarkFolder
@@ -123,5 +124,51 @@ class BookmarkFoldersViewModelTest {
         val restored = newViewModel().uiState.value
         assertEquals("AI", restored.bookmarkFolders.single().name)
         assertEquals(ai, restored.bookmarks.first { it.id == "b4" }.folderId)
+    }
+
+    @Test
+    fun importedBookmarksAreSaved_andExportedAgain() {
+        val viewModel = newViewModel()
+        val file = BookmarkHtml.parse("<DL><DT><H3>New</H3><DL><DT><A HREF=\"https://imported.example/\">In</A></DL></DL>")
+
+        assertEquals(1, viewModel.importBookmarks(file).added)
+
+        val saved = repository.storedState
+        val bookmark = saved.bookmarks.last()
+        assertEquals("https://imported.example/", bookmark.url)
+        assertEquals("New", saved.bookmarkFolders.single { it.id == bookmark.folderId }.name)
+        assertTrue("https://imported.example/" in viewModel.exportBookmarks())
+        assertEquals(1, viewModel.importBookmarks(file).alreadyThere)
+    }
+
+    @Test
+    fun undoingAnImportRemovesWhatItAddedAndNothingElse() {
+        val viewModel = newViewModel()
+        val mine = viewModel.createBookmarkFolder("Mine", "folder")!!
+        viewModel.importBookmarks(
+            BookmarkHtml.Parsed(listOf(BookmarkHtml.Entry("https://kept.example/", "Kept")))
+        )
+        val before = viewModel.uiState.value
+
+        viewModel.importBookmarks(
+            BookmarkHtml.Parsed(
+                listOf(
+                    BookmarkHtml.Entry("https://kept.example/", "Kept"),
+                    BookmarkHtml.Entry("https://a.example/", "A", "Mine"),
+                    BookmarkHtml.Entry("https://b.example/", "B", "New"),
+                    BookmarkHtml.Entry("https://c.example/", "C", "Used")
+                )
+            )
+        )
+        val used = viewModel.uiState.value.bookmarkFolders.single { it.name == "Used" }
+        val kept = before.bookmarks.last().id
+        viewModel.moveBookmarkToFolder(kept, used.id)
+        viewModel.undoBookmarkImport()
+
+        val after = viewModel.uiState.value
+        assertEquals(before.bookmarks.map { it.id }, after.bookmarks.map { it.id })
+        assertEquals(listOf(mine, used.id), after.bookmarkFolders.map { it.id })
+        viewModel.undoBookmarkImport()
+        assertEquals(after.bookmarks, viewModel.uiState.value.bookmarks)
     }
 }

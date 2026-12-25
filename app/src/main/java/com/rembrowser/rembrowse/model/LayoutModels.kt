@@ -166,12 +166,21 @@ data class BrowserSettings(
      * default: the maroon accent is RemBrowse's own look.
      */
     val useSystemColors: Boolean = false,
+    /** The built-in engine in use when none of [customSearchEngines] is chosen. */
     val searchEngine: SearchEngine = SearchEngine.DEFAULT,
+    /** The engines the user added, in the order they were added. */
+    val customSearchEngines: List<CustomSearchEngine> = emptyList(),
+    /** The one of [customSearchEngines] in use, or null for [searchEngine]. */
+    val customSearchEngineId: String? = null,
     /**
      * Also block known fingerprinters, cryptominers and email trackers, and clear cookies left
      * by redirect trackers. Off by default: the standard level is what keeps every site working.
      */
     val enhancedPrivacy: Boolean = false,
+    /** Links handed to other apps through Share go without their tracking parts (LinkCleaner). */
+    val cleanSharedLinks: Boolean = true,
+    /** Load sites over https only, asking before one is opened without it. Off by default. */
+    val httpsOnly: Boolean = false,
     /** Reopen the previous tabs at launch. When off, the browser starts on one new tab. */
     val restoreTabsOnStartup: Boolean = true,
     /** Put a new tab right after the current one instead of at the end of the list. */
@@ -230,6 +239,14 @@ data class BrowserSettings(
      */
     val customHomePageUrl: String = ""
 ) {
+    /** The chosen one of [customSearchEngines], or null when a built-in engine is in use. */
+    val customSearchEngine: CustomSearchEngine?
+        get() = customSearchEngines.firstOrNull { it.id == customSearchEngineId }
+
+    /** Where searches go: the start of the address, or an address with `%s` for the words. */
+    val searchUrl: String
+        get() = customSearchEngine?.template ?: searchEngine.queryUrl
+
     /**
      * The address Home goes to: [customHomePageUrl] when that is chosen and one is saved,
      * otherwise the start page ([BrowserTab.NEW_TAB_URL]).

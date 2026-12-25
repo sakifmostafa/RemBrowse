@@ -1,5 +1,7 @@
 package com.rembrowser.rembrowse.ui
 
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -448,5 +450,54 @@ class PinnedSitesUiTest {
         composeRule.onNodeWithText("Telegram").assertExists()
         composeRule.onNodeWithText("Telegram, pinned, open").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Telegram, pinned, open").assertIsDisplayed()
+    }
+
+    private fun shelf(folderCount: Int, sitesInEach: Int) {
+        val folders = (1..folderCount).map { BookmarkFolder("f$it", "Folder $it", BookmarkFolderIcons.resolve(null)) }
+        launch(
+            listOf(BrowserTab(id = "news", url = "https://news.example/", title = "News")),
+            bookmarks = folders.flatMap { folder ->
+                (1..sitesInEach).map {
+                    BookmarkItem("${folder.id}-$it", "Site $it", "https://$it.${folder.id}.example/", 0L, folder.id)
+                }
+            },
+            folders = folders
+        )
+    }
+
+    private fun exists(tag: String) =
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun tenFoldersAreAllOnTheShelf() {
+        shelf(folderCount = 10, sitesInEach = 1)
+
+        assertTrue(exists("pinned_folder_tile_f10"))
+        assertFalse(exists("pinned_more_folders"))
+    }
+
+    @Test
+    fun whatTheShelfLeavesOutIsSaidAndOneStepAway() {
+        shelf(folderCount = 200, sitesInEach = 1)
+
+        assertTrue(exists("pinned_folder_tile_f12"))
+        assertFalse(exists("pinned_folder_tile_f13"))
+        composeRule.onNodeWithContentDescription("188 more folders, shown in Bookmarks", useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithTag("pinned_more_folders").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("bookmarks_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFolderOfThousandsShowsItsFirstSitesAndOpensTheListForTheRest() {
+        shelf(folderCount = 1, sitesInEach = 3_000)
+
+        composeRule.onNodeWithTag("pinned_folder_tile_f1").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(exists("pinned_site_f1-40"))
+        assertFalse(exists("pinned_site_f1-41"))
+        composeRule.onNodeWithTag("pinned_folder_more_f1").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("bookmarks_dialog").assertIsDisplayed()
     }
 }

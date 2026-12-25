@@ -98,6 +98,7 @@ import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
@@ -156,6 +157,7 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
+import com.rembrowser.rembrowse.util.LinkCleaner
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
@@ -191,6 +193,8 @@ class BrowserChromeState {
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
     var showBookmarks by mutableStateOf(false)
+    /** The folder the bookmarks list opens at, when the rail sent the user to one. */
+    var bookmarksFolder by mutableStateOf<String?>(null)
 
     /**
      * The expanded tab rail is open over the page: on a window narrower than 840dp, where it would
@@ -628,8 +632,13 @@ fun RemBrowseScreen(
         browserViewModel.printPage()
     }
     // Null when there is no address another app could open: RemBrowse's own pages, a file
+    // As it is handed to another app: without its tracking parts, unless Settings says otherwise
+    val shareable = { url: String -> if (browserState.settings.cleanSharedLinks) LinkCleaner.clean(url) else url }
     val sharePage: (() -> Unit)? = browserState.activeTab?.takeIf { UrlResolver.isWebUrl(it.url) }?.let { tab ->
-        { onShare(SharedContent.ofAddress(tab.url, tab.title)) }
+        { onShare(SharedContent.ofAddress(shareable(tab.url), tab.title)) }
+    }
+    val copyCleanLink: (() -> Unit)? = browserState.activeTab?.url?.let(LinkCleaner::cleanedOrNull)?.let { address ->
+        { clipboard.setText(AnnotatedString(address)) }
     }
     val translateUnavailable = translation?.unavailableReason(browserState.activeTab)
     val translatePage: (() -> Unit)? = translationViewModel?.let { translator ->
@@ -692,6 +701,8 @@ fun RemBrowseScreen(
             onSetOpenNewTabsNextToCurrent = browserViewModel::setOpenNewTabsNextToCurrent,
             onSetDesktopSiteByDefault = browserViewModel::setDesktopSiteByDefault,
             onSetEnhancedPrivacy = browserViewModel::setEnhancedPrivacy,
+            onSetCleanSharedLinks = browserViewModel::setCleanSharedLinks,
+            onSetHttpsOnly = browserViewModel::setHttpsOnly,
             onSetAdBlocker = extensionsViewModel::setAdBlockerEnabled,
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
             onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
@@ -706,7 +717,10 @@ fun RemBrowseScreen(
             onSetShowHomeButton = browserViewModel::setShowHomeButton,
             onSetHomePage = browserViewModel::setHomePage,
             onSaveCustomHomePage = browserViewModel::setCustomHomePage,
-            onClearAllSiteData = browserViewModel::clearAllSiteData
+            onClearAllSiteData = browserViewModel::clearAllSiteData,
+            onSetCustomSearchEngine = browserViewModel::setCustomSearchEngine,
+            onSaveSearchEngine = { id, name, address -> browserViewModel.saveSearchEngine(id, name, address) },
+            onRemoveSearchEngine = browserViewModel::removeSearchEngine
         )
     }
     val openDownload = { id: String -> downloadsViewModel.open(id, onOpenDownload) }
@@ -870,6 +884,10 @@ fun RemBrowseScreen(
                     onRenameFolder = browserViewModel::renameBookmarkFolder,
                     onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
                     onDeleteFolder = browserViewModel::deleteBookmarkFolder,
+                    onShowBookmarks = { folderId ->
+                        chrome.bookmarksFolder = folderId
+                        chrome.showBookmarks = true
+                    },
                     extensions = toolbarExtensions,
                     openPopupExtensionId = extensionsState.activePopup?.extensionId,
                     onTriggerExtensionAction = { id ->
@@ -940,6 +958,7 @@ fun RemBrowseScreen(
                         onFindInPage = openFindInPage,
                         onPrint = printPage,
                         onShare = sharePage,
+                        onCopyCleanLink = copyCleanLink,
                         onSendToDevice = sendToDevice,
                         onShowOtherDevices = showOtherDevices,
                         translateButton = translation?.buttonFor(browserState.activeTab) ?: TranslateButton.HIDDEN,
@@ -1060,7 +1079,7 @@ fun RemBrowseScreen(
                                                 menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
                                             }
                                             if (action == PageMenuAction.SHARE_LINK) {
-                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(it, menu.linkText)) }
+                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(shareable(it), menu.linkText)) }
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                             if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
@@ -1440,6 +1459,11 @@ fun RemBrowseScreen(
         )
     }
 
+    val bookmarkFiles = rememberBookmarkFiles(
+        export = browserViewModel::exportBookmarks,
+        import = browserViewModel::importBookmarks,
+        undoImport = browserViewModel::undoBookmarkImport
+    )
     if (chrome.showBookmarks) {
         BookmarksDialog(
             bookmarks = browserState.bookmarks,
@@ -1448,7 +1472,13 @@ fun RemBrowseScreen(
                 closeTabSwitcher()
             },
             onRemoveBookmark = browserViewModel::removeBookmark,
-            onDismiss = { chrome.showBookmarks = false },
+            onDismiss = {
+                chrome.showBookmarks = false
+                chrome.bookmarksFolder = null
+                bookmarkFiles.clearMessage()
+            },
+            files = bookmarkFiles,
+            atFolderId = chrome.bookmarksFolder,
             onOpenBookmarkInNewTab = { url ->
                 browserViewModel.openBookmarkInNewTab(url)
                 closeTabSwitcher()

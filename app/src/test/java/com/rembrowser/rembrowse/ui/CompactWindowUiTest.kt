@@ -1,5 +1,8 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import com.rembrowser.rembrowse.model.SettingsSection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -218,6 +221,34 @@ class CompactWindowUiTest {
         assertEquals(listOf("https://one.example/"), browserVm.uiState.value.bookmarks.map { it.url })
         open()
         composeRule.onNodeWithContentDescription("Remove bookmark").assertIsDisplayed()
+    }
+
+    @Test
+    fun compactWindow_sharesATrackedPageClean_andOffersACleanCopy() {
+        browserVm.openNewTab("https://one.example/?utm_source=mail&id=2")
+        launch()
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_copy_clean_link").assertExists()
+        composeRule.onNodeWithTag("menu_share").performClick()
+        browserVm.setCleanSharedLinks(false)
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_share").performClick()
+        assertEquals(
+            listOf("https://one.example/?id=2", "https://one.example/?utm_source=mail&id=2"),
+            shared.map { it.text }
+        )
+    }
+
+    @Test
+    fun compactWindow_privacyHasTheLinkAndSecureConnectionSwitches() {
+        browserVm.openSettings(SettingsSection.PRIVACY)
+        launch()
+        composeRule.onNodeWithTag("setting_clean_shared_links").performScrollTo().assertIsOn().performClick()
+        composeRule.onNodeWithTag("setting_https_only").performScrollTo().assertIsOff().performClick()
+        composeRule.waitForIdle()
+        val settings = browserVm.uiState.value.settings
+        assertEquals(false, settings.cleanSharedLinks)
+        assertEquals(true, settings.httpsOnly)
     }
 
     @Test
