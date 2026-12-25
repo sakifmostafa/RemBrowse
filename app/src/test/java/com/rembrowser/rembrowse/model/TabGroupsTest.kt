@@ -340,6 +340,23 @@ class TabGroupsTest {
     }
 
     @Test
+    fun regrouped_isTheOneTabPutIntoAGroup_orTakenOut() {
+        val before = content("a w:b w:c x:d e")
+        fun regrouped(after: GroupedTabs) = TabGroups.regrouped(before.tabs, after.tabs)
+        assertEquals("a", regrouped(TabGroups.add(before, "a", "w")))
+        assertEquals("d", regrouped(TabGroups.add(before, "d", "w")))
+        assertEquals("b", regrouped(TabGroups.remove(before, "b")))
+        assertEquals("c", regrouped(TabGroups.create(before, TabGroup("n"), "c")))
+        assertEquals("Its group's only tab, so it is one that left", "d", regrouped(TabGroups.ungroup(before, "x")))
+        // Other places, other tabs, or several at once
+        assertNull(regrouped(before))
+        assertNull(regrouped(TabGroups.moveGroup(before, "w", null)))
+        assertNull(regrouped(TabGroups.close(before, "b")))
+        assertNull(regrouped(TabGroups.open(before, tab("n"), openerTabId = "b")))
+        assertNull(regrouped(TabGroups.ungroup(before, "w")))
+    }
+
+    @Test
     fun ungroup_leavesTheTabsWhereTheyAre() {
         val loose = TabGroups.ungroup(content("a w:b w:c x:d"), "w")
         assertEquals("a b c x:d", loose.line())

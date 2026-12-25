@@ -121,8 +121,10 @@ class TabGroupCommandsTest {
     }
 
     @Test
-    fun groupTyped_andEnter_asksForANewOne() {
-        assertEquals("group_new", enterRuns("group", commands("a w:b", active = "a")))
-        assertEquals("group_new", enterRuns("group", commands("a w:b", active = "b")))
+    fun groupOrNewGroupTyped_andEnter_asksForANewOne() {
+        for (typed in listOf("group", "new group")) for (active in listOf("a", "b")) {
+            assertEquals("group_new", enterRuns(typed, commands("a w:b", active)))
+        }
+        assertEquals("go", enterRuns("new", commands("a w:b", active = "a")))
     }
 }

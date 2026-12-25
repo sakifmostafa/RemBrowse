@@ -182,7 +182,10 @@ fun Modifier.tabDragSource(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            if (dragging) {
+                            // A gesture taken away, by the system or because the tile left the
+                            // screen, ends in a release that is consumed already (Compose's
+                            // SuspendingPointerInputFilter.kt, onCancelPointerInput): no drop
+                            if (dragging && !change.isConsumed) {
                                 change.consume()
                                 dragging = false
                                 dragState.moveTo(toRoot(change.position))

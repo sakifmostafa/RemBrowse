@@ -1,5 +1,7 @@
 package com.rembrowser.rembrowse.ui.components
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -22,7 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -53,8 +59,11 @@ import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** What a line of the rail or the switcher is known by: a tab's id, or a heading's key ([groupRowKey]). */
 internal val TabRow.key: String
@@ -104,8 +113,12 @@ internal fun RailDropTarget(
         val zone = RailDropZone(
             contains = { placement.isOver(it, slack) },
             dropAt = { position, dragged ->
-                val lines = listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                    rowsByKey[item.key]?.let { RailLine(it, item.offset.toFloat(), (item.offset + item.size).toFloat()) }
+                val list = listState.layoutInfo
+                val lines = list.visibleItemsInfo.mapNotNull { item ->
+                    // Of a line cut off at an end of the list, only what shows
+                    val top = item.offset.coerceAtLeast(list.viewportStartOffset)
+                    val bottom = (item.offset + item.size).coerceAtMost(list.viewportEndOffset)
+                    rowsByKey[item.key]?.let { RailLine(it, top.toFloat(), bottom.toFloat()) }
                 }
                 placement.inList(position)?.let { railDropAt(it, lines, shown, dragged) }
             }
@@ -113,6 +126,64 @@ internal fun RailDropTarget(
         dragState.railZone = zone
         onDispose { if (dragState.railZone === zone) dragState.railZone = null }
     }
+}
+
+/**
+ * Room kept free under the last line of the rail's list. A list that is scrolled and gets shorter
+ * pulls its lines down to fill the rail: with a group folded near its end that takes the heading
+ * just clicked along, and a second click in the same place would open a tab. So the group's lines
+ * leave their room behind, until the pointer leaves the rail ([giveBack]) or the list is scrolled
+ * away from it ([shrinkWhenScrolled]).
+ */
+@Stable
+internal class KeptRoom(
+    private val list: LazyListState,
+    private val density: Density,
+    private val scope: CoroutineScope
+) : PaddingValues {
+    private var height by mutableFloatStateOf(0f)
+    private var givingBack: Job? = null
+
+    /** How much of it the list shows. */
+    private fun inSight(): Float {
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 } ?: return 0f
+        return (info.viewportEndOffset - last.offset - last.size).coerceAtLeast(0).toFloat()
+    }
+
+    /**
+     * What it takes for the heading [key] to stay where it is now that a click folded or unfolded
+     * its group and [linesBelow] lines are under it, [pitch] apart. Called with the new lines and
+     * before they are laid out: any earlier, a pointer event in between would lay out the old ones
+     * with it.
+     */
+    fun keepUnder(key: String, linesBelow: Int, pitch: Dp) {
+        val heading = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        val room = list.layoutInfo.viewportEndOffset - heading.offset - heading.size - linesBelow * with(density) { pitch.toPx() }
+        givingBack?.cancel()
+        // At its start the list stays where it is, however short it gets
+        height = room.coerceIn(0f, if (list.canScrollBackward) Float.MAX_VALUE else height)
+    }
+
+    /** The lines come down into it, gliding by [spec], or at once without one. */
+    fun giveBack(spec: AnimationSpec<Float>?) {
+        if (height == 0f) return
+        givingBack?.cancel()
+        givingBack = scope.launch {
+            // A spring goes a little past its end
+            animate(inSight(), 0f, animationSpec = spec ?: snap()) { value, _ -> height = value.coerceAtLeast(0f) }
+        }
+    }
+
+    /** What of it was scrolled out of sight is gone: there is nothing to scroll back to. */
+    suspend fun shrinkWhenScrolled() {
+        snapshotFlow { if (list.isScrollInProgress) inSight() else height }.collect { height = minOf(height, it) }
+    }
+
+    override fun calculateBottomPadding(): Dp = with(density) { height.toDp() }
+    override fun calculateTopPadding(): Dp = 0.dp
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = 0.dp
 }
 
 /**
@@ -130,6 +201,8 @@ internal fun RailGroupHeading(
     lit: Boolean,
     reduceMotion: Boolean,
     actions: TabGroupActions,
+    /** A click on it folds (true) or unfolds the group. */
+    onSetCollapsed: (Boolean) -> Unit,
     /** One place down (1) or up (-1), with its tabs: a screen reader's way to drag it. */
     onStep: (delta: Int) -> Unit,
     dragState: TabDragState?,
@@ -163,7 +236,7 @@ internal fun RailGroupHeading(
             selected = false,
             highlighted = lit || dragState?.dragged == dragged,
             role = Role.Button,
-            onClick = { actions.setCollapsed(group.id, !group.isCollapsed) },
+            onClick = { onSetCollapsed(!group.isCollapsed) },
             onOpenMenu = { showMenu = true },
             title = groupTitle(group, row.isPrivate),
             showTitle = showTitle,

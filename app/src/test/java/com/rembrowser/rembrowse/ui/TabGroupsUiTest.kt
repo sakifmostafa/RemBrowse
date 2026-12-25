@@ -1,9 +1,15 @@
 package com.rembrowser.rembrowse.ui
 
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -13,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.MouseInjectionScope
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -23,28 +30,34 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.BrowserKeys
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
@@ -57,6 +70,7 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
+import com.rembrowser.rembrowse.model.TabSlot
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.ui.theme.RemDimens
@@ -70,6 +84,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -97,6 +112,9 @@ class TabGroupsUiTest {
     private val chrome = BrowserChromeState()
     private lateinit var browserVm: BrowserViewModel
     private var inputModes: InputModeManager? = null
+
+    /** The size the screen is given, or the whole window when null. */
+    private val windowSize = mutableStateOf<DpSize?>(null)
 
     /** The ids the view model gives next, before it makes up its own. */
     private val nextIds = ArrayDeque<String>()
@@ -161,16 +179,18 @@ class TabGroupsUiTest {
             inputModes = LocalInputModeManager.current
             CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
                 RemBrowseTheme {
-                    RemBrowseScreen(
-                        browserViewModel = browserVm,
-                        extensionsViewModel = extVm,
-                        downloadsViewModel = downloadsVm,
-                        chrome = chrome,
-                        versionName = "test",
-                        onPickLocalXpi = {},
-                        paneViewport = { tab, modifier -> Box(modifier) { Text("Viewport:${tab.id}") } },
-                        extensionPopupContent = { Box(it) }
-                    )
+                    Box(windowSize.value?.let { Modifier.size(it) } ?: Modifier) {
+                        RemBrowseScreen(
+                            browserViewModel = browserVm,
+                            extensionsViewModel = extVm,
+                            downloadsViewModel = downloadsVm,
+                            chrome = chrome,
+                            versionName = "test",
+                            onPickLocalXpi = {},
+                            paneViewport = { tab, modifier -> Box(modifier) { Text("Viewport:${tab.id}") } },
+                            extensionPopupContent = { Box(it) }
+                        )
+                    }
                 }
             }
         }
@@ -286,6 +306,95 @@ class TabGroupsUiTest {
         assertEquals("a w:b w:c w:e d", line())
     }
 
+    /** The mouse, by places in the window, whatever is there by now. A tooltip is a window of its own. */
+    private fun mouse(block: MouseInjectionScope.() -> Unit) {
+        composeRule.onNode(isRoot() and hasAnyDescendant(hasTestTag("browser_pane_0"))).performMouseInput(block)
+        composeRule.waitForIdle()
+    }
+
+    private fun clickAt(at: Offset) = mouse {
+        moveTo(at)
+        press()
+        release()
+    }
+
+    /** Whether the whole of the line [tag] is in sight; one that was scrolled away may still be found, where it last was. */
+    private fun inSight(tag: String): Boolean {
+        if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() || !node(tag).isDisplayed()) return false
+        val list = bounds("tab_rail_list")
+        val line = bounds(tag)
+        return line.height >= RemDimens.ControlSize.value && line.top >= list.top && line.bottom <= list.bottom
+    }
+
+    @Test
+    fun aHeadingClicked_staysUnderThePointer_howeverLongTheListGets() {
+        // Folded they fit, with the active tab last; unfolded they don't
+        launch("w:b1 w:b2 w:b3 w:b4 w:b5 w:b6 a c d e f g h i", collapsed = "w", panes = listOf("i"), railExpanded = true)
+        assertTrue(inSight("tab_bar_item_i"))
+        val at = bounds("rail_group_w")
+        clickAt(at.center)
+        assertState(heading("w"), "Expanded")
+        assertFalse("The list is longer than the rail now", inSight("tab_bar_item_i"))
+        assertEquals(at, bounds("rail_group_w"))
+
+        clickAt(at.center)
+        assertState(heading("w"), "Collapsed")
+        assertEquals("No other tab was clicked", "i", state.activeTabId)
+    }
+
+    @Test
+    fun aHeadingClickedAtTheEndOfAScrolledList_staysUnderThePointer_untilThatIsGone() {
+        launch((1..40).joinToString(" ") { if (it > 30) "w:t$it" else "t$it" }, panes = listOf("t1"))
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t40"))
+        val at = bounds("rail_group_w")
+        clickAt(at.center)
+        assertState(heading("w"), "Collapsed")
+        assertEquals("Its tabs left their room behind", at, bounds("rail_group_w"))
+        clickAt(at.center)
+        assertState(heading("w"), "Expanded")
+        assertEquals(at, bounds("rail_group_w"))
+        assertEquals("No tab was clicked", "t1", state.activeTabId)
+
+        // The pointer leaves for the page
+        clickAt(at.center)
+        mouse { moveTo(Offset(800f, 400f)) }
+        assertEquals("The heading is the last line, at the end of the list", bounds("tab_rail_list").bottom, bounds("rail_group_w").bottom, 5f)
+        assertTrue(inSight("tab_bar_item_t30"))
+    }
+
+    @Test
+    fun twoGroupsFoldedAndUnfoldedInTurn_eachStayUnderThePointer() {
+        fun group(i: Int) = if (i > 35) "x:" else if (i > 30) "w:" else ""
+        launch((1..40).joinToString(" ") { "${group(it)}t$it" }, panes = listOf("t1"))
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t40"))
+        for ((tag, name) in listOf("rail_group_w" to "Collapsed", "rail_group_x" to "Collapsed", "rail_group_x" to "Expanded", "rail_group_w" to "Expanded")) {
+            val at = bounds(tag)
+            clickAt(at.center)
+            assertState(node(tag), name)
+            assertEquals("$tag $name", at, bounds(tag))
+        }
+        assertEquals("t1", state.activeTabId)
+    }
+
+    @Test
+    fun theRoomLeftByAFoldedGroup_isGone_onceItIsScrolledOutOfSight() {
+        launch((1..40).joinToString(" ") { if (it > 30) "w:t$it" else "t$it" }, panes = listOf("t1"))
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t40"))
+        val at = bounds("rail_group_w")
+        clickAt(at.center)
+        assertEquals(at, bounds("rail_group_w"))
+        // The pointer stays over the rail all the while
+        node("tab_rail_list").performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(-3f) }
+        }
+        composeRule.waitForIdle()
+        assertFalse(inSight("rail_group_w"))
+        node("tab_rail_list").performMouseInput { repeat(40) { scroll(3f) } }
+        composeRule.waitForIdle()
+        assertEquals("Back at the end there is no room below", bounds("tab_rail_list").bottom, bounds("rail_group_w").bottom, 5f)
+    }
+
     @Test
     fun aGroupWithoutAName_isCalledByItsColour_andOneOfPrivateTabsSaysSo() {
         launch("a x:b p:*c")
@@ -306,6 +415,68 @@ class TabGroupsUiTest {
         click("group_editor_confirm")
         node("group_editor").assertDoesNotExist()
         heading("w").assertContentDescriptionEquals("Office, group, 2 tabs")
+    }
+
+    @Test
+    fun renaming_startsWithTheOldNameSelected_soTypingReplacesIt_andAnArrowKeyKeepsIt() {
+        launch()
+        fun rename(keys: List<Key>) {
+            heading("w").rightClick()
+            click("group_menu_rename")
+            for (key in keys) node("group_name_field").performKeyInput { pressKey(key) }
+            composeRule.waitForIdle()
+        }
+        rename(listOf(Key.O, Key.K, Key.Enter))
+        node("group_editor").assertDoesNotExist()
+        assertEquals("ok", state.tabGroups.single().name)
+        rename(listOf(Key.DirectionRight, Key.S, Key.Enter))
+        assertEquals("oks", state.tabGroups.single().name)
+        rename(listOf(Key.Enter))
+        assertEquals("oks", state.tabGroups.single().name)
+    }
+
+    /** A key as Android sends it: to the window in front, which an open menu is. */
+    private fun keyToTheWindowInFront(action: Int, repeat: Int = 0) {
+        composeRule.runOnUiThread {
+            val now = SystemClock.uptimeMillis()
+            WindowInspector.getGlobalWindowViews().last()
+                .dispatchKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_ENTER, repeat))
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun holdingEnter_opensTheMenu_andLettingGoOfItChoosesNothing() {
+        // Where a tab's row has a close button of its own
+        launch(railExpanded = true)
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        for ((line, firstRow) in listOf("rail_group_w" to "group_menu_new_tab", "tab_bar_item_d" to "tab_bar_close_d")) {
+            node(line).requestFocus()
+            // With its repeats, which begin about when the menu opens
+            node(line).performKeyInput { keyDown(Key.Enter); advanceEventTime(1200) }
+            composeRule.waitForIdle()
+            node(firstRow).assertIsFocused()
+
+            // The menu is the window in front now, with the key still down
+            keyToTheWindowInFront(KeyEvent.ACTION_DOWN, repeat = 8)
+            keyToTheWindowInFront(KeyEvent.ACTION_DOWN, repeat = 9)
+            keyToTheWindowInFront(KeyEvent.ACTION_UP)
+            node(line).performKeyInput { keyUp(Key.Enter) }
+            composeRule.waitForIdle()
+            node(firstRow).assertIsDisplayed()
+            assertEquals("a w:b w:c d", line())
+
+            // Pressed anew it chooses
+            keyToTheWindowInFront(KeyEvent.ACTION_DOWN)
+            keyToTheWindowInFront(KeyEvent.ACTION_UP)
+            node(firstRow).assertDoesNotExist()
+            if (firstRow == "group_menu_new_tab") {
+                assertEquals("a w:b w:c w:new0 d", line())
+                composeRule.runOnUiThread { browserVm.closeTab("new0") }
+                composeRule.waitForIdle()
+            }
+        }
+        assertEquals("a w:b w:c", line())
     }
 
     @Test
@@ -480,6 +651,96 @@ class TabGroupsUiTest {
         drop("tab_bar_item_b")
         assertEquals("c a w:d b", line())
         composeRule.onNodeWithTag("tab_drag_ghost", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun letGoWhereNoLineShows_aTabStaysWhereItIs() {
+        launch()
+        for (button in listOf("tab_rail_toggle", "tab_switcher_button")) {
+            dragWithMouse("tab_bar_item_b", over = button, down = 0.5f)
+            assertNull(button, chrome.tabDrag.railTarget)
+            drop("tab_bar_item_b")
+            assertEquals(button, "a w:b w:c d", line())
+        }
+        // On the empty part of the rail, below the last tab: the line is under that tab
+        dragWithMouse("tab_bar_item_b", over = "tab_rail", down = 0.7f)
+        assertEquals(TabSlot(), chrome.tabDrag.railTarget?.slot)
+        assertEquals(bounds("tab_bar_item_d").bottom, bounds("tab_rail_list").top + chrome.tabDrag.railTarget!!.lineY!!, 5f)
+        drop("tab_bar_item_b")
+        assertEquals("a w:c d b", line())
+        assertEquals("a", state.activeTabId)
+    }
+
+    @Test
+    fun belowALongList_aTabGoesToTheEnd_onlyOnceTheEndIsInSight() {
+        launch(manyTabs, panes = listOf("t1"))
+        dragWithMouse("tab_bar_item_t2", over = "new_tab_button", down = 0.5f)
+        assertNull(chrome.tabDrag.railTarget)
+        drop("tab_bar_item_t2")
+        assertEquals(manyTabs, line())
+
+        dragWithMouse("tab_bar_item_t2", over = "new_tab_button", down = 0.5f)
+        composeRule.mainClock.advanceTimeBy(10_000)
+        composeRule.waitForIdle()
+        assertEquals(TabSlot(), chrome.tabDrag.railTarget?.slot)
+        drop("tab_bar_item_t2")
+        assertEquals("t2", state.tabs.last().id)
+    }
+
+    @Test
+    fun aDragTakenAway_changesNothing() {
+        launch("a w:b w:c d e")
+        fun assertNothingChanged(what: String) {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("tab_drag_ghost", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(what, "a w:b w:c d e", line())
+            assertEquals(what, listOf("a"), state.paneTabIds)
+        }
+        // By the system
+        dragWithFinger("tab_bar_item_d", over = "tab_bar_item_b", down = 0.2f)
+        tabNode("d").performTouchInput { cancel() }
+        assertNothingChanged("With a finger")
+        for (over in listOf("tab_bar_item_b", "browser_pane_0")) {
+            dragWithMouse("tab_bar_item_e", over = over, down = 0.2f)
+            tabNode("e").performMouseInput { cancel() }
+            assertNothingChanged("With the mouse, over $over")
+        }
+        dragWithMouse("rail_group_w", over = "tab_bar_item_e", down = 0.9f)
+        heading("w").performMouseInput { cancel() }
+        assertNothingChanged("A group")
+
+        // With the rail itself, the window made too narrow for it
+        dragWithMouse("tab_bar_item_e", over = "tab_bar_item_b", down = 0.2f)
+        composeRule.runOnUiThread { windowSize.value = DpSize(400.dp, 800.dp) }
+        composeRule.waitForIdle()
+        node("tab_rail").assertDoesNotExist()
+        assertNothingChanged("With the rail")
+        mouse { release() }
+        assertNothingChanged("Let go after that")
+    }
+
+    @Test
+    fun esc_endsADrag_andLettingGoDoesNothingThen() {
+        launch()
+        val keys = BrowserKeys(browserVm, chrome)
+        fun pressEsc(): List<Boolean> = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { action ->
+            val event = KeyEvent(action, KeyEvent.KEYCODE_ESCAPE)
+            composeRule.runOnIdle { keys.beforeIme(event, null) || keys.dispatch(event, null) }
+        }
+        dragWithMouse("tab_bar_item_d", over = "tab_bar_item_b", down = 0.2f)
+        assertEquals("No page sees it", listOf(true, true), pressEsc())
+        composeRule.onNodeWithTag("tab_drag_ghost", useUnmergedTree = true).assertDoesNotExist()
+        // Still held, over other places too
+        tabNode("d").performMouseInput { moveBy(Offset(0f, -60f)) }
+        composeRule.onNodeWithTag("tab_drag_ghost", useUnmergedTree = true).assertDoesNotExist()
+        drop("tab_bar_item_d")
+        assertEquals("a w:b w:c d", line())
+        assertEquals("Nor is it a click", "a", state.activeTabId)
+        assertEquals("With nothing in the air it is anybody's", listOf(false, false), pressEsc())
+
+        dragWithMouse("tab_bar_item_d", over = "tab_bar_item_b", down = 0.2f)
+        drop("tab_bar_item_d")
+        assertEquals("The next drag is as any other", "a w:d w:b w:c", line())
     }
 
     @Test
@@ -727,6 +988,53 @@ class TabGroupsUiTest {
         assertTrue(isInSight(5))
     }
 
+    /** Puts the tab [id] into the group w by its menu. */
+    private fun addToWork(id: String) {
+        tabNode(id).rightClick()
+        click("tab_menu_to_group")
+        click("tab_menu_group_w")
+    }
+
+    @Test
+    fun aTabPutIntoAGroup_orTakenOut_isWhatStaysInSight_notTheActiveOne() {
+        launch((1..60).joinToString(" ") { if (it in 28..30) "w:t$it" else "t$it" }, panes = listOf("t1"), railExpanded = true)
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t45"))
+        composeRule.waitForIdle()
+        addToWork("t43")
+        assertEquals("w", state.tabs[30].groupId)
+        assertEquals("t43", state.tabs[30].id)
+        assertTrue("Further up, after t30", inSight("tab_bar_item_t43"))
+        assertFalse(inSight("tab_bar_item_t1"))
+
+        // One that is the first in sight, and then the group's last: it stays where it is
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t43"))
+        val top = bounds("tab_bar_item_t43").top
+        tabNode("t43").rightClick()
+        click("tab_menu_remove_from_group")
+        assertNull(state.tabs[30].groupId)
+        assertEquals(top, bounds("tab_bar_item_t43").top)
+        assertTrue(inSight("tab_bar_item_t43"))
+
+        // Into a new group of its own, whose heading comes above it
+        tabNode("t43").rightClick()
+        click("tab_menu_to_group")
+        click("tab_menu_new_group")
+        click("group_editor_confirm")
+        assertTrue(inSight("tab_bar_item_t43"))
+    }
+
+    @Test
+    fun aTabPutIntoAFoldedGroup_isOutOfSightThere_andTheListStaysAsItIs() {
+        launch((1..60).joinToString(" ") { if (it in 28..30) "w:t$it" else "t$it" }, collapsed = "w", panes = listOf("t1"))
+        node("tab_rail_list").performScrollToNode(hasTestTag("tab_bar_item_t45"))
+        composeRule.waitForIdle()
+        val top = bounds("tab_bar_item_t42").top
+        addToWork("t43")
+        tabNode("t43").assertDoesNotExist()
+        assertEquals(top, bounds("tab_bar_item_t42").top)
+        assertEquals("Closed up", top + 50f, bounds("tab_bar_item_t44").top)
+    }
+
     // --- the palette ---
 
     @Test
@@ -748,6 +1056,28 @@ class TabGroupsUiTest {
         assertEquals("Past the collapsed group as a whole", "a d w:b w:c", line())
         run("new group", "group_new")
         node("group_editor").assertIsDisplayed()
+    }
+
+    @Test
+    fun newGroup_andEnter_makesOne_inThePalette_andInGoToAddress() {
+        launch()
+        composeRule.runOnUiThread { chrome.showCommandPalette = true }
+        composeRule.waitForIdle()
+        node("command_palette_input").performTextInput("new group")
+        node("command_palette_input").performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        node("group_editor").assertIsDisplayed()
+        click("group_editor_confirm")
+        assertNotNull(state.tabs.first().groupId)
+
+        composeRule.runOnUiThread { chrome.toggleGoToAddress() }
+        composeRule.waitForIdle()
+        node("go_to_address_input").performTextClearance()
+        node("go_to_address_input").performTextInput("new group")
+        node("go_to_address_input").performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        node("group_editor").assertIsDisplayed()
+        assertEquals("No search", "https://a.example/", state.activeTab?.url)
     }
 
     @Test
@@ -780,6 +1110,19 @@ class TabGroupsUiTest {
     }
 
     private fun card(id: String) = node("switcher_tab_$id")
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_holdingEnterOnACard_showsTheTab_ratherThanClosingIt() {
+        launch()
+        openSwitcher()
+        composeRule.runOnIdle { inputModes!!.requestInputMode(InputMode.Keyboard) }
+        reach("switcher_tab_d").requestFocus()
+        card("d").performKeyInput { keyDown(Key.Enter); advanceEventTime(1200); keyUp(Key.Enter) }
+        composeRule.waitForIdle()
+        assertEquals("a w:b w:c d", line())
+        assertEquals("d", state.activeTabId)
+    }
 
     /** The node tagged [tag] in the switcher, which scrolls to it. */
     private fun reach(tag: String): SemanticsNodeInteraction {
@@ -858,6 +1201,69 @@ class TabGroupsUiTest {
         composeRule.waitForIdle()
         click("tab_menu_remove_from_group")
         assertEquals("a b w:c w:d", line())
+    }
+
+    /** The first card of the switcher that is in sight, by the number in its id. */
+    private fun firstCard(): Int = (1..40).first { composeRule.onAllNodesWithTag("switcher_tab_t$it").fetchSemanticsNodes().isNotEmpty() && card("t$it").isDisplayed() }
+
+    private fun top(id: String) = card(id).getUnclippedBoundsInRoot().top
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_theFirstCardInSightPutIntoAGroupFarAway_leavesTheSwitcherWhereItIs() {
+        launch((1..40).joinToString(" ") { if (it < 3) "w:t$it" else "t$it" })
+        openSwitcher()
+        reach("switcher_tab_t20")
+        composeRule.waitForIdle()
+        val first = firstCard()
+        assertTrue("$first", first in 10..20)
+        val next = "t${first + 1}"
+        val before = top(next)
+        // By its menu; the card may be cut off at the top
+        card("t$first").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        click("tab_menu_to_group")
+        click("tab_menu_group_w")
+        assertEquals("t$first", state.tabs[2].id)
+        assertEquals("w", state.tabs[2].groupId)
+        assertEquals("The one after it hasn't moved", before, top(next))
+        assertTrue(card(next).isDisplayed())
+        assertEquals("The one before it took its place", first - 1, firstCard())
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_aScreenReaderHearsACardsGroup_andMovesItWithoutADrag() {
+        launch("a w:b w:c d p:*e")
+        openSwitcher()
+        reach("switcher_tab_b").assertContentDescriptionEquals("Page b, in Work")
+        reach("switcher_tab_e").assertContentDescriptionEquals("e.example, in Presents")
+        reach("switcher_tab_d").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        val before = top("d")
+        act(card("d"), "Move up")
+        assertEquals("a w:b w:c w:d p:*e", line())
+        assertEquals("It stays under the finger, and the others pass it", before, top("d"))
+        card("d").assertContentDescriptionEquals("Page d, in Work")
+        act(card("d"), "Move up")
+        assertEquals("a w:b w:d w:c p:*e", line())
+        assertEquals(before, top("d"))
+
+        val heading = reach("switcher_group_w").getUnclippedBoundsInRoot().top
+        act(node("switcher_group_w"), "Move up")
+        assertEquals("w:b w:d w:c a p:*e", line())
+        assertTrue(node("switcher_group_w").isDisplayed())
+        assertTrue("$heading", node("switcher_group_w").getUnclippedBoundsInRoot().top <= heading)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun onAPhone_aCardASearchFound_saysItsGroup_butHasNoNeighboursToPass() {
+        launch()
+        openSwitcher()
+        node("switcher_search").performTextInput("page")
+        composeRule.waitForIdle()
+        reach("switcher_tab_b").assertContentDescriptionEquals("In Work")
+        card("b").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
     }
 
     @Test

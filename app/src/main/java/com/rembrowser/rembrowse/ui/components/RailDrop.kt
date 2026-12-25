@@ -5,7 +5,7 @@ import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.model.TabSlot
 
-/** A line of the rail's list that is in sight, from [top] to [bottom]. */
+/** A line of the rail's list, of which the part from [top] to [bottom] is in sight. */
 internal data class RailLine(val row: TabRow, val top: Float, val bottom: Float) {
     val middle: Float
         get() = (top + bottom) / 2
@@ -20,8 +20,11 @@ internal data class RailLine(val row: TabRow, val top: Float, val bottom: Float)
  */
 internal data class RailDrop(val slot: TabSlot, val lineY: Float?)
 
-/** The part of a heading, at its upper and its lower edge, that is the place beside the group, not in it. */
-private const val HEADING_EDGE = 0.25f
+/**
+ * The part of a line that counts as its edge: at a heading's upper and lower one is the place
+ * beside the group, not in it, and so far outside the lines the pointer is still at the nearest.
+ */
+private const val EDGE = 0.25f
 
 /**
  * What letting go of [dragged] at the height [y] would do, with [lines] in sight of the list the
@@ -31,7 +34,9 @@ private const val HEADING_EDGE = 0.25f
  * - A tab goes before or after the tab under it, by the half the pointer is on, and into its group.
  * - On a heading it goes into the group: first in an open one, last in a collapsed one. At the
  *   heading's upper edge it goes in front of the group, and at a collapsed one's lower edge behind it.
- * - Below the last line it goes to the end, in no group: the way out of a group that is last.
+ * - Below the last tab it goes to the end, in no group: the way out of a group that is last.
+ * - Anywhere else outside the lines in sight, where no line would show what happens, nothing does:
+ *   over the buttons and the pinned sites above them, or below them while more tabs follow.
  * - A group, and a tab that can't be in the group under it (a private one among others), goes
  *   before or after the group as a whole.
  */
@@ -42,8 +47,10 @@ internal fun railDropAt(y: Float, lines: List<RailLine>, content: GroupedTabs, d
     val groupId = line.row.groupId
     val places = RailPlaces(lines, content)
     val tab = (dragged as? DraggedItem.Tab)?.let { content.tab(it.tabId) }
+    val reach = lines.maxOf { it.bottom - it.top } * EDGE
     val drop = when {
         y > line.bottom && at == lines.lastIndex && places.nothingAfter(at) -> RailDrop(TabSlot(), places.edgeBelow(at))
+        y < line.top - reach || y > line.bottom + reach -> return null
         tab == null || groupId == null || !TabGroups.canHold(content, groupId, tab) -> places.beside(at, y)
         line.row is TabRow.Tab -> places.within(groupId, line.row.tab.id, at, after = y > line.middle)
         else -> places.onHeading((line.row as TabRow.Heading).group.isCollapsed, groupId, at, y)
@@ -91,7 +98,7 @@ private class RailPlaces(private val lines: List<RailLine>, private val content:
     /** On the heading of the group [groupId], on the line [at]: into the group, or beside it at the heading's edges. */
     fun onHeading(collapsed: Boolean, groupId: String, at: Int, y: Float): RailDrop {
         val line = lines[at]
-        val edge = (line.bottom - line.top) * HEADING_EDGE
+        val edge = (line.bottom - line.top) * EDGE
         return when {
             y < line.top + edge -> inFrontOf(at)
             !collapsed -> RailDrop(TabSlot(groupId, content.tabsIn(groupId).firstOrNull()?.id), edgeBelow(at))

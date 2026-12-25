@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MoreVert
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 
@@ -78,12 +82,46 @@ internal fun switcherCells(rows: List<TabRow>): List<SwitcherCell> = buildList {
 }
 
 /**
+ * Keeps the tab switcher where somebody is looking while a tab goes elsewhere: by itself its [grid]
+ * follows the first cell in sight to wherever that is moved.
+ */
+internal class SwitcherPlace(private val grid: LazyGridState, private var tabs: List<BrowserTab>) {
+    /** The cell a screen reader's Move up or Move down is moving. It stays in its place on the screen, and the others pass it. */
+    var stepped: String? = null
+
+    /** Called when other tabs, or [cells] of them, are shown, before the grid lays them out. */
+    fun show(cells: List<SwitcherCell>, tabsNow: List<BrowserTab>) {
+        if (tabsNow === tabs) return
+        val moved = TabGroups.regrouped(tabs, tabsNow)
+        tabs = tabsNow
+        val inSight = grid.layoutInfo.visibleItemsInfo
+        val staying = when {
+            stepped != null -> inSight.filter { it.key == stepped }
+            moved != null && inSight.firstOrNull()?.key == moved -> inSight.drop(1)
+            else -> return
+        }
+        stepped = null
+        for (cell in staying) {
+            val index = cells.indexOfFirst { it.key == cell.key }
+            // As far below the upper edge as it was
+            if (index >= 0) return grid.requestScrollToItem(index, -cell.offset.y)
+        }
+    }
+}
+
+/**
  * The heading of a group's section in the tab switcher, across the grid: a tap folds or unfolds
  * the group, and its menu, the same as on the rail, has a button of its own besides the long press
  * and the right-click, which nothing on a phone would tell of.
  */
 @Composable
-internal fun SwitcherGroupHeading(row: TabRow.Heading, actions: TabGroupActions, modifier: Modifier = Modifier) {
+internal fun SwitcherGroupHeading(
+    row: TabRow.Heading,
+    actions: TabGroupActions,
+    /** One place down (1) or up (-1), with its tabs, for a screen reader. */
+    onStep: (delta: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val group = row.group
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
@@ -93,7 +131,8 @@ internal fun SwitcherGroupHeading(row: TabRow.Heading, actions: TabGroupActions,
         animationSpec = if (rememberReduceMotion()) snap() else RemMotion.defaultSpatial(),
         label = "groupChevron"
     )
-    val moves = remember(group.id, actions) { moveActions { actions.stepGroup(group.id, it) } }
+    val step by rememberUpdatedState(onStep)
+    val moves = remember { moveActions { step(it) } }
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             modifier = Modifier

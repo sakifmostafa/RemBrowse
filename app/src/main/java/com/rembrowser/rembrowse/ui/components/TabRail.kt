@@ -70,9 +70,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -117,8 +119,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -505,14 +509,30 @@ fun TabRail(
         TabGroups.rows(groupedTabs, uiState.paneTabIds)
     }
     val latestGroupedTabs by rememberUpdatedState(groupedTabs)
-    val shownRows = remember { ShownRows(rows) }
+    val shownRows = remember { ShownRows(rows, uiState.tabs) }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val keptRoom = remember(listState, density) { KeptRoom(listState, density, scope) }
+    LaunchedEffect(keptRoom) { keptRoom.shrinkWhenScrolled() }
     SideEffect {
-        // Around a drop the list stays as it is; by itself it would follow its first line in sight
-        // to wherever that was moved
-        if (shownRows.show(rows) && shownRows.byDrop) {
-            listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        when (val cause = shownRows.show(rows, uiState.tabs, uiState.activeTabId)) {
+            // Around a drop the list stays as it is; by itself it would follow its first line in
+            // sight to wherever that was moved
+            RowsChange.Drop -> listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            is RowsChange.Fold -> keptRoom.keepUnder(
+                key = cause.key,
+                linesBelow = rows.lastIndex - rows.indexOfFirst { it.key == cause.key },
+                pitch = RailSlot
+            )
+            is RowsChange.Step, null -> Unit
         }
     }
+    val glide = RemMotion.defaultSpatial<Float>()
+    // The pointer went, and not onto a menu of the rail's, which is a window of its own
+    val windowInfo = LocalWindowInfo.current
+    val onPointerGone by rememberUpdatedState({
+        if (windowInfo.isWindowFocused) keptRoom.giveBack(if (reduceMotion) null else glide)
+    })
 
     // The keyboard's place among them: the line that has the focus (a heading, or a tab's row or its
     // close button), kept while that line goes, so the focus goes on to the one that takes its
@@ -604,7 +624,7 @@ fun TabRail(
         when (drop) {
             is TabDrop.OnPane -> (dragged as? DraggedItem.Tab)?.let { onDropTab(it.tabId, drop.target.paneIndex, drop.target.zone) }
             is TabDrop.OnRail -> {
-                shownRows.dropped = true
+                shownRows.cause = RowsChange.Drop
                 when (dragged) {
                     is DraggedItem.Tab -> groupActions.moveTab(dragged.tabId, drop.slot)
                     is DraggedItem.Group -> groupActions.moveGroup(dragged.groupId, drop.slot.beforeTabId)
@@ -624,18 +644,18 @@ fun TabRail(
         // Before the tabs in the list: the tab switcher on a short window, then the shelf
         val itemsBeforeTabs = (if (switcherInList) 1 else 0) + (if (showShelf) 1 else 0)
         val activeIndex = rowKeys.indexOf(uiState.activeTabId).let { if (it < 0) it else it + itemsBeforeTabs }
+        // What the list and the New tab button have together
+        var room by remember { mutableIntStateOf(0) }
         KeepActiveTabInView(
             state = listState,
             activeTabId = uiState.activeTabId,
             activeIndex = activeIndex,
             // Not a folder opening: that is the user looking at the shelf, which stays where it is
             pinnedCount = pinned.size + railFolders.size,
+            room = { room },
             reduceMotion = reduceMotion
         )
-        KeepMovedTabInView(listState, rowKeys, itemsBeforeTabs) { hasMoved ->
-            // A step from the end of the list led nowhere, and is still noted
-            if (shownRows.byDrop) null else shownRows.takeStepped()?.takeIf(hasMoved) ?: uiState.activeTabId
-        }
+        KeepMovedLineInSight(listState, shownRows, rows, itemsBeforeTabs)
         val tabSwitcherButton = @Composable {
             RailTile(
                 label = "Tab switcher",
@@ -719,6 +739,9 @@ fun TabRail(
                                 }
                                 PointerEventType.Enter, PointerEventType.Move ->
                                     if (change.type == PointerType.Mouse && !change.pressed) touchUsed = false
+                                // Out to the page; at the window's edge, or while the wheel turns,
+                                // one may come with the pointer still here
+                                PointerEventType.Exit -> if (change.position.x !in 0f..size.width.toFloat()) onPointerGone()
                             }
                         }
                     }
@@ -769,11 +792,13 @@ fun TabRail(
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onSizeChanged { room = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 LazyColumn(
                     state = listState,
+                    contentPadding = keptRoom,
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
@@ -828,8 +853,12 @@ fun TabRail(
                                 lit = dropGroupId == row.group.id,
                                 reduceMotion = reduceMotion,
                                 actions = groupActions,
+                                onSetCollapsed = { collapsed ->
+                                    shownRows.cause = RowsChange.Fold(row.key)
+                                    groupActions.setCollapsed(row.group.id, collapsed)
+                                },
                                 onStep = { delta ->
-                                    shownRows.stepped = row.key
+                                    shownRows.cause = RowsChange.Step(row.key)
                                     groupActions.stepGroup(row.group.id, delta)
                                 },
                                 dragState = dragState,
@@ -846,7 +875,7 @@ fun TabRail(
                             groupedTabs = { latestGroupedTabs },
                             groupActions = groupActions,
                             onStep = { delta ->
-                                shownRows.stepped = tab.id
+                                shownRows.cause = RowsChange.Step(tab.id)
                                 groupActions.stepTab(tab.id, delta)
                             },
                             isActive = tab.id == uiState.activeTabId,
@@ -960,7 +989,9 @@ fun TabRailScrim(visible: Boolean, onDismiss: () -> Unit, modifier: Modifier = M
  * of sight: on a phone held sideways, five pinned sites can fill the rail on their own.
  *
  * Scrolling the rail by hand changes none of these, so a list being looked through is never
- * pulled back to the active tab.
+ * pulled back to the active tab. Nor does folding or unfolding a group, or opening a folder on the
+ * shelf: the list may get longer or shorter, but its [room] is the same, and what was clicked stays
+ * under the pointer.
  */
 @Composable
 private fun KeepActiveTabInView(
@@ -968,6 +999,8 @@ private fun KeepActiveTabInView(
     activeTabId: String?,
     activeIndex: Int,
     pinnedCount: Int,
+    /** The height there is for the list, however long it is; read where it is watched. */
+    room: () -> Int,
     reduceMotion: Boolean
 ) {
     val spec = RemMotion.defaultSpatial<Float>()
@@ -975,6 +1008,7 @@ private fun KeepActiveTabInView(
     val index by rememberUpdatedState(activeIndex)
     val glide by rememberUpdatedState(if (reduceMotion) null else spec)
     val pins by rememberUpdatedState(pinnedCount)
+    val latestRoom by rememberUpdatedState(room)
     // The first time is the rail being laid out, which shows it in place rather than gliding there
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(state, activeTabId) {
@@ -987,7 +1021,7 @@ private fun KeepActiveTabInView(
         shown = true
     }
     LaunchedEffect(state) {
-        snapshotFlow { state.layoutInfo.viewportSize.height to pins }
+        snapshotFlow { latestRoom() to pins }
             .distinctUntilChanged()
             .collect {
                 withFrameNanos { }
@@ -996,49 +1030,67 @@ private fun KeepActiveTabInView(
     }
 }
 
-/** The lines of the rail's list as last shown, and how they came to be in that order. */
-private class ShownRows(private var rows: List<TabRow>) {
-    /** Something was let go on the rail: the next lines shown are in the order that gave. */
-    var dropped = false
+/** What somebody did on the rail that changes the lines of its list. */
+private sealed interface RowsChange {
+    /** Something was let go on it. */
+    data object Drop : RowsChange
 
-    /** Whether the lines shown are the first since something was let go on the rail. */
-    var byDrop = false
-        private set
+    /** A click on the heading [key] folded or unfolded its group. */
+    data class Fold(val key: String) : RowsChange
 
-    /** The line a screen reader's Move up or Move down is moving. */
-    var stepped: String? = null
-
-    /** Notes the lines shown now; whether they are other ones than before. */
-    fun show(now: List<TabRow>): Boolean {
-        if (now === rows) return false
-        rows = now
-        byDrop = dropped
-        dropped = false
-        return true
-    }
-
-    fun takeStepped(): String? = stepped.also { stepped = null }
+    /** A screen reader's Move up or Move down of the line [key]. */
+    data class Step(val key: String) : RowsChange
 }
 
-/**
- * Keeps a tab in sight that was moved without dragging it, one place at a time: from the palette,
- * which moves the active tab, or by a screen reader. [movedRow] says which line it is, given what
- * tells whether a line stands elsewhere now, or null after a drop, when the list stays as it is.
- */
+/** The lines of the rail's list as last shown, and what was moved since. */
+private class ShownRows(private var rows: List<TabRow>, private var tabs: List<BrowserTab>) {
+    /** What the next lines come of; null for anything done elsewhere. */
+    var cause: RowsChange? = null
+
+    /**
+     * The line that was moved without dragging it: a tab put into a group or taken out of one, from
+     * a menu or the palette, or a line moved one place, by a screen reader or (the active tab) from
+     * the palette.
+     */
+    private var moved: String? = null
+
+    fun takeMoved(): String? = moved.also { moved = null }
+
+    /** Notes the lines shown now and what was [moved]. What they come of, or null when they are the same as before. */
+    fun show(rowsNow: List<TabRow>, tabsNow: List<BrowserTab>, activeTabId: String?): RowsChange? {
+        if (rowsNow === rows) return null
+        val before = rows.map { it.key }
+        val now = rowsNow.map { it.key }
+        val regrouped = TabGroups.regrouped(tabs, tabsNow)
+        val by = cause
+        rows = rowsNow
+        tabs = tabsNow
+        cause = null
+        // A title or an icon is new, nothing else
+        if (now == before && regrouped == null) return null
+        // Not yet scrolled to, it may still be the one before
+        moved = if (by == RowsChange.Drop) null else regrouped ?: steppedIn(before, now, (by as? RowsChange.Step)?.key, activeTabId) ?: moved
+        return by
+    }
+
+    /** Which line moved a place, when the same ones are in another order: the one [stepped], or the active tab from the palette. */
+    private fun steppedIn(before: List<String>, now: List<String>, stepped: String?, activeTabId: String?): String? {
+        if (now.size != before.size || now.toSet() != before.toSet()) return null
+        // A step from the end of the list led nowhere, and is still noted
+        return listOfNotNull(stepped, activeTabId).firstOrNull { now.indexOf(it) != before.indexOf(it) }
+    }
+}
+
+/** Keeps in sight what was moved without dragging it ([ShownRows.takeMoved]), wherever the list stood. */
 @Composable
-private fun KeepMovedTabInView(
-    state: LazyListState,
-    rowKeys: List<String>,
-    itemsBeforeTabs: Int,
-    movedRow: (hasMoved: (key: String) -> Boolean) -> String?
-) {
+private fun KeepMovedLineInSight(state: LazyListState, shownRows: ShownRows, rows: List<TabRow>, itemsBeforeTabs: Int) {
     val tileHeight = with(LocalDensity.current) { RailTileHeight.roundToPx() }
-    val shownBefore = remember { arrayOf(rowKeys) }
-    LaunchedEffect(rowKeys) {
-        val before = shownBefore[0]
-        shownBefore[0] = rowKeys
-        val otherOrder = before != rowKeys && before.size == rowKeys.size && before.toSet() == rowKeys.toSet()
-        val index = if (otherOrder) rowKeys.indexOf(movedRow { before.indexOf(it) != rowKeys.indexOf(it) }) else -1
+    LaunchedEffect(rows) {
+        // On the next frame, when the list knows where its lines are now
+        withFrameNanos { }
+        val moved = shownRows.takeMoved() ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.key == moved }
+        // Not one that went into a collapsed group, which is out of sight there
         if (index >= 0) state.revealItem(index + itemsBeforeTabs, tileHeight, null)
     }
 }

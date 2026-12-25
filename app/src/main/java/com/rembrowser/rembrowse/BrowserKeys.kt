@@ -25,12 +25,12 @@ import java.util.WeakHashMap
 
 /**
  * The window's hardware keys, before the focused view has them: the browser's shortcuts, Esc for
- * the tab rail over the page and for the find bar, the screenshot overlay's keys, and Enter for
- * a focused page. MainActivity hands it every key twice: before the keyboard app (input method)
- * sees it ([beforeIme], from the window's root layout) and from its own dispatchKeyEvent
- * ([dispatch]), with the view that has the focus: [windowContent] and [dispatchKeyEvent] are
- * those two hooks. Kept apart from the activity, which needs the engine, so tests drive the same
- * keys through the screen they compose.
+ * the tab rail (a drag from it, or the rail over the page) and for the find bar, the screenshot
+ * overlay's keys, and Enter for a focused page. MainActivity hands it every key twice: before the
+ * keyboard app (input method) sees it ([beforeIme], from the window's root layout) and from its own
+ * dispatchKeyEvent ([dispatch]), with the view that has the focus: [windowContent] and
+ * [dispatchKeyEvent] are those two hooks. Kept apart from the activity, which needs the engine, so
+ * tests drive the same keys through the screen they compose.
  */
 internal class BrowserKeys(
     private val browser: BrowserViewModel,
@@ -108,6 +108,7 @@ internal class BrowserKeys(
                 return true
             }
         }
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -134,6 +135,7 @@ internal class BrowserKeys(
         // The repeats and release of a shortcut's key, or of a key the screenshot overlay took
         if (takenKeys.takesFollowUp(event.action, event.keyCode, event.repeatCount)) return true
         if (interceptKeyForScreenCapture(event)) return true
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (interceptTypingBeforeIme(event, focus)) return true
@@ -141,6 +143,18 @@ internal class BrowserKeys(
         val shortcut = resolveShortcut(event, focus) ?: return false
         takenKeys.take(event.keyCode)
         performShortcut(shortcut, focus)
+        return true
+    }
+
+    /**
+     * Esc ends the drag of a tab or a group from the rail and leaves everything where it was:
+     * letting go does nothing then. With the rail open over the page, the next Esc closes that.
+     */
+    private fun interceptEscapeForTabDrag(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_ESCAPE || event.action != KeyEvent.ACTION_DOWN) return false
+        if (chrome.tabDrag.dragged == null || !event.hasNoModifiers()) return false
+        takenKeys.take(event.keyCode)
+        chrome.tabDrag.cancel()
         return true
     }
 

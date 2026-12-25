@@ -165,6 +165,7 @@ import com.rembrowser.rembrowse.ui.components.TabSwitcher
 import com.rembrowser.rembrowse.ui.components.TerminalPage
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
+import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -289,6 +290,9 @@ class BrowserChromeState {
 
     /** The screenshot overlay (Ctrl+Alt+S) and the notice after it. */
     val screenCapture = ScreenCaptureState()
+
+    /** A tab or a group being dragged from the rail. */
+    val tabDrag = TabDragState()
 
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
@@ -445,7 +449,7 @@ fun RemBrowseScreen(
     // Back leaves it before doing anything else.
     val fullscreen = browserState.fullscreenTabId != null
     BackHandler(enabled = fullscreen, onBack = browserViewModel::exitFullscreen)
-    val tabDrag = remember { TabDragState() }
+    val tabDrag = chrome.tabDrag
 
     val openNewTab = {
         browserViewModel.openNewTab()
@@ -830,6 +834,7 @@ fun RemBrowseScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .keepsHeldKeyInPlace()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
             .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())

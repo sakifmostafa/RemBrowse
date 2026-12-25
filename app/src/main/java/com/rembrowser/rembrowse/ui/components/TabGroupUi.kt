@@ -54,10 +54,12 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -423,8 +425,12 @@ internal fun TabGroupEditor(
         LaunchedEffect(edit) { onDismiss() }
         return
     }
-    // Not kept for a window that is made anew: the name of a private group is in it
-    var name by remember(edit) { mutableStateOf(group?.name.orEmpty()) }
+    // The old name all selected: typing replaces it, an arrow key keeps it. Not kept for a window
+    // that is made anew: the name of a private group is in it
+    var name by remember(edit) {
+        val old = group?.name.orEmpty()
+        mutableStateOf(TextFieldValue(old, TextRange(0, old.length)))
+    }
     var colorKey by remember(edit) {
         mutableStateOf(group?.let { TabGroupColors.resolve(it.colorKey) } ?: TabGroupColors.next(content.groups))
     }
@@ -433,8 +439,8 @@ internal fun TabGroupEditor(
     val showsColours = edit !is TabGroupEdit.Rename
     val confirm = {
         when (edit) {
-            is TabGroupEdit.New -> onCreate(edit.tabId, name, colorKey)
-            is TabGroupEdit.Rename -> onRename(edit.groupId, name)
+            is TabGroupEdit.New -> onCreate(edit.tabId, name.text, colorKey)
+            is TabGroupEdit.Rename -> onRename(edit.groupId, name.text)
             is TabGroupEdit.Recolour -> onRecolour(edit.groupId, colorKey)
         }
         onDismiss()
@@ -464,7 +470,7 @@ internal fun TabGroupEditor(
                     PrivateTyping(isPrivate) {
                         OutlinedTextField(
                             value = name,
-                            onValueChange = { name = it.take(TabGroups.MAX_NAME) },
+                            onValueChange = { name = it.copy(text = it.text.take(TabGroups.MAX_NAME)) },
                             label = { Text("Name") },
                             // What the group is called without a name of its own
                             placeholder = { Text(TabGroup(id = "", colorKey = colorKey).displayName) },

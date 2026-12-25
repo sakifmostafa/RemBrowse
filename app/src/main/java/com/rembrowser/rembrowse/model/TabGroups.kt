@@ -316,6 +316,17 @@ object TabGroups {
     fun change(content: GroupedTabs, groupId: String, change: (TabGroup) -> TabGroup): GroupedTabs =
         content.copy(groups = content.groups.map { if (it.id == groupId) change(it).copy(id = groupId) else it })
 
+    /**
+     * The one tab that is in another group in [after] than in [before], or in one or in none now:
+     * the tab somebody just moved into a group or out of it. Null without one, and with several,
+     * as after a group was ungrouped.
+     */
+    fun regrouped(before: List<BrowserTab>, after: List<BrowserTab>): String? {
+        if (before === after) return null
+        val groups = before.associate { it.id to it.groupId }
+        return after.filter { it.id in groups && groups[it.id] != it.groupId }.singleOrNull()?.id
+    }
+
     /** Whether [tab] may be in the group [groupId]: it is there, and its tabs are private if [tab] is, and not if it isn't. */
     fun canHold(content: GroupedTabs, groupId: String, tab: BrowserTab): Boolean =
         content.group(groupId) != null && content.tabsIn(groupId).all { it.isPrivate == tab.isPrivate }

@@ -71,7 +71,7 @@ internal fun rememberTabGroupActions(
  *
  * Those that name a group are never put first (see [PaletteCommand.promotable]): with a group
  * called News, "news" and Enter still searches for the news. The one that makes a group is, but
- * only for "group": "add", "move" or "tab" and Enter mean something else.
+ * only for "group" and "new group": "add", "move" or "tab" and Enter mean something else.
  */
 internal fun tabGroupCommands(state: BrowserUiState, actions: TabGroupActions): List<PaletteCommand> {
     val tab = state.activeTab ?: return emptyList()
@@ -82,7 +82,7 @@ internal fun tabGroupCommands(state: BrowserUiState, actions: TabGroupActions): 
     }
 
     val verb = if (tab.groupId == null) "Add" else "Move"
-    add("group_new", "$verb tab to new group…", TabGroupIcon, promotedBy = listOf("group")) { actions.edit(TabGroupEdit.New(tab.id)) }
+    add("group_new", "$verb tab to new group…", TabGroupIcon, promotedBy = listOf("group", "new group")) { actions.edit(TabGroupEdit.New(tab.id)) }
     TabGroups.choicesFor(content, tab).forEach { group ->
         add("group_add_${group.id}", "$verb tab to ${group.phrase}", TabGroupIcon) { actions.add(tab.id, group.id) }
     }

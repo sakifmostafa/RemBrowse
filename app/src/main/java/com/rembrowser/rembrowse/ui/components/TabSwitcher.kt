@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -41,9 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,8 +63,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -128,6 +133,9 @@ fun TabSwitcher(
             switcherCells(TabGroups.rows(groupedTabs, uiState.paneTabIds))
         }
     }
+    val gridState = rememberLazyGridState()
+    val place = remember { SwitcherPlace(gridState, uiState.tabs) }
+    SideEffect { place.show(cells, uiState.tabs) }
     val searchFocus = remember { FocusRequester() }
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     LaunchedEffect(Unit) {
@@ -204,6 +212,7 @@ fun TabSwitcher(
 
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 200.dp),
+                state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(SwitcherGap),
                 verticalArrangement = Arrangement.spacedBy(SwitcherGap),
                 // Room for a card's keyboard focus ring, which the grid would otherwise cut
@@ -217,7 +226,12 @@ fun TabSwitcher(
                     contentType = { (it as? SwitcherCell.Row)?.row?.let { row -> row is TabRow.Tab } }
                 ) { cell ->
                     val row = (cell as? SwitcherCell.Row)?.row
-                    if (row is TabRow.Heading) SwitcherGroupHeading(row, groupActions)
+                    if (row is TabRow.Heading) {
+                        SwitcherGroupHeading(row, groupActions, onStep = { delta ->
+                            place.stepped = row.key
+                            groupActions.stepGroup(row.group.id, delta)
+                        })
+                    }
                     // Where a group ends, so that no loose tab stands beside its last one
                     if (row == null) HorizontalDivider(color = colors.outlineVariant)
                     val (tab, group) = row as? TabRow.Tab ?: return@items
@@ -227,6 +241,10 @@ fun TabSwitcher(
                         showGroup = searching,
                         groupedTabs = groupedTabs,
                         groupActions = groupActions,
+                        onStep = { delta ->
+                            place.stepped = tab.id
+                            groupActions.stepTab(tab.id, delta)
+                        },
                         isActive = tab.id == uiState.activeTabId,
                         onSelect = { onSelectTab(tab.id) },
                         onClose = { onCloseTab(tab.id) },
@@ -317,10 +335,12 @@ private fun TabCard(
     tab: BrowserTab,
     /** The group it is in, whose line runs beside it. */
     group: TabGroup?,
-    /** Whether the card itself says its group, with no heading above it to. */
+    /** Whether the card itself shows its group, among those a search found, with no heading above it to. */
     showGroup: Boolean,
     groupedTabs: GroupedTabs,
     groupActions: TabGroupActions,
+    /** One place down (1) or up (-1), for a screen reader. */
+    onStep: (delta: Int) -> Unit,
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
@@ -330,10 +350,15 @@ private fun TabCard(
     onReopenClosed: (() -> Unit)?
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    val step by rememberUpdatedState(onStep)
+    val moves = remember { moveActions { step(it) } }
     Box(modifier = Modifier.switcherGroupLine(group?.takeUnless { showGroup }?.let { tabGroupTones(it.colorKey, MaterialTheme.colorScheme).line })) {
         TabCardContent(
             tab = tab,
-            group = group?.takeIf { showGroup },
+            group = group,
+            showGroup = showGroup,
+            // What a search found stands apart from its neighbours in the list
+            accessibilityActions = if (showGroup) emptyList() else moves,
             isActive = isActive,
             onSelect = onSelect,
             onClose = onClose,
@@ -400,8 +425,10 @@ private fun TabCard(
 @Composable
 private fun TabCardContent(
     tab: BrowserTab,
-    /** The group to say it is in; null for a tab in none, or under its group's heading. */
     group: TabGroup?,
+    /** Whether it has its group's chip. */
+    showGroup: Boolean,
+    accessibilityActions: List<CustomAccessibilityAction>,
     isActive: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
@@ -425,7 +452,10 @@ private fun TabCardContent(
             .middleClickTrigger(onClose)
             .touchLongPress("More options", onOpenMenu)
             .clickable(interactionSource = null, indication = ringOutsideRipple(), role = Role.Tab, onClick = onSelect)
-            .semantics { selected = isActive }
+            .semantics {
+                selected = isActive
+                if (accessibilityActions.isNotEmpty()) customActions = accessibilityActions
+            }
             .testTag("switcher_tab_${tab.id}")
     ) {
         Box(
@@ -453,7 +483,7 @@ private fun TabCardContent(
             if (tab.isPrivate) {
                 PrivateMark(modifier = Modifier.align(Alignment.TopStart).padding(12.dp), color = onCard)
             }
-            if (group != null) {
+            if (group != null && showGroup) {
                 TabGroupChip(
                     group = group,
                     modifier = Modifier
@@ -478,7 +508,17 @@ private fun TabCardContent(
                 color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    // The group's line and heading are for the eye. Said here and not of the whole
+                    // card, whose title would then be read a second time
+                    .then(
+                        if (group != null && !showGroup) {
+                            Modifier.semantics { contentDescription = "${tab.displayTitle}, in ${group.displayName}" }
+                        } else {
+                            Modifier
+                        }
+                    )
             )
             RemIconButton(
                 icon = Icons.Outlined.Close,

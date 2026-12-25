@@ -81,10 +81,13 @@ class RailDropTest {
     }
 
     @Test
-    fun outsideTheList_itGoesToItsStartOrEnd() {
+    fun belowTheList_itGoesToTheEnd_andAboveItNothingHappens() {
         val content = content("a b c")
-        assertEquals("b a c", content.after("b", -200f))
         assertEquals("a c b", content.after("b", 900f))
+        assertEquals("With a line under the last tab", 148f, content.lineAt("b", 900f))
+        assertNull("On the menu button, or a pinned site", content.after("b", -200f))
+        assertNull(content.after("b", -13f))
+        assertEquals("A slip off its edge is still at the first tab", "b a c", content.after("b", -10f))
         assertNull("Nothing in sight to drop on", railDropAt(10f, emptyList(), content, DraggedItem.Tab("a")))
     }
 
@@ -228,10 +231,13 @@ class RailDropTest {
     // --- a list scrolled so that its ends are out of sight ---
 
     @Test
-    fun belowTheLastLineInSight_withMoreBelowIt_itGoesAfterThatLine() {
+    fun outsideTheLinesInSight_withMoreBeyondThem_nothingHappens() {
         val content = content("a b c d e")
-        assertEquals("a b d c e", content.after("d", 0f, inSight = 2..3))
-        assertEquals("Not to the end of the list", "b c d a e", content.after("a", 900f, inSight = 1..3))
+        assertEquals("a b d c e", content.after("d", 100f, inSight = 2..3))
+        assertNull("Above the first in sight", content.after("d", 0f, inSight = 2..3))
+        assertEquals("b c d a e", content.after("a", 200f, inSight = 1..3))
+        assertNull("Neither after the last in sight nor at the end of the list", content.after("a", 900f, inSight = 1..3))
+        assertEquals("Once the end is in sight, there", "b c d e a", content.after("a", 900f, inSight = 1..4))
     }
 
     @Test

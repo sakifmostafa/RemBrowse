@@ -168,17 +168,19 @@ class CommandPaletteResultsTest {
     }
 
     @Test
-    fun ofTheCommandsAboutGroups_oneIsPutFirst_andOnlyForTheWordGroup() {
+    fun ofTheCommandsAboutGroups_oneIsPutFirst_andOnlyForGroupOrNewGroup() {
         for (inGroup in listOf(false, true)) {
             val all = browserCommands(inGroup = inGroup)
             val groupIds = groupCommands(inGroup).map { it.id }.toSet()
             assertTrue("group_new" in groupIds)
             for (commands in listOf(all, all.filter { it.inGoToAddress })) {
                 fun aboveTheSearch(typed: String) = ranked(typed, commands = commands).takeWhile { it != "go" }
-                listOf("add", "move", "Add", "add tab", "move tab", "work", "rose", "close", "rename").forEach { typed ->
+                listOf("add", "move", "Add", "add tab", "move tab", "work", "rose", "close", "rename", "new", "new tab", "new groups").forEach { typed ->
                     assertEquals(typed, emptyList<String>(), aboveTheSearch(typed).filter { it in groupIds })
                 }
-                listOf("gro", "group", "Group").forEach { typed -> assertEquals(typed, listOf("group_new"), aboveTheSearch(typed)) }
+                listOf("gro", "group", "Group", "new g", "new group", "New  group ").forEach { typed ->
+                    assertEquals(typed, listOf("group_new"), aboveTheSearch(typed))
+                }
 
                 // Whatever their labels say: each word, its first letters, and the label as far as it is typed
                 for (command in groupCommands(inGroup)) {
