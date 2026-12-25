@@ -132,6 +132,7 @@ class ClearSiteDataUiTest {
     fun moreMenuNamesThePageSiteAndClearsItThenReloads() {
         launch()
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("menu_clear_site_data")
             .performScrollTo()
@@ -150,7 +151,8 @@ class ClearSiteDataUiTest {
         openPrivacySettings()
         composeRule.onNodeWithTag("more_button").performClick()
 
-        composeRule.onNodeWithTag("menu_settings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
+        composeRule.onNodeWithTag("menu_desktop_site").performScrollTo().assertIsDisplayed()
         assertTrue(
             composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "menu_clear_site_data"))
                 .fetchSemanticsNodes().isEmpty()
@@ -163,7 +165,8 @@ class ClearSiteDataUiTest {
         launch(url = "https://vercel.app/")
         composeRule.onNodeWithTag("more_button").performClick()
 
-        composeRule.onNodeWithTag("menu_settings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
+        composeRule.onNodeWithTag("menu_desktop_site").performScrollTo().assertIsDisplayed()
         assertTrue(
             composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "menu_clear_site_data"))
                 .fetchSemanticsNodes().isEmpty()
@@ -175,6 +178,7 @@ class ClearSiteDataUiTest {
         launch(besideUrl = "https://foo.github.io/blog/")
         composeRule.runOnUiThread { browserVm.focusPane(1) }
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("menu_clear_site_data")
             .performScrollTo()
@@ -187,10 +191,21 @@ class ClearSiteDataUiTest {
     }
 
     @Test
+    fun pageToolsKeepTheKeyboardsPlace_goingInAndComingBack() {
+        launch()
+        composeRule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) }
+        composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().requestFocus().performKeyInput { pressKey(Key.Enter) }
+        composeRule.onNodeWithTag("menu_page_tools_back").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        composeRule.onNodeWithTag("menu_page_tools").assertIsFocused()
+    }
+
+    @Test
     fun moreMenuItemIsReachedAndPressedByKeyboard() {
         launch()
         composeRule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) }
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("menu_clear_site_data")
             .performScrollTo()

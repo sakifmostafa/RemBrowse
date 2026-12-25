@@ -237,7 +237,16 @@ data class BrowserSettings(
      * `https://example.com`). Kept while the start page is chosen, for when Custom is picked again.
      * Empty until one is saved.
      */
-    val customHomePageUrl: String = ""
+    val customHomePageUrl: String = "",
+    /** How large web pages are laid out, in percent: one of [PageZoom.LEVELS]. */
+    val pageZoom: Int = PageZoom.STANDARD,
+    /**
+     * The sites with a zoom of their own, by [PageZoom.siteOf], the one set last at the end. A site
+     * set back to [pageZoom] is not in it, and follows it from then on.
+     */
+    val siteZoom: Map<String, Int> = emptyMap(),
+    /** How the reader view shows articles. */
+    val reader: ReaderStyle = ReaderStyle()
 ) {
     /** The chosen one of [customSearchEngines], or null when a built-in engine is in use. */
     val customSearchEngine: CustomSearchEngine?
@@ -246,6 +255,9 @@ data class BrowserSettings(
     /** Where searches go: the start of the address, or an address with `%s` for the words. */
     val searchUrl: String
         get() = customSearchEngine?.template ?: searchEngine.queryUrl
+
+    /** The zoom the page at [url] is shown at. */
+    fun zoomFor(url: String): Int = PageZoom.siteOf(url)?.let(siteZoom::get) ?: pageZoom
 
     /**
      * The address Home goes to: [customHomePageUrl] when that is chosen and one is saved,
@@ -323,7 +335,9 @@ data class BrowserTab(
      * about the tab is saved, listed or sent anywhere (see [withoutPrivateTabs]). Set when the tab
      * is made and never changed: a session can't turn private, or back, later.
      */
-    val isPrivate: Boolean = false
+    val isPrivate: Boolean = false,
+    /** Whether its page is an article the reader view can show, or shows now. */
+    val reader: ReaderState = ReaderState.NONE
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
@@ -346,6 +360,10 @@ data class BrowserTab(
     /** True when the tab shows a page from the web (not the start page or an internal page). */
     val isWebPage: Boolean
         get() = !isNewTabPage && !isInternalPage
+
+    /** True while the reader view shows the article of its page in the page's place. */
+    val showsReader: Boolean
+        get() = isWebPage && reader == ReaderState.OPEN
 
     /** Title to show in the tab rail, pane headers and tab lists. Never blank. */
     val displayTitle: String
@@ -432,7 +450,12 @@ data class BrowserUiState(
     /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
     val fullscreenTabId: String? = null,
     /** The tabs making sound or muted by the user, for the rail and the tab switcher. */
-    val tabSounds: Map<String, TabSound> = emptyMap()
+    val tabSounds: Map<String, TabSound> = emptyMap(),
+    /**
+     * The sites zoomed in private tabs, by [PageZoom.siteOf]. It counts in those tabs only, is
+     * never saved, and goes with the last of them.
+     */
+    val privateZoom: Map<String, Int> = emptyMap()
 ) {
     /**
      * The web page to offer on the user's other devices: the one in front, unless it is private
@@ -461,10 +484,11 @@ data class BrowserUiState(
     /**
      * Whether Back can do something in [tab]: go back in its history, or, for a tab a page
      * opened (a link with target=_blank, window.open), close it and show the tab that opened it.
+     * With the reader open, Back closes it and shows the page as it is.
      */
     fun canNavigateBack(tab: BrowserTab?): Boolean {
         tab ?: return false
-        if (tab.canGoBack) return true
+        if (tab.canGoBack || tab.showsReader) return true
         val opener = tab.openerTabId ?: return false
         return tab.openedByPage && tabs.any { it.id == opener }
     }
@@ -537,7 +561,8 @@ fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     bookmarks = bookmarks,
     addressBarInput = addressBarInput,
     isAddressBarFocused = isAddressBarFocused,
-    settings = settings
+    settings = settings,
+    privateZoom = privateZoom
 )
 
 /**

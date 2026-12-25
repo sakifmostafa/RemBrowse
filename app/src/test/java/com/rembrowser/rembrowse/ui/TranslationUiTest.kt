@@ -215,6 +215,8 @@ class TranslationUiTest {
         composeRule.onNodeWithTag("translate_button").assertDoesNotExist()
         composeRule.onNodeWithTag("more_button").performClick()
         settle()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
+        settle()
         composeRule.onNodeWithTag("menu_translate").performScrollTo().assertIsEnabled().performClick()
         settle()
         composeRule.onNodeWithTag("translate_dialog").assertExists()
@@ -224,6 +226,8 @@ class TranslationUiTest {
     fun theMenuSaysWhyAPageCantBeTranslated() {
         launch(url = BrowserTab.NEW_TAB_URL)
         composeRule.onNodeWithTag("more_button").performClick()
+        settle()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
         settle()
         composeRule.onNodeWithTag("menu_translate").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithText("Only for web pages", useUnmergedTree = true).assertExists()

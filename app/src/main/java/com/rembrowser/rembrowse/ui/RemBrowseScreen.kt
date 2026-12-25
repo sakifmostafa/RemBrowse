@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
@@ -93,6 +95,7 @@ import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
@@ -133,6 +136,10 @@ import com.rembrowser.rembrowse.ui.components.FocusBeforeCapture
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
 import com.rembrowser.rembrowse.ui.components.ScreenshotNoticeBar
+import com.rembrowser.rembrowse.ui.components.ReaderControlsOverlay
+import com.rembrowser.rembrowse.ui.components.ReaderFailureBar
+import com.rembrowser.rembrowse.ui.components.ReadingListNoticeBar
+import com.rembrowser.rembrowse.ui.components.ReadingListSection
 import com.rembrowser.rembrowse.ui.components.SiteDataNoticeBar
 import com.rembrowser.rembrowse.ui.components.VideoNoticeBar
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
@@ -162,6 +169,7 @@ import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import com.rembrowser.rembrowse.viewmodel.TranslateButton
@@ -195,6 +203,21 @@ class BrowserChromeState {
     var showBookmarks by mutableStateOf(false)
     /** The folder the bookmarks list opens at, when the rail sent the user to one. */
     var bookmarksFolder by mutableStateOf<String?>(null)
+
+    /** The bookmarks dialog opens on its other half, the reading list; see [openReadingList]. */
+    var readingListFirst by mutableStateOf(false)
+        private set
+
+    fun openReadingList() {
+        readingListFirst = true
+        showBookmarks = true
+    }
+
+    fun closeBookmarks() {
+        showBookmarks = false
+        bookmarksFolder = null
+        readingListFirst = false
+    }
 
     /**
      * The expanded tab rail is open over the page: on a window narrower than 840dp, where it would
@@ -330,6 +353,8 @@ fun RemBrowseScreen(
     syncViewModel: SyncViewModel? = null,
     /** Translating pages; null leaves it out. */
     translationViewModel: TranslationViewModel? = null,
+    /** Pages saved to read later; null leaves them out. */
+    readingListViewModel: ReadingListViewModel? = null,
     /**
      * Copies the window pixels in the area (window coordinates, the overlay already gone) to the
      * clipboard as a picture, and says what became of it. Cancelled if it takes too long, after
@@ -532,6 +557,7 @@ fun RemBrowseScreen(
     val printPreview by browserViewModel.printPreview.collectAsStateWithLifecycle()
     val videoNotice by browserViewModel.videoNotice.collectAsStateWithLifecycle()
     val siteDataNotice by browserViewModel.siteDataNotice.collectAsStateWithLifecycle()
+    val readerFailure by browserViewModel.readerFailure.collectAsStateWithLifecycle()
     val permissionRequests by browserViewModel.permissionRequests.collectAsStateWithLifecycle()
     val sitePermissions by browserViewModel.sitePermissions.collectAsStateWithLifecycle()
     val sitePermissionActions = remember(browserViewModel) {
@@ -647,6 +673,20 @@ fun RemBrowseScreen(
             browserViewModel.uiState.value.activeTab?.let { translator.openDialog(it, isPrivate = it.isPrivate) }
         }
     }
+    val readingList = readingListViewModel?.entries?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val readingListNotice = readingListViewModel?.notice?.collectAsStateWithLifecycle()?.value
+    val readingListEntry = browserState.activeTab?.let { tab -> readingList.firstOrNull { it.url == tab.url } }
+    val toggleReadingList: (() -> Unit)? = browserState.activeTab
+        ?.takeIf { readingListViewModel != null && UrlResolver.isWebUrl(it.url) }
+        ?.let { tab ->
+            {
+                if (readingListEntry != null) {
+                    readingListViewModel?.remove(readingListEntry.id)
+                } else {
+                    readingListViewModel?.add(tab.url, tab.title)
+                }
+            }
+        }
     val otherDevices = syncState?.devices.orEmpty()
     // The page is remembered from when it was asked for: a pane can change under the dialog
     val sendToDevice: (() -> Unit)? = browserState.activeTab
@@ -713,6 +753,8 @@ fun RemBrowseScreen(
             onSetSwipeNavigation = browserViewModel::setSwipeNavigation,
             onSetReverseSwipeDirection = browserViewModel::setReverseSwipeDirection,
             onSetPageRendering = browserViewModel::setPageRendering,
+            onSetPageZoom = browserViewModel::setDefaultPageZoom,
+            onForgetSiteZoom = browserViewModel::forgetSiteZoom,
             onSetTabRailExpanded = browserViewModel::setTabRailExpanded,
             onSetShowHomeButton = browserViewModel::setShowHomeButton,
             onSetHomePage = browserViewModel::setHomePage,
@@ -973,6 +1015,10 @@ fun RemBrowseScreen(
                         onReopenClosedTab = reopenClosedTab,
                         onShowKeyboardShortcuts = onShowKeyboardShortcuts,
                         onClearSiteData = browserViewModel::clearSiteData,
+                        onZoom = { change -> browserViewModel.zoomPage(change) },
+                        onToggleReader = browserViewModel::toggleReader,
+                        inReadingList = readingListEntry != null,
+                        onToggleReadingList = toggleReadingList,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
@@ -1063,6 +1109,16 @@ fun RemBrowseScreen(
                                     onAnswer = browserViewModel::answerPermission,
                                     onReturnFocus = chrome::focusContent
                                 )
+                                ReaderControlsOverlay(
+                                    tab = tab,
+                                    style = browserState.settings.reader,
+                                    compact = compact,
+                                    onStyleChange = browserViewModel::setReaderStyle,
+                                    onClose = {
+                                        browserViewModel.closeReader(tab.id)
+                                        chrome.focusContent()
+                                    }
+                                )
                                 FindInPageOverlay(tabId = tab.id, find = findInPage, actions = findActions)
                                 PageContextMenuOverlay(
                                     menu = pageMenu,
@@ -1080,6 +1136,9 @@ fun RemBrowseScreen(
                                             }
                                             if (action == PageMenuAction.SHARE_LINK) {
                                                 menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(shareable(it), menu.linkText)) }
+                                            }
+                                            if (action == PageMenuAction.READ_LINK_LATER) {
+                                                menu.openableLinkUrl?.let { readingListViewModel?.add(it, menu.linkText) }
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                             if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
@@ -1174,6 +1233,17 @@ fun RemBrowseScreen(
                 VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
+                ReaderFailureBar(failure = readerFailure, onDismiss = browserViewModel::dismissReaderFailure)
+                // The open list shows it itself, being in front of the window
+                ReadingListNoticeBar(
+                    notice = readingListNotice?.takeUnless { chrome.showBookmarks },
+                    onShow = {
+                        readingListViewModel?.dismissNotice()
+                        chrome.openReadingList()
+                    },
+                    onUndo = { readingListViewModel?.undoRemove() },
+                    onDismiss = { readingListViewModel?.dismissNotice() }
+                )
                 SyncNoticeBar(
                     notice = syncNotice,
                     onShow = { tabId ->
@@ -1346,11 +1416,35 @@ fun RemBrowseScreen(
             PaletteCommand("bookmarks", "Bookmarks", Icons.Outlined.StarBorder, keywords = listOf("favourites", "favorites")) {
                 chrome.showBookmarks = true
             },
+            readingListViewModel?.let {
+                PaletteCommand(
+                    "reading_list", "Reading list", Icons.AutoMirrored.Outlined.MenuBook,
+                    keywords = listOf("read later", "saved"), action = chrome::openReadingList
+                )
+            },
+            toggleReadingList?.let { toggle ->
+                PaletteCommand(
+                    "read_later",
+                    if (readingListEntry != null) "Remove from reading list" else "Add to reading list",
+                    Icons.AutoMirrored.Outlined.MenuBook,
+                    keywords = listOf("read later", "save"),
+                    promotable = false,
+                    action = toggle
+                )
+            },
             PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
             PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
             translatePage?.takeIf { translateUnavailable == null }?.let { translate ->
                 PaletteCommand("translate", "Translate page…", Icons.Outlined.Translate, keywords = listOf("language"), promotable = false, action = translate)
             },
+            PaletteCommand(
+                "reader",
+                if (browserState.activeTab?.showsReader == true) "Close reader view" else "Reader view",
+                Icons.AutoMirrored.Outlined.ChromeReaderMode,
+                "Ctrl+Alt+R",
+                keywords = listOf("article"),
+                action = browserViewModel::toggleReader
+            ).takeIf { browserState.activeTab?.let { it.isWebPage && it.reader != ReaderState.NONE } == true },
             sharePage?.let { share ->
                 PaletteCommand("share", "Share page…", Icons.Outlined.Share, keywords = listOf("send", "link"), promotable = false, action = share)
             },
@@ -1473,8 +1567,7 @@ fun RemBrowseScreen(
             },
             onRemoveBookmark = browserViewModel::removeBookmark,
             onDismiss = {
-                chrome.showBookmarks = false
-                chrome.bookmarksFolder = null
+                chrome.closeBookmarks()
                 bookmarkFiles.clearMessage()
             },
             files = bookmarkFiles,
@@ -1490,7 +1583,33 @@ fun RemBrowseScreen(
             onMoveBookmark = browserViewModel::moveBookmarkToFolder,
             onRenameFolder = browserViewModel::renameBookmarkFolder,
             onSetFolderIcon = browserViewModel::setBookmarkFolderIcon,
-            onDeleteFolder = browserViewModel::deleteBookmarkFolder
+            onDeleteFolder = browserViewModel::deleteBookmarkFolder,
+            readingList = readingListViewModel?.let { list ->
+                ReadingListSection(
+                    entries = readingList,
+                    onOpen = { entry ->
+                        list.setRead(entry.id, true)
+                        browserViewModel.openBookmark(entry.url)
+                        closeTabSwitcher()
+                    },
+                    onOpenInNewTab = { entry ->
+                        list.setRead(entry.id, true)
+                        browserViewModel.openBookmarkInNewTab(entry.url)
+                        closeTabSwitcher()
+                    },
+                    onSetRead = list::setRead,
+                    onRemove = list::remove,
+                    notice = {
+                        ReadingListNoticeBar(
+                            notice = readingListNotice,
+                            onShow = null,
+                            onUndo = list::undoRemove,
+                            onDismiss = list::dismissNotice
+                        )
+                    }
+                )
+            },
+            showReadingListFirst = chrome.readingListFirst
         )
     }
 

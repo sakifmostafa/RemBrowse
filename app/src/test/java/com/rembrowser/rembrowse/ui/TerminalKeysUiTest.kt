@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.BrowserKeys
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
+import com.rembrowser.rembrowse.data.TerminalSettings
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
@@ -85,7 +86,7 @@ class TerminalKeysUiTest {
         postToMain = { mainHandler.post(it) },
         onTabTitleChanged = browserVm::setTerminalTitle
     )
-    private val keys = BrowserKeys(browserVm, chrome)
+    private val keys = BrowserKeys(browserVm, chrome, terminalVm::zoomText)
 
     @After
     fun tearDown() {
@@ -177,6 +178,22 @@ class TerminalKeysUiTest {
 
     private val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
     private val ctrlShift = ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+
+    @Test
+    fun theZoomKeys_resizeTheTerminalsText_andTheShellNeverSeesThem() {
+        launch()
+        val shell = connectedTerminal()
+        val usual = TerminalSettings.DEFAULT_FONT_SIZE_SP
+        press(KeyEvent.KEYCODE_EQUALS, ctrl)
+        press(KeyEvent.KEYCODE_NUMPAD_ADD, ctrl)
+        assertEquals(usual + 2, terminalVm.uiState.value.settings.fontSizeSp)
+        press(KeyEvent.KEYCODE_MINUS, ctrl)
+        assertEquals(usual + 1, terminalVm.uiState.value.settings.fontSizeSp)
+        press(KeyEvent.KEYCODE_0, ctrl)
+        assertEquals(usual, terminalVm.uiState.value.settings.fontSizeSp)
+        assertEquals("", shell.typed())
+        assertEquals("Pages keep their zoom", 100, browserVm.uiState.value.settings.pageZoom)
+    }
 
     @Test
     fun theShellKeepsEscCtrlCAndCtrlL_andCtrlShiftTOpensANewTerminal() {

@@ -99,10 +99,9 @@ class LargeFontMenuUiTest {
     private fun rows(compact: Boolean): List<String> =
         (if (compact) listOf("menu_page_actions") else emptyList()) + listOf(
             "menu_new_tab", "menu_new_private_tab", "menu_new_terminal", "menu_reopen_closed_tab", "menu_command_palette",
-            "menu_find_in_page", "menu_print", "menu_screenshot"
+            "menu_find_in_page", "menu_zoom", "menu_page_tools"
         ) + (if (compact) listOf("split_button") else emptyList()) + listOf(
-            "menu_bookmarks", "menu_history", "menu_downloads", "menu_extensions", "menu_desktop_site", "menu_clear_site_data",
-            "menu_settings"
+            "menu_bookmarks", "menu_history", "menu_downloads", "menu_extensions", "menu_settings"
         )
 
     /**
@@ -138,10 +137,11 @@ class LargeFontMenuUiTest {
 
     @Test
     @Config(fontScale = 1.5f)
-    fun fontAt150_onALaptopWindow_theMenuOpensBelowTheToolbar_withRowsAsTallAsAt100() {
+    fun fontAt150_onALaptopWindow_theMenuOpensBelowTheToolbar_andFitsWithoutScrolling() {
         openMoreMenu()
         assertOpensBelowTheToolbar_everyRowReachable(compact = false)
-        assertEquals(px(44f), composeRule.onNodeWithTag("menu_new_tab").height(), 1f)
+        composeRule.onNodeWithTag("menu_new_tab").performScrollTo()
+        assertTrue(composeRule.onNodeWithTag("menu_settings").bottom() <= px(800f))
     }
 
     @Test
@@ -159,10 +159,46 @@ class LargeFontMenuUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w1280dp-h900dp-land-mdpi-keysexposed-qwerty")
+    fun withAKeyboard_theMenuIsAsTallAsMenuRoomBelowTestTakesItToBe() {
+        openMoreMenu()
+        composeRule.onNodeWithTag("menu_keyboard_shortcuts").assertIsDisplayed()
+        val rows = composeRule.onNodeWithTag("menu_settings").bottom() - composeRule.onNodeWithTag("menu_new_tab").top()
+        assertEquals(px(718f), rows, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun aMenuTooLongForTheWindow_endsInTheMiddleOfARow_soThatMoreIsSeenToFollow() {
+        openMoreMenu()
+        // Bounds in the root are what shows of a row; its size is all of it
+        val shares = rows(compact = false).plus("menu_keyboard_shortcuts").map { tag ->
+            composeRule.onNodeWithTag(tag).fetchSemanticsNode().let { it.boundsInRoot.height / it.size.height }
+        }
+        val cut = shares.filter { it > 0f && it < 1f }
+        assertEquals("$shares", 1, cut.size)
+        assertTrue("$shares", cut.single() in 0.3f..0.75f)
+    }
+
+    @Test
     fun usualFontSize_theMenuKeepsMaterial3ExpressivesRows() {
         openMoreMenu()
         assertOpensBelowTheToolbar_everyRowReachable(compact = false)
         // 12dp above and below a 20dp line of text
         assertEquals(px(44f), composeRule.onNodeWithTag("menu_new_tab").height(), 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h720dp-port-xhdpi", fontScale = 2.0f)
+    fun fontAt200_onAPhone_pageToolsAreReached_andBackShowsTheMenuAgain() {
+        openMoreMenu()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
+        for (tag in listOf("menu_page_tools_back", "menu_reading_list", "menu_print", "menu_screenshot", "menu_desktop_site", "menu_clear_site_data")) {
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("menu_new_tab").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_page_tools_back").performScrollTo().performClick()
+        composeRule.onNodeWithTag("menu_new_tab").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_print").assertDoesNotExist()
     }
 }

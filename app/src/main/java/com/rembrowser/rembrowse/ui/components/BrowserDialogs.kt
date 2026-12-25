@@ -89,10 +89,17 @@ fun BookmarksDialog(
     /** Import from and export to a bookmarks file; null where the list offers neither. */
     files: BookmarkFiles? = null,
     /** A folder to open the list at, rather than its start. */
-    atFolderId: String? = null
+    atFolderId: String? = null,
+    /** The reading list, the dialog's other half; null leaves it out. */
+    readingList: ReadingListSection? = null,
+    showReadingListFirst: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
+    var shown by remember(showReadingListFirst) {
+        mutableStateOf(if (showReadingListFirst) SavedPages.READING_LIST else SavedPages.BOOKMARKS)
+    }
     var showFileMenu by remember { mutableStateOf(false) }
+    val showsBookmarks = readingList == null || shown == SavedPages.BOOKMARKS
     // The bookmark a new folder is being made for, from its Move to folder; "" for the header's button
     var creatingFor by remember { mutableStateOf<String?>(null) }
     val row = @Composable { bookmark: BookmarkItem, indented: Boolean ->
@@ -114,17 +121,17 @@ fun BookmarksDialog(
         )
     }
     RemDialog(
-        title = "Bookmarks",
+        title = if (readingList == null) "Bookmarks" else shown.label,
         onDismiss = onDismiss,
         testTag = "bookmarks_dialog",
         headerActions = {
-            RemIconButton(
+            if (showsBookmarks) RemIconButton(
                 icon = Icons.Outlined.CreateNewFolder,
                 label = "New folder",
                 onClick = { creatingFor = "" },
                 modifier = Modifier.testTag("bookmarks_new_folder")
             )
-            if (files != null) {
+            if (files != null && showsBookmarks) {
                 Box {
                     RemIconButton(
                         icon = Icons.Outlined.MoreVert,
@@ -155,7 +162,8 @@ fun BookmarksDialog(
             }
         }
     ) {
-        files?.message?.let { message ->
+        if (readingList != null) SavedPagesSwitch(selected = shown, onSelect = { shown = it })
+        files?.message?.takeIf { showsBookmarks }?.let { message ->
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
@@ -177,7 +185,9 @@ fun BookmarksDialog(
                 }
             }
         }
-        if (bookmarks.isEmpty() && folders.isEmpty()) {
+        if (readingList != null && shown == SavedPages.READING_LIST) {
+            ReadingListContent(section = readingList, onDismiss = onDismiss)
+        } else if (bookmarks.isEmpty() && folders.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

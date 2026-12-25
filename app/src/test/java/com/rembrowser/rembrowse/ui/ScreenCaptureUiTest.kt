@@ -434,6 +434,7 @@ class ScreenCaptureUiTest {
         launch()
         // The start page: printing is greyed out, a screenshot is not
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
         composeRule.onNodeWithTag("menu_screenshot").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ctrl+Alt+S").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_screenshot").performClick()

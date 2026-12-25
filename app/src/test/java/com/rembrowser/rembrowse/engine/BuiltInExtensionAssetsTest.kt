@@ -2,6 +2,12 @@ package com.rembrowser.rembrowse.engine
 
 import com.rembrowser.rembrowse.data.ClipboardImages
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
+import com.rembrowser.rembrowse.model.PageZoom
+import com.rembrowser.rembrowse.model.ReaderFont
+import com.rembrowser.rembrowse.model.ReaderStyle
+import com.rembrowser.rembrowse.model.ReaderTheme
+import com.rembrowser.rembrowse.model.ReaderWidth
+import com.rembrowser.rembrowse.model.ZoomChange
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -103,6 +109,140 @@ class BuiltInExtensionAssetsTest {
     }
 
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
+
+    // --- Reader view ---
+
+    private val readerDir = File(assets, READER_VIEW_EXTENSION_URI.removePrefix("resource://android/assets/"))
+    private val readerManifest by lazy { JSONObject(File(readerDir, "manifest.json").readText()) }
+
+    @Test
+    fun readerView_isBundledUnderItsId_withEveryFileItNames() {
+        assertTrue(READER_VIEW_EXTENSION_URI.endsWith("/"))
+        assertEquals(
+            READER_VIEW_EXTENSION_ID,
+            readerManifest.getJSONObject("browser_specific_settings").getJSONObject("gecko").getString("id")
+        )
+        val api = readerManifest.getJSONObject("experiment_apis").getJSONObject("articleParser")
+        val content = readerManifest.getJSONArray("content_scripts").getJSONObject(0)
+        val named = content.getJSONArray("js").strings() +
+            readerManifest.getJSONObject("background").getJSONArray("scripts").strings() +
+            listOf(api.getString("schema"), api.getJSONObject("child").getString("script"))
+        named.forEach { assertTrue("Missing $it", File(readerDir, it).isFile) }
+        assertEquals("Frames have no reader", false, content.optBoolean("all_frames"))
+        assertTrue(File(readerDir, "reader.js").readText().contains("const NATIVE_APP = \"$READER_VIEW_NATIVE_APP\""))
+    }
+
+    @Test
+    fun readerView_buildsArticlesWithoutMarkupStrings() {
+        // The article reaches the page only as elements made one by one from the list in sanitize.js
+        val scripts = listOf("reader.js", "sanitize.js", "style.js").map { File(readerDir, it).readText() }
+        listOf("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "importNode").forEach { way ->
+            scripts.forEach { assertFalse(way, it.contains(way)) }
+        }
+    }
+
+    @Test
+    fun readerView_loadsPicturesByThePagesOwnRules() {
+        val sanitize = File(readerDir, "sanitize.js").readText()
+        // An address the script sets itself is loaded with the extension's rights; a copy's isn't
+        assertTrue(sanitize.contains("from.ownerDocument.createElementNS(HTML_NS, \"img\")"))
+        assertTrue(sanitize.contains("return img.cloneNode();"))
+        assertTrue(Regex("""img: \[[^]]*"referrerpolicy", "crossorigin"]""").containsMatchIn(sanitize))
+        assertTrue(Regex("""a: \[[^]]*"referrerpolicy"]""").containsMatchIn(sanitize))
+        assertTrue(sanitize.contains("[\"noopener\", \"noreferrer\"]"))
+    }
+
+    @Test
+    fun readerView_isClosedToThePage_andGivesItItsViewportBack() {
+        val reader = File(readerDir, "reader.js").readText()
+        assertTrue(reader.contains("attachShadow({ mode: \"closed\" })"))
+        assertTrue(reader.contains("!belongsInArticle(node)"))
+        assertTrue(reader.contains("media.pause()"))
+        // The page's own viewport before the tag goes: the engine doesn't look for it again
+        val restored = reader.indexOf("viewport.content = own ? own.content : \"\"")
+        assertTrue(restored in 0 until reader.indexOf("viewport.remove()"))
+        // Its links are found by Ctrl+click all the same
+        assertTrue(File(pageMenuDir, "pageMenu.js").readText().contains("event.explicitOriginalTarget"))
+    }
+
+    @Test
+    fun readerView_neverWaitsForEver() {
+        val parser = File(readerDir, "articleParser.js").readText()
+        val limit = Regex("MAX_PARSE_MS = (\\d+)").find(parser)!!.groupValues[1].toInt()
+        assertTrue(parser.contains("worker.terminate()"))
+        val reader = File(readerDir, "reader.js").readText()
+        val wait = Regex("MAX_WAIT_MS = (\\d+)").find(reader)!!.groupValues[1].toInt()
+        assertTrue("The extractor's own limit comes first", limit < wait)
+        assertFalse("Only in idle time", reader.contains("{ timeout:"))
+        assertTrue(reader.contains("isProbablyReaderable(FIRST_PARAGRAPHS)"))
+    }
+
+    @Test
+    fun readerView_licenceIsInTheApp() {
+        assertTrue(File(assets, "licenses/THIRD-PARTY-NOTICES.txt").readText().contains("readability-readerable.js"))
+        assertTrue(File(readerDir, "readability-readerable.js").readText().contains("Licensed under the Apache License"))
+    }
+
+    @Test
+    fun readerView_knowsEveryLookTheAppSends() {
+        val style = File(readerDir, "style.js").readText()
+        val names = ReaderTheme.entries + ReaderFont.entries + ReaderWidth.entries
+        names.forEach { assertTrue(it.name, style.contains("\"${it.name.lowercase()}\"")) }
+        val sizes = Regex("""SIZES = \{ min: (\d+), max: (\d+) }""").find(style)!!.groupValues.drop(1).map(String::toInt)
+        assertTrue(ReaderStyle.SIZES.all { it in sizes[0]..sizes[1] })
+        assertEquals("sepia", GeckoReaderView.styleMessage(ReaderStyle(theme = ReaderTheme.SEPIA)).getString("theme"))
+    }
+
+    // --- Page zoom ---
+
+    private val pageZoomDir = File(assets, PAGE_ZOOM_EXTENSION_URI.removePrefix("resource://android/assets/"))
+    private val pageZoomManifest by lazy { JSONObject(File(pageZoomDir, "manifest.json").readText()) }
+
+    @Test
+    fun pageZoom_isBundledUnderItsId_andMayReachTheApp() {
+        assertTrue(PAGE_ZOOM_EXTENSION_URI.endsWith("/"))
+        assertEquals(
+            PAGE_ZOOM_EXTENSION_ID,
+            pageZoomManifest.getJSONObject("browser_specific_settings").getJSONObject("gecko").getString("id")
+        )
+        assertEquals(
+            setOf("nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"),
+            pageZoomManifest.getJSONArray("permissions").strings().toSet()
+        )
+        val background = File(pageZoomDir, pageZoomManifest.getJSONObject("background").getJSONArray("scripts").getString(0)).readText()
+        val wheel = File(pageZoomDir, pageZoomManifest.getJSONArray("content_scripts").getJSONObject(0).getJSONArray("js").getString(0)).readText()
+        listOf(background, wheel).forEach { assertTrue(it.contains("const NATIVE_APP = \"$PAGE_ZOOM_NATIVE_APP\"")) }
+        assertTrue("A page that uses the wheel itself keeps it", wheel.contains("event.defaultPrevented"))
+        assertTrue("Scrolling never waits for the script", wheel.contains("passive: true"))
+    }
+
+    @Test
+    fun pageZoom_takesTheLevelsTheAppSends() {
+        val api = pageZoomManifest.getJSONObject("experiment_apis").getJSONObject("pageZoom")
+        val parent = api.getJSONObject("parent")
+        assertEquals(listOf("addon_parent"), parent.getJSONArray("scopes").strings())
+        assertTrue(File(pageZoomDir, parent.getString("script")).readText().contains("this.pageZoom = class extends ExtensionAPI"))
+        val function = JSONArray(File(pageZoomDir, api.getString("schema")).readText())
+            .getJSONObject(0).getJSONArray("functions").getJSONObject(0)
+        val levels = function.getJSONArray("parameters").getJSONObject(0).getJSONObject("properties")
+        val sent = GeckoPageZoom.levelsMessage(100, mapOf("example.com" to 150), mapOf("other.org" to 80))
+        assertEquals(levels.keys().asSequence().toSet(), sent.keys().asSequence().toSet())
+        assertEquals(150, sent.getJSONObject("sites").getInt("example.com"))
+        assertEquals(80, sent.getJSONObject("privateSites").getInt("other.org"))
+        assertTrue(File(pageZoomDir, parent.getString("script")).readText().contains("usePrivateBrowsing ? privateSites.get(host)"))
+        // Every level there is passes the schema, which refuses the whole message otherwise
+        val range = levels.getJSONObject("standard").let { it.getInt("minimum")..it.getInt("maximum") }
+        assertTrue(PageZoom.LEVELS.all { it in range })
+    }
+
+    @Test
+    fun pageZoom_wheelMessagesAreRecognised() {
+        fun message(type: String, larger: Boolean) = JSONObject().put("type", type).put("larger", larger)
+        assertEquals(ZoomChange.LARGER, GeckoPageZoom.wheelZoom(message("zoomWheel", true)))
+        assertEquals(ZoomChange.SMALLER, GeckoPageZoom.wheelZoom(message("zoomWheel", false)))
+        assertNull(GeckoPageZoom.wheelZoom(message("pageMenu", true)))
+        assertNull(GeckoPageZoom.wheelZoom("zoomWheel"))
+    }
 
     // --- The page menu helper ---
 

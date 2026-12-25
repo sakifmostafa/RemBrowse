@@ -275,6 +275,20 @@ class FakeSessionHandle(
         listener.onOpenLinkRequested(fromTabId, url, inForeground)
     }
 
+    /** Ctrl and the mouse wheel over this page. */
+    fun simulateZoomWheel(change: com.rembrowser.rembrowse.model.ZoomChange) {
+        listener.onZoomRequested(tabId, change)
+    }
+
+    /** The page's own script says whether the reader can show it, or does. */
+    fun simulateReader(state: com.rembrowser.rembrowse.model.ReaderState) {
+        listener.onReaderChanged(tabId, state)
+    }
+
+    fun simulateReaderFailed() {
+        listener.onReaderFailed(tabId)
+    }
+
     fun simulateNewTab(url: String) {
         listener.onNewTabRequested(url, tabId)
     }
@@ -359,6 +373,33 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun setEnhancedPrivacy(enabled: Boolean) {
         enhancedPrivacy = enabled
+    }
+
+    /** The zoom levels in force: the one for all sites, and each site's own. */
+    var pageZoom: Pair<Int, Map<String, Int>>? = null
+
+    var privateZoom: Map<String, Int> = emptyMap()
+
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) {
+        pageZoom = standard to sites
+        privateZoom = privateSites
+    }
+
+    /** The tabs asked to show their article, with its look, and those asked to show the page again. */
+    val readersOpened = mutableListOf<Pair<String, com.rembrowser.rembrowse.model.ReaderStyle>>()
+    val readersClosed = mutableListOf<String>()
+    var readersStyle: com.rembrowser.rembrowse.model.ReaderStyle? = null
+
+    override fun openReader(tabId: String, style: com.rembrowser.rembrowse.model.ReaderStyle) {
+        readersOpened += tabId to style
+    }
+
+    override fun closeReader(tabId: String) {
+        readersClosed += tabId
+    }
+
+    override fun setReaderStyle(style: com.rembrowser.rembrowse.model.ReaderStyle) {
+        readersStyle = style
     }
 
     /**
@@ -811,5 +852,14 @@ class FakeDownloadHistoryStore(
     override fun save(items: List<com.rembrowser.rembrowse.model.DownloadItem>) {
         stored = items
         saveCount++
+    }
+}
+
+class FakeReadingListStore(
+    var saved: com.rembrowser.rembrowse.model.ReadingListContent = com.rembrowser.rembrowse.model.ReadingListContent()
+) : com.rembrowser.rembrowse.data.ReadingListStore {
+    override fun load() = saved
+    override fun save(content: com.rembrowser.rembrowse.model.ReadingListContent) {
+        saved = content
     }
 }

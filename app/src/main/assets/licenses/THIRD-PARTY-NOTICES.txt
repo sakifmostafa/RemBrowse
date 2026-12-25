@@ -68,6 +68,11 @@ Images (io.coil-kt.coil3:coil-compose and coil-network-core 3.7.0)
   Coil (https://coil-kt.github.io/coil/), Copyright Coil Contributors. Loads the site and
   add-on icons, which the browser engine fetches. Apache License 2.0: see APACHE-2.0.txt.
 
+Reader view (assets/extensions/reader_view/readability-readerable.js)
+  From Mozilla's Readability (https://github.com/mozilla/readability), Copyright (c) 2010
+  Arc90 Inc, as shipped in the browser engine: tells which pages are articles. Apache
+  License 2.0: see APACHE-2.0.txt.
+
 Fonts
   JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors. SIL Open Font
   License 1.1: see JETBRAINS-MONO-OFL.txt.

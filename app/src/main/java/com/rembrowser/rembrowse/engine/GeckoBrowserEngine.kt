@@ -23,6 +23,7 @@ import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PromptOption
+import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SiteIcons
@@ -499,6 +500,10 @@ class GeckoBrowserEngine(
     /** The page menu helper once it is installed (main thread only); null until then, or if it failed. */
     private var pageMenuHelper: WebExtension? = null
 
+    private val pageZoom = GeckoPageZoom(runtime)
+
+    private val readerView = GeckoReaderView()
+
     /** Tells context menus apart, so the same menu asked for twice opens twice. */
     private var contextMenuSerial = 0L
 
@@ -509,6 +514,8 @@ class GeckoBrowserEngine(
     init {
         GeckoPagePrinter.clearLeftoverPrintFiles(appContext)
         installPageMenuHelper()
+        pageZoom.install(onReady = { sessions.values.forEach(::listenForZoom) })
+        readerView.install(runtime, onReady = { sessions.values.forEach(::listenForArticles) })
         sitePermissions.start()
     }
 
@@ -561,6 +568,8 @@ class GeckoBrowserEngine(
         handle.page.opensOn(initialUrl, byPage = adopt)
         installDelegates(geckoSession, handle, listener)
         listenForPageMenus(handle)
+        listenForZoom(handle)
+        listenForArticles(handle)
         sessions[tabId] = handle
         pageTranslator.watch(tabId, geckoSession)
         onGeckoSessionCreated?.invoke(geckoSession)
@@ -962,6 +971,23 @@ class GeckoBrowserEngine(
         }
     }
 
+    private fun listenForZoom(handle: GeckoSessionHandle) = runOnMain {
+        pageZoom.listenTo(handle.session) { change -> handle.listener.onZoomRequested(handle.tabId, change) }
+    }
+
+    override fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) =
+        runOnMain { pageZoom.setLevels(standard, sites, privateSites) }
+
+    private fun listenForArticles(handle: GeckoSessionHandle) = runOnMain {
+        readerView.listenTo(handle.session, handle.tabId, handle.listener)
+    }
+
+    override fun openReader(tabId: String, style: ReaderStyle) = runOnMain { readerView.open(tabId, style) }
+
+    override fun closeReader(tabId: String) = runOnMain { readerView.close(tabId) }
+
+    override fun setReaderStyle(style: ReaderStyle) = runOnMain { readerView.setStyle(style) }
+
     override fun getSession(tabId: String): BrowserSessionHandle? = sessions[tabId]
 
     /** Told about each tab's session as it is created, after its own delegates (see ExtensionTabControl). */
@@ -1054,6 +1080,7 @@ class GeckoBrowserEngine(
             }
             sitePermissions.onSessionClosed(handle)
             pageTranslator.forget(tabId)
+            readerView.forget(tabId, handle.listener)
             handle.close()
             onSessionClosed?.invoke(handle.session)
         }

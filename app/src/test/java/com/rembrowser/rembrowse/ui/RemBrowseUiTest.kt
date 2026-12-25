@@ -512,6 +512,7 @@ class RemBrowseUiTest {
         launch()
 
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
         composeRule.onNodeWithTag("menu_print").performScrollTo().assertIsEnabled().performClick()
 
         assertEquals(1, engine.sessions.getValue(tabId).printCount)
@@ -524,6 +525,7 @@ class RemBrowseUiTest {
         composeRule.onNodeWithTag("new_tab_page").assertIsDisplayed()
 
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
         composeRule.onNodeWithTag("menu_print").performScrollTo().assertIsNotEnabled().performClick()
 
         assertEquals(0, engine.sessions.values.sumOf { it.printCount })

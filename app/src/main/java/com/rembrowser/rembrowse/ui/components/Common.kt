@@ -760,6 +760,29 @@ private val MinMenuRoomBelow = 144.dp
 internal fun menuRoomBelow(frameHeight: Dp, anchorBottom: Dp, offsetY: Dp): Dp? =
     (frameHeight - anchorBottom - offsetY - MenuWindowMargin).takeIf { it >= MinMenuRoomBelow }
 
+/** From the top of one row in a menu to the top of the next, and the space above the first and below the last. */
+private val MenuRowPitch = 48.dp
+private val MenuEndPadding = 8.dp
+
+/**
+ * The height for a menu that is longer than its [room]: a little less, so that it ends in the
+ * middle of a row. One that ended between two rows looked complete, with Settings out of sight
+ * below. Dividers and rows of two lines shift this by a little; the row is still cut.
+ */
+internal fun menuHeightThroughARow(room: Dp): Dp {
+    val shown = MenuRowPitch * 0.55f
+    val ofLastRow = ((room - MenuEndPadding * 2).value % MenuRowPitch.value).dp
+    return room - ofLastRow + shown - (if (ofLastRow < shown) MenuRowPitch else 0.dp)
+}
+
+/** At most [room] tall, and when the menu is longer than that, ending in the middle of a row. */
+private fun Modifier.menuHeightWithin(room: Dp): Modifier = layout { measurable, constraints ->
+    val whole = measurable.maxIntrinsicHeight(constraints.maxWidth)
+    val most = minOf(constraints.maxHeight, (if (whole <= room.roundToPx()) room else menuHeightThroughARow(room)).roundToPx())
+    val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, most), maxHeight = most))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
 /** [menuRoomBelow] for a menu opened [offsetY] below [anchor]; null while the anchor is not laid out. */
 @Composable
 private fun menuRoomBelow(anchor: MenuAnchor, offsetY: Dp): Dp? {
@@ -819,7 +842,7 @@ fun RemDropdownMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier
             .widthIn(min = 220.dp)
-            .then(if (roomBelow != null) Modifier.heightIn(max = roomBelow) else Modifier),
+            .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow) else Modifier),
         offset = offset,
         properties = properties,
         shape = MaterialTheme.shapes.medium,

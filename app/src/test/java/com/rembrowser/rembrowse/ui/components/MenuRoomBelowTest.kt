@@ -30,26 +30,35 @@ class MenuRoomBelowTest {
     val composeRule = createComposeRule()
 
     /**
-     * The More menu at 100% with a keyboard attached (so with Keyboard shortcuts): 14 rows of
-     * Material 3 Expressive's 44dp, its two dividers and its padding, 690dp as LargeFontMenuUiTest
-     * lays it out with the device's text measurement.
+     * The More menu at 100% with a keyboard attached (so with Keyboard shortcuts), as
+     * LargeFontMenuUiTest measures it: 718dp from the first row to the last, 2dp around them and
+     * 8dp of padding at each end.
      */
-    private val moreMenuAt100 = 690.dp
+    private val moreMenuAt100 = 738.dp
 
     /** The More button's foot with the toolbar at the top of the window, 50dp down; 4dp to the menu. */
     private val moreButtonFoot = 50.dp
     private val offset = 4.dp
 
     @Test
-    fun aLaptopsFullHeightWindow_leavesTheMoreMenuWhole_withoutScrolling() {
-        // A 1280x800dp screen, the window as tall as the screen
-        val room = menuRoomBelow(frameHeight = 800.dp, anchorBottom = moreButtonFoot, offsetY = offset)
+    fun aTallWindow_leavesTheMoreMenuWhole_withoutScrolling() {
+        val room = menuRoomBelow(frameHeight = 900.dp, anchorBottom = moreButtonFoot, offsetY = offset)
         assertNotNull(room)
         assertTrue("$room of room for $moreMenuAt100", room!! >= moreMenuAt100)
-        // Whole down to a visible frame of 792dp: the button's foot, the offset, Material's 48dp
+        // Whole down to a visible frame of 840dp: the button's foot, the offset, Material's 48dp
         // margin and the menu
-        assertTrue(menuRoomBelow(792.dp, moreButtonFoot, offset)!! >= moreMenuAt100)
-        assertTrue(menuRoomBelow(791.dp, moreButtonFoot, offset)!! < moreMenuAt100)
+        assertTrue(menuRoomBelow(840.dp, moreButtonFoot, offset)!! >= moreMenuAt100)
+        assertTrue(menuRoomBelow(839.dp, moreButtonFoot, offset)!! < moreMenuAt100)
+    }
+
+    @Test
+    fun aMenuLongerThanItsRoom_endsInTheMiddleOfARow() {
+        for (room in 144..900) {
+            val height = menuHeightThroughARow(room.dp)
+            assertTrue("$height in $room", height <= room.dp && height > (room - 48).dp)
+            // Less the padding at both ends, whole rows and a bit more than half of one
+            assertEquals(26.4f, (height.value - 16f) % 48f, 0.01f)
+        }
     }
 
     @Test

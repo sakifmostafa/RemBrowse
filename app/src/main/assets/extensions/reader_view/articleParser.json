@@ -1,0 +1,18 @@
+[
+  {
+    "namespace": "articleParser",
+    "description": "The engine's own article extractor.",
+    "functions": [
+      {
+        "name": "parse",
+        "type": "function",
+        "description": "Finds the article in a page, or gives null when there is none.",
+        "async": true,
+        "parameters": [
+          { "name": "url", "type": "string", "description": "The address the page's links are relative to." },
+          { "name": "html", "type": "string", "description": "The page, serialised as XML." }
+        ]
+      }
+    ]
+  }
+]

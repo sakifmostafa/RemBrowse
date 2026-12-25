@@ -14,6 +14,10 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PersistedBrowserState
+import com.rembrowser.rembrowse.model.ReaderFont
+import com.rembrowser.rembrowse.model.ReaderStyle
+import com.rembrowser.rembrowse.model.ReaderTheme
+import com.rembrowser.rembrowse.model.ReaderWidth
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.model.SplitRatios
@@ -259,6 +263,37 @@ class BrowserStorageRobolectricTest {
         )
         assertEquals("https://example.com/start", repository.loadState().settings.customHomePageUrl)
         assertEquals(BrowserTab.NEW_TAB_URL, repository.loadState().settings.homePageUrl)
+    }
+
+    @Test
+    fun readerStyle_isSaved_andAPartThatMakesNoSenseIsTheUsualOne() {
+        saveRawSettings("""{"accent":"GREEN"}""")
+        assertEquals("Saved by an older version", ReaderStyle(), repository.loadState().settings.reader)
+
+        val chosen = ReaderStyle(24, ReaderFont.SANS, ReaderWidth.WIDE, ReaderTheme.SEPIA)
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(reader = chosen)))
+        assertEquals(chosen, repository.loadState().settings.reader)
+
+        saveRawSettings("""{"reader":{"size":900,"font":"COMIC","theme":"DARK"}}""")
+        assertEquals(ReaderStyle(theme = ReaderTheme.DARK), repository.loadState().settings.reader)
+    }
+
+    @Test
+    fun zoom_isSavedInTheOrderTheSitesWereSet_andLevelsThereAreNotAreDropped() {
+        saveRawSettings("""{"accent":"GREEN"}""")
+        assertEquals("Saved by an older version", 100, repository.loadState().settings.pageZoom)
+        assertEquals(emptyMap<String, Int>(), repository.loadState().settings.siteZoom)
+
+        val sites = linkedMapOf("z.example" to 150, "a.example" to 80)
+        repository.saveState(PersistedBrowserState(settings = BrowserSettings(pageZoom = 110, siteZoom = sites)))
+        val restored = repository.loadState().settings
+        assertEquals(110, restored.pageZoom)
+        assertEquals(sites.toList(), restored.siteZoom.toList())
+
+        saveRawSettings("""{"pageZoom":7,"siteZoom":[{"site":"a.example","percent":9000},{"percent":80},"x",{"site":"b.example","percent":80}]}""")
+        val odd = repository.loadState().settings
+        assertEquals(100, odd.pageZoom)
+        assertEquals(mapOf("b.example" to 80), odd.siteZoom)
     }
 
     @Test

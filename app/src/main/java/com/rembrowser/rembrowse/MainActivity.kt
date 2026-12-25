@@ -116,6 +116,7 @@ import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
@@ -210,6 +211,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val terminal: TerminalViewModel
     val sync: SyncViewModel
     val translation: TranslationViewModel
+    val readingList = ReadingListViewModel((application as RemBrowseApplication).readingListStore)
 
     /**
      * The upload request the system file picker is open for. Kept here, not in the activity, so
@@ -696,6 +698,7 @@ class MainActivity : ComponentActivity() {
                             terminalViewModel = holder.terminal,
                             syncViewModel = holder.sync,
                             translationViewModel = holder.translation,
+                            readingListViewModel = holder.readingList,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },
@@ -992,7 +995,7 @@ class MainActivity : ComponentActivity() {
      */
     private var browserKeys: BrowserKeys? = null
     private val keys: BrowserKeys
-        get() = browserKeys ?: BrowserKeys(holder.browser, chrome).also { browserKeys = it }
+        get() = browserKeys ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText).also { browserKeys = it }
 
     @VisibleForTesting
     internal fun useKeys(keys: BrowserKeys) {

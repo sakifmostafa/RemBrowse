@@ -47,7 +47,15 @@ enum class BrowserShortcut {
     PRINT,
 
     /** Take a screenshot of part of the window (Ctrl+Alt+S, also in a terminal). */
-    SCREENSHOT
+    SCREENSHOT,
+
+    /** The page larger or smaller, or back to the usual size; in a terminal, its text. */
+    ZOOM_IN,
+    ZOOM_OUT,
+    ZOOM_RESET,
+
+    /** The article alone, or its page again (F9, or Ctrl+Alt+R as many laptops have no F keys). */
+    READER_VIEW
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -149,6 +157,10 @@ object KeyboardShortcuts {
         "Page" to listOf(
             ShortcutHelp("Find in page", KeyEvent.KEYCODE_F, shortcut = BrowserShortcut.FIND_IN_PAGE),
             ShortcutHelp("Print", KeyEvent.KEYCODE_P, shortcut = BrowserShortcut.PRINT),
+            ShortcutHelp("Zoom in", KeyEvent.KEYCODE_EQUALS, shortcut = BrowserShortcut.ZOOM_IN),
+            ShortcutHelp("Zoom out", KeyEvent.KEYCODE_MINUS, shortcut = BrowserShortcut.ZOOM_OUT),
+            ShortcutHelp("Reset zoom", KeyEvent.KEYCODE_0, shortcut = BrowserShortcut.ZOOM_RESET),
+            ShortcutHelp("Reader view", KeyEvent.KEYCODE_R, alt = true, shortcut = BrowserShortcut.READER_VIEW),
             ShortcutHelp("Bookmark this page", KeyEvent.KEYCODE_D, shortcut = BrowserShortcut.TOGGLE_BOOKMARK),
             ShortcutHelp("Take screenshot", KeyEvent.KEYCODE_S, alt = true, shortcut = BrowserShortcut.SCREENSHOT)
         ),
@@ -238,11 +250,13 @@ object KeyboardShortcuts {
      * the address bar, find, Go to address, the palette, Settings, another tab, a layout), so it
      * lands where it would with the rail closed: left open, the rail would keep the keyboard
      * while a new tab or the find bar opened under the dimmed page. Closing the tab and
-     * bookmarking the page change what the rail itself shows, and a screenshot takes the window
-     * as it is, so those leave it open, as closing a tab from the rail does.
+     * bookmarking the page change what the rail itself shows, a screenshot takes the window
+     * as it is, and zooming moves nothing, so those leave it open, as closing a tab from the rail
+     * does.
      */
     fun closesTabRail(shortcut: BrowserShortcut): Boolean = when (shortcut) {
-        BrowserShortcut.CLOSE_TAB, BrowserShortcut.TOGGLE_BOOKMARK, BrowserShortcut.SCREENSHOT -> false
+        BrowserShortcut.CLOSE_TAB, BrowserShortcut.TOGGLE_BOOKMARK, BrowserShortcut.SCREENSHOT,
+        BrowserShortcut.ZOOM_IN, BrowserShortcut.ZOOM_OUT, BrowserShortcut.ZOOM_RESET -> false
         else -> true
     }
 
@@ -287,11 +301,15 @@ object KeyboardShortcuts {
         if (keyCode == KeyEvent.KEYCODE_FORWARD && !ctrl && !shift && !alt) return BrowserShortcut.FORWARD
         // The same keys everywhere, a terminal included: a shell has no use for Ctrl+Alt+S
         if (isScreenshot(keyCode, ctrl, shift, alt)) return BrowserShortcut.SCREENSHOT
+        if (ctrl && !alt) zoomKey(keyCode, shift)?.let { return it }
         if (inTerminal) return resolveInTerminal(keyCode, ctrl, shift, alt)
 
         if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F5) {
             return BrowserShortcut.RELOAD
         }
+
+        if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F9) return BrowserShortcut.READER_VIEW
+        if (ctrl && alt && !shift && keyCode == KeyEvent.KEYCODE_R) return BrowserShortcut.READER_VIEW
 
         if (!ctrl && !alt && keyCode == KeyEvent.KEYCODE_F3) {
             return if (shift) BrowserShortcut.FIND_PREVIOUS else BrowserShortcut.FIND_NEXT
@@ -345,6 +363,18 @@ object KeyboardShortcuts {
             KeyEvent.KEYCODE_5 -> BrowserShortcut.LAYOUT_ONE_AND_TWO
             else -> null
         }
+    }
+
+    /**
+     * The zoom keys, the same everywhere: a terminal's text has a size too. Plus is Shift with =
+     * on many keyboards, so either will do. Minus and 0 only without Shift: a shell undoes with
+     * Ctrl+Shift+Minus (Ctrl+_).
+     */
+    private fun zoomKey(keyCode: Int, shift: Boolean): BrowserShortcut? = when (keyCode) {
+        KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> BrowserShortcut.ZOOM_IN
+        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> BrowserShortcut.ZOOM_OUT.takeUnless { shift }
+        KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> BrowserShortcut.ZOOM_RESET.takeUnless { shift }
+        else -> null
     }
 
     private fun isScreenshot(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): Boolean =

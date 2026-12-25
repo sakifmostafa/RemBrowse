@@ -22,7 +22,8 @@ class PageContextMenuTest {
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.COPY_LINK_TEXT,
-                    PageMenuAction.SHARE_LINK
+                    PageMenuAction.SHARE_LINK,
+                    PageMenuAction.READ_LINK_LATER
                 )
             ),
             actions(menu)
@@ -47,7 +48,8 @@ class PageContextMenuTest {
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
                     PageMenuAction.COPY_LINK,
-                    PageMenuAction.SHARE_LINK
+                    PageMenuAction.SHARE_LINK,
+                    PageMenuAction.READ_LINK_LATER
                 )
             ),
             actions(menu, canSplit = false)
@@ -69,7 +71,8 @@ class PageContextMenuTest {
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
-                    PageMenuAction.SHARE_LINK
+                    PageMenuAction.SHARE_LINK,
+                    PageMenuAction.READ_LINK_LATER
                 ),
                 listOf(
                     PageMenuAction.OPEN_MEDIA_IN_NEW_TAB,

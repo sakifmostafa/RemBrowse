@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "RemBrowse reader view",
+  "description": "Part of RemBrowse: tells RemBrowse which pages are articles, and shows the article alone, in the page's own place, when RemBrowse asks for it.",
+  "version": "1.1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "reader-view@rembrowse"
+    }
+  },
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["readability-readerable.js", "sanitize.js", "style.js", "reader.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "experiment_apis": {
+    "articleParser": {
+      "schema": "articleParser.json",
+      "child": {
+        "scopes": ["addon_child"],
+        "script": "articleParser.js",
+        "paths": [["articleParser"]]
+      }
+    }
+  }
+}

@@ -202,6 +202,7 @@ class SyncUiTest {
     fun thePageInFrontIsSentFromTheMoreMenu() {
         launch(on = true)
         composeRule.onNodeWithTag("more_button").performClick()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
         composeRule.onNodeWithTag("menu_send_to_device").performScrollTo()
         picture("menu")
         composeRule.onNodeWithTag("menu_send_to_device").performClick()
@@ -236,8 +237,9 @@ class SyncUiTest {
     fun withoutOtherDevicesTheMenuIsAsBefore() {
         launch(on = false)
         composeRule.onNodeWithTag("more_button").performClick()
-        composeRule.onNodeWithTag("menu_send_to_device").assertDoesNotExist()
         composeRule.onNodeWithTag("menu_other_devices").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo().performClick()
+        composeRule.onNodeWithTag("menu_send_to_device").assertDoesNotExist()
     }
 
     @Test

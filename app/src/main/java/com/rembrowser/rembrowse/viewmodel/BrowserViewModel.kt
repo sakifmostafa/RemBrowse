@@ -38,12 +38,15 @@ import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.PageRendering
+import com.rembrowser.rembrowse.model.PageZoom
 import com.rembrowser.rembrowse.model.PageAddress
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.PermissionRequest
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.PrintPreview
+import com.rembrowser.rembrowse.model.ReaderState
+import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SiteDataNotice
@@ -65,6 +68,8 @@ import com.rembrowser.rembrowse.model.canBeReopened
 import com.rembrowser.rembrowse.model.hasPrivateTabs
 import com.rembrowser.rembrowse.model.standInFor
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
+import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.zoomed
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -185,6 +190,11 @@ class BrowserViewModel(
 
     /** The tab whose video is in the picture-in-picture window, which is then all of RemBrowse on screen. */
     private var pictureInPictureTabId: String? = null
+
+    /** Counts the times the reader found no article after all; null once the note about it is gone. */
+    private val _readerFailure = MutableStateFlow<Long?>(null)
+    val readerFailure: StateFlow<Long?> = _readerFailure.asStateFlow()
+    private var readerFailureSerial = 0L
 
     /** When the print screen last closed (null: never), so a page cannot reopen it at once. */
     private var printPreviewClosedAt: Long? = null
@@ -396,6 +406,17 @@ class BrowserViewModel(
             }
         }
 
+        override fun onZoomRequested(tabId: String, change: ZoomChange) {
+            // Only a page on screen can have the pointer over it
+            if (_uiState.value.paneIndexOf(tabId) >= 0) zoomPage(change, tabId)
+        }
+
+        override fun onReaderChanged(tabId: String, state: ReaderState) = setReaderState(tabId, state)
+
+        override fun onReaderFailed(tabId: String) {
+            if (_uiState.value.paneIndexOf(tabId) >= 0) _readerFailure.value = ++readerFailureSerial
+        }
+
         override fun onSiteIconsDeclared(tabId: String, pageUrl: String, icons: List<DeclaredSiteIcon>) {
             val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
             // Which sites a private tab was on is nobody's to know once it has closed
@@ -531,6 +552,8 @@ class BrowserViewModel(
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
         engine.setHttpsOnly(persisted.settings.httpsOnly)
         engine.onTabsRestored(validTabIds)
+        // Before the first page: it loads at its zoom
+        engine.setPageZoom(persisted.settings.pageZoom, persisted.settings.siteZoom)
         _uiState.value = BrowserUiState(
             layout = layout,
             splitRatios = persisted.splitRatios.clamped().following(layout),
@@ -835,7 +858,10 @@ class BrowserViewModel(
             layout,
             tabs = remainingTabs
         )
-        if (closedTab.isPrivate && !_uiState.value.hasPrivateTabs) onPrivateTabsClosed?.invoke()
+        if (closedTab.isPrivate && !_uiState.value.hasPrivateTabs) {
+            forgetPrivateZoom()
+            onPrivateTabsClosed?.invoke()
+        }
     }
 
     private fun rememberClosedTab(tab: BrowserTab, index: Int) {
@@ -1150,10 +1176,11 @@ class BrowserViewModel(
                 openFindInPage()
             }
             PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
-            // Copying happens in the UI, which has the clipboard; so do sharing, saving and the
-            // screenshot overlay
+            // Copying happens in the UI, which has the clipboard; so do sharing, saving, the
+            // screenshot overlay and the reading list
             PageMenuAction.SCREENSHOT,
             PageMenuAction.SHARE_LINK,
+            PageMenuAction.READ_LINK_LATER,
             PageMenuAction.SAVE_MEDIA,
             PageMenuAction.PICTURE_IN_PICTURE,
             PageMenuAction.COPY_LINK,
@@ -1329,8 +1356,15 @@ class BrowserViewModel(
      * [BACK_ANSWER_WAIT_MS] holds Back up no longer: the next press goes back without asking it.
      * The toolbar's arrow, `Alt+Left`, the page menu and the touchpad's swipe go back at once, as
      * on a desktop.
+     *
+     * With the reader open, each of them closes it, and the page it covers is not asked.
      */
     fun goBack(paneIndex: Int = _uiState.value.activePaneIndex, pageFirst: Boolean = false) {
+        val shown = _uiState.value.tabForPane(paneIndex)
+        if (shown?.showsReader == true) {
+            closeReader(shown.id)
+            return
+        }
         if (pageFirst) {
             offerBackToPage(paneIndex)
             return
@@ -1860,6 +1894,79 @@ class BrowserViewModel(
     fun setKeepHistory(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(keepHistory = enabled)) }
         persistCurrentState()
+    }
+
+    /**
+     * Zooms the page in [tabId], and with it every page of its site, now and later. The site keeps
+     * that zoom until it is set back to the one for all sites ([ZoomChange.RESET], or by stepping
+     * there); then it follows that one again.
+     */
+    fun zoomPage(change: ZoomChange, tabId: String? = _uiState.value.activeTabId) {
+        val state = _uiState.value
+        val tab = state.tabs.firstOrNull { it.id == tabId }?.takeIf { it.isWebPage } ?: return
+        showZoom(state.zoomed(change, tab.url, tab.isPrivate) ?: return)
+    }
+
+    /** The zoom of the private tabs goes with the last of them. */
+    fun forgetPrivateZoom() {
+        val state = _uiState.value
+        if (state.privateZoom.isNotEmpty()) showZoom(state.copy(privateZoom = emptyMap()))
+    }
+
+    /** Shows the article in the active tab alone, or its page again; nothing on a page that isn't one. */
+    fun toggleReader() {
+        val tab = _uiState.value.activeTab ?: return
+        when (tab.reader) {
+            ReaderState.NONE -> Unit
+            ReaderState.AVAILABLE -> engine.openReader(tab.id, _uiState.value.settings.reader)
+            ReaderState.OPENING, ReaderState.OPEN -> closeReader(tab.id)
+        }
+    }
+
+    fun closeReader(tabId: String) {
+        engine.closeReader(tabId)
+        // At once, so a second Back goes back in the page; the page says the same a moment later
+        setReaderState(tabId, ReaderState.AVAILABLE)
+    }
+
+    private fun setReaderState(tabId: String, reader: ReaderState) {
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { if (it.id == tabId) it.copy(reader = reader) else it })
+        }
+    }
+
+    /** How the reader shows articles from now on, those open included. */
+    fun setReaderStyle(style: ReaderStyle) {
+        _uiState.update { it.copy(settings = it.settings.copy(reader = style)) }
+        engine.setReaderStyle(style)
+        persistCurrentState()
+    }
+
+    fun dismissReaderFailure() {
+        _readerFailure.value = null
+    }
+
+    /** The zoom for every site without one of its own. A site already at it stops having its own. */
+    fun setDefaultPageZoom(percent: Int) {
+        val level = PageZoom.levelOrNull(percent) ?: return
+        val state = _uiState.value
+        val sites = state.settings.siteZoom.filterValues { it != level }
+        showZoom(state.copy(settings = state.settings.copy(pageZoom = level, siteZoom = sites)))
+    }
+
+    /** Every site goes back to the zoom for all sites. */
+    fun forgetSiteZoom() {
+        val state = _uiState.value
+        showZoom(state.copy(settings = state.settings.copy(siteZoom = emptyMap()), privateZoom = emptyMap()))
+    }
+
+    /** Shows pages at the levels in [changed], and saves them unless only the private tabs' differ. */
+    private fun showZoom(changed: BrowserUiState) {
+        val settings = changed.settings
+        val saved = _uiState.value.settings
+        _uiState.update { it.copy(settings = settings, privateZoom = changed.privateZoom) }
+        engine.setPageZoom(settings.pageZoom, settings.siteZoom, changed.privateZoom)
+        if (settings != saved) persistCurrentState()
     }
 
     /** Changes how pages reach the screen. Pages on screen are shown the new way at once. */

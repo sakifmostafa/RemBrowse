@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -27,11 +28,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -59,6 +64,7 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -129,7 +135,10 @@ import com.rembrowser.rembrowse.model.ClearableSite
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.InstalledExtension
 import com.rembrowser.rembrowse.model.LayoutMode
+import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
+import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.util.UrlResolver
@@ -211,6 +220,14 @@ fun BrowserTopBar(
      * the one the menu showed.
      */
     onClearSiteData: (tabId: String, site: ClearableSite) -> Unit = { _, _ -> },
+    /** The active page larger or smaller, from the menu's zoom row. */
+    onZoom: (ZoomChange) -> Unit = {},
+    /** Shows the active page's article alone, or the page again; offered on articles. */
+    onToggleReader: () -> Unit = {},
+    /** Whether the active page is in the reading list, for the menu's row. */
+    inReadingList: Boolean = false,
+    /** Puts the active page in the reading list, or takes it out; null when there is no page to save. */
+    onToggleReadingList: (() -> Unit)? = null,
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -272,6 +289,13 @@ fun BrowserTopBar(
             if (uiState.settings.showHomeButton) HomeButton(onHome = onHome)
         }
 
+        val reader = activeTab?.takeIf { it.isWebPage && !uiState.isAddressBarFocused }?.reader ?: ReaderState.NONE
+        // On a phone there is room for one button beside the site's name: the page has to be understood
+        // first, and Reader view is in the menu too
+        val showReader = reader != ReaderState.NONE && !(compact && translateButton != TranslateButton.HIDDEN)
+        // The reader's button lies over the address bar's end, not in it: the bar's rounded shape
+        // is lower than a finger needs
+        Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
         AddressPill(
             onCopyCleanLink = onCopyCleanLink,
             activeTab = activeTab,
@@ -291,10 +315,11 @@ fun BrowserTopBar(
             onSelectTab = onSelectTab,
             translateButton = translateButton,
             onTranslate = onTranslate ?: {},
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 4.dp)
+            endRoom = if (showReader) ReaderButtonRoom else 0.dp,
+            modifier = Modifier.fillMaxWidth()
         )
+            if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
+        }
 
         val bookmarked = uiState.isActiveTabBookmarked
         if (compact) {
@@ -342,6 +367,12 @@ fun BrowserTopBar(
                 onOpenHistory = onOpenHistory,
                 onFindInPage = onFindInPage,
                 onPrint = onPrint,
+                zoomPercent = activeTab?.takeIf { it.isWebPage }?.let { uiState.zoomOf(it.url, it.isPrivate) } ?: uiState.settings.pageZoom,
+                onZoom = onZoom,
+                reader = activeTab?.takeIf { it.isWebPage }?.reader ?: ReaderState.NONE,
+                onToggleReader = onToggleReader,
+                inReadingList = inReadingList,
+                onToggleReadingList = onToggleReadingList,
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
@@ -479,7 +510,9 @@ private fun AddressPill(
     onSelectTab: (String) -> Unit = {},
     translateButton: TranslateButton = TranslateButton.HIDDEN,
     onTranslate: () -> Unit = {},
-    onCopyCleanLink: (() -> Unit)?
+    onCopyCleanLink: (() -> Unit)?,
+    /** Kept free at the end, for a button lying there. */
+    endRoom: Dp = 0.dp
 ) {
     val colors = MaterialTheme.colorScheme
     // Out of the way while an address is typed
@@ -620,7 +653,7 @@ private fun AddressPill(
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
-            .padding(start = AddressPillPadding, end = if (showTranslate) 0.dp else AddressPillPadding),
+            .padding(start = AddressPillPadding, end = if (showTranslate) endRoom else maxOf(AddressPillPadding, endRoom)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // On a phone the sign alone, closer to its neighbours: the room is the site's name's, which
@@ -810,6 +843,9 @@ private fun AddressPill(
 /** Space inside the address bar's ends, before its icon and after its text. */
 private val AddressPillPadding = 14.dp
 
+/** The room the reader's button takes at the address bar's end. */
+private val ReaderButtonRoom = 48.dp
+
 /** How far apart two clicks may be and still be a double click; Compose's own figure for text. */
 private val DoubleClickSlop = 50.dp
 
@@ -993,6 +1029,12 @@ private fun MoreMenu(
     onOpenHistory: () -> Unit,
     onFindInPage: () -> Unit,
     onPrint: () -> Unit,
+    zoomPercent: Int,
+    onZoom: (ZoomChange) -> Unit,
+    reader: ReaderState,
+    onToggleReader: () -> Unit,
+    inReadingList: Boolean,
+    onToggleReadingList: (() -> Unit)?,
     onShare: (() -> Unit)?,
     onCopyCleanLink: (() -> Unit)?,
     onSendToDevice: (() -> Unit)?,
@@ -1023,6 +1065,114 @@ private fun MoreMenu(
     }
 
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, anchor = anchor) {
+        // What can be done with the page in front, but for finding, zooming and reading, takes the
+        // menu's place when asked for, so that the menu stays short enough to look over. Kept here,
+        // inside the menu, so that it opens at its start again and doesn't change while it closes.
+        var showPageTools by remember { mutableStateOf(false) }
+        var cameBack by remember { mutableStateOf(false) }
+        if (showPageTools) {
+            val backFocus = remember { FocusRequester() }
+            // The row that was selected is gone, and the keyboard with it
+            LaunchedEffect(Unit) { backFocus.requestFocus() }
+            RemMenuItem(
+                text = { Text("Page tools") },
+                leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ArrowBack) },
+                onClick = {
+                    showPageTools = false
+                    cameBack = true
+                },
+                modifier = Modifier
+                    .focusRequester(backFocus)
+                    .semantics { contentDescription = "Page tools, back to the menu" }
+                    .testTag("menu_page_tools_back")
+            )
+            divider()
+            RemMenuItem(
+                text = { Text(if (inReadingList) "Remove from reading list" else "Add to reading list") },
+                leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.MenuBook) },
+                enabled = onToggleReadingList != null,
+                onClick = run { onToggleReadingList?.invoke() },
+                modifier = Modifier.testTag("menu_reading_list")
+            )
+            if (onTranslate != null) {
+                RemMenuItem(
+                    text = {
+                        Column {
+                            Text("Translate page…")
+                            if (translateUnavailable != null) {
+                                // Not dimmed with the row: it is there to be read
+                                Text(
+                                    text = translateUnavailable,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Translate) },
+                    enabled = translateUnavailable == null,
+                    onClick = run(onTranslate),
+                    modifier = Modifier.testTag("menu_translate")
+                )
+            }
+            if (!compact) {
+                RemMenuItem(
+                    text = { Text("Share page…") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Share) },
+                    enabled = onShare != null,
+                    onClick = run { onShare?.invoke() },
+                    modifier = Modifier.testTag("menu_share")
+                )
+            }
+            if (onCopyCleanLink != null) {
+                RemMenuItem(
+                    text = { Text("Copy clean link") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Link) },
+                    onClick = run(onCopyCleanLink),
+                    modifier = Modifier.testTag("menu_copy_clean_link")
+                )
+            }
+            if (onSendToDevice != null) {
+                RemMenuItem(
+                    text = { Text("Send to your device…") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Devices) },
+                    onClick = run(onSendToDevice),
+                    modifier = Modifier.testTag("menu_send_to_device")
+                )
+            }
+            divider()
+            RemMenuItem(
+                text = { Text("Print…") },
+                leadingIcon = { MenuIcon(Icons.Outlined.Print) },
+                trailingIcon = hint("Ctrl+P"),
+                enabled = pageActionsEnabled,
+                onClick = run(onPrint),
+                modifier = Modifier.testTag("menu_print")
+            )
+            // Anything in the window can be taken, so it is never greyed out
+            RemMenuItem(
+                text = { Text("Take screenshot") },
+                leadingIcon = { MenuIcon(Icons.Outlined.ScreenshotMonitor) },
+                trailingIcon = hint("Ctrl+Alt+S"),
+                onClick = run(onTakeScreenshot),
+                modifier = Modifier.testTag("menu_screenshot")
+            )
+            divider()
+            // On or off for this tab: ticked and filled while on
+            RemCheckableMenuItem(
+                text = { Text("Desktop site") },
+                checked = desktopMode,
+                onCheckedChange = { run(onToggleDesktopMode)() },
+                leadingIcon = { MenuIcon(Icons.Outlined.DesktopWindows) },
+                modifier = Modifier.testTag("menu_desktop_site")
+            )
+            // Beside Desktop site, the other thing here that is about the site open: one site only,
+            // so it needs no confirming, and the page reloads at once to show it worked
+            if (clearableSite != null) {
+                ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
+            }
+            return@RemDropdownMenu
+        }
         // What a phone's toolbar has no room for, one tap away under the thumb that opened the
         // menu, and in one row, so the rest of a long menu starts higher up
         if (compact) {
@@ -1115,67 +1265,26 @@ private fun MoreMenu(
             onClick = run(onFindInPage),
             modifier = Modifier.testTag("menu_find_in_page")
         )
+        ZoomMenuRow(percent = zoomPercent, enabled = pageActionsEnabled, onZoom = onZoom)
+        // Only on articles, as its button in the address bar
+        if (reader != ReaderState.NONE) {
+            RemCheckableMenuItem(
+                text = { Text("Reader view") },
+                checked = reader == ReaderState.OPEN,
+                onCheckedChange = { run(onToggleReader)() },
+                leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ChromeReaderMode) },
+                modifier = Modifier.testTag("menu_reader")
+            )
+        }
+        val toolsFocus = remember { FocusRequester() }
+        // Where the keyboard was before
+        if (cameBack) LaunchedEffect(Unit) { toolsFocus.requestFocus() }
         RemMenuItem(
-            text = { Text("Print…") },
-            leadingIcon = { MenuIcon(Icons.Outlined.Print) },
-            trailingIcon = hint("Ctrl+P"),
-            enabled = pageActionsEnabled,
-            onClick = run(onPrint),
-            modifier = Modifier.testTag("menu_print")
-        )
-        if (onTranslate != null) {
-            RemMenuItem(
-                text = {
-                    Column {
-                        Text("Translate page…")
-                        if (translateUnavailable != null) {
-                            // Not dimmed with the row: it is there to be read
-                            Text(
-                                text = translateUnavailable,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                leadingIcon = { MenuIcon(Icons.Outlined.Translate) },
-                enabled = translateUnavailable == null,
-                onClick = run(onTranslate),
-                modifier = Modifier.testTag("menu_translate")
-            )
-        }
-        if (!compact) {
-            RemMenuItem(
-                text = { Text("Share page…") },
-                leadingIcon = { MenuIcon(Icons.Outlined.Share) },
-                enabled = onShare != null,
-                onClick = run { onShare?.invoke() },
-                modifier = Modifier.testTag("menu_share")
-            )
-        }
-        if (onCopyCleanLink != null) {
-            RemMenuItem(
-                text = { Text("Copy clean link") },
-                leadingIcon = { MenuIcon(Icons.Outlined.Link) },
-                onClick = run(onCopyCleanLink),
-                modifier = Modifier.testTag("menu_copy_clean_link")
-            )
-        }
-        if (onSendToDevice != null) {
-            RemMenuItem(
-                text = { Text("Send to your device…") },
-                leadingIcon = { MenuIcon(Icons.Outlined.Devices) },
-                onClick = run(onSendToDevice),
-                modifier = Modifier.testTag("menu_send_to_device")
-            )
-        }
-        // Anything in the window can be taken, so it is never greyed out
-        RemMenuItem(
-            text = { Text("Take screenshot") },
-            leadingIcon = { MenuIcon(Icons.Outlined.ScreenshotMonitor) },
-            trailingIcon = hint("Ctrl+Alt+S"),
-            onClick = run(onTakeScreenshot),
-            modifier = Modifier.testTag("menu_screenshot")
+            text = { Text("Page tools") },
+            leadingIcon = { MenuIcon(Icons.Outlined.Build) },
+            trailingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.KeyboardArrowRight) },
+            onClick = { showPageTools = true },
+            modifier = Modifier.focusRequester(toolsFocus).testTag("menu_page_tools")
         )
         if (compact) {
             RemMenuItem(
@@ -1232,19 +1341,6 @@ private fun MoreMenu(
             }
         }
         divider()
-        // On or off for this tab: ticked and filled while on
-        RemCheckableMenuItem(
-            text = { Text("Desktop site") },
-            checked = desktopMode,
-            onCheckedChange = { run(onToggleDesktopMode)() },
-            leadingIcon = { MenuIcon(Icons.Outlined.DesktopWindows) },
-            modifier = Modifier.testTag("menu_desktop_site")
-        )
-        // Beside Desktop site, the other thing here that is about the site open: one site only,
-        // so it needs no confirming, and the page reloads at once to show it worked
-        if (clearableSite != null) {
-            ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
-        }
         if (hasKeyboard) {
             RemMenuItem(
                 text = { Text("Keyboard shortcuts") },
@@ -1260,6 +1356,35 @@ private fun MoreMenu(
             onClick = run(onOpenSettings),
             modifier = Modifier.testTag("menu_settings")
         )
+    }
+}
+
+/** More → "Zoom  −  100%  +". Not a row to click: its buttons are, and the menu stays open for them. */
+@Composable
+private fun ZoomMenuRow(percent: Int, enabled: Boolean, onZoom: (ZoomChange) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val alpha = if (enabled) 1f else 0.38f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp, end = 4.dp)
+            .testTag("menu_zoom"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.ZoomIn,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant.copy(alpha = alpha),
+            modifier = Modifier.size(RemDimens.IconSize)
+        )
+        Text(
+            text = "Zoom",
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurface.copy(alpha = alpha),
+            modifier = Modifier.weight(1f).padding(start = 8.dp)
+        )
+        ZoomStepper(percent = percent, onChange = onZoom, tag = "menu_zoom", enabled = enabled, showKeys = true)
     }
 }
 

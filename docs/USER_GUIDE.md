@@ -38,6 +38,8 @@ There is no keyboard shortcut for it: the usual ones (`Ctrl+B`, `Ctrl+Shift+,`) 
 
 On a phone-sized window the rail is replaced by a **tab counter** in the toolbar, and reload, bookmark, split view and the extension buttons move into the **More** menu. The toolbar is a little taller there, so the address bar is a full-size touch target.
 
+**More → Page tools** holds what you can do with the page in front, besides finding, zooming and reading: add it to the reading list, translate it, share it, copy a clean link, send it to another device, print it, take a screenshot, ask for its desktop site, or clear what its site has saved. The arrow at the top goes back to the menu.
+
 **In a desktop window** (a Googlebook, or Android's desktop windowing on a tablet), the window's header, with its minimise, maximise and close buttons, takes the toolbar's colour, so the window reads as one piece; the buttons are dark in the light theme and light in the dark theme.
 
 **Start page** — a new tab shows a clock and the date instead of loading a website. Just start typing in the address bar.
@@ -48,7 +50,7 @@ On a phone-sized window the rail is replaced by a **tab counter** in the toolbar
 
 ### Screenshots (`Ctrl+Alt+S`)
 
-`Ctrl+Alt+S`, **More → Take screenshot**, or **Take screenshot** in the command palette dims the RemBrowse window and turns the pointer into a crosshair.
+`Ctrl+Alt+S`, **More → Page tools → Take screenshot**, or **Take screenshot** in the command palette dims the RemBrowse window and turns the pointer into a crosshair.
 
 * **Drag** around any part of the window (pages, toolbar and tabs) to capture it; a label shows its size as you drag.
 * **Click** a page to capture all of it.
@@ -61,13 +63,39 @@ A long page takes a moment: a notice says the whole page is being captured, and 
 
 ### Printing (`Ctrl+P`)
 
-`Ctrl+P`, **More → Print…**, **Print…** in the page's right-click menu or the command palette, or a page's own Print button opens RemBrowse's print screen. It shows the pages as they will print, the document's name, page count and paper size, and a file name you can change.
+`Ctrl+P`, **More → Page tools → Print…**, **Print…** in the page's right-click menu or the command palette, or a page's own Print button opens RemBrowse's print screen. It shows the pages as they will print, the document's name, page count and paper size, and a file name you can change.
 
 * **Save as PDF** puts the file in Downloads straight away, listed with your other downloads.
 * **Print…** opens Android's print dialog to choose a printer.
 * **Cancel**, Esc, Back or a click outside closes the screen.
 
 A PDF form prints with what you typed into it. The buttons inside a PDF form (such as "Print Form" or "Clear Form") do nothing, because the built-in PDF viewer doesn't run the form's own scripts; use `Ctrl+P` instead. A page can't keep reopening the print screen: while it is open, and for a few seconds after it closes, a page's own print requests are ignored. Only web pages can be printed, not the start page, Settings or a terminal.
+
+### Page zoom
+
+`Ctrl + Plus` and `Ctrl + Minus` make the page larger and smaller, `Ctrl + 0` puts it back; the number pad's keys do the same, and so does `Ctrl` with the mouse wheel. Without a keyboard, use **More → Zoom**: minus, plus, and the size between them. There are eleven sizes, from 50% to 200%.
+
+The page is laid out again at the new size, so its text still fits the window. That is different from pinching on a touchscreen, which magnifies the page as it is; you can do both. RemBrowse remembers the zoom for each site and uses it on all of that site's pages, in every tab. The zoom for every other site is in **Settings → Appearance → Page zoom**, where you can also put all sites back to it. Some pages, such as maps, use `Ctrl` with the wheel themselves; there it does what the page wants.
+
+In a terminal tab, the same keys change the terminal's text size.
+
+### Reader view
+
+On a page that is an article, a small page icon appears at the end of the address bar. Click it, press `Ctrl + Alt + R` or `F9`, or use **More → Reader view**, and the article is shown alone: its title, author, text and pictures, without menus, adverts and videos.
+
+The **text** button in the corner of the page changes the text size, the font (serif or sans), the width of the text on a wide window, and the colours: light, sepia, dark, or **Auto**, which is light or dark as RemBrowse is. Your choices are kept for every article. **Back**, the **×** beside it, or the address bar's button shows the page again, where you left it.
+
+Sound and video playing on the page pause when the reader opens (a player embedded from another site may go on).
+
+The address stays the article's own, so bookmarks, history and sharing work as usual, and links, find in page, zoom, printing and screenshots work on the article. Reloading the page leaves the reader. RemBrowse goes by a quick look at the page, so now and then the button is missing on an article, or there is no article behind it; then it says so and the page stays.
+
+### Reading list
+
+**More → Page tools → Add to reading list** saves the page you are on to read later, and **Add link to reading list** in a link's menu saves the link without opening it. The command palette has both the list and **Add to reading list**.
+
+The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read; the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
+
+The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
 
 ### Address suggestions
 
@@ -99,11 +127,11 @@ A password field on a web page has an eye button at its end: select it to show w
 
 ### Clearing a site's cookies and data
 
-When a site keeps failing on something it saved, such as a "Verify you are human" check that comes back every time, clear what it stored and start again: **More → Clear cookies and site data for x.com** (the row names the site you are on). It clears that site's cookies, the data its pages stored (local storage, databases, offline files), its sign-ins and what the browser cached for it, then reloads the page, and a short note at the bottom says "Cleared cookies and site data for x.com". It covers the whole site, not just the page's address: on `www.x.com` it clears `x.com` and every address under it, such as `api.x.com`. It also clears what the site stored while embedded in other sites' pages, and what other sites stored while embedded in its pages, such as a bot check's own cookies. A site under a shared address, such as `you.github.io`, is cleared alone, without the other sites under `github.io`. You are signed out of that site. Your history, bookmarks and the site's permissions (camera, notifications and so on) stay. To clear every site at once, use **Settings → Privacy → Clear cookies and site data**. The row isn't offered on the start page, Settings or a terminal, nor on an address that is itself a shared one, such as `vercel.app` opened directly, since that would clear every site under it.
+When a site keeps failing on something it saved, such as a "Verify you are human" check that comes back every time, clear what it stored and start again: **More → Page tools → Clear cookies and site data for x.com** (the row names the site you are on). It clears that site's cookies, the data its pages stored (local storage, databases, offline files), its sign-ins and what the browser cached for it, then reloads the page, and a short note at the bottom says "Cleared cookies and site data for x.com". It covers the whole site, not just the page's address: on `www.x.com` it clears `x.com` and every address under it, such as `api.x.com`. It also clears what the site stored while embedded in other sites' pages, and what other sites stored while embedded in its pages, such as a bot check's own cookies. A site under a shared address, such as `you.github.io`, is cleared alone, without the other sites under `github.io`. You are signed out of that site. Your history, bookmarks and the site's permissions (camera, notifications and so on) stay. To clear every site at once, use **Settings → Privacy → Clear cookies and site data**. The row isn't offered on the start page, Settings or a terminal, nor on an address that is itself a shared one, such as `vercel.app` opened directly, since that would clear every site under it.
 
 ### Translating a page
 
-When a page is in a language that isn't one of your device's languages, a **translate button** appears at the end of the address bar. Nothing opens by itself. Select it, or **More → Translate page…** on any web page:
+When a page is in a language that isn't one of your device's languages, a **translate button** appears at the end of the address bar. Nothing opens by itself. Select it, or **More → Page tools → Translate page…** on any web page:
 
 1. **From** is the language RemBrowse found the page to be in, and **To** is the language you last translated into, or your device's own. Change either if you like.
 2. A line says how much has to be downloaded first. Each language's files are often 20 to 50 MB and stay on your device; between two languages other than English, both languages' files are needed. On a connection that may cost money, RemBrowse asks before this download. The very first one also brings the translator itself, about 1 MB more than the line says.
@@ -113,9 +141,9 @@ When a page is in a language that isn't one of your device's languages, a **tran
 
 If nothing on the page changes for half a minute, RemBrowse says that there seems to be nothing to translate. If the translator doesn't get going, it says that too, and should the translation come after all, it still shows. A download that takes long is mentioned and goes on; **Stop** ends the wait.
 
-**Never translate this site** and **Never offer for German** (or whichever language it is) keep the button away; Translate page… in the More menu still works. Undo either in **Settings → Translation**.
+**Never translate this site** and **Never offer for German** (or whichever language it is) keep the button away; **More → Page tools → Translate page…** still works. Undo either in **Settings → Translation**.
 
-When a page can't be translated, the row in the More menu is grey and says why: RemBrowse's own pages, PDFs and error pages can't be (with the offer turned off, a note says so when you try), and a few older processors can't run the translations at all.
+When a page can't be translated, the row under **Page tools** is grey and says why: RemBrowse's own pages, PDFs and error pages can't be (with the offer turned off, a note says so when you try), and a few older processors can't run the translations at all.
 
 **What is sent and what isn't.** Pages are translated on your device, by the browser engine. No text of a page, and no address, is sent to anyone for it. What is contacted are Mozilla's servers: for the list of languages, when you first open a web page, for a language's files, when you translate with it for the first time, and for the translator itself, with the first of them. With **Offer to translate pages** turned off, the list is only fetched when you open Translate page (or select **List languages** in Settings → Translation). Once the list is on your device, the browser engine checks it for changes about once a day, with the rest of its own data, whether the offer is on or off. **When Mozilla has improved a language you have downloaded, the engine may replace its files, or the translator, at that check: without asking, and also on a connection that may cost money.** RemBrowse can't prevent that, but a language you remove in Settings → Translation is left alone. The engine also counts translations and their languages, never text, for statistics of Mozilla's; RemBrowse keeps their sending turned off. Like any server you download from, they see your IP address, and which files you ask for.
 
@@ -136,7 +164,7 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link** and **Copy link text**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
 * **A video** also has **Picture-in-picture**, where the device can do it; see [Picture-in-picture](#picture-in-picture).
 * **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address** (and **Copy clean link** when the address carries tracking parts), **Find in page** and **Print…**.
@@ -161,7 +189,7 @@ In the bookmarks list (**More → Bookmarks**), the **⋮** button has **Import 
 
 ### Clean links
 
-Many links carry extra parts that only say where a click came from, such as `utm_source=…` or `fbclid=…`. **Copy clean link**, in the menu of a link, of the page, of the address bar and in **More**, copies the address without them. It appears only when there is something to remove. **Share page…** and **Share link…** remove them too, unless you turn that off in **Settings → Privacy**. Only known tracking parts are taken out; the rest of the address stays exactly as it was, and a signed link (such as a temporary download) is never changed.
+Many links carry extra parts that only say where a click came from, such as `utm_source=…` or `fbclid=…`. **Copy clean link**, in the menu of a link, of the page, of the address bar and in **More → Page tools**, copies the address without them. It appears only when there is something to remove. **Share page…** and **Share link…** remove them too, unless you turn that off in **Settings → Privacy**. Only known tracking parts are taken out; the rest of the address stays exactly as it was, and a signed link (such as a temporary download) is never changed.
 
 ## 4. Tabs
 
@@ -281,7 +309,7 @@ Settings are a page of their own. **More → Settings** (or `Ctrl+,`) opens them
 
 Sections are listed down the left side (across the top on a phone-sized window):
 
-* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. Last, **Page rendering**, how web pages are put on the screen:
+* **Appearance** — **Theme**: **System** (light or dark as the device is set, switching when it does; the default for new installs), **Light** or **Dark**, side by side as one row of buttons; the chosen one is filled and ticked. Then the theme colour (six choices) and **Use system colors**, which takes the colours from your wallpaper (Material You) instead; it is off by default, and the six colours are dimmed while it is on. **Page zoom** is how large pages are shown on sites you haven't zoomed yourself (see [Page zoom](#page-zoom)); once you have, a button there puts those sites back to it. Last, **Page rendering**, how web pages are put on the screen:
   * **Standard** (the default) — pages are drawn inside the window, set up once rather than again for every frame as before 0.13.3.
   * **Direct (experimental)** — pages go straight to the screen, which may scroll more smoothly still; a pane may flicker while it is resized or opens.
   * **As in 0.13.2 and earlier** — the old way, to compare against if scrolling is still not smooth, or if pages ever stay blank on the others.
@@ -296,7 +324,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
   * **Swipe the other way** — off by default, shown while swipes are on. Left goes back and right goes forward instead.
   * **Keep playing in the background** — on by default. Music and videos go on while you use other apps; see [Tabs](#4-tabs).
   * **Keep pages running in the background** — off by default. The pages on screen keep running while you use other apps, with a notification saying so; see [Tabs](#4-tabs).
-  * **Ask for desktop sites** — on by default on tablets and laptops, off on phones (a screen whose shorter side is under 600 dp). New tabs ask websites for their desktop version; turn it off to get mobile sites. On a phone updated from 0.15.0 or older it is turned off once, the first time 0.16.0 starts, since it was on there only as the old default; turn it back on and it stays on. It applies to new tabs and to tabs with no site in them yet. To change a single tab, use **More → Desktop site**, which is highlighted and ticked while that tab asks for desktop sites.
+  * **Ask for desktop sites** — on by default on tablets and laptops, off on phones (a screen whose shorter side is under 600 dp). New tabs ask websites for their desktop version; turn it off to get mobile sites. On a phone updated from 0.15.0 or older it is turned off once, the first time 0.16.0 starts, since it was on there only as the old default; turn it back on and it stays on. It applies to new tabs and to tabs with no site in them yet. To change a single tab, use **More → Page tools → Desktop site**, which is highlighted and ticked while that tab asks for desktop sites.
   * **Show tab titles** — off by default. On a wide window the tab rail is expanded, with each tab's title beside its icon, and the page moves over to make room; the rail's menu button does the same. On a narrower window the rail stays narrow, and its menu button opens it over the page for a moment. See [The expanded tab rail](#the-expanded-tab-rail).
   * **Home button** — **Show home button** (on by default) and, while it is on, **Home page**: **Start page** (the default) or **Custom address**, typed and saved with **Save**. See [The Home button](#the-home-button).
 * **Privacy**
@@ -310,7 +338,7 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
-* **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **Send to your device…** in the More menu opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
+* **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
@@ -504,6 +532,8 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `Ctrl + K` | Command palette |
 | `Ctrl + F` | Find in page (Esc closes it) |
 | `Ctrl + P` | Print or save as PDF |
+| `Ctrl + Plus` / `Ctrl + Minus` / `Ctrl + 0` | Zoom in / out / back to the usual size (also `Ctrl` + mouse wheel) |
+| `Ctrl + Alt + R` or `F9` | Reader view, on articles |
 | `Ctrl + Alt + S` | Screenshot to the clipboard (drag an area, click a page, or `P` for the whole page) |
 | `Ctrl + click` / middle click | Open a link in a background tab (`Ctrl + Shift + click`: in front) |
 | `F3` / `Shift + F3` | Next / previous match |
@@ -531,6 +561,7 @@ These work anywhere in the window, also while you are typing in a web page's tex
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
 | `Ctrl + Shift + L` / `Ctrl + Shift + G` / `Ctrl + Shift + K` | Address bar / Go to address / command palette |
 | `Ctrl + Shift + ,` / `Ctrl + Shift + \` | Settings / toggle split view |
+| `Ctrl + Plus` / `Ctrl + Minus` / `Ctrl + 0` | Larger / smaller / usual text size |
 | `Ctrl + C` (with text selected) / `Ctrl + V` | Copy / paste (`Ctrl + V` can go to the program instead, in Settings) |
 | `Ctrl + Shift + C` or `Ctrl + Insert` / `Ctrl + Shift + V` or `Shift + Insert` | Copy / paste, always |
 | `Shift + Page Up` / `Shift + Page Down` | Scroll back through earlier output |

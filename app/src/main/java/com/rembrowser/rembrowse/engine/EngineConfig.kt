@@ -24,6 +24,9 @@ import java.io.File
  * counts media that has been paused for a minute as over, and the notification would lose its Play
  * button then. `MediaPlayback` takes the controls away itself, after five minutes.
  *
+ * **Nothing over http before the user agrees** ([HTTP_BACKGROUND_REQUEST_PREF] off), on every
+ * device. It matters with secure connections only (see the preference).
+ *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
  * some the user did use (Back from a post on X left the site instead of showing the feed).
