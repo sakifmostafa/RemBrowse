@@ -78,6 +78,22 @@ class ClosedTabsTest {
         assertEquals(4, state.tabs.size)
     }
 
+    /** RemBrowse ended when a closing was half written: the tab is among the closed ones, and saved as open still. */
+    @Test
+    fun aTabOpenAtTheStart_isNotOfferedAsClosed_norListedTwiceOnceItCloses() {
+        openPages("a", "b", "c")
+        viewModel.closeTab(idOf("c"))
+        val withB = repository.storedState
+        viewModel.closeTab(idOf("b"))
+        repository.storedState = withB
+
+        val next = browser(FakeBrowserEngine())
+        assertEquals(listOf(page("a"), page("b")), next.uiState.value.tabs.map { it.url })
+        assertEquals(listOf(page("c")), next.closedTabs.value.map { it.url })
+        next.closeTab(next.uiState.value.tabs.first { it.url == page("b") }.id)
+        assertEquals(listOf(page("b"), page("c")), next.closedTabs.value.map { it.url })
+    }
+
     @Test
     fun theOnlyTab_reopened_replacesTheStartPageLeftInItsPlace() {
         openPages("a")

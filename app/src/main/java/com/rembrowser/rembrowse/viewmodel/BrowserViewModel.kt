@@ -580,6 +580,8 @@ class BrowserViewModel(
             settings = persisted.settings,
             tabGroups = if (restore) persisted.tabGroups else emptyList()
         )
+        // The app may have ended between the two writes of a closing: such a tab is open, not closed
+        updateClosedTabs { tabs -> tabs.filterNot { it.id in validTabIds } }
         // Only tabs that are on screen get a live engine session here. Background tabs are
         // restored the first time they are shown, so launching with many tabs stays cheap.
         syncSessions()

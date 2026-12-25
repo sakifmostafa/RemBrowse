@@ -503,6 +503,21 @@ class TabGroupsUiTest {
         assertRoomIsGone("The mouse stayed away")
     }
 
+    /** The mouse is next heard of over the page: it never said that it left the rail. */
+    @Test
+    fun theRoomOfAFoldedGroup_goesAfterAPressTheSystemTookAway() {
+        val at = launchAtTheEndOfALongList()
+        clickAt(at.center)
+        assertEquals(at, bounds("rail_group_w"))
+        mouse {
+            press()
+            cancel()
+        }
+        mouse { moveTo(Offset(800f, 400f)) }
+        after(ROOM_KEPT_MILLIS)
+        assertRoomIsGone("The mouse is over the page")
+    }
+
     @Test
     fun theRoomOfAFoldedGroup_isKeptWhileALinesMenuIsOpen_andGoesAfterThat() {
         launchAtTheEndOfALongList()

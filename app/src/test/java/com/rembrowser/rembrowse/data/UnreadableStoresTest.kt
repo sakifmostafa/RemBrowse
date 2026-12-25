@@ -69,8 +69,8 @@ class UnreadableStoresTest {
         )
         check(
             "closed tabs",
-            { SharedPrefsClosedTabStore(context) { it.run() }.save(listOf(ClosedTab("a", address, "A secret", 0, desktopMode = false))) },
-            { SharedPrefsClosedTabStore(context) { it.run() }.load() }
+            { SharedPrefsClosedTabStore(context, WriteQueue { it.run() }).save(listOf(ClosedTab("a", address, "A secret", 0, desktopMode = false))) },
+            { SharedPrefsClosedTabStore(context, WriteQueue { it.run() }).load() }
         )
         val entry = ReadingListEntry("a", address, "A secret", addedAtMillis = 1)
         check(
