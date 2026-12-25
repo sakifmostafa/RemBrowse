@@ -1241,7 +1241,7 @@ fun RemBrowseScreen(
                                         tab = tab,
                                         terminal = terminalViewModel,
                                         isInFront = browserState.activeTabId == tab.id,
-                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused,
+                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused && !chrome.isOverPanes,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
                                         modifier = pageModifier,
