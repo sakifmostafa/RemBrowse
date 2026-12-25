@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
@@ -32,7 +33,6 @@ import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executor
 
 /**
  * Stores the browser state as JSON in preferences. It is saved at every page load, so it is
@@ -40,19 +40,19 @@ import java.util.concurrent.Executor
  */
 class SharedPrefsBrowserStateRepository(
     private val prefs: SharedPreferences,
-    writer: Executor = LatestWriter.backgroundExecutor()
+    writer: WriteQueue = WriteQueue.forTabs
 ) : BrowserStateRepository {
 
-    constructor(context: Context, writer: Executor = LatestWriter.backgroundExecutor()) : this(
+    constructor(context: Context, writer: WriteQueue = WriteQueue.forTabs) : this(
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
         writer
     )
 
     private val latest = LatestWriter<PersistedBrowserState>(writer) { state ->
-        prefs.edit()
-            .putString(KEY_STATE_JSON, encode(state))
-            .putString(KEY_SEARCH_ENGINES, encodeSearchEngines(state.settings.customSearchEngines))
-            .apply()
+        prefs.edit(commit = true) {
+            putString(KEY_STATE_JSON, encode(state))
+            putString(KEY_SEARCH_ENGINES, encodeSearchEngines(state.settings.customSearchEngines))
+        }
     }
 
     override fun loadState(): PersistedBrowserState {

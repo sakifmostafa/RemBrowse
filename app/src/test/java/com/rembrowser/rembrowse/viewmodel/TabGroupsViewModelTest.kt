@@ -390,20 +390,24 @@ class TabGroupsViewModelTest {
     }
 
     @Test
-    fun aClosedGroup_whoseTabsAreChosenFromTheHistoryInAnyOrder_isAsItWas() {
-        repeat(60) { seed ->
+    fun aClosedGroup_whoseTabsAreChosenFromTheHistoryInAnyOrder_isAsItWas_whicheverTabWasOnScreen() {
+        // One of its own on screen is closed last, whatever its place in the group
+        for (onScreen in listOf("a", "b", "c", "d", "e", "f", "g")) for (order in listOf("b", "c", "d", "e").inEveryOrder()) {
             launch("a w:b w:c w:d w:e f x:g")
+            viewModel.selectTab(onScreen)
             viewModel.closeTabGroup("w")
             assertEquals("a f x:g", line())
-            val order = viewModel.closedTabs.value.map { it.id }.shuffled(Random(seed))
             order.forEach { viewModel.reopenClosedTab(it) }
-            assertEquals("$order", "a w:b w:c w:d w:e f x:g", line())
+            assertEquals("$onScreen on screen, $order", "a w:b w:c w:d w:e f x:g", line())
         }
     }
 
+    private fun <T> List<T>.inEveryOrder(): List<List<T>> =
+        if (size < 2) listOf(this) else flatMap { first -> (this - first).inEveryOrder().map { listOf(first) + it } }
+
     @Test
-    fun whateverWasClosed_reopenedOneByOne_isAsItWas() {
-        repeat(200) { seed ->
+    fun whateverWasClosed_reopenedOneByOne_isAsItWas_alsoInAnotherOrder() {
+        repeat(400) { seed ->
             val random = Random(seed)
             val words = (0 until random.nextInt(4, 14)).map { i -> listOf("", "", "w:", "x:", "y:").random(random) + "t$i" }
             launch(words.joinToString(" "), settings = BrowserSettings(openNewTabsNextToCurrent = random.nextBoolean()))
@@ -424,7 +428,10 @@ class TabGroupsViewModelTest {
                 }
             }
             val left = line()
-            while (viewModel.closedTabs.value.isNotEmpty()) viewModel.reopenClosedTab()
+            val fromTheLast = random.nextBoolean()
+            while (viewModel.closedTabs.value.isNotEmpty()) {
+                viewModel.reopenClosedTab(if (fromTheLast) null else viewModel.closedTabs.value.random(random).id)
+            }
             assertEquals("seed $seed, from $left", before, line())
             assertEquals("seed $seed", groups, state.tabGroups)
         }

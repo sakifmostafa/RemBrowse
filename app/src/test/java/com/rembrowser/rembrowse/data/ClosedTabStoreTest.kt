@@ -27,7 +27,7 @@ class ClosedTabStoreTest {
     }
 
     // Writes on the calling thread, so the saved list is there when save() returns
-    private fun store() = SharedPrefsClosedTabStore(context, writer = { it.run() })
+    private fun store() = SharedPrefsClosedTabStore(context, WriteQueue { it.run() })
 
     @Test
     fun savedTabs_loadsBackInOrder() {
@@ -76,7 +76,7 @@ class ClosedTabStoreTest {
 
     @Test
     fun loadRightAfterASave_returnsIt_beforeTheExecutorHasRun() {
-        val held = SharedPrefsClosedTabStore(context, writer = { })
+        val held = SharedPrefsClosedTabStore(context, WriteQueue { })
         val tabs = listOf(ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true))
 
         held.save(tabs)

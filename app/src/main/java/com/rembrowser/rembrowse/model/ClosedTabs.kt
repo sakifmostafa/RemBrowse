@@ -24,21 +24,34 @@ data class ClosedTab(
         get() = BrowserTab(id = id, url = url, title = title).displayTitle
 }
 
+/** A closed tab [tab] on its way back, with its places as they are now, and the [others] still closed. */
+data class Reopening(val tab: ClosedTab, val others: List<ClosedTab>)
+
 /**
- * These closed tabs, the last closed first, without [reopened]. The places of those closed after it
- * were counted without it: the ones behind it are one further on now. So a group closed by mistake
- * comes back in its order also when its tabs are chosen from the list the other way round.
+ * Takes [closed] off these closed tabs, the last closed first. The places of a tab are counted when
+ * it is closed: those closed before it are gone by then, those closed after it still there. So its
+ * own have moved up by each of the later ones that stood before it, and those that stood behind it
+ * are one further on with it back. A group closed by mistake then comes back in its order, and to
+ * its place, in whatever order its tabs are chosen from the list.
  */
-fun List<ClosedTab>.without(reopened: ClosedTab): List<ClosedTab> {
-    val at = indexOfFirst { it.id == reopened.id }
-    if (at < 0) return this
-    return take(at).map { later ->
-        val isInSameGroup = reopened.group != null && later.group?.id == reopened.group.id
-        later.copy(
-            index = if (later.index >= reopened.index) later.index + 1 else later.index,
-            groupIndex = if (isInSameGroup && later.groupIndex >= reopened.groupIndex) later.groupIndex + 1 else later.groupIndex
+fun List<ClosedTab>.reopening(closed: ClosedTab): Reopening {
+    val at = indexOfFirst { it.id == closed.id }
+    if (at < 0) return Reopening(closed, this)
+    var index = closed.index
+    var groupIndex = closed.groupIndex
+    // From the one closed next to the one closed last
+    val later = take(at).asReversed().map { tab ->
+        val isInSameGroup = closed.group != null && tab.group?.id == closed.group.id
+        val isBehind = tab.index >= index
+        val isBehindInGroup = tab.groupIndex >= groupIndex
+        if (!isBehind) index--
+        if (isInSameGroup && !isBehindInGroup) groupIndex--
+        tab.copy(
+            index = if (isBehind) tab.index + 1 else tab.index,
+            groupIndex = if (isInSameGroup && isBehindInGroup) tab.groupIndex + 1 else tab.groupIndex
         )
-    } + drop(at + 1)
+    }
+    return Reopening(closed.copy(index = index, groupIndex = groupIndex), later.asReversed() + drop(at + 1))
 }
 
 /**

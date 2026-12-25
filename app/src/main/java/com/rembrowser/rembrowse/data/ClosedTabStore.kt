@@ -7,7 +7,6 @@ import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroupColors
 import com.rembrowser.rembrowse.model.TabGroups
-import java.util.concurrent.Executor
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,16 +27,18 @@ object NoClosedTabs : ClosedTabStore {
 
 /**
  * Stores the closed tabs as JSON in a preferences file of their own, so clearing them never
- * touches the open tabs. Closing several at once is written once, on a background thread.
+ * touches the open tabs. Each change is written at once, on a background thread and in turn with
+ * the open tabs ([WriteQueue.forTabs]): of a tab, or a whole group, closed just before the app dies
+ * this is all there is.
  */
 class SharedPrefsClosedTabStore(
     context: Context,
-    writer: Executor = LatestWriter.delayedExecutor()
+    writer: WriteQueue = WriteQueue.forTabs
 ) : ClosedTabStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val latest = LatestWriter<List<ClosedTab>>(writer) { tabs ->
-        prefs.edit { putString(KEY_TABS, toJson(tabs)) }
+        prefs.edit(commit = true) { putString(KEY_TABS, toJson(tabs)) }
     }
 
     override fun load(): List<ClosedTab> {
