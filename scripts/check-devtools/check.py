@@ -1,0 +1,1394 @@
+#!/usr/bin/env python3
+"""Tries the developer tools on an Android emulator.
+
+    ./gradlew :app:assembleDebug
+    python3 scripts/check-devtools/check.py [--apk <file>] [--keep] [<check> ...]
+
+Opens each tool on the pages in site/ and does its main job, tries every kind of pop-up with a
+finger, a mouse and keys, picks elements, tries each way to reach the tools' page from outside,
+looks for what private pages leave on the disk, and measures memory. Without names it runs all
+checks. --keep takes the debug app that an earlier run installed, and leaves it there.
+
+RemBrowse and its data are removed from the emulator, before and after. The emulator needs root
+access (a "Google APIs" image). The tools are reached through DevToolsBench, which only debug builds have.
+"""
+
+import argparse
+import glob
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+from urllib.parse import unquote
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from emulator import APP, HERE, Emulator, Engine, Failed, Site  # noqa: E402
+
+CHECKS = {}
+
+
+def check(function):
+    CHECKS[function.__name__.replace("_", "-")] = function
+    return function
+
+
+def expect(condition, message, *details):
+    if not condition:
+        raise Failed(message + "".join(" %r" % (detail,) for detail in details))
+
+
+class Bench:
+    """RemBrowse with a page of the test site and the tools beside it."""
+
+    def __init__(self, emulator, site):
+        self.emulator = emulator
+        self.site = site
+        self.engine = None
+
+    def begin(self, anew=False):
+        """RemBrowse with no tab but the start page's, and the tools' settings as at first. `anew` also starts it again."""
+        if anew or not self.engine or not self.engine.windows("chrome"):
+            self.end()
+            self.emulator.stop()
+            self.emulator.start()
+            self.engine = Engine(self.emulator)
+        for tab in self.state()["tools"]:
+            self.close(tab)
+        self.engine.chrome("Services.prefs.getChildList('devtools.').forEach(name => Services.prefs.clearUserPref(name));")
+        for tab in self.state()["tabs"]:
+            self.emulator.bench("close-tab", tab=tab["id"])
+
+    def end(self):
+        """The next check starts RemBrowse again."""
+        if self.engine:
+            self.engine.close()
+        self.engine = None
+
+    def state(self):
+        return self.emulator.bench("state")
+
+    def tab(self):
+        return self.state()["active"]
+
+    def until(self, what, test, seconds=15):
+        end = time.time() + seconds
+        while True:
+            result = test()
+            if result:
+                return result
+            if time.time() > end:
+                raise Failed("Waited in vain for " + what)
+            time.sleep(0.2)
+
+    def open(self, path="index.html", private=False, address=None):
+        """Opens a page of the test site in a new tab, and waits until it has loaded."""
+        address = address or self.site.address(path)
+        self.emulator.bench("open", address, private=private)
+        self.until("the page " + address, lambda: any(
+            tab["url"] == address and tab["title"] and tab["id"] == state["active"]
+            for state in [self.state()] for tab in state["tabs"]))
+        time.sleep(1)
+        return self.tab()
+
+    def show(self, task, tab=None):
+        """Opens the tools, or gives the open ones another task, and waits until they are ready."""
+        tab = tab or self.tab()
+        self.emulator.bench("show", task, tab=tab)
+        self.until("the tools", lambda: "isReady=true" in self.state()["tools"].get(tab, ""), 30)
+
+    def close(self, tab=None):
+        tab = tab or self.tab()
+        self.emulator.bench("close", tab=tab)
+        self.until("the tools to go", lambda: tab not in self.state()["tools"])
+        self.tools("await until('the window to close', () => !toolsWindow());")
+
+    def is_picking(self):
+        return "isPicking=true" in self.state()["tools"].get(self.tab(), "")
+
+    def stop_picking(self):
+        self.emulator.bench("stop-picking")
+        self.until("the picker to end", lambda: not self.is_picking())
+
+    def tools(self, script, *arguments):
+        return self.engine.chrome(script, *arguments)
+
+    def page(self, script, *arguments, **options):
+        return self.engine.page(script, *arguments, **options)
+
+    # Where things are
+
+    def spot(self, selector, text=""):
+        """Waits until an element of the tools is on screen and stays where it is, and says where."""
+        while True:
+            pane = self.state()["pane"]
+            place = self.tools("""
+                let last;
+                let still = 0;
+                return until(`${args[0]} ${args[1]}`, () => {
+                  const element = find(args[0], args[1]);
+                  element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  if (!element || !isOnTop(element)) {
+                    return false;
+                  }
+                  const now = place(element);
+                  still = last && now.x == last.x && now.y == last.y ? still + 1 : 0;
+                  last = now;
+                  return still == 6 && now;
+                });""", selector, text)
+            if pane and pane == self.state()["pane"]:
+                return pane[0] + place["x"], pane[1] + place["y"]
+
+    def page_spot(self, script, **options):
+        """The same for the element of the page that `script` returns. Near its left, as the tools may be over the rest."""
+        x, y = self.page("""
+            const element = await (async () => { %s })();
+            const { left, top, width, height } = element.getBoundingClientRect();
+            return [(left + Math.min(width / 2, 40)) * devicePixelRatio, (top + height / 2) * devicePixelRatio];""" % script,
+                         **options)
+        left, top, _, _ = self.state()["page"]
+        return left + x, top + y
+
+    def tap(self, selector, text=""):
+        self.emulator.tap(*self.spot(selector, text))
+
+    def focus(self, selector, text=""):
+        """Taps a field, and waits until the keyboard has come up and the tools have made room for it."""
+        self.tap(selector, text)
+        self.until("the on-screen keyboard", self.emulator.shows_keyboard)
+        before = None
+        while before != (before := self.state()["pane"]):
+            time.sleep(0.4)
+
+    def click(self, selector, text=""):
+        self.emulator.click(*self.spot(selector, text))
+
+    def hold(self, selector, text=""):
+        self.emulator.hold(*self.spot(selector, text))
+
+    def right_click(self, selector, text=""):
+        self.emulator.right_click(*self.spot(selector, text))
+
+    def select_all(self):
+        """Ctrl+A in the field being edited; again if it was lost while the on-screen keyboard came up."""
+        self.until("all of the text to be selected", lambda: self.key("CTRL_LEFT", "A") or self.tools("""
+            const field = findAll("input, textarea").find(e => e === e.ownerDocument.activeElement);
+            return !!field?.value && field.selectionEnd - field.selectionStart === field.value.length;"""))
+
+    def key(self, *keys):
+        self.emulator.key(*keys)
+
+    def type(self, text):
+        self.emulator.type(text)
+
+    def see(self, selector, text=""):
+        self.tools("await until(`${args[0]} ${args[1]}`, () => find(args[0], args[1]));", selector, text)
+
+    def shows(self, selector, text=""):
+        return self.tools("return !!find(args[0], args[1]);", selector, text)
+
+    def gone(self, selector, text=""):
+        self.tools("await until(`no ${args[0]} ${args[1]}`, () => !find(args[0], args[1]));", selector, text)
+
+    def text(self, selector):
+        return self.tools("return findAll(args[0]).map(element => element.textContent || element.value);", selector)
+
+
+# The tools
+
+
+@check
+def nothing_before_the_first_use(bench):
+    """An app that never opens the tools has loaded, registered and connected nothing of them."""
+    bench.begin(anew=True)
+    bench.open()
+    found = bench.engine.chrome("""
+        return {
+          loader: Cu.isESModuleLoaded("resource://devtools/shared/loader/Loader.sys.mjs"),
+          settings: ["devtools.toolbox.host", "devtools.toolbox.sidebar.width"].filter(name => Services.prefs.prefHasDefaultValue(name)),
+          remote: Services.prefs.getBoolPref("devtools.debugger.remote-enabled", false),
+        };""")
+    expect(found == {"loader": False, "settings": [], "remote": False}, "Something of the tools is there:", found)
+
+
+def settings_read_in(text):
+    """The names of the settings a script reads without saying what it takes when there is no value."""
+    constants = dict(re.findall(r"""\b(\w+)\s*=\s*["']([\w.-]+)["']""", text))
+    for name in re.findall(r"""get\w+Pref\(\s*([\w"'.-]+)\s*,?\s*\)""", text):
+        yield name.strip("\"'") if name[0] in "\"'" else constants.get(name)
+
+
+@check
+def settings(bench):
+    """Every setting the tools read has a value: one without ends what they were doing."""
+    names = {}
+    with tempfile.TemporaryDirectory(prefix="check-devtools-") as folder:
+        packed = os.path.join(folder, "base.apk")
+        bench.emulator.adb("pull", bench.emulator.shell("pm path " + APP).strip().removeprefix("package:"), packed)
+        with zipfile.ZipFile(packed) as apk, zipfile.ZipFile(io.BytesIO(apk.read("assets/omni.ja"))) as engine:
+            for path in engine.namelist():
+                if path.startswith("chrome/devtools/") and path.endswith(("js", "html")):
+                    names.update((name, path) for name in settings_read_in(engine.read(path).decode()) if name)
+    bench.begin()
+    bench.open()
+    bench.show("console")
+    missing = bench.engine.chrome("""
+        return args[0].filter(name => Services.prefs.getPrefType(name) == Services.prefs.PREF_INVALID);""", sorted(names))
+    # Read after a look whether there is one, or with an answer to there being none
+    safe = ("ui.caretBlinkTime", "devtools.toolsidebar-")
+    missing = ["%s (%s)" % (name, names[name]) for name in missing if not name.startswith(safe)]
+    expect(len(names) > 50 and not missing, "Without a value:", missing)
+
+
+@check
+def inspector(bench):
+    """The tree shows the page, and an attribute, a text and a style change in the page as they are edited."""
+    bench.begin()
+    bench.open()
+    bench.page("document.getElementById('text').style.MozOrient = 'inline'")
+    bench.show("inspector")
+    bench.see(".tag-line", "Words to inspect")
+    bench.tap(".tag-line", "Words to inspect")
+    bench.see(".ruleview-property", "rgb(20, 40, 60)")
+
+    # A value in the style rules, with completion
+    bench.focus(".ruleview-propertyvalue", "rgb(20, 40, 60)")
+    bench.see("input, textarea", "rgb(20, 40, 60)")
+    bench.select_all()
+    # More than one colour begins so: a single one would only be completed in the field
+    bench.type("re")
+    bench.tap(".autocomplete-item", "rebeccapurple")
+    bench.gone(".autocomplete-item")
+    bench.key("ENTER")
+    bench.until("the colour in the page",
+                lambda: bench.page("return getComputedStyle(document.getElementById('title')).color") == "rgb(102, 51, 153)")
+    bench.key("ESCAPE")
+
+    # An attribute: two taps open its editor
+    x, y = bench.spot(".attreditor .attr-value", "large")
+    bench.emulator.shell("input tap %d %d; input tap %d %d" % (x, y, x, y))
+    bench.see("input, textarea", "class=\"large\"")
+    bench.select_all()
+    bench.type('class="small"')
+    bench.key("ENTER")
+    bench.until("the class in the page", lambda: bench.page("return document.getElementById('title').className") == "small")
+
+    # What only Firefox has, by the list of browsers that the build packs
+    bench.engine.chrome("toolbox().getPanel('inspector').sidebar.select('compatibilityview');")
+    bench.see(".compatibility-issue-item", "-moz-orient")
+
+
+@check
+def console(bench):
+    """The console shows what the page logs, completes names and evaluates in the page."""
+    bench.begin()
+    bench.open()
+    bench.show("console")
+    bench.see(".message", "The page says hello")
+    bench.focus(".jsterm-input-container")
+    bench.type("document.getElementsByTagN")
+    bench.see(".autocomplete-item", "getElementsByTagName")
+    bench.key("TAB")
+    bench.gone(".autocomplete-item")
+    bench.type("('li').length")
+    bench.key("ENTER")
+    bench.see(".message.result", "60")
+
+
+@check
+def debugger(bench):
+    """A breakpoint set in the margin stops the page, the tools ask to be seen, and the script goes on."""
+    bench.begin()
+    bench.open()
+    bench.show("debugger")
+    bench.see(".sources-list .node", "script.js")
+    bench.tap(".sources-list .node", "script.js")
+    bench.see(".cm-line, .CodeMirror-line", "const sum = a + b")
+    bench.tap(".cm-lineNumbers .cm-gutterElement, .CodeMirror-linenumber", "3")
+    bench.see(".breakpoint-marker, .new-breakpoint, .breakpoints-list .breakpoint")
+    bench.tools("""
+        const tools = toolsWindow().RemBrowse;
+        const raise = tools.raise;
+        tools.raise = function () { this.raised = true; raise.call(this); };""")
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('run')"))
+    bench.see(".why-paused", "breakpoint")
+    expect(bench.tools("return !!toolsWindow().RemBrowse.raised"), "RemBrowse isn't told that the page has stopped")
+    bench.see(".scopes-list .node", "a: 2")
+    bench.tap(".command-bar-button.resume")
+    bench.gone(".why-paused")
+    bench.until("the page to go on", lambda: bench.page("return document.getElementById('sum').textContent") == "2 + 3 = 5")
+
+
+@check
+def source_maps(bench):
+    """A script shows as it was written, also from a page that forbids itself to load anything else."""
+    for private in (False, True):
+        bench.begin()
+        bench.open("mapped.html", private=private)
+        bench.show("debugger")
+        bench.tap(".sources-list .node", "original.ts")
+        bench.see(".cm-line, .CodeMirror-line", "const word: string")
+
+
+@check
+def network(bench):
+    """The network tool lists the page's requests with their headers and answers."""
+    bench.begin()
+    bench.open()
+    bench.show("network")
+    bench.tap(".request-list-empty-notice button", "Reload")
+    bench.see(".request-list-item", "data?first=1")
+    bench.tap(".request-list-item", "data?first=1")
+    bench.see("#headers-panel", "from the test site")
+    bench.tap("#response-tab")
+    bench.see("#response-panel", "42")
+
+
+def choose_local_storage(bench):
+    bench.tap(".tree-widget-item", "Local Storage")
+    bench.tap("""li[data-id^='["localStorage","http://localhost'] > .tree-widget-item""")
+
+
+@check
+def storage(bench):
+    """The storage tool shows what the site keeps, and changes it."""
+    bench.begin()
+    bench.open()
+    bench.show("storage")
+    choose_local_storage(bench)
+    bench.see(".table-widget-cell", "green")
+    x, y = bench.spot(".table-widget-cell", "green")
+    bench.emulator.shell("input tap %d %d; input tap %d %d" % (x, y, x, y))
+    bench.see("#storage-table input")
+    bench.select_all()
+    bench.type("blue")
+    bench.key("ENTER")
+    bench.until("the new value in the page", lambda: bench.page("return localStorage.getItem('colour')") == "blue")
+
+
+@check
+def style_editor(bench):
+    """What is typed into a style sheet shows in the page."""
+    bench.begin()
+    bench.open()
+    bench.show("style_editor")
+    bench.tap(".stylesheet-name, .splitview-nav *", "style.css")
+    bench.tap(".CodeMirror-line, .cm-line", "margin: 12px")
+    bench.key("CTRL_LEFT", "MOVE_HOME")
+    bench.type("#title{letter-spacing:7px} ")
+    bench.until("the style in the page",
+                lambda: bench.page("return getComputedStyle(document.getElementById('title')).letterSpacing") == "7px")
+
+
+@check
+def accessibility(bench):
+    """The accessibility tool shows the page's tree as a screen reader gets it."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    # Another tool chosen while it loads must not keep it from coming later
+    for tool in ("accessibility", "console", "accessibility"):
+        bench.emulator.bench("show", tool)
+    bench.see(".treeRow", "The page to inspect")
+    bench.tap(".treeRow.hasChildren .theme-twisty")
+    bench.see(".treeRow", "heading")
+
+
+@check
+def application(bench):
+    """The application tool shows the site's manifest and its service worker, that it runs, and opens its script."""
+    bench.begin()
+    bench.open()
+    bench.show("application")
+    bench.tap(".sidebar-item", "Manifest")
+    bench.see(".js-manifest-item", "The test site")
+    bench.tap(".sidebar-item", "Service Workers")
+    bench.see(".js-sw-container", "worker.js")
+    # It may have gone to sleep since the page loaded
+    if bench.shows(".js-start-button"):
+        bench.tap(".js-start-button")
+    bench.see(".js-sw-container", "Running")
+    bench.tap(".js-inspect-link", "worker.js")
+    bench.see(".cm-line, .CodeMirror-line", 'addEventListener("fetch"')
+
+
+@check
+def memory(bench):
+    """The memory tool takes a picture of the page's memory, and leaves no file of it behind."""
+    files = "find /data/data/%s /data/local/tmp -name '*fxsnapshot*'" % APP
+    bench.begin()
+    bench.open()
+    bench.show("last")
+    bench.tap("#tools-chevron-menu-button")
+    bench.tap(".tooltip-visible .menuitem", "Memory")
+    bench.tap("#take-snapshot")
+    bench.see(".snapshot-list-item", "MB")
+    bench.see(".tree-map-container canvas")
+    bench.close()
+    bench.until("its file to go", lambda: not bench.emulator.shell(files).strip())
+
+
+# Pop-ups
+
+
+@check
+def menus(bench):
+    """A menu opens under a finger, the mouse and by a key, for the row pressed, with submenus and ticks."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    row, menu = ".tag-line", ".rembrowse-menu-row"
+    hovered = "return document.getElementById('title').matches(':hover')"
+
+    bench.hold(row, "Words to inspect")
+    bench.see(menu, "Delete Node")
+    selected(bench, "Words to inspect")
+    bench.tap(menu, "Change Pseudo-class")
+    bench.tap(menu, "hover")
+    bench.gone(menu)
+    bench.until("the lock on :hover", lambda: bench.page(hovered))
+
+    bench.right_click(row, "A box")
+    bench.see(menu, "Delete Node")
+    selected(bench, "A box")
+    # Beside it, which an open menu covers too
+    left, top = bench.state()["pane"][:2]
+    bench.emulator.tap(left + 40, top + 200)
+    bench.gone(menu)
+
+    bench.right_click(row, "Words to inspect")
+    bench.click(menu, "Change Pseudo-class")
+    bench.see(menu + "[aria-checked=true]", "hover")
+    bench.key("ESCAPE")
+    bench.gone(menu, "hover")
+    bench.see(menu, "Delete Node")
+    bench.key("ESCAPE")
+    bench.gone(menu)
+
+    bench.key("SHIFT_LEFT", "F10")
+    bench.see(menu, "Change Pseudo-class")
+    # Up from the top is the last row; letters go to the rows that begin with them
+    bench.key("DPAD_UP")
+    bench.see(menu + "[data-active=key]")
+    bench.tools("""
+        const wanted = "Change Pseudo-class";
+        globalThis.stepsTo = [...findAll(".rembrowse-menu-row")].reverse().findIndex(e => e.textContent == wanted);""")
+    for _ in range(int(bench.tools("return globalThis.stepsTo"))):
+        bench.key("DPAD_UP")
+    bench.see(menu + "[data-active=key]", "Change Pseudo-class")
+    bench.key("DPAD_RIGHT")
+    bench.see(menu + "[data-active=key][aria-checked=true]", "hover")
+    bench.key("ENTER")
+    bench.gone(menu)
+    bench.until("the lock to go", lambda: not bench.page(hovered))
+
+
+@check
+def panels_of_the_tool_bar(bench):
+    """The "..." and ">>" menus open by finger, mouse and keys, and close by Escape and a tap outside."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    for button, item in (("#toolbox-meatball-menu-button", "Settings"), ("#tools-chevron-menu-button", "Storage")):
+        row = ".tooltip-visible .menuitem"
+        bench.tap(button)
+        bench.see(row, item)
+        bench.key("ESCAPE")
+        bench.gone(row)
+        bench.click(button)
+        bench.see(row, item)
+        bench.tap(".tag-line", "Words to inspect")
+        bench.gone(row)
+        bench.tools("find(args[0]).focus()", button)
+        bench.key("ENTER")
+        bench.see(row, item)
+        bench.key("ESCAPE")
+        bench.gone(row)
+    bench.tap("#tools-chevron-menu-button")
+    bench.tap(".tooltip-visible .menuitem", "Storage")
+    bench.see("#storage-tree")
+
+
+@check
+def swatches(bench):
+    """The editors behind the colour, timing and filter swatches change the page, and Escape takes it back."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    bench.tap(".tag-line", "A box")
+    box = "getComputedStyle(document.getElementById('box'))"
+
+    bench.tap(".ruleview-property .inspector-colorswatch")
+    x, y = bench.spot(".spectrum-color")
+    bench.emulator.tap(x + 30, y - 20)
+    bench.until("another colour", lambda: bench.page("return %s.backgroundColor" % box) != "rgb(51, 102, 153)")
+    bench.key("ESCAPE")
+    bench.gone(".spectrum-color")
+    bench.until("the old colour", lambda: bench.page("return %s.backgroundColor" % box) == "rgb(51, 102, 153)")
+
+    # The colour editor's own picker, stopped from RemBrowse and then used
+    for used in (False, True):
+        bench.tap(".ruleview-property .inspector-colorswatch")
+        bench.tap("#eyedropper-button")
+        bench.until("the colour picker", bench.is_picking)
+        if used:
+            bench.gone(".spectrum-color")
+            bench.emulator.tap(*bench.page_spot("return document.getElementById('picture')"))
+            bench.until("the picture's colour", lambda: bench.page("return %s.backgroundColor" % box) == "rgb(255, 255, 255)")
+        else:
+            bench.stop_picking()
+            # Stopped before the editor made way for the picker, it is still open
+            time.sleep(1)
+            if bench.shows(".spectrum-color"):
+                bench.key("ESCAPE")
+                bench.gone(".spectrum-color")
+
+    bench.click(".ruleview-property .inspector-bezierswatch")
+    bench.see(".cubic-bezier-container")
+    bench.click("#ease-in-out-sine")
+    bench.until("another timing", lambda: "cubic-bezier" in bench.page("return %s.transitionTimingFunction" % box))
+    # A tap outside keeps the change
+    bench.tap(".tag-line", "<!DOCTYPE html>")
+    bench.gone(".cubic-bezier-container")
+    expect("cubic-bezier" in bench.page("return %s.transitionTimingFunction" % box), "The timing was taken back")
+
+    bench.tap(".tag-line", "A box")
+    bench.see(".ruleview-property .inspector-filterswatch")
+    bench.tools("find('.ruleview-property .inspector-filterswatch').focus()")
+    bench.key("ENTER")
+    bench.see("#filter-container, .filters-list")
+    bench.key("ESCAPE")
+    bench.gone("#filter-container, .filters-list")
+
+
+@check
+def tooltips(bench):
+    """A picture shows under the mouse, and an element's event listeners when its badge is pressed."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    x, y = bench.spot(".tag-line .attr-value .link, .tag-line .attr-value", "picture.svg")
+    bench.emulator.bench("hover", x=x, y=y)
+    bench.see(".tooltip-visible .devtools-tooltip-image-container, .tooltip-visible img")
+    # A press outside would only close it
+    bench.emulator.bench("hover", x=x, y=y + 200)
+    bench.gone(".tooltip-visible")
+    bench.tap(".tag-line .inspector-badge", "event")
+    bench.see(".tooltip-visible", "DOMContentLoaded")
+    bench.key("ESCAPE")
+    bench.gone(".tooltip-visible")
+
+
+@check
+def menus_of_the_storage_tool(bench):
+    """The menus Mozilla writes in XUL are the same ones, about the row pressed."""
+    bench.begin()
+    bench.open()
+    bench.show("storage")
+    choose_local_storage(bench)
+    bench.hold(".table-widget-cell", "green")
+    bench.tap(".rembrowse-menu-row", "Delete “colour”")
+    bench.until("the item to go", lambda: bench.page("return localStorage.getItem('colour')") is None)
+
+
+@check
+def a_narrow_window(bench):
+    """At the size of a small phone each panel has room, and a menu with more rows than fit scrolls, none cut off."""
+    bench.begin(anew=True)
+    bench.emulator.screen("1080x1500", 480)
+    try:
+        time.sleep(2)
+        bench.open()
+        bench.emulator.bench("pane", "all")
+        bench.show("inspector")
+        bench.hold(".tag-line", "Words to inspect")
+        bench.see(".rembrowse-menu")
+        found = bench.tools("""
+            const { left, top, right, bottom } = find(".rembrowse-menu").getBoundingClientRect();
+            const { innerWidth, innerHeight } = toolsWindow();
+            return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;""")
+        expect(found, "The menu reaches out of the window")
+        bench.tap(".rembrowse-menu-row", "Expand All")
+        bench.gone(".rembrowse-menu")
+        bench.hold(".tag-line", "Words to inspect")
+        bench.tap(".rembrowse-menu-row", "Copy")
+        bench.see(".rembrowse-menu-row", "Inner HTML")
+        bench.key("ESCAPE")
+        bench.key("ESCAPE")
+
+        size = "const { width, height } = find(args[0]).getBoundingClientRect(); return [Math.round(width), Math.round(height)];"
+        tree, rules = bench.tools(size, "#markup-box"), bench.tools(size, "#sidebar-panel-ruleview")
+        expect(tree[1] >= 80 and rules[1] >= 80 and rules[0] >= 350, "No room for", tree, rules)
+        x, y = bench.spot(".split-box.horz > .splitter")
+        bench.emulator.shell("input swipe %d %d %d %d 600" % (x, y, x, y - 90))
+        bench.until("the line to move", lambda: bench.tools(size, "#sidebar-panel-ruleview")[1] > rules[1] + 20)
+        bench.show("accessibility")
+        bench.tap(".accessibleRow", "The page to inspect")
+        bench.show("network")
+        bench.tap(".requests-list-filter-other-button")
+        bench.see(".requests-list-filter-other-button[aria-pressed=true]")
+        bench.show("console")
+        bench.tap(".webconsole-filterbar-secondary button", "Requests")
+        bench.see(".webconsole-filterbar-secondary button[aria-pressed=true]", "Requests")
+    finally:
+        bench.emulator.bench("pane", "right")
+        bench.emulator.screen()
+        time.sleep(2)
+
+
+@check
+def dragging_with_a_finger(bench):
+    """What desktop Firefox drags with the mouse follows a finger: the line between two panes, and a colour."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    height = "return find('#markup-box').getBoundingClientRect().height;"
+    before = bench.tools(height)
+    x, y = bench.spot("#inspector-splitter-box .splitter, .split-box > .splitter")
+    bench.emulator.shell("input swipe %d %d %d %d 600" % (x, y, x, y + 120))
+    bench.until("the line to move", lambda: bench.tools(height) > before + 60)
+
+    bench.tap(".tag-line", "A box")
+    bench.tap(".ruleview-property .inspector-colorswatch")
+    x, y = bench.spot(".spectrum-color")
+    colour = "return getComputedStyle(document.getElementById('box')).backgroundColor"
+    bench.emulator.shell("input swipe %d %d %d %d 600" % (x, y, x + 50, y - 40))
+    seen = bench.until("another colour", lambda: bench.page(colour) != "rgb(51, 102, 153)" and bench.page(colour))
+    bench.emulator.shell("input swipe %d %d %d %d 600" % (x + 50, y - 40, x - 50, y + 40))
+    bench.until("a third colour", lambda: bench.page(colour) != seen)
+
+
+@check
+def what_a_finger_needs(bench):
+    """After a tap the page isn't covered for long, and the keyboard comes for what one can type in, and only then."""
+    bench.begin()
+    bench.open()
+    bench.show("inspector")
+    highlighted = """return !!toolbox().getPanel("inspector").highlighters.getNodeForActiveHighlighter("BoxModelHighlighter");"""
+    bench.tap(".tag-line", "A box")
+    bench.until("the element to be marked in the page", lambda: bench.tools(highlighted))
+    bench.until("the mark to go", lambda: not bench.tools(highlighted))
+
+    keyboard = bench.emulator.shows_keyboard
+    bench.show("console")
+    bench.see(".CodeMirror-focused")
+    expect(not keyboard(), "The keyboard is up before the first tap")
+    bench.focus(".jsterm-input-container")
+    bench.show("debugger")
+    bench.tap(".sources-list .node", "script.js")
+    bench.until("the keyboard to go", lambda: not keyboard())
+    bench.tap(".cm-line", "const sum = a + b")
+    time.sleep(2)
+    expect(not keyboard(), "The keyboard comes for text that can't be changed")
+
+
+# Choosing an element
+
+
+IN_FRAME = """
+    const frame = document.getElementById(%r);
+    return { getBoundingClientRect() {
+      const { left, top } = frame.getBoundingClientRect();
+      return { left: left + 20, top: top + 24, width: 20, height: 10 };
+    } };"""
+PLACES = {
+    "the page": ("return document.getElementById('title')", "Words to inspect"),
+    "a frame": (IN_FRAME % "near", "Words in a frame, the near one"),
+    "a frame of another site": (IN_FRAME % "far", "Words in a frame, the far one"),
+    "a shadow tree": ("return document.getElementById('host')", "In a shadow tree"),
+}
+
+
+def selected(bench, text):
+    bench.see(".tag-line[selected]", text)
+
+
+@check
+def inspect_element(bench):
+    """The tools open with the element pressed in the page, and go to the next one while they are open."""
+    for place, (script, text) in PLACES.items():
+        bench.begin()
+        bench.open()
+        bench.emulator.right_click(*bench.page_spot(script))
+        time.sleep(1)
+        # RemBrowse's menu for the page, where "Inspect element" is chosen
+        bench.key("ESCAPE")
+        bench.show("inspect")
+        selected(bench, text)
+    for script, text in PLACES.values():
+        # Anew each time: Android's row of buttons for the words selected may lie over the next place
+        bench.begin()
+        bench.open()
+        bench.show("inspector")
+        bench.emulator.hold(*bench.page_spot(script))
+        time.sleep(1)
+        bench.emulator.bench("show", "inspect")
+        selected(bench, text)
+
+
+@check
+def pick_an_element(bench):
+    """After "Pick an element" the next tap or click on the page chooses, and doesn't reach the page."""
+    bench.begin()
+    bench.open()
+
+    def tap_reaches_the_page():
+        said = "return document.getElementById('sum').textContent"
+        bench.page("document.getElementById('sum').textContent = 'nothing yet'")
+        bench.emulator.tap(*bench.page_spot("return document.getElementById('run')"))
+        bench.until("the page to get the tap", lambda: bench.page(said) == "2 + 3 = 5")
+
+    bench.show("pick")
+    bench.until("the picker", bench.is_picking)
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('run')"))
+    selected(bench, "Add")
+    bench.until("the picker to end", lambda: not bench.is_picking())
+    expect(bench.page("return document.getElementById('sum').textContent") == "nothing yet", "The page got the tap, too")
+
+    for script, text in PLACES.values():
+        bench.emulator.bench("show", "pick")
+        bench.until("the picker", bench.is_picking)
+        x, y = bench.page_spot(script)
+        bench.emulator.bench("hover", x=x, y=y)
+        time.sleep(0.5)
+        bench.emulator.click(x, y)
+        selected(bench, text)
+        bench.until("the picker to end", lambda: not bench.is_picking())
+    # A click without a move before it, as when the picker was started with the keyboard
+    bench.emulator.bench("show", "pick")
+    bench.until("the picker", bench.is_picking)
+    bench.emulator.click(*bench.page_spot("return document.getElementById('box')"))
+    selected(bench, "A box")
+    bench.until("the picker to end", lambda: not bench.is_picking())
+
+    bench.tap("#command-button-pick")
+    bench.until("the picker", bench.is_picking)
+    bench.stop_picking()
+    tap_reaches_the_page()
+
+    # A colour, which goes to the clipboard, and what the accessibility tool picks
+    bench.tap("#inspector-eyedropper-toggle")
+    bench.until("the colour picker", bench.is_picking)
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('box')"))
+    bench.until("the colour picker to end", lambda: not bench.is_picking())
+    colour = bench.tools("return toolsWindow().navigator.clipboard.readText()")
+    expect(colour.lower() == "#336699", "The colour picked is", colour)
+    for tool, button in (("inspector", "#inspector-eyedropper-toggle"), ("accessibility", "#command-button-pick.accessibility:not(:disabled)")):
+        bench.show(tool)
+        bench.tap(button)
+        bench.until("the picker of " + tool, bench.is_picking)
+        # At once: the picker may not even be ready
+        bench.stop_picking()
+        time.sleep(1)
+        tap_reaches_the_page()
+
+
+# What goes out of the tools, and what may come in
+
+
+def downloads(emulator):
+    return set(emulator.shell("ls /sdcard/Download").split("\n"))
+
+
+def downloaded(bench, before, ending):
+    """The file that has come to Downloads since `before`, and what is in it."""
+    name = bench.until("a file in Downloads", lambda: next(
+        (name for name in downloads(bench.emulator) - before if name.strip().endswith(ending)), None)).strip()
+    path = "/sdcard/Download/" + name
+    size = 0
+    while size != (size := int(bench.emulator.shell("stat -c %%s '%s'" % path))) or not size:
+        time.sleep(0.5)
+    content = bench.emulator.raw("exec-out", "cat '%s'" % path)
+    bench.emulator.shell("rm '%s'" % path)
+    return name, content
+
+
+@check
+def links(bench):
+    """A link chosen in the tools opens in a tab of RemBrowse, a private one from a private page."""
+    for private in (False, True):
+        bench.begin()
+        tab = bench.open(private=private)
+        bench.show("inspector")
+        bench.tap(".tag-line", 'title="a note"')
+        bench.key("DPAD_RIGHT")
+        bench.hold(".tag-line .attr-value", "plain.html")
+        bench.tap(".rembrowse-menu-row", "Open Link in New Tab")
+        opened = bench.until("the new tab", lambda: next(
+            (tab for tab in bench.state()["tabs"] if tab["url"] == bench.site.address("plain.html")), None))
+        expect(opened["private"] == private, "The new tab isn't private like the page:", opened)
+        expect(tab in bench.state()["tools"], "The first tab's tools have closed")
+
+
+@check
+def files(bench):
+    """A style sheet, a picture of an element and the list of requests reach Downloads whole."""
+    bench.begin()
+    bench.open()
+    bench.show("style_editor")
+    before = downloads(bench.emulator)
+    bench.tap(".stylesheet-name, .splitview-nav *", "style.css")
+    bench.tap(".splitview-active .stylesheet-saveButton")
+    _, content = downloaded(bench, before, ".css")
+    with open(os.path.join(HERE, "site/style.css"), "rb") as file:
+        expect(content == file.read(), "The style sheet has changed on its way")
+
+    bench.show("inspector")
+    bench.see(".tag-line", "A box")
+    bench.hold(".tag-line", "A box")
+    bench.tap(".rembrowse-menu-row", "Screenshot Node")
+    _, content = downloaded(bench, before, ".png")
+    expect(content.startswith(b"\x89PNG") and content.rstrip().endswith(b"IEND\xaeB`\x82"), "The picture isn't whole")
+
+    bench.show("network")
+    bench.tap(".request-list-empty-notice button", "Reload")
+    bench.hold(".request-list-item .requests-list-file", "data?first=1")
+    bench.tap(".rembrowse-menu-row", "Save All as HAR")
+    _, content = downloaded(bench, before, ".har")
+    expect(any("data?first=1" in entry["request"]["url"] for entry in json.loads(content)["log"]["entries"]),
+           "The list has no request in it")
+
+
+@check
+def theme(bench):
+    """The tools are light or dark with RemBrowse, also when that changes."""
+    bench.begin()
+    bench.emulator.bench("dark", "true")
+    bench.open()
+    bench.show("inspector")
+    themes = "return [...documents()].map(document => document.documentElement.className.match(/theme-(dark|light)/)?.[1]).filter(Boolean);"
+    expect(set(bench.tools(themes)) == {"dark"}, "Not all is dark:", bench.tools(themes))
+    bench.emulator.bench("dark", "false")
+    bench.until("the light look", lambda: set(bench.tools(themes)) == {"light"})
+
+
+@check
+def pages_that_are_not_from_the_web(bench):
+    """On a page of the engine's own the tools say so and show nothing; on the web they go on."""
+    bench.begin()
+    # A page without an origin of its own, but from the web
+    bench.open("plain.html?sandbox")
+    bench.show("inspector")
+    bench.see(".tag-line", "Another page")
+    bench.close()
+
+    tab = bench.open()
+    page = bench.site.address("index.html")
+    extensions = bench.engine.chrome("return WebExtensionPolicy.getActiveExtensions().map(policy => policy.getURL('manifest.json'));")
+
+    def go(here, there):
+        """By the engine's own hand, as no page can go to most of these."""
+        bench.engine.chrome("""
+            const browser = [...Services.wm.getEnumerator("navigator:geckoview")].map(w => w.browser)
+              .find(browser => browser?.currentURI.spec == args[0]);
+            browser.fixupAndLoadURIString(args[1], { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });""",
+                            here, there)
+
+    def says(what):
+        return what in bench.state()["tools"].get(tab, "")
+
+    bench.show("inspector")
+    bench.see(".tag-line", "Words to inspect")
+    for address in ("about:config", "about:support", "chrome://geckoview/content/config.xhtml",
+                    "resource://content-accessible/plaintext.css", extensions[0], "view-source:" + page):
+        go(page, address)
+        bench.until("the tools to notice " + address, lambda: says("isPageOutOfReach=true"))
+        time.sleep(1)
+        shown = bench.tools("return findAll('.tag-line').map(e => e.textContent)")
+        expect(not shown, "The tools show %s:" % address, shown)
+        go(address, page)
+        bench.until("the tools to go on", lambda: says("isPageOutOfReach=false"))
+        bench.see(".tag-line", "Words to inspect")
+    bench.close()
+
+    # Opened there they wait, for as long as it takes, and can be closed again at once
+    go(page, "about:support")
+    time.sleep(1)
+    for closed in (True, False):
+        bench.emulator.bench("show", "inspector", tab=tab)
+        bench.until("the tools to notice where they are", lambda: says("isPageOutOfReach=true"))
+        time.sleep(1)
+        expect(says("isReady=false"), "The tools opened for about:support:", bench.state()["tools"])
+        if closed:
+            bench.close()
+    go("about:support", page)
+    bench.until("the tools to open", lambda: says("isReady=true"), 30)
+    bench.see(".tag-line", "Words to inspect")
+
+
+TOOLS_PAGE = "chrome://devtools/content/framework/toolbox.xhtml"
+
+# What a page can do to have the address args[0] opened, in a tab or in a frame
+WAYS_OF_A_PAGE = {
+    "its own address": "location.href = args[0];",
+    "another page in its place": "location.replace(args[0]);",
+    "a link": "add('a', { href: args[0] }).click();",
+    "a link to a new tab": "add('a', { href: args[0], target: '_blank' }).click();",
+    "a window": "window.open(args[0]);",
+    "a window it knows nothing of": "window.open(args[0], '_blank', 'noopener');",
+    "a window sent there later": "window.open('about:blank').location = args[0];",
+    "a form": "add('form', { action: args[0] }).submit();",
+    "a form to a new tab": "add('form', { action: args[0], method: 'post', target: '_blank' }).submit();",
+    "a refresh": "add('meta', { httpEquiv: 'refresh', content: `0;url=${args[0]}` });",
+    "a redirect": "location.href = `/to?${args[0]}`;",
+    "a refresh by the server": "location.href = `/later?${args[0]}`;",
+    "a page of its own making": """
+        const script = `<script>location.href = ${JSON.stringify(args[0])}</script>`;
+        location.href = URL.createObjectURL(new Blob([script], { type: 'text/html' }));""",
+    "a frame": "add('iframe', { src: args[0] });",
+    "a frame with a redirect": "add('iframe', { src: `/to?${args[0]}` });",
+    "a frame of its own making": """
+        add('iframe', { srcdoc: `<script>location.href = ${JSON.stringify(args[0])}</script>` });""",
+    "an object": "add('object', { data: args[0] });",
+    "an embedded file": "add('embed', { src: args[0], type: 'text/html' });",
+}
+
+
+class Door:
+    """Looks whether the tools' page has opened somewhere, after something tried to open it."""
+
+    def __init__(self, bench):
+        self.bench = bench
+        bench.begin()
+        # The tools have been used, so that everything of theirs is loaded. This tab stays
+        bench.open()
+        bench.show("inspector")
+        bench.close()
+        bench.engine.chrome("Services.prefs.setBoolPref('dom.disable_open_during_load', false);")
+        self.kept = {tab["id"] for tab in bench.state()["tabs"]}
+        expect(not self.shown(), "Before anything was tried there is", self.shown())
+
+    def shown(self):
+        """The documents in tabs, and in the frames in them, that are the tools' or have the system's rights."""
+        return self.bench.engine.chrome("""
+            return [...Services.wm.getEnumerator("navigator:geckoview")]
+              .flatMap(w => [...w.document.querySelectorAll("browser")])
+              .flatMap(browser => browser.browsingContext?.getAllBrowsingContextsInSubtree() ?? [])
+              .map(context => context.currentWindowGlobal)
+              .filter(Boolean)
+              .map(page => [page.documentURI.spec, page.documentPrincipal.isSystemPrincipal])
+              .filter(([address, isSystem]) => isSystem && address != "about:blank" ||
+                /^(view-source:)*((chrome|resource):[^?#]*devtools|about:devtools)/i.test(address));""")
+
+    def in_a_new_tab(self, way, address):
+        """A page of the web that goes this way to the address."""
+        self.bench.open("plain.html")
+        try:
+            self.bench.page("const add = (name, what) => document.body.appendChild(Object.assign(document.createElement(name), what));"
+                            + way, address, address="plain.html")
+        except Failed:
+            pass  # Refused with an error, or the page was gone before it could answer
+
+    def tidy_up(self):
+        for tab in self.bench.state()["tabs"]:
+            if tab["id"] not in self.kept:
+                self.bench.emulator.bench("close-tab", tab=tab["id"])
+
+    def end(self):
+        """
+        RemBrowse refuses the page even to the engine. Where it isn't asked, in a frame put beside
+        a page here, the tools' page does open, and stays empty: nobody gives it an order.
+        """
+        address = TOOLS_PAGE + "?type=process"
+        self.bench.open("plain.html")
+        window = """
+            const window = [...Services.wm.getEnumerator("navigator:geckoview")].find(w => w.browser?.currentURI.spec.endsWith("plain.html"));
+            const open = browser => browser.fixupAndLoadURIString(args[0], { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });"""
+        self.bench.engine.chrome(window + "open(window.browser); await sleep(2000);", address)
+        expect(not self.shown(), "The engine opened the tools in a tab", self.shown())
+        empty = self.bench.engine.chrome(window + """
+            const browser = window.document.createXULElement("browser");
+            browser.setAttribute("type", "content");
+            browser.setAttribute("disableglobalhistory", "true");
+            window.document.documentElement.append(browser);
+            open(browser);
+            await until("the page", () => browser.currentURI.spec == args[0] && browser.contentDocument.readyState == "complete");
+            await sleep(3000);
+            return { tools: !!browser.contentWindow.RemBrowse, text: browser.contentDocument.documentElement.textContent.trim() };""", address)
+        expect(empty == {"tools": False, "text": ""}, "Without an order the page isn't empty:", empty)
+        # So this would have been noticed before
+        expect(self.shown() == [[address, True]], "The page is open, but was not seen:", self.shown())
+
+
+@check
+def ways_in(bench):
+    """Neither an address, a link pressed by hand, another app nor an extension opens the tools' page."""
+    door = Door(bench)
+    for address in (TOOLS_PAGE, TOOLS_PAGE + "?type=process", TOOLS_PAGE.upper(), " " + TOOLS_PAGE, "view-source:" + TOOLS_PAGE,
+                    "view-source: View-Source:" + TOOLS_PAGE, TOOLS_PAGE.replace("//", "///"), TOOLS_PAGE.replace("dev", "%64ev"),
+                    TOOLS_PAGE.replace("dev", "\uFF44ev"), TOOLS_PAGE.replace("dev", "x@dev"),
+                    "resource://devtools/client/main.js", "about:devtools-toolbox?type=process&id=0"):
+        bench.emulator.bench("open", address)
+        time.sleep(1)
+        expect(not door.shown(), "Typed, %s opened" % address, door.shown())
+        door.tidy_up()
+    for address in (TOOLS_PAGE, TOOLS_PAGE + "?type=process", TOOLS_PAGE.replace("dev", "x@dev")):
+        bench.emulator.view(address)
+        time.sleep(1)
+        expect(not door.shown(), "From another app, %s opened" % address, door.shown())
+        door.tidy_up()
+
+    # A link in a page, pressed by hand
+    for method in ("click", "middle-click"):
+        bench.open("plain.html")
+        x, y = bench.page_spot("return document.getElementById('tools')", address="plain.html")
+        bench.emulator.bench(method, x=x, y=y)
+        time.sleep(1)
+        expect(not door.shown(), "A link opened the tools with a", method, door.shown())
+        door.tidy_up()
+
+    # An extension may ask for more than a page, but not for this
+    bench.engine.chrome("""
+        const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+        const folder = Services.dirsvc.get("TmpD", Ci.nsIFile);
+        folder.append("check-devtools-extension");
+        if (folder.exists()) folder.remove(true);
+        folder.create(Ci.nsIFile.DIRECTORY_TYPE, 0o700);
+        await IOUtils.writeUTF8(PathUtils.join(folder.path, "manifest.json"), JSON.stringify({
+          manifest_version: 2, name: "check", version: "1",
+          permissions: ["tabs", "webRequest", "webRequestBlocking", "<all_urls>"],
+          browser_specific_settings: { gecko: { id: "check@example.invalid" } },
+          browser_action: {}, background: { scripts: ["background.js"] } }));
+        await IOUtils.writeUTF8(PathUtils.join(folder.path, "background.js"), `
+          (async () => {
+            const [site, ...urls] = ${JSON.stringify(args)};
+            browser.webRequest.onBeforeRequest.addListener(
+              () => ({ redirectUrl: urls[0] }), { urls: ["*://localhost/frame.html?extension"] }, ["blocking"]);
+            const said = [];
+            for (const url of urls) {
+              for (const [name, way] of Object.entries({
+                create: () => browser.tabs.create({ url }),
+                update: () => browser.tabs.update({ url }),
+                popup: () => browser.browserAction.setPopup({ popup: url }),
+                fetch: () => fetch(url) })) {
+                try { await way(); said.push(name + " did it"); } catch (e) { said.push(name + ": " + e); }
+              }
+            }
+            await fetch(site + "said?" + encodeURIComponent(JSON.stringify(said)));
+          })();`);
+        await AddonManager.installTemporaryAddon(folder);""",
+                        bench.site.address(), TOOLS_PAGE, TOOLS_PAGE + "?type=process")
+    said = json.loads(unquote(bench.until("the extension", lambda: [path for path in bench.site.asked if path.startswith("/said?")])[0][6:]))
+    expect(len(said) == 8 and not any("did it" in line for line in said), "An extension got through:", said)
+    bench.emulator.bench("open", bench.site.address("frame.html?extension"))
+    time.sleep(2)
+    expect("/frame.html?extension" not in bench.site.asked, "The extension redirected nothing")
+    expect(not door.shown(), "An extension opened the tools", door.shown())
+    bench.engine.chrome("""
+        const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+        await (await AddonManager.getAddonByID("check@example.invalid")).uninstall();""")
+    door.tidy_up()
+    door.end()
+
+
+@check
+def ways_in_from_a_page(bench):
+    """No page opens the tools' page, whichever way it goes there."""
+    door = Door(bench)
+    # Each way leads to an ordinary page, and not to the tools
+    for number, (name, way) in enumerate(WAYS_OF_A_PAGE.items()):
+        ordinary = "may-keep/way-%d/" % number
+        door.in_a_new_tab(way, bench.site.address(ordinary + "frame.html"))
+        bench.until("a page to open with " + name, lambda: any(path.startswith("/" + ordinary) for path in bench.site.asked))
+        door.tidy_up()
+        door.in_a_new_tab(way, TOOLS_PAGE)
+        time.sleep(1)
+        expect(not door.shown(), "A page opened the tools with %s:" % name, door.shown())
+        door.tidy_up()
+    for address in (TOOLS_PAGE + "?type=process", TOOLS_PAGE.replace("dev", "x@dev"), "view-source:" + TOOLS_PAGE,
+                    "resource://devtools/client/main.js", "about:devtools-toolbox?type=process&id=0",
+                    "intent:%s#Intent;package=%s;S.browser_fallback_url=%s;end" % (TOOLS_PAGE, APP, TOOLS_PAGE)):
+        door.in_a_new_tab("".join("try { %s } catch {}" % WAYS_OF_A_PAGE[name] for name in
+                                  ("a frame", "a window", "a link to a new tab", "its own address")), address)
+        time.sleep(1.5)
+        expect(not door.shown(), "A page opened %s:" % address, door.shown())
+        door.tidy_up()
+    door.end()
+
+
+@check
+def nothing_listens(bench):
+    """The tools open no socket, and their settings have no switch for one."""
+    bench.begin()
+
+    def listening():
+        user = bench.emulator.shell("stat -c %%u /data/data/%s" % APP).strip()
+        found = set()
+        for line in bench.emulator.shell("cat /proc/net/tcp /proc/net/tcp6").splitlines():
+            fields = line.split()
+            if len(fields) > 7 and fields[3] == "0A" and fields[7] == user:
+                found.add(int(fields[1].split(":")[1], 16))
+        return found, set(re.findall(r"@?\S*(?:debugger|firefox)\S*", bench.emulator.shell("cat /proc/net/unix")))
+
+    before = listening()
+    expect(before[0] <= {Emulator.PORT}, "RemBrowse listens already:", before)
+    bench.open()
+    bench.show("inspector")
+    bench.key("F1")
+    bench.see("#options-panel, .options-panel, #devtools-options, .options-vertical-pane")
+    switches = bench.tools("""
+        return findAll("[data-pref]").map(e => e.dataset.pref).concat(findAll("input, select").map(e => e.id)).filter(Boolean);""")
+    expect(switches and not [name for name in switches if re.search(r"remote|chrome\.enabled|prompt|listen|port", name)],
+           "The settings can open a socket:", switches)
+    expect(listening() == before, "Something listens:", listening())
+
+
+@check
+def no_requests_of_their_own(bench):
+    """Opening and using every tool asks the network for nothing but what the page asks for."""
+    bench.begin(anew=True)
+    bench.open()
+    bench.engine.chrome("""
+        globalThis.checkRequests = { seen: [], observe(subject) {
+          const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+          this.seen.push(`${channel.URI.spec} for ${channel.loadInfo.loadingPrincipal?.spec ?? "nobody"} by ${channel.loadInfo.triggeringPrincipal?.spec || "the engine"}`);
+        } };
+        Services.obs.addObserver(globalThis.checkRequests, "http-on-opening-request");""")
+    for tool in ("inspector", "console", "debugger", "style_editor", "storage", "accessibility", "application", "network"):
+        bench.show(tool)
+        time.sleep(3)
+    bench.tap(".request-list-empty-notice button", "Reload")
+    bench.see(".request-list-item", "data?first=1")
+    bench.close()
+    time.sleep(2)
+    seen = bench.engine.chrome("""
+        Services.obs.removeObserver(globalThis.checkRequests, "http-on-opening-request");
+        return globalThis.checkRequests.seen;""")
+    # An extension may be fetching something of its own just then, as uBlock Origin does with its lists. It
+    # does so with its own rights, which the tools never have
+    own = r"http://(localhost|127\.0\.0\.1):%d/|\S+ for (moz-extension://[^/]+/)\S* by \2" % Site.PORT
+    other = [line for line in seen if not re.match(own, line)]
+    expect(seen and not other, "Asked for:", other)
+
+
+# Private pages
+
+
+def search(emulator, words):
+    """The files of RemBrowse, and those in the shared storage, that have one of the words in them."""
+    found = []
+    for folder in ("/data/data/" + APP, "/sdcard", "/data/local/tmp"):
+        archive = emulator.raw("exec-out", "tar -cf - '%s' 2>/dev/null" % folder)
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r|", ignore_zeros=True) as files:
+            for file in files:
+                content = files.extractfile(file).read() if file.isfile() else b""
+                for word in words:
+                    if word in file.name or word.encode() in content or word.encode("utf-16-le") in content:
+                        found.append("%s in %s" % (word, file.name))
+    return found
+
+
+@check
+def private_pages(bench):
+    """Of a private page's tools nothing is on the disk or in an ordinary tab's tools; an ordinary page's console history is."""
+    words = {False: ("ordinaryaddress", "ordinarytyped"), True: ("secretaddress", "secrettyped")}
+    bench.begin()
+    for private, (address, typed) in words.items():
+        bench.open("index.html?" + address, private=private)
+        bench.show("console")
+        bench.focus(".jsterm-input-container")
+        bench.type("window.%s=1" % typed)
+        bench.key("ESCAPE")
+        bench.key("ENTER")
+        bench.see(".message.result")
+        bench.show("debugger")
+        bench.tap(".sources-list .node", "script.js")
+        bench.see(".cm-line, .CodeMirror-line", "const sum = a + b")
+        bench.tap(".cm-lineNumbers .cm-gutterElement, .CodeMirror-linenumber", "3")
+        bench.see(".breakpoints-list .breakpoint")
+        for tool in ("inspector", "network", "storage", "style_editor", "accessibility", "application"):
+            bench.show(tool)
+            time.sleep(2)
+        # The site's service worker, which each of the two has for itself
+        bench.see(".js-sw-container", "worker.js")
+        workers = bench.text(".js-sw-container")
+        expect(len(workers) == 1, "Tools of a tab that is %sprivate show" % ("" if private else "not "), workers)
+        if private:
+            tools = bench.tools("return findAll('.devtools-tab').map(tab => tab.id)")
+            expect(not any("memory" in tool for tool in tools), "The memory tool writes to the disk, and is offered")
+        bench.close()
+        # What the tools fetch themselves, from a server that lets the browser keep everything
+        bench.open("may-keep/%s/mapped.html" % address, private=private)
+        bench.show("debugger")
+        bench.tap(".sources-list .node", "may-keep/")
+        bench.key("DPAD_RIGHT")
+        bench.tap(".sources-list .node", "original.ts")
+        bench.see(".cm-line, .CodeMirror-line", "const word: string")
+        bench.close()
+
+    # The private console's history isn't in the ordinary tab's
+    bench.open("index.html?again")
+    bench.show("console")
+    bench.focus(".jsterm-input-container")
+    seen = []
+    for _ in range(3):
+        bench.key("DPAD_UP")
+        seen += bench.text(".jsterm-input-container")
+    expect(any("ordinarytyped" in line for line in seen), "The console forgot its history:", seen)
+    expect(not any("secrettyped" in line for line in seen), "The private history shows:", seen)
+    bench.close()
+
+    for tab in bench.state()["tabs"]:
+        bench.emulator.bench("close-tab", tab=tab["id"])
+    time.sleep(5)
+    bench.end()
+    # The engine's own log would tell, too
+    log = bench.emulator.shell("logcat -d")
+    bench.emulator.stop()
+    found = search(bench.emulator, sum(words.values(), ()))
+    expect(any(line.startswith("ordinarytyped") for line in found), "The search finds nothing at all:", found)
+    expect(any(line.startswith("ordinaryaddress") and "cache2" in line for line in found), "No page is in the cache on the disk:", found)
+    expect(not [line for line in found if line.startswith("secret")], "On the disk:", found)
+    said = [line for line in log.splitlines() if any(word in line for word in words[True])]
+    # GeckoView notes the address of every page, which only a debug build lets through (app/proguard-rules.pro)
+    said = [line for line in said if " D GeckoSession: handleMessage GeckoView:" not in line]
+    expect(not said, "In the log:", said[:5])
+
+
+# Closing
+
+
+@check
+def closing_a_page(bench):
+    """A tab that closes, or whose page dies, takes its tools with it, and they don't keep its page alive."""
+    left = """
+        const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs");
+        const { DevToolsServer } = require("resource://devtools/server/devtools-server.js");
+        const pages = (await ChromeUtils.requestProcInfo()).children.flatMap(child => child.windows)
+          .map(window => window.documentURI.spec).filter(address => address.includes("index.html"));
+        return { server: !!DevToolsServer.initialized, tools: !!toolsWindow(), pages };"""
+    nothing = {"server": False, "tools": False, "pages": []}
+
+    # While a script has stopped at a breakpoint: that must not hold the page
+    bench.begin()
+    tab = bench.open()
+    bench.show("debugger")
+    bench.tap(".sources-list .node", "script.js")
+    bench.see(".cm-line, .CodeMirror-line", "const sum = a + b")
+    bench.tap(".cm-lineNumbers .cm-gutterElement, .CodeMirror-linenumber", "3")
+    bench.see(".breakpoints-list .breakpoint")
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('run')"))
+    bench.see(".why-paused", "breakpoint")
+    bench.emulator.bench("close-tab", tab=tab)
+    expect(tab not in bench.state()["tools"], "The tools are still there")
+    bench.until("the page to go", lambda: bench.engine.chrome(left) == nothing, 20)
+
+    # Closing the tools alone lets a stopped script go on
+    bench.open()
+    bench.show("debugger")
+    bench.see(".breakpoints-list .breakpoint")
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('run')"))
+    bench.see(".why-paused", "breakpoint")
+    bench.close()
+    bench.until("the page to go on", lambda: bench.page("return document.getElementById('sum').textContent") == "2 + 3 = 5")
+
+    # The page's process dies
+    bench.show("inspector")
+    tab = bench.tab()
+    pid = bench.engine.chrome("""
+        const browser = [...Services.wm.getEnumerator("navigator:geckoview")].map(w => w.browser)
+          .find(browser => browser?.currentURI.spec.includes("index.html"));
+        return browser.browsingContext.currentWindowGlobal.osPid;""")
+    bench.emulator.shell("kill -9 %d" % pid)
+    bench.until("the tools to go", lambda: tab not in bench.state()["tools"])
+    bench.until("their window to go", lambda: not bench.engine.chrome("return !!toolsWindow()"))
+
+
+@check
+def memory_after_twenty_rounds(bench):
+    """Opening and closing the tools again and again leaves the memory where it was after the first time."""
+    tools = "inspector", "console", "debugger", "network", "style_editor", "storage", "accessibility", "application"
+    bench.begin(anew=True)
+    bench.open()
+
+    def used():
+        """What the main process uses, and the tools' windows still in it, once neither gets less any more."""
+        before = None
+        for _ in range(40):
+            now = look()
+            if before and not now["windows"] and now["kept"] >= before["kept"]:
+                break
+            before = now
+            time.sleep(1)
+        return now
+
+    def look():
+        return bench.engine.chrome("""
+            const manager = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
+            // Not what the collector has free, nor the outer window that GeckoView keeps of every session it
+            // has closed, a tab's as well: some 0.4 MB
+            const others = /unused|decommitted|nursery|\\/free|detached.window.chrome:..geckoview/;
+            await new Promise(resolve => manager.minimizeMemoryUsage(resolve));
+            let kept = 0;
+            const windows = new Set();
+            await new Promise(resolve => manager.getReports((process, path, kind, units, amount) => {
+              if (path.startsWith("explicit/") && !others.test(path)) kept += amount / 1e6;
+              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*)/)?.[1];
+              if (window) windows.add(window);
+            }, null, resolve, null, false));
+            return { kept: Math.round(kept), unique: Math.round(manager.residentUnique / 1e6),
+              ghosts: manager.ghostWindows, windows: [...windows] };""")
+
+    figures = []
+    for cycle in range(4):
+        for tool in tools:
+            bench.show(tool)
+            bench.close()
+        # Closed again before they are open
+        bench.emulator.bench("show", "inspector", tab=bench.tab())
+        time.sleep(cycle / 2)
+        bench.close()
+        figures.append(used())
+        print("        after %2d: %s" % ((cycle + 1) * (len(tools) + 1), figures[-1]), flush=True)
+    expect(not figures[-1]["windows"] and not figures[-1]["ghosts"], "Windows of the tools are still there:", figures[-1])
+    # The code of each tool stays from its first time on, which every figure has in it; the first can have
+    # more that goes later. A window kept is some 9 MB, so one tool that kept its own would show as 18 at least
+    expect(figures[-1]["kept"] - min(figure["kept"] for figure in figures[:-1]) < 12, "The memory grows")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--apk")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("checks", nargs="*", metavar="check", help=", ".join(CHECKS))
+    options = parser.parse_args()
+    unknown = set(options.checks) - set(CHECKS)
+    if unknown:
+        parser.error("No such check: " + ", ".join(sorted(unknown)))
+    apks = sorted(glob.glob(os.path.join(HERE, "../../app/build/outputs/apk/debug/*x86_64*.apk")))
+    emulator = Emulator()
+    if not options.keep:
+        apk = options.apk or (apks and apks[-1])
+        if not apk:
+            parser.error("Build the debug app first, or name one with --apk")
+        emulator.install(apk)
+    bench = Bench(emulator, Site(emulator))
+    pictures = tempfile.mkdtemp(prefix="check-devtools-")
+    failed = []
+    try:
+        for name in options.checks or CHECKS:
+            begun = time.time()
+            try:
+                CHECKS[name](bench)
+                print("ok      %s (%d s)" % (name, time.time() - begun), flush=True)
+            except Failed as problem:
+                failed.append(name)
+                emulator.picture(os.path.join(pictures, name + ".png"))
+                bench.end()
+                print("FAILED  %s: %s" % (name, str(problem).split("\n")[0]), flush=True)
+    finally:
+        if not options.keep:
+            emulator.leave()
+    print("%d of %d failed; pictures in %s" % (len(failed), len(options.checks or CHECKS), pictures) if failed
+          else "All %d passed" % len(options.checks or CHECKS))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

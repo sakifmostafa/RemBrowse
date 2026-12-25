@@ -1,0 +1,2 @@
+{ "name": "The test site", "short_name": "Test", "start_url": "./", "display": "standalone",
+  "icons": [{ "src": "picture.svg", "sizes": "any", "type": "image/svg+xml" }] }

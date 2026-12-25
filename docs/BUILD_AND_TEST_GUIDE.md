@@ -206,6 +206,20 @@ It also stops when Mozilla changed a file that RemBrowse has its own version of 
 
 Then look through the release's changes to `devtools/` for a new way out of the page, a new request to the network, or something new that is kept, as no build check can find these, and run `scripts/check-devtools` (below), which tries many of them.
 
+### Trying the developer tools
+
+`scripts/check-devtools/check.py` uses the tools on an emulator as a person would, with taps, a mouse and keys: every tool's main job, every kind of pop-up, picking an element, each way a page or another app could try to reach the tools, what a private page leaves on the disk, and memory. It needs Python 3, `adb` and a running emulator with root access (a "Google APIs" image, not "Google Play"):
+
+```bash
+./gradlew :app:assembleDebug
+python3 scripts/check-devtools/check.py                  # everything
+python3 scripts/check-devtools/check.py console debugger # some of it; --help lists them
+```
+
+**It removes RemBrowse and its data from the emulator**, before and after, and only ever runs on an emulator. It reaches the tools through `DevToolsBench`, a content provider that only debug builds have and only `adb` may call, and looks into the engine through its automation port, which it opens for the test in the engine's debugging settings; RemBrowse itself never does. The same settings let the engine draw without the emulator's graphics, which hang once the colour picker shows, so try that one on a device by hand.
+
+`scripts/check-devtools/start-time.py <APK before> <APK after>` says whether the app starts as fast as before: how long two builds take to their first window and to their first request for a page. They take turns in one installation, forty starts of each, because the same build differs more from one installation to the next than two builds do. Use release builds for it: a debug build's times say little.
+
 ### Debug builds
 
 ```bash

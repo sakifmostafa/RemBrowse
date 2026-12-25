@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>A frame</title>
+<style>body { margin: 8px; font: 16px sans-serif; }</style>
+<p id="framed">Words in a frame</p>
+<script>document.getElementById("framed").textContent += `, the ${location.search.slice(1)} one`;</script>
+</html>
