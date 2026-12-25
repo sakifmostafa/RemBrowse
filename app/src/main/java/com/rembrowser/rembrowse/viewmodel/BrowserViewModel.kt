@@ -15,6 +15,7 @@ import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AccentColor
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
+import com.rembrowser.rembrowse.model.BookmarkHtml
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.CustomSearchEngine
@@ -1409,6 +1410,19 @@ class BrowserViewModel(
         }
         _uiState.value = current.copy(bookmarks = updatedBookmarks)
         persistCurrentState()
+    }
+
+    /** The bookmarks and folders as a file other browsers can read ([BookmarkHtml]). */
+    fun exportBookmarks(): String = _uiState.value.let { BookmarkHtml.export(it.bookmarks, it.bookmarkFolders) }
+
+    /** Adds the bookmarks of a file, as if each had been bookmarked here, so sync carries them. */
+    fun importBookmarks(file: BookmarkHtml.Parsed): BookmarkHtml.Result {
+        val current = _uiState.value
+        val here = BookmarkShelfContent(current.bookmarks, current.bookmarkFolders)
+        val (content, result) = BookmarkHtml.merge(here, file, idGenerator, System.currentTimeMillis())
+        _uiState.value = current.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders)
+        persistCurrentState()
+        return result
     }
 
     /** The bookmarks and folders as the user's other devices have changed them, too (see SyncViewModel). */

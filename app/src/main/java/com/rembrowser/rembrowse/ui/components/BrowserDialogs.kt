@@ -47,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,9 +84,12 @@ fun BookmarksDialog(
     onMoveBookmark: (bookmarkId: String, folderId: String?) -> Unit = { _, _ -> },
     onRenameFolder: (folderId: String, name: String) -> Unit = { _, _ -> },
     onSetFolderIcon: (folderId: String, iconKey: String) -> Unit = { _, _ -> },
-    onDeleteFolder: (folderId: String) -> Unit = {}
+    onDeleteFolder: (folderId: String) -> Unit = {},
+    /** Import from and export to a bookmarks file; null where the list offers neither. */
+    files: BookmarkFiles? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    var showFileMenu by remember { mutableStateOf(false) }
     // The bookmark a new folder is being made for, from its Move to folder; "" for the header's button
     var creatingFor by remember { mutableStateOf<String?>(null) }
     val row = @Composable { bookmark: BookmarkItem, indented: Boolean ->
@@ -116,8 +121,49 @@ fun BookmarksDialog(
                 onClick = { creatingFor = "" },
                 modifier = Modifier.testTag("bookmarks_new_folder")
             )
+            if (files != null) {
+                Box {
+                    RemIconButton(
+                        icon = Icons.Outlined.MoreVert,
+                        label = "Import or export bookmarks",
+                        onClick = { showFileMenu = true },
+                        modifier = Modifier.testTag("bookmarks_files")
+                    )
+                    RemDropdownMenu(expanded = showFileMenu, onDismissRequest = { showFileMenu = false }) {
+                        RemMenuItem(
+                            text = { Text("Import from a file\u2026") },
+                            onClick = {
+                                showFileMenu = false
+                                files.import()
+                            },
+                            modifier = Modifier.testTag("bookmarks_import")
+                        )
+                        RemMenuItem(
+                            text = { Text("Export to a file\u2026") },
+                            enabled = bookmarks.isNotEmpty(),
+                            onClick = {
+                                showFileMenu = false
+                                files.export()
+                            },
+                            modifier = Modifier.testTag("bookmarks_export")
+                        )
+                    }
+                }
+            }
         }
     ) {
+        files?.message?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("bookmarks_file_message")
+            )
+        }
         if (bookmarks.isEmpty() && folders.isEmpty()) {
             Column(
                 modifier = Modifier

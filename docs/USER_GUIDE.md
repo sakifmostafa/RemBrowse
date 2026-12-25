@@ -136,6 +136,10 @@ The menu opens where you clicked; select a row, or click anywhere else (or press
 
 ---
 
+### Importing and exporting bookmarks
+
+In the bookmarks list (**More → Bookmarks**), the **⋮** button has **Import from a file…** and **Export to a file…**. The file is the bookmarks HTML file that Chrome, Firefox, Brave and Vivaldi read and write. An export holds your folders and their bookmarks. An import adds what you don't have yet, after your own bookmarks, and says how many were added and skipped. Folders inside folders become one folder each, named by the way to it (such as **Work / Docs**); what another browser keeps in its bookmarks bar or other bookmarks comes in loose. Only web addresses are taken, up to 5,000 bookmarks from a file of up to 16 MB.
+
 ### Clean links
 
 Many links carry extra parts that only say where a click came from, such as `utm_source=…` or `fbclid=…`. **Copy clean link**, in the menu of a link, of the page, of the address bar and in **More**, copies the address without them. It appears only when there is something to remove. **Share page…** and **Share link…** remove them too, unless you turn that off in **Settings → Privacy**. Only known tracking parts are taken out; the rest of the address stays exactly as it was, and a signed link (such as a temporary download) is never changed.

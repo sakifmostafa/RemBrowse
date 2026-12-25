@@ -96,6 +96,7 @@ import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
@@ -1345,6 +1346,10 @@ fun RemBrowseScreen(
         )
     }
 
+    val bookmarkFiles = rememberBookmarkFiles(
+        export = browserViewModel::exportBookmarks,
+        import = browserViewModel::importBookmarks
+    )
     if (chrome.showBookmarks) {
         BookmarksDialog(
             bookmarks = browserState.bookmarks,
@@ -1353,7 +1358,11 @@ fun RemBrowseScreen(
                 closeTabSwitcher()
             },
             onRemoveBookmark = browserViewModel::removeBookmark,
-            onDismiss = { chrome.showBookmarks = false },
+            onDismiss = {
+                chrome.showBookmarks = false
+                bookmarkFiles.clearMessage()
+            },
+            files = bookmarkFiles,
             onOpenBookmarkInNewTab = { url ->
                 browserViewModel.openBookmarkInNewTab(url)
                 closeTabSwitcher()

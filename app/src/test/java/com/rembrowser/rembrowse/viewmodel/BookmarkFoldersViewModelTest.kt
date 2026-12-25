@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.viewmodel
 
+import com.rembrowser.rembrowse.model.BookmarkHtml
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.model.BookmarkFolder
@@ -123,5 +124,20 @@ class BookmarkFoldersViewModelTest {
         val restored = newViewModel().uiState.value
         assertEquals("AI", restored.bookmarkFolders.single().name)
         assertEquals(ai, restored.bookmarks.first { it.id == "b4" }.folderId)
+    }
+
+    @Test
+    fun importedBookmarksAreSaved_andExportedAgain() {
+        val viewModel = newViewModel()
+        val file = BookmarkHtml.parse("<DL><DT><H3>New</H3><DL><DT><A HREF=\"https://imported.example/\">In</A></DL></DL>")
+
+        assertEquals(1, viewModel.importBookmarks(file).added)
+
+        val saved = repository.storedState
+        val bookmark = saved.bookmarks.last()
+        assertEquals("https://imported.example/", bookmark.url)
+        assertEquals("New", saved.bookmarkFolders.single { it.id == bookmark.folderId }.name)
+        assertTrue("https://imported.example/" in viewModel.exportBookmarks())
+        assertEquals(1, viewModel.importBookmarks(file).alreadyThere)
     }
 }

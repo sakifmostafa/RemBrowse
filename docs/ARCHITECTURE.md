@@ -246,6 +246,10 @@ The built-in engines are the `SearchEngine` enum; the user's own are `CustomSear
 
 `GeckoRuntimeSettings.allowInsecureConnections` is `HTTPS_ONLY` while the setting is on. Gecko itself never upgrades `localhost`, loopback or private IP addresses (`dom.security.https_only_mode.upgrade_local` is off), but it does upgrade local names such as `nas.local` or `router`. Their error page lets them through by itself, once per tab and server (`PrivateAddress`). The page's **Open anyway** calls `document.reloadWithHttpsOnlyException()`, which on Android any error page may call, `data:` ones included; the exception Gecko adds lasts for the session.
 
+### Bookmark files
+
+`BookmarkHtml` reads and writes the Netscape bookmark file. The file read is untrusted: it is scanned once, only http and https addresses are taken, and the file, the number of bookmarks, the folders and the text kept are all limited (the text too because it is saved as one value and synced as one message). Imported bookmarks are added through `BrowserViewModel.importBookmarks`, so saving and sync see them as any other. The file picker's launchers belong to the screen, not to the bookmarks dialog, so an answer survives a re-created window.
+
 ### Page prompts and load errors
 
 * `GeckoPagePrompts` turns Gecko's prompt requests (`alert`, `confirm`, `prompt`, HTTP authentication, `<select>`, file inputs) into `PagePrompt` models. The view model queues them and the UI shows the oldest one that belongs to a visible tab.
