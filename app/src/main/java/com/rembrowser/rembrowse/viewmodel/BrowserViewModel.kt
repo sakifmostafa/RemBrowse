@@ -40,6 +40,10 @@ import com.rembrowser.rembrowse.model.PrintPreview
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SiteDataNotice
+import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.TabMedia
+import com.rembrowser.rembrowse.model.TabSound
+import com.rembrowser.rembrowse.model.VideoNotice
 import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionEntry
@@ -151,6 +155,20 @@ class BrowserViewModel(
     private val _siteDataNotice = MutableStateFlow<SiteDataNotice?>(null)
     val siteDataNotice: StateFlow<SiteDataNotice?> = _siteDataNotice.asStateFlow()
     private var siteDataNoticeSerial = 0L
+
+    /**
+     * What each tab's page plays. Apart from [uiState], as a page may report its position often,
+     * which nothing on the screen shows.
+     */
+    private val _tabMedia = MutableStateFlow<Map<String, TabMedia>>(emptyMap())
+    val tabMedia: StateFlow<Map<String, TabMedia>> = _tabMedia.asStateFlow()
+
+    /** Why a video isn't in a small window, over the bottom of the window for a moment. */
+    private val _videoNotice = MutableStateFlow<VideoNotice?>(null)
+    val videoNotice: StateFlow<VideoNotice?> = _videoNotice.asStateFlow()
+
+    /** The tab whose video is in the picture-in-picture window, which is then all of RemBrowse on screen. */
+    private var pictureInPictureTabId: String? = null
 
     /** When the print screen last closed (null: never), so a page cannot reopen it at once. */
     private var printPreviewClosedAt: Long? = null
@@ -382,6 +400,15 @@ class BrowserViewModel(
         override fun onRecordingChanged(tabId: String, recording: Boolean) {
             val changed = if (recording) recordingTabIds.add(tabId) else recordingTabIds.remove(tabId)
             if (changed) syncSessions()
+        }
+
+        override fun onMediaChanged(tabId: String, media: TabMedia?) {
+            if (media != null && _uiState.value.tabs.none { it.id == tabId }) return
+            val wasAudible = _tabMedia.value[tabId]?.audible == true
+            _tabMedia.update { if (media == null) it - tabId else it + (tabId to media) }
+            showTabSounds()
+            // The engine is told which pages are to play on: see syncSessions
+            if (wasAudible != (media?.audible == true)) syncSessions()
         }
 
         override fun onDownloadRequested(request: DownloadRequest) {
@@ -1053,6 +1080,7 @@ class BrowserViewModel(
             PageMenuAction.SCREENSHOT,
             PageMenuAction.SHARE_LINK,
             PageMenuAction.SAVE_MEDIA,
+            PageMenuAction.PICTURE_IN_PICTURE,
             PageMenuAction.COPY_LINK,
             PageMenuAction.COPY_LINK_TEXT,
             PageMenuAction.COPY_IMAGE,
@@ -1122,6 +1150,44 @@ class BrowserViewModel(
         return match.id
     }
 
+    /** Brings [tabId] to the front, as its media controls were tapped. Another tab's fullscreen page gives way. */
+    fun showPlayingTab(tabId: String) {
+        val state = _uiState.value
+        if (state.tabs.none { it.id == tabId }) return
+        if (state.fullscreenTabId != null && state.fullscreenTabId != tabId) exitFullscreen()
+        selectTab(tabId)
+    }
+
+    fun setTabMuted(tabId: String, muted: Boolean) = performMedia(tabId, MediaCommand.Mute(muted))
+
+    fun performMedia(tabId: String, command: MediaCommand) {
+        engine.getSession(tabId)?.performMedia(command)
+    }
+
+    /** RemBrowse became a small window showing only [tabId]'s video, or, with null, is whole again. */
+    fun setPictureInPicture(tabId: String?) {
+        if (pictureInPictureTabId == tabId) return
+        pictureInPictureTabId = tabId
+        syncSessions()
+    }
+
+    fun showVideoNotice(notice: VideoNotice) {
+        _videoNotice.value = notice
+    }
+
+    fun dismissVideoNotice() {
+        _videoNotice.value = null
+    }
+
+    private fun showTabSounds() {
+        val sounds = buildMap {
+            _tabMedia.value.forEach { (tabId, media) ->
+                if (media.muted) put(tabId, TabSound.MUTED) else if (media.playing) put(tabId, TabSound.PLAYING)
+            }
+        }
+        _uiState.update { if (it.tabSounds == sounds) it else it.copy(tabSounds = sounds) }
+    }
+
     /** Takes the fullscreen page back into its pane. The layout was never changed, so it is as it was. */
     fun exitFullscreen() {
         val tabId = _uiState.value.fullscreenTabId ?: return
@@ -1135,7 +1201,8 @@ class BrowserViewModel(
      * page is active, as for a background tab: it stops painting and its timers fire at most
      * once a second (RemBrowse keeps background pages running: see EngineConfig). Pages using
      * the camera or microphone stay active, and so do the pages in the panes when
-     * [BrowserSettings.keepPagesRunningInBackground] is on.
+     * [BrowserSettings.keepPagesRunningInBackground] is on. What a page plays goes on without
+     * that, unless [BrowserSettings.keepPlayingInBackground] is off.
      */
     fun setWindowShown(shown: Boolean) {
         if (windowShown == shown) return
@@ -1598,6 +1665,13 @@ class BrowserViewModel(
         syncSessions()
     }
 
+    /** Whether a page that plays goes on while the window is away; see [setWindowShown]. */
+    fun setKeepPlayingInBackground(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(keepPlayingInBackground = enabled)) }
+        persistCurrentState()
+        syncSessions()
+    }
+
     /** Whether a touchpad's two-finger sideways swipe goes back and forward. */
     fun setSwipeNavigation(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(swipeNavigation = enabled)) }
@@ -1818,6 +1892,8 @@ class BrowserViewModel(
         // left open it would cost a content process and keep reporting about:blank for this tab.
         engine.closeSession(tabId)
         endPermissionsOf(tabId)
+        _tabMedia.update { it - tabId }
+        showTabSounds()
         _uiState.update { state ->
             val updated = state.copy(
                 tabs = state.tabs.map {
@@ -2176,6 +2252,10 @@ class BrowserViewModel(
         val activeId = state.activeTabId
         val tabIds = state.tabs.map { it.id }.toSet()
         recordingTabIds.retainAll(tabIds)
+        if (!tabIds.containsAll(_tabMedia.value.keys)) {
+            _tabMedia.update { it.filterKeys(tabIds::contains) }
+            showTabSounds()
+        }
         // Every change of focus comes through here
         tabFocusedAt.keys.retainAll(tabIds)
         if (activeId != null) tabFocusedAt[activeId] = ++focusCount
@@ -2199,8 +2279,12 @@ class BrowserViewModel(
             // page, and not while the whole window is away, unless Settings keeps the pages on
             // screen running then. A call keeps running wherever it is.
             val windowCounts = windowShown || state.settings.keepPagesRunningInBackground
-            val seen = inPane && windowCounts && (fullscreenId == null || tab.id == fullscreenId)
+            val coveredBy = pictureInPictureTabId ?: fullscreenId
+            val seen = inPane && windowCounts && (coveredBy == null || tab.id == coveredBy)
             session.setVisible(seen || tab.id in recordingTabIds)
+            // What plays goes on in an inactive page too. It is no reason to keep one active: a
+            // video nobody sees would keep the screen on over other apps, and go on being decoded.
+            session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
     }

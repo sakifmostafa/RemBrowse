@@ -69,6 +69,9 @@ enum class PageMenuAction {
 
     /** Saves the picture, video or sound in Downloads. */
     SAVE_MEDIA,
+
+    /** Shows the video in Android's small window over other apps. */
+    PICTURE_IN_PICTURE,
     COPY_IMAGE,
     COPY_MEDIA_ADDRESS,
     BACK,
@@ -92,8 +95,14 @@ data class PageMenuEntry(val action: PageMenuAction, val enabled: Boolean = true
  *
  * @param tab the tab the menu belongs to, for Back, Forward and the bookmark.
  * @param canSplit whether another pane can still be opened.
+ * @param canShrinkVideo whether the device has picture-in-picture.
  */
-fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean): List<List<PageMenuEntry>> = buildList {
+fun pageMenuSections(
+    menu: PageContextMenu,
+    tab: BrowserTab?,
+    canSplit: Boolean,
+    canShrinkVideo: Boolean = false
+): List<List<PageMenuEntry>> = buildList {
     val link = buildList {
         if (menu.openableLinkUrl != null) {
             add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_NEW_TAB))
@@ -106,6 +115,7 @@ fun pageMenuSections(menu: PageContextMenu, tab: BrowserTab?, canSplit: Boolean)
     if (link.isNotEmpty()) add(link)
 
     val media = buildList {
+        if (canShrinkVideo && menu.mediaType == PageMediaType.VIDEO) add(PageMenuEntry(PageMenuAction.PICTURE_IN_PICTURE))
         if (menu.openableMediaUrl != null) add(PageMenuEntry(PageMenuAction.OPEN_MEDIA_IN_NEW_TAB))
         if (menu.savableMediaUrl != null) add(PageMenuEntry(PageMenuAction.SAVE_MEDIA))
         if (menu.copyableImageUrl != null) add(PageMenuEntry(PageMenuAction.COPY_IMAGE))

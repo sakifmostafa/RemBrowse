@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -130,6 +131,7 @@ import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BookmarkShelf
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.PaneDropTarget
 import com.rembrowser.rembrowse.model.InstalledExtension
@@ -395,6 +397,8 @@ fun TabRail(
     floating: Boolean = false,
     onDismiss: () -> Unit = {},
     onClosePane: (paneIndex: Int) -> Unit = {},
+    /** "Mute tab" and "Unmute tab", in the menu of a tab with sound. */
+    onSetTabMuted: (tabId: String, muted: Boolean) -> Unit = { _, _ -> },
     dragState: TabDragState? = null,
     onDropTab: (tabId: String, paneIndex: Int, zone: DropZone) -> Unit = { _, _, _ -> },
     extensions: List<InstalledExtension> = emptyList(),
@@ -738,6 +742,8 @@ fun TabRail(
                             onSelect = { onSelectTab(tab.id) },
                             onClose = { onCloseTab(tab.id) },
                             onCloseOthers = { onCloseOtherTabs(tab.id) },
+                            sound = uiState.tabSounds[tab.id],
+                            onSetMuted = { muted -> onSetTabMuted(tab.id, muted) },
                             onShowInPane = { pane -> onAssignTabToPane(pane, tab.id) },
                             onClosePane = { onClosePane(paneIndex) },
                             dragState = dragState,
@@ -1360,6 +1366,8 @@ private fun RailTabItem(
     onSelect: () -> Unit,
     onClose: () -> Unit,
     onCloseOthers: () -> Unit,
+    sound: TabSound?,
+    onSetMuted: (Boolean) -> Unit,
     onShowInPane: (Int) -> Unit,
     onClosePane: () -> Unit,
     dragState: TabDragState?,
@@ -1391,6 +1399,7 @@ private fun RailTabItem(
             title = tab.displayTitle,
             showTitle = showTitle,
             titleTag = "rail_tab_title_${tab.id}",
+            stateDescription = sound?.label,
             // A desktop browser's vertical tabs' close button, at the end of the expanded row.
             // A tap closes the tab; a finger held on it opens the row's menu, as anywhere else on
             // the row, and the lift closes nothing (a plain click closed it however long it was
@@ -1445,8 +1454,21 @@ private fun RailTabItem(
                     }
                 )
             }
+            if (sound != null) {
+                TabSoundBadge(sound, Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 2.dp).testTag("rail_tab_sound_${tab.id}"))
+            }
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            if (sound != null) {
+                MuteTabMenuItem(
+                    sound = sound,
+                    onSetMuted = {
+                        showMenu = false
+                        onSetMuted(it)
+                    },
+                    testTag = "tab_bar_mute_${tab.id}"
+                )
+            }
             RemMenuItem(
                 text = { Text("Close tab") },
                 trailingIcon = { ShortcutHint("Ctrl+W") },

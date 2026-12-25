@@ -131,6 +131,7 @@ import com.rembrowser.rembrowse.ui.components.ScreenCaptureOverlay
 import com.rembrowser.rembrowse.ui.components.ScreenCaptureState
 import com.rembrowser.rembrowse.ui.components.ScreenshotNoticeBar
 import com.rembrowser.rembrowse.ui.components.SiteDataNoticeBar
+import com.rembrowser.rembrowse.ui.components.VideoNoticeBar
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.rememberReduceMotion
 import com.rembrowser.rembrowse.ui.components.reportCaptureRegion
@@ -339,6 +340,13 @@ fun RemBrowseScreen(
     onSaveScreenshot: suspend () -> ScreenshotResult = { ScreenshotResult.NotSaved },
     /** Opens the system's Keyboard Shortcuts sheet, which lists the browser's shortcuts. */
     onShowKeyboardShortcuts: () -> Unit = {},
+    /** Shows the video playing in the tab's page in a small window over other apps; null without such windows. */
+    onShrinkVideo: ((tabId: String) -> Unit)? = null,
+    /**
+     * The window is that small one now: its video is all there is room for, and whatever else is
+     * open waits until the window is whole again.
+     */
+    pictureInPicture: Boolean = false,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     extensionPopupContent: @Composable (Modifier) -> Unit
 ) {
@@ -506,6 +514,7 @@ fun RemBrowseScreen(
     val findInPage by browserViewModel.findInPage.collectAsStateWithLifecycle()
     val pageMenu by browserViewModel.pageMenu.collectAsStateWithLifecycle()
     val printPreview by browserViewModel.printPreview.collectAsStateWithLifecycle()
+    val videoNotice by browserViewModel.videoNotice.collectAsStateWithLifecycle()
     val siteDataNotice by browserViewModel.siteDataNotice.collectAsStateWithLifecycle()
     val permissionRequests by browserViewModel.permissionRequests.collectAsStateWithLifecycle()
     val sitePermissions by browserViewModel.sitePermissions.collectAsStateWithLifecycle()
@@ -673,6 +682,7 @@ fun RemBrowseScreen(
             onSetAdBlocker = extensionsViewModel::setAdBlockerEnabled,
             onSetAskBeforeDownloading = browserViewModel::setAskBeforeDownloading,
             onSetKeepPagesRunningInBackground = browserViewModel::setKeepPagesRunningInBackground,
+            onSetKeepPlayingInBackground = browserViewModel::setKeepPlayingInBackground,
             onSetKeepHistory = browserViewModel::setKeepHistory,
             onSetPullToReload = browserViewModel::setPullToReload,
             onSetContinueOnOtherDevices = browserViewModel::setContinueOnOtherDevices,
@@ -818,6 +828,7 @@ fun RemBrowseScreen(
                         closeTabRailOverlay()
                         browserViewModel.closePane(pane)
                     },
+                    onSetTabMuted = browserViewModel::setTabMuted,
                     dragState = tabDrag,
                     onDropTab = browserViewModel::dropTabOnPane,
                     onNewTab = {
@@ -936,6 +947,7 @@ fun RemBrowseScreen(
                         TiledBrowserGrid(
                             uiState = panesState,
                             compact = compact,
+                            pictureInPicture = pictureInPicture,
                             onFocusPane = browserViewModel::focusPane,
                             onResizeSplit = browserViewModel::setSplitRatio,
                             onCommitSplit = browserViewModel::commitSplitRatios,
@@ -998,6 +1010,7 @@ fun RemBrowseScreen(
                             },
                             paneViewport = paneViewport,
                             paneOverlay = { tab ->
+                                if (pictureInPicture) return@TiledBrowserGrid
                                 // A click on the screenshot overlay over this pane takes all of it
                                 CaptureRegionMarker(chrome.screenCapture, CaptureRegions.pane(tab.id))
                                 // The oldest question of this pane's tab, under the find bar if both are open
@@ -1026,10 +1039,12 @@ fun RemBrowseScreen(
                                                 menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(it, menu.linkText)) }
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
+                                            if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
                                         }
                                         browserViewModel.onPageMenuAction(action)
                                     },
-                                    onDismiss = browserViewModel::dismissPageMenu
+                                    onDismiss = browserViewModel::dismissPageMenu,
+                                    canShrinkVideo = onShrinkVideo != null
                                 )
                             }
                         )
@@ -1047,6 +1062,7 @@ fun RemBrowseScreen(
                                 onCloseTab = browserViewModel::closeTab,
                                 onNewTab = openNewTab,
                                 onCloseOtherTabs = browserViewModel::closeOtherTabs,
+                                onSetTabMuted = browserViewModel::setTabMuted,
                                 onDismiss = closeTabSwitcher,
                                 onSearchFocusChange = { chrome.isTabSearchFocused = it },
                                 searchFocusRequests = chrome.tabSearchFocusRequests,
@@ -1079,7 +1095,7 @@ fun RemBrowseScreen(
             // The notices over the bottom of the window, over the rail too. While the rail is open
             // over the page they are part of the page under it: under the scrim, so dimmed and out
             // of a click's reach, and hidden from screen readers as the page is.
-            Column(
+            if (!pictureInPicture) Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(if (railOverlay) 0.25f else 2f)
@@ -1106,6 +1122,7 @@ fun RemBrowseScreen(
                         downloadsViewModel.clearMessage()
                     }
                 )
+                VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
                 SyncNoticeBar(
@@ -1133,7 +1150,7 @@ fun RemBrowseScreen(
 
         TabDragGhost(dragState = tabDrag, tabs = browserState.tabs)
 
-        extensionsState.activePopup?.let { popup ->
+        extensionsState.activePopup?.takeUnless { pictureInPicture }?.let { popup ->
             // A dialog of its own for each popup: one opened in place of another gets its own
             // page view, on its own session
             key(popup.sessionId) {
@@ -1215,6 +1232,9 @@ fun RemBrowseScreen(
         anotherBackHandlerOn = backAtRootStays || pageBackOn || chrome.showTabSwitcher || fullscreen ||
             findBarBackOn || terminalTouchSelectionOn || chrome.tabRailOverlayOpen || screenCapture.isSelecting
     )
+
+    // The dialogs below have windows of their own, which would cover the small one
+    if (pictureInPicture) return
 
     // The commands of the palette (Ctrl+K) and Go to address (Ctrl+G), and the saved SSH hosts
     // both connect to: built here only, when one of them is open

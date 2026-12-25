@@ -18,6 +18,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DateTimeKind
 import com.rembrowser.rembrowse.model.DateTimeRequest
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
+import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.PagePrompt
@@ -28,6 +29,8 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.util.ErrorPages
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
@@ -148,6 +151,9 @@ class GeckoSessionHandle(
     internal var awaitingGeckoOpen = false
 
     internal var lastTitle: String? = null
+
+    /** What the page plays, and the way to control it. */
+    internal val media = GeckoTabMedia(isPrivate = session.settings.usePrivateMode) { listener.onMediaChanged(tabId, it) }
 
     /** Whether the page is meant to be active: what [setVisible] was last told. */
     internal var isVisible = false
@@ -301,6 +307,21 @@ class GeckoSessionHandle(
         runOnMain { if (session.isOpen) session.exitFullScreen() }
     }
 
+    private var keepsPlaying = false
+
+    override fun setKeepsPlaying(keeps: Boolean) {
+        runOnMain {
+            if (keepsPlaying == keeps) return@runOnMain
+            keepsPlaying = keeps
+            val priority = if (keeps) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+            if (session.isOpen) session.setPriorityHint(priority)
+        }
+    }
+
+    override fun performMedia(command: MediaCommand) {
+        runOnMain { if (session.isOpen) media.perform(command) }
+    }
+
     // Whether every match is highlighted yet; set once, on the first search
     private var findHighlightsAll = false
 
@@ -429,7 +450,7 @@ class GeckoBrowserEngine(
     androidPermissions: AndroidPermissionRequester? = null,
     /** Puts pictures that pages copy themselves on the clipboard; null refuses them. */
     private val pageImageClipboard: PageImageClipboard? = null
-) : BrowserEngine {
+) : BrowserEngine, OwnVideo {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -445,6 +466,13 @@ class GeckoBrowserEngine(
 
     private val sessions = ConcurrentHashMap<String, GeckoSessionHandle>()
     private val sessionOwners = WeakHashMap<GeckoSession, GeckoView>()
+
+    /** Shows a page's video by itself, for picture-in-picture. */
+    val videoWindow = GeckoVideoWindow(GeckoVideoSessions(runtime))
+
+    override val ownVideoTab: Flow<String?> = videoWindow.player.map { it?.tabId }
+
+    override fun closeOwnVideo() = videoWindow.close()
 
     private var currentListener: SessionEventListener? = null
 
@@ -649,6 +677,9 @@ class GeckoBrowserEngine(
             }
         }
 
+        geckoSession.mediaSessionDelegate = handle.media
+        geckoSession.setPictureInPictureDelegate(videoWindow.delegateFor(tabId))
+
         geckoSession.contentDelegate = object : GeckoSession.ContentDelegate {
             private var isFullScreen = false
 
@@ -680,6 +711,7 @@ class GeckoBrowserEngine(
             // whole window.
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 isFullScreen = fullScreen
+                handle.media.onPageFullscreen(fullScreen)
                 listener.onFullScreenChanged(tabId, fullScreen)
             }
 
@@ -731,6 +763,8 @@ class GeckoBrowserEngine(
             private fun onPageGone() {
                 sitePermissions.onPageGone(handle)
                 pageTranslator.onPageGone(tabId)
+                handle.media.onPageGone()
+                videoWindow.onSourceClosed(geckoSession)
                 listener.onRecordingChanged(tabId, false)
                 listener.onCaptureDevicesChanged(tabId, emptySet(), null)
                 if (isFullScreen) {
@@ -966,9 +1000,16 @@ class GeckoBrowserEngine(
         }
     }
 
+    /** Shows the video playing in [tabId]'s page in [videoWindow]; [onNothing] when none is. */
+    override fun showVideoOnItsOwn(tabId: String, onNothing: () -> Unit) {
+        val session = sessions[tabId]?.session?.takeIf { it.isOpen } ?: return onNothing()
+        videoWindow.request(tabId, session, onNothing)
+    }
+
     override fun closeSession(tabId: String) {
         val handle = sessions.remove(tabId) ?: return
         runOnMain {
+            videoWindow.onSourceClosed(handle.session)
             val owner = sessionOwners.remove(handle.session)
             if (owner != null && owner.session === handle.session) {
                 owner.releaseSession()

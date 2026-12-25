@@ -20,6 +20,10 @@
          in the background (KeepAliveService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Music or a video in a page going on while RemBrowse is in the background (MediaPlaybackService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The next track is loaded with the screen off too -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- The permissions above would otherwise make the hardware required, hiding RemBrowse from
          devices without it. A site simply finds no camera or position there. -->
@@ -52,6 +56,7 @@
             android:hardwareAccelerated="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.RemBrowse.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -97,6 +102,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user's open SSH terminal sessions connected, and, only when the user turns it on in Settings, the web pages they had on screen running, while the app is in the background. Stops when the last session closes or the app returns to the screen." />
         </service>
+
+        <!-- Keeps a page's music or video playing in the background, with its controls in the
+             notification. Not exported: only RemBrowse starts it. -->
+        <service
+            android:name=".service.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Play and pause in the picture-in-picture window, and the media controls being swiped
+             away. Not exported: only RemBrowse's own intents reach it. -->
+        <receiver
+            android:name=".service.MediaActionReceiver"
+            android:exported="false" />
 
         <!-- Tells a page its notification was swiped away. Not exported: only RemBrowse's own
              notifications reach it. -->

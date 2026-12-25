@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.rembrowser.rembrowse.model.BrowserTab
@@ -121,6 +123,8 @@ fun TiledBrowserGrid(
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     modifier: Modifier = Modifier,
     dragState: TabDragState? = null,
+    /** The window has shrunk to a video, and shows nothing of the panes. */
+    pictureInPicture: Boolean = false,
     /** Drawn over each visible pane's page, such as the find bar of the page being searched. */
     paneOverlay: @Composable BoxScope.(tab: BrowserTab) -> Unit = {}
 ) {
@@ -153,8 +157,14 @@ fun TiledBrowserGrid(
         val totalWidth = maxWidth
         val totalHeight = maxHeight
         // In dp, like everything else here
-        val geometry = remember(uiState.layout, totalWidth, totalHeight) {
-            uiState.layout.geometry(totalWidth.value, totalHeight.value, gap.value)
+        // Panes nobody sees keep the size they had. In picture-in-picture, a few centimetres, their
+        // pages would reflow and lose their place. From fullscreen on, not only from there: the
+        // window may shrink before the app hears why.
+        val keptSize = remember { arrayOfNulls<DpSize>(1) }
+        val area = keptSize[0]?.takeIf { pictureInPicture || fullscreen }
+            ?: DpSize(totalWidth, totalHeight).also { keptSize[0] = it }
+        val geometry = remember(uiState.layout, area) {
+            uiState.layout.geometry(area.width.value, area.height.value, gap.value)
         }
 
         var originInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -201,6 +211,8 @@ fun TiledBrowserGrid(
                     } else {
                         Modifier
                             .offset(x = rect.left.dp, y = rect.top.dp)
+                            // Not cut to a window that has become smaller
+                            .wrapContentSize(Alignment.TopStart, unbounded = true)
                             .size(width = rect.width.dp, height = rect.height.dp)
                     }
                 )

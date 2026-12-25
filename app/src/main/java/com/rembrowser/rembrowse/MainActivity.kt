@@ -9,6 +9,7 @@ import android.app.HandoffActivityDataRequestInfo
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -34,6 +35,7 @@ import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -91,9 +93,13 @@ import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.service.AndroidMediaOutput
+import com.rembrowser.rembrowse.service.MediaPlayback
+import com.rembrowser.rembrowse.service.MediaTab
 import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
+import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
@@ -115,6 +121,7 @@ import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import com.rembrowser.rembrowse.viewmodel.TranslationViewModel
 import okhttp3.OkHttpClient
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -135,6 +142,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -230,6 +238,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
 
     /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
     val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
+
+    /** The controls of what pages play, and playing on in the background (see MediaPlayback). */
+    val mediaPlayback: MediaPlayback.Window
 
     init {
         val app = application as RemBrowseApplication
@@ -360,6 +371,18 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                 .distinctUntilChanged()
                 .collect(keepAlive::setKeepPagesSetting)
         }
+        mediaPlayback = app.mediaPlayback.takeOver(browser::performMedia)
+        viewModelScope.launch {
+            browser.uiState
+                .map { it.settings.keepPlayingInBackground || it.settings.keepPagesRunningInBackground }
+                .distinctUntilChanged()
+                .collect(mediaPlayback::setMayPlayInBackground)
+        }
+        viewModelScope.launch {
+            combine(browser.tabMedia, browser.uiState.map { it.tabs }.distinctUntilChanged()) { media, tabs ->
+                tabs.mapNotNull { tab -> media[tab.id]?.let { MediaTab(tab.id, it, tab.title, tab.url) } }
+            }.distinctUntilChanged().collect(mediaPlayback::setTabs)
+        }
     }
 
     /** Saves the picture, video or sound at [url], shown on [tab]'s page, among the downloads. */
@@ -409,6 +432,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             keepAlive.setOpenSshSessions(0)
             keepAlive.setKeepPagesSetting(false)
         }
+        mediaPlayback.close()
         downloads.shutdown()
         browser.shutdown()
         extensionManager.dismissPopup()
@@ -475,6 +499,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val pictureInPicture by lazy { PictureInPicture(
+            window = ActivityPictureInPictureWindow(this),
+            ownVideo = holder.engine,
+            browser = holder.browser,
+            pause = holder.mediaPlayback::pause
+        ) }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pictureInPicture.onModeChanged(isInPictureInPictureMode)
+    }
+
     // The window was made fullscreen for a page and should be given back when the page leaves it
     private var desktopFullscreenRequested = false
 
@@ -538,6 +574,7 @@ class MainActivity : ComponentActivity() {
             handleIncomingIntent(intent)
         }
         offerPageElsewhere()
+        pictureInPicture.start(lifecycleScope)
 
         val initialSettings = holder.browser.uiState.value.settings
         val settingsFlow = holder.browser.uiState.map { it.settings }.distinctUntilChanged()
@@ -602,6 +639,8 @@ class MainActivity : ComponentActivity() {
                         LocalChromePointerIconClaim provides chromePointerIcon,
                         LocalDeclaredSiteIcons provides declaredSiteIcons
                     ) {
+                        val ownVideo by engine.videoWindow.player.collectAsStateWithLifecycle()
+                        PictureInPictureLayer(video = ownVideo?.let { player -> { VideoOnItsOwn(player.session, it) } }) {
                         RemBrowseScreen(
                             browserViewModel = holder.browser,
                             extensionsViewModel = holder.extensions,
@@ -622,6 +661,8 @@ class MainActivity : ComponentActivity() {
                             onShare = ::share,
                             onShareForPage = ::shareForPage,
                             onSaveMedia = holder::saveMedia,
+                            onShrinkVideo = if (pictureInPicture.isSupported) pictureInPicture::request else null,
+                            pictureInPicture = pictureInPicture.isShowing,
                             updatesViewModel = holder.updates,
                             defaultBrowser = remember {
                                 DefaultBrowserActions({ defaultBrowser.isRemBrowse() }, ::chooseDefaultBrowser)
@@ -711,6 +752,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         )
+                        }
                     }
                 }
             }
@@ -838,6 +880,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         holder.browser.setWindowShown(true)
+        holder.mediaPlayback.setWindowShown(true)
         holder.keepAlive.setWindowShown(true)
         holder.sync.setWindowShown(true)
         holder.translation.setWindowShown(true)
@@ -856,6 +899,7 @@ class MainActivity : ComponentActivity() {
         // Being re-created is not leaving the screen
         if (!isChangingConfigurations) {
             holder.keepAlive.setWindowShown(false)
+            holder.mediaPlayback.setWindowShown(false)
             holder.sync.setWindowShown(false)
         }
         holder.androidPermissions.detach(launchAndroidPermissions)
@@ -924,7 +968,9 @@ class MainActivity : ComponentActivity() {
     // focus. Lint flags the override as a restricted API although it is a public Activity hook.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        keys.dispatchKeyEvent(event, currentFocus) { super.dispatchKeyEvent(it) }
+        // Media keys go to what plays, whichever page or field has the keyboard
+        (KeyEvent.isMediaSessionKey(event.keyCode) && (application as RemBrowseApplication).onMediaKey(event)) ||
+            keys.dispatchKeyEvent(event, currentFocus) { super.dispatchKeyEvent(it) }
 
     /**
      * Copies [area] of the window (the screenshot overlay already gone) to the clipboard as a PNG,
@@ -1146,6 +1192,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == AndroidMediaOutput.ACTION_SHOW_TAB) {
+            chrome.showTabSwitcher = false
+            intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let(holder.browser::showPlayingTab)
+            return
+        }
         if (intent?.action == GeckoSiteNotifications.ACTION_OPEN) {
             openSiteNotification(intent)
             return
@@ -1190,5 +1241,23 @@ class MainActivity : ComponentActivity() {
                 if (action != null) it.notification.click(action) else it.notification.click()
             }.onFailure { error -> Log.w(TAG, "Couldn't pass a notification's click to its page", error) }
         }
+    }
+}
+
+/** The page view of a video shown by itself (see GeckoVideoWindow). A texture, which shrinks with its window. */
+@Composable
+private fun VideoOnItsOwn(session: GeckoSession, modifier: Modifier) {
+    key(session) {
+        AndroidView(
+            modifier = modifier,
+            factory = { context ->
+                PaneGeckoView(context).apply {
+                    usePageRendering(PageRendering.STANDARD)
+                    coverUntilFirstPaint(AndroidColor.BLACK)
+                    setSession(session)
+                }
+            },
+            onRelease = { it.releaseSession() }
+        )
     }
 }

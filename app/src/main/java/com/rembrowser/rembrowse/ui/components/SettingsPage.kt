@@ -160,6 +160,7 @@ class SettingsActions(
     val onSetAdBlocker: (Boolean) -> Unit,
     val onSetAskBeforeDownloading: (Boolean) -> Unit,
     val onSetKeepPagesRunningInBackground: (Boolean) -> Unit = {},
+    val onSetKeepPlayingInBackground: (Boolean) -> Unit = {},
     val onSetKeepHistory: (Boolean) -> Unit = {},
     val onSetPageRendering: (PageRendering) -> Unit = {},
     val onSetPullToReload: (Boolean) -> Unit = {},
@@ -564,13 +565,25 @@ private fun TabsSection(settings: BrowserSettings, actions: SettingsActions) {
 
     GroupTitle("In the background")
     Spacer(modifier = Modifier.height(8.dp))
-    SwitchRow(
-        title = "Keep pages running in the background",
-        description = "Pages on screen keep running while you use other apps. Uses more battery.",
-        checked = settings.keepPagesRunningInBackground,
-        onCheckedChange = actions.onSetKeepPagesRunningInBackground,
-        testTag = "setting_keep_pages_running"
-    )
+    SettingsRows {
+        SwitchRow(
+            title = "Keep playing in the background",
+            description = "Music and videos go on while you use other apps, with controls in your notifications " +
+                "and on the lock screen.",
+            checked = settings.keepPlayingInBackground,
+            onCheckedChange = actions.onSetKeepPlayingInBackground,
+            testTag = "setting_keep_playing",
+            place = RowPlace(0, 2)
+        )
+        SwitchRow(
+            title = "Keep pages running in the background",
+            description = "Pages on screen keep running while you use other apps. Uses more battery.",
+            checked = settings.keepPagesRunningInBackground,
+            onCheckedChange = actions.onSetKeepPagesRunningInBackground,
+            testTag = "setting_keep_pages_running",
+            place = RowPlace(1, 2)
+        )
+    }
     Spacer(modifier = Modifier.height(24.dp))
 
     GroupTitle("Tab rail")

@@ -16,12 +16,14 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
 import com.rembrowser.rembrowse.model.ExtensionPopupState
 import com.rembrowser.rembrowse.model.InstalledExtension
+import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PermissionAnswer
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
 import com.rembrowser.rembrowse.model.SiteOrigins
+import com.rembrowser.rembrowse.model.TabMedia
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -129,6 +131,21 @@ class FakeSessionHandle(
     fun simulateFullScreen(fullScreen: Boolean) {
         isFullScreen = fullScreen
         listener.onFullScreenChanged(tabId, fullScreen)
+    }
+
+    /** What the page was told to do with its media, in order. */
+    var keepsPlayingState = false
+    override fun setKeepsPlaying(keeps: Boolean) { keepsPlayingState = keeps }
+
+    val mediaCommands = mutableListOf<MediaCommand>()
+
+    override fun performMedia(command: MediaCommand) {
+        mediaCommands += command
+    }
+
+    /** The page plays [media], or, as null, has nothing left to play. */
+    fun simulateMedia(media: TabMedia?) {
+        listener.onMediaChanged(tabId, media)
     }
 
     /** The page started or stopped using the camera or microphone. */
