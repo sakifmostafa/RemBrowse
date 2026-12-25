@@ -28,7 +28,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **Reopened from the recent apps** after Back closed it, RemBrowse no longer opens the link once more that had started it.
 * **More sites have their icon.** Pages with a character such as `|` or `{` in their address, and sites with a name like bücher.de, had none, and showed an H for "https" as their letter.
 * **A page that couldn't be loaded** no longer comes into the history, nor changes the title of one already there to "You're offline". Added to the bookmarks or the reading list, or sent to another device, it goes by its site's name.
-* **The permission card and a button held down.** The card's buttons ignore taps for half a second after it appears or moves, but a press that began in that time still counted when it was let go later. Now it doesn't.
+* **A permission card that comes up under your clicks.** Its buttons ignore clicks for half a second after it appears or moves, so that one meant for the page can't answer it. A press that began in that time still counted when it was let go later, and so did one of many fast clicks right after it. Now neither does.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 

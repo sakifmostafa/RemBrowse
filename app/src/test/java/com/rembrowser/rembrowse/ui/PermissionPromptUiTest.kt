@@ -249,7 +249,7 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag(tag).performClick()
         assertTrue("$tag answered inside the first half second: $answers", answers.isEmpty())
 
-        composeRule.mainClock.advanceTimeBy(PermissionActionDelayMillis)
+        composeRule.mainClock.advanceTimeBy(PermissionActionDelayMillis + 50)
         composeRule.onNodeWithTag(tag).performClick()
         assertEquals(listOf("r9" to expected), answers)
     }
@@ -271,6 +271,24 @@ class PermissionPromptUiTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun oneOfManyFastTapsDoesNotAnswer() {
+        composeRule.mainClock.autoAdvance = false
+        showCard(request(setOf(LOCATION), id = "fast"))
+        drawFrame()
+        // The page has a game to tap as fast as you can, and asks in the middle of it
+        repeat(20) {
+            composeRule.mainClock.advanceTimeBy(100)
+            composeRule.onNodeWithTag("permission_allow").performClick()
+        }
+        assertTrue("one of the taps answered: $answers", answers.isEmpty())
+
+        composeRule.mainClock.advanceTimeBy(PermissionActionDelayMillis + 50)
+        composeRule.onNodeWithTag("permission_allow").performClick()
+        assertEquals(listOf("fast" to PermissionAnswer.ALLOW), answers)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aPressThatBeganInTheFirstHalfSecondDoesNotAnswerHoweverLongItIsHeld() {
         composeRule.mainClock.autoAdvance = false
         showCard(request(setOf(LOCATION), id = "held"))
@@ -283,7 +301,8 @@ class PermissionPromptUiTest {
         hold(after = 200)
         assertTrue("a press begun too early answered as it ended: $answers", answers.isEmpty())
 
-        hold(after = 100)
+        // As after any tap that came too early, the half second starts again
+        hold(after = PermissionActionDelayMillis + 50)
         assertEquals("begun in time, it may take as long as it likes", listOf("held" to PermissionAnswer.ALLOW), answers)
     }
 
@@ -315,7 +334,7 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertEquals("the second request answered too early", 1, answers.size)
 
-        runFrames(PermissionActionDelayMillis)
+        runFrames(PermissionActionDelayMillis + 50)
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertEquals("second" to PermissionAnswer.ALLOW, answers.last())
     }
@@ -338,7 +357,7 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertTrue("answered inside the first half second on screen: $answers", answers.isEmpty())
 
-        runFrames(PermissionActionDelayMillis)
+        runFrames(PermissionActionDelayMillis + 50)
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertEquals(listOf("late" to PermissionAnswer.ALLOW), answers)
     }
@@ -370,7 +389,7 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertTrue("answered inside half a second of moving: $answers", answers.isEmpty())
 
-        composeRule.mainClock.advanceTimeBy(PermissionActionDelayMillis)
+        composeRule.mainClock.advanceTimeBy(PermissionActionDelayMillis + 50)
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertEquals(listOf("moved" to PermissionAnswer.ALLOW), answers)
     }
@@ -425,7 +444,7 @@ class PermissionPromptUiTest {
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertTrue("answered just after moving below the find bar: $answers", answers.isEmpty())
 
-        runFrames(PermissionActionDelayMillis)
+        runFrames(PermissionActionDelayMillis + 50)
         composeRule.onNodeWithTag("permission_allow").performClick()
         assertEquals(listOf("under-find" to PermissionAnswer.ALLOW), answers)
     }

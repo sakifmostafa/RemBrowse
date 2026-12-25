@@ -298,7 +298,7 @@ private fun PromptContent(
     // Each request's answers ignore taps until they have been on screen, in one place, for
     // PermissionActionDelayMillis (see ActionGuard)
     val guard = rememberActionGuard(request.id, reduceMotion, appearing)
-    val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesInput()) onAnswer(given) }
+    val answerWhenArmed = { given: PermissionAnswer -> if (guard.takesTap()) onAnswer(given) }
 
     Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -382,7 +382,7 @@ private fun PromptContent(
 /**
  * The [ActionGuard] of what is asked about [subject], which waits anew for each. While it is still
  * [appearing] (fading in) the wait doesn't begin. The actions take [guardedBy], and each asks
- * [ActionGuard.takesInput] or [ActionGuard.takesTap] first.
+ * [ActionGuard.takesTap] first.
  */
 @Composable
 internal fun rememberActionGuard(subject: Any, reduceMotion: Boolean, appearing: Boolean = false): ActionGuard {
@@ -448,7 +448,7 @@ internal class ActionGuard(
     /** How the answers fade the rest of the way in once they take input. */
     private val readySpec: FiniteAnimationSpec<Float>
 ) {
-    /** Whether the wait is over. [takesInput] also makes sure the answers have not moved since. */
+    /** Whether the wait is over. [takesTap] also makes sure the answers have not moved since. */
     var armed by mutableStateOf(false)
         private set
 
@@ -510,21 +510,14 @@ internal class ActionGuard(
 
     /**
      * Whether a tap now may answer: the wait is over and the answers are still where it began. A
-     * press counts as it ends, so it must have begun after the wait, too: the page may have asked
-     * the user to press and hold.
-     */
-    fun takesInput(): Boolean {
-        checkPosition()
-        return armed && press != false
-    }
-
-    /**
-     * Like [takesInput], and more careful with a page that can guess when the answers come up: a tap
-     * that comes too early starts the wait again, or one of several fast ones in the same place
-     * would get through right after it.
+     * page can guess when they come up. So a press, which counts as it ends, must have begun after
+     * the wait as well, or the page could ask the user to press and hold. And a tap that comes too
+     * early starts the wait again, or one of several fast ones in the same place would get through
+     * right after it.
      */
     fun takesTap(): Boolean {
-        val takes = takesInput()
+        checkPosition()
+        val takes = armed && press != false
         if (!takes && waitStartedAt != null) restart()
         return takes
     }
