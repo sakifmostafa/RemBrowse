@@ -963,13 +963,14 @@ fun RemBrowseScreen(
 
     // An address half typed was for the tab it was begun in. When the user goes to another one, with
     // Ctrl+Tab or by closing that tab, the bar begins anew and the page there gets the keyboard. A
-    // start page leaves it in the bar: an address is what comes next, as in a new tab. Asked for each
-    // tab: with Ctrl+Tab held down it is so again before anyone here has seen that it no longer was.
+    // start page leaves it in the bar: an address is what comes next, as in a new tab. So does the tab
+    // switcher, where the page is out of sight. Asked for each tab: with Ctrl+Tab held down it is so
+    // again before anyone here has seen that it no longer was.
     val addressIsForTabBefore = browserState.isAddressForTabBefore
     LaunchedEffect(addressIsForTabBefore, browserState.activeTabId) {
         if (!addressIsForTabBefore) return@LaunchedEffect
         browserViewModel.restartAddressBar()
-        if (browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
+        if (!chrome.isOverPanes && browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
     // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
@@ -993,8 +994,13 @@ fun RemBrowseScreen(
                 // What had the keyboard is gone, and Android is about to give it to the first
                 // control there is, a button of the rail: see ContentFocus.fallBack. (The Tab key
                 // comes in with another direction, and whatever asks for the focus itself with Enter.)
+                // In the tab switcher it was a card, and its search is next. Without a keyboard that
+                // would bring up the one on the screen.
                 onEnter = {
-                    if (requestedFocusDirection == FocusDirection.Down && pageIsNext()) chrome.contentFocus.fallBack()
+                    if (requestedFocusDirection == FocusDirection.Down) {
+                        if (pageIsNext()) chrome.contentFocus.fallBack()
+                        else if (hasKeyboard && chrome.showTabSwitcher && !chrome.tabRailOverlayOpen) chrome.focusTabSearch()
+                    }
                 }
             }
             .onFocusChanged { chrome.contentFocus.isNowhere = !it.hasFocus }
@@ -1241,7 +1247,7 @@ fun RemBrowseScreen(
                                     TerminalPage(
                                         tab = tab,
                                         terminal = terminalViewModel,
-                                        isInFront = browserState.activeTabId == tab.id,
+                                        isInFront = browserState.activeTabId == tab.id && !chrome.isOverPanes,
                                         isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused && !chrome.isOverPanes,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
@@ -1811,6 +1817,10 @@ fun RemBrowseScreen(
         )
     }
 
+    // It is about one tab's page, and goes when another tab comes to the front, from another app say
+    LaunchedEffect(browserState.activeTabId) {
+        if (translation?.dialog?.let { it.tabId != browserState.activeTabId } == true) translationActions.onCloseDialog()
+    }
     translation?.takeIf { it.dialog != null }?.let { TranslateDialog(state = it, actions = translationActions) }
 
     // Here, not in the section: two panes can both show it

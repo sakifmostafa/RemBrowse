@@ -77,6 +77,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -837,9 +838,9 @@ private fun DeleteWorkspaceDialog(workspace: Workspace, tabs: List<BrowserTab>, 
         },
         dismissButton = {
             // Asked for in the dialog's own window: until that is there, it counts as used by touch,
-            // where a button takes no focus
+            // where a button takes no focus. Opened with a finger, it does until the first key.
             val cancelFocus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+            LaunchedEffect(LocalInputModeManager.current.inputMode) { runCatching { cancelFocus.requestFocus() } }
             TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus).testTag("delete_workspace_cancel")) { Text("Cancel") }
         },
         modifier = Modifier.testTag("delete_workspace_dialog")

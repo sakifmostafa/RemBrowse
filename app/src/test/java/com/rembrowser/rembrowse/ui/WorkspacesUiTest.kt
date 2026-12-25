@@ -966,6 +966,22 @@ class WorkspacesUiTest {
         node("switcher_search").assertIsFocused()
     }
 
+    /** And so when a card had it: Ctrl+W on it, or another workspace. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-keysexposed-qwerty")
+    fun inTheSwitcher_aCardThatGoes_leavesTheKeyboardInTheSearch() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        launch(">a! b c")
+        openSwitcher()
+        card("b").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        card("b").assertIsFocused()
+
+        composeRule.runOnUiThread { browserVm.closeTab("b") }
+        composeRule.waitForIdle()
+        node("switcher_search").assertIsFocused()
+    }
+
     /** There, a field with the focus brings up the on-screen keyboard. */
     @Test
     @Config(qualifiers = "w360dp-h740dp-port-xhdpi")

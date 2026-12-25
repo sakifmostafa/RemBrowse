@@ -507,32 +507,34 @@ class PermissionPromptUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun theHalfSecondStartsAnewWhenSomethingWithoutTheFocusHasGone() {
         composeRule.mainClock.autoAdvance = false
-        val things = listOf<Pair<String, @Composable BoxScope.() -> Unit>>(
-            "a notice" to { NoticeSnackbar(testTag = "notice", dismissLabel = "Dismiss", onDismiss = {}) { Text("Saved") } },
+        val things = listOf<Pair<String, @Composable BoxScope.(isThere: Boolean) -> Unit>>(
+            "a notice" to { if (it) NoticeSnackbar(testTag = "notice", dismissLabel = "Dismiss", onDismiss = {}) { Text("Saved") } },
             "a menu on a text field" to {
-                RemDropdownMenu(expanded = true, onDismissRequest = {}, properties = PopupProperties(focusable = false)) { Text("Copy") }
+                if (it) RemDropdownMenu(expanded = true, onDismissRequest = {}, properties = PopupProperties(focusable = false)) { Text("Copy") }
             },
             "the address bar's list" to {
-                AddressBarSuggestionsPopup(
+                if (it) AddressBarSuggestionsPopup(
                     rows = listOf(PaletteCommand("page", "Tide tables", Icons.Outlined.Router) {}),
                     highlighted = null, width = 200.dp, anchorInset = 0.dp, onRun = {}, onDismiss = {}
                 )
             },
-            "the saved logins" to {
+            // These slide away, and are seen long after they went
+            "the saved logins" to { isThere ->
                 val field = LoginField("tab-1", "https://web.example.org")
                 PasswordSuggestionsOverlay(
-                    LoginSuggestions(field, listOf(SavedLogin("id", field.origin, "alice", changedMillis = 0))),
+                    LoginSuggestions(field, listOf(SavedLogin("id", field.origin, "alice", changedMillis = 0))).takeIf { isThere },
                     PagePasswordActions(onChoose = {}, onCloseSuggestions = {}, onSave = { _, _ -> }, onNeverSave = {}, onNotNow = {})
                 )
             }
         )
-        var shown by mutableStateOf<(@Composable BoxScope.() -> Unit)?>(null)
+        var shown by mutableStateOf<(@Composable BoxScope.(Boolean) -> Unit)?>(null)
+        var isThere by mutableStateOf(true)
         var asked by mutableStateOf(request())
         composeRule.setContent {
             RemBrowseTheme {
                 Box(Modifier.fillMaxSize()) {
                     PermissionPromptCard(asked, onAnswer = { id, answer -> answers += id to answer }, onReturnFocus = {})
-                    shown?.invoke(this)
+                    shown?.invoke(this, isThere)
                 }
             }
         }
@@ -542,12 +544,13 @@ class PermissionPromptUiTest {
             composeRule.runOnUiThread {
                 asked = request(id = what)
                 shown = thing
+                isThere = true
             }
             runFrames(PermissionActionDelayMillis + 500)
             allow()
             assertEquals("Beside $what", listOf(what to PermissionAnswer.ALLOW), answers)
 
-            composeRule.runOnUiThread { shown = null }
+            composeRule.runOnUiThread { isThere = false }
             runFrames(120)
             allow()
             assertEquals("Right after $what", 1, answers.size)

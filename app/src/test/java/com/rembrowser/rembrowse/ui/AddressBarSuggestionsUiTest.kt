@@ -414,6 +414,26 @@ class AddressBarSuggestionsUiTest {
         }
     }
 
+    /** The page there is out of sight, and what was typed went to it all the same. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun anotherTabUnderTheTabSwitcher_leavesTheKeyboardInTheBar() {
+        val (first, second) = launchWithTwoTabs()
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        field().performMouseInput { click() }
+        composeRule.waitForIdle()
+        field().assertIsFocused()
+
+        composeRule.runOnUiThread { browserVm.closeTab(second) }
+        composeRule.waitForIdle()
+        assertEquals(first, browserVm.uiState.value.activeTabId)
+        assertTrue(chrome.showTabSwitcher)
+        composeRule.onNodeWithTag("browser_pane_0").assertIsNotFocused()
+        field().assertIsFocused()
+        assertEquals("https://example.com/", browserVm.uiState.value.addressBarInput)
+    }
+
     /**
      * In a narrow window the bar shows the site by itself, with the caret at its end. A field that gets
      * the focus looks for its caret in the text as it was last laid out, and Compose ended the app where

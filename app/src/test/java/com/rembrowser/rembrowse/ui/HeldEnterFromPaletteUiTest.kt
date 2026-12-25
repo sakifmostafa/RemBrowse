@@ -1,12 +1,14 @@
 package com.rembrowser.rembrowse.ui
 
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,7 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.asLine
 import com.rembrowser.rembrowse.model.workspacesFrom
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
+import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
@@ -42,6 +45,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
  * Enter held on a command of the palette. It runs as the key goes down; the repeats and the release
@@ -119,6 +124,32 @@ class HeldEnterFromPaletteUiTest {
         keyboard.passedOn.clear()
         keyboard.hold(KeyEvent.KEYCODE_ENTER)
         node("command_palette").assertDoesNotExist()
+    }
+
+    /** Puts every window in touch mode, as a finger does, or out of it, as the next key does. */
+    private fun touchMode(on: Boolean) {
+        composeRule.runOnUiThread {
+            WindowInspector.getGlobalWindowViews().forEach {
+                ReflectionHelpers.callInstanceMethod<Boolean>(it.parent, "ensureTouchModeLocally", ClassParameter.from(Boolean::class.java, on))
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    /** After a tap no button has the keyboard. The next key gave it to the first one, and Enter once more deleted. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-keysexposed-qwerty", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onDelete_afterATap_theNextKeyFindsCancel() {
+        launch(">a! b | c! d")
+        composeRule.runOnUiThread { chrome.workspaceEdit = WorkspaceEdit.Delete(browserVm.uiState.value.workspaceId) }
+        composeRule.waitForIdle()
+        touchMode(true)
+        node("delete_workspace_cancel").assertIsNotFocused()
+
+        touchMode(false)
+        node("delete_workspace_confirm").assertIsNotFocused()
+        node("delete_workspace_cancel").assertIsFocused()
     }
 
     /** With large text the buttons of the question stand one above the other, the one that deletes on top. */
