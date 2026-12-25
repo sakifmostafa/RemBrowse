@@ -38,7 +38,10 @@ class FakeSessionHandle(
 
     /** The address the page last committed to (a load or a move within it), not a page start. */
     var committedUrl: String = initialUrl
-        private set
+        private set(value) {
+            field = value
+            isOnErrorPage = false
+        }
     var desktopModeEnabled: Boolean = initialDesktopMode
     var visibleState: Boolean = false
     var focusedForExtensionsState: Boolean = false
@@ -65,6 +68,12 @@ class FakeSessionHandle(
     }
 
     override fun reload() { reloadCount++ }
+
+    override var isOnErrorPage = false
+        private set
+
+    override fun isTitled(url: String): Boolean = url == committedUrl
+
     override fun stop() { stopCount++ }
     override fun goBack() { goBackCount++ }
     override fun goForward() { goForwardCount++ }
@@ -186,6 +195,17 @@ class FakeSessionHandle(
                 y = 80f,
                 serial = serial
             )
+        )
+    }
+
+    /** The page at [url] couldn't be loaded, and one that says so came in its place. Its title is not told. */
+    fun simulateErrorPage(url: String) {
+        val isAnother = url != committedUrl
+        committedUrl = url
+        isOnErrorPage = true
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = url, title = "".takeIf { isAnother }, isLoading = false, progress = 100)
         )
     }
 

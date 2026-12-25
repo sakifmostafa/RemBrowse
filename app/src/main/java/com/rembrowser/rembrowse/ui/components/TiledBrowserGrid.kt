@@ -31,6 +31,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -333,6 +334,7 @@ private fun BrowserPane(
         label = "paneBorder"
     )
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
+    val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
     // (so the text field that had it lets go), then a web page's own view is focused inside it.
@@ -371,6 +373,7 @@ private fun BrowserPane(
                     Modifier
                 }
             )
+            .tellsOfPresses(presses)
             .pointerInput(paneIndex, isActive, hidden) {
                 if (!isActive && !hidden) {
                     // Observe the gesture's start without consuming it, so the page still receives it
@@ -418,7 +421,7 @@ private fun BrowserPane(
             )
         }
 
-        if (!hidden) paneOverlay(tab)
+        if (!hidden) CompositionLocalProvider(LocalPanePresses provides presses) { paneOverlay(tab) }
     }
 }
 

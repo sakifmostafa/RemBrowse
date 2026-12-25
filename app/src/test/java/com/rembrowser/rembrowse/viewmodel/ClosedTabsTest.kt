@@ -157,6 +157,8 @@ class ClosedTabsTest {
         assertEquals(listOf(page("a"), page("b")), urls())
         assertEquals(listOf(page("c")), viewModel.closedTabs.value.map { it.url })
         assertNull("already open again", viewModel.reopenClosedTab(b))
+        viewModel.reopenClosedTab()
+        assertEquals("behind the one back before it", listOf(page("a"), page("b"), page("c")), urls())
     }
 
     @Test

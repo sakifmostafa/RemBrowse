@@ -24,6 +24,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- The next track is loaded with the screen off too -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A finger or a face instead of the PIN, before Settings shows a saved password. Granted
+         without asking: Android does the looking, and only says whether it was the right one. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- The permissions above would otherwise make the hardware required, hiding RemBrowse from
          devices without it. A site simply finds no camera or position there. -->
@@ -120,6 +123,12 @@
              notifications reach it. -->
         <receiver
             android:name=".engine.SiteNotificationDismissReceiver"
+            android:exported="false" />
+
+        <!-- Takes a copied password off the clipboard again. Not exported: only RemBrowse's own
+             alarm reaches it. -->
+        <receiver
+            android:name=".data.PasswordClipboardReceiver"
             android:exported="false" />
     </application>
 

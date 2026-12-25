@@ -32,6 +32,12 @@ interface PageTranslator {
      */
     var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit
 
+    /** Told when a page a translation was asked for has given itself another address, without loading anew. */
+    var onAddressChanged: (tabId: String) -> Unit
+
+    /** Told when a tab's session has ended, and with it all its pages. */
+    var onSessionEnded: (tabId: String) -> Unit
+
     /**
      * Turns the engine's translations on or off for the pages that load from now on. On, it finds
      * out every page's language, for which it fetches the list of languages if it isn't here yet;
@@ -103,6 +109,10 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
     override var onPageChanged: (tabId: String, page: PageLanguage?) -> Unit = { _, _ -> }
 
     override var onTranslationOff: (tabId: String, hasMoved: Boolean) -> Unit = { _, _ -> }
+
+    override var onAddressChanged: (tabId: String) -> Unit = { }
+
+    override var onSessionEnded: (tabId: String) -> Unit = { }
 
     private class Again(val pair: LanguagePair, val keepsLanguage: Boolean, val onResult: (Boolean) -> Unit)
 
@@ -182,7 +192,11 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
         val tab = tabs[tabId] ?: return
         val isSameAddress = tab.isAt(url)
         tab.url = url
-        if (!tab.isArriving && !tab.isLatestStray) return
+        if (!tab.isArriving && !tab.isLatestStray) {
+            // Whether it is translated the engine doesn't say when all of it came from its cache
+            if (!isSameAddress && tab.page?.requested != null) onAddressChanged(tabId)
+            return
+        }
         val page = tab.latest
         val again = tab.again
         tab.isArriving = false
@@ -216,6 +230,7 @@ class GeckoPageTranslator internal constructor(private val commands: Translation
     fun forget(tabId: String) {
         tabs.remove(tabId)?.session?.translationsSessionDelegate = null
         onPageChanged(tabId, null)
+        onSessionEnded(tabId)
     }
 
     override fun setEnabled(enabled: Boolean) = setPref(enabled) { }

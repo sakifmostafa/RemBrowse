@@ -202,7 +202,7 @@ class TabPageTest {
         visited(a)
         page.sentTo(b)
         page.started(b)
-        page.failed()
+        page.failed(b)
         assertNull("The error page is still to come", page.stopped())
         val awaited = page.awaitedErrorPage!!
         assertTrue(page.shows(b, isSecure = false))
@@ -210,7 +210,7 @@ class TabPageTest {
         assertNull("It came", page.errorPageOverdue(awaited))
 
         // An address no page can start loading for
-        page.failed()
+        page.failed("fido:/1")
         assertNull(page.stopped())
         assertNull(page.awaitedErrorPage)
     }
@@ -221,7 +221,7 @@ class TabPageTest {
         page.sentTo(b)
         page.started(b)
         // The page asks for something the engine refuses, and stops the load
-        page.failed()
+        page.failed("fido:/1")
         assertNull(page.stopped())
         val awaited = page.awaitedErrorPage!!
         // Whatever it starts then says nothing of the address typed
@@ -233,7 +233,7 @@ class TabPageTest {
         // Another address typed meanwhile is not taken back
         page.sentTo(b)
         page.started(b)
-        page.failed()
+        page.failed("fido:/1")
         assertNull(page.stopped())
         val first = page.awaitedErrorPage!!
         page.sentTo("https://d.example/")
@@ -249,7 +249,7 @@ class TabPageTest {
         page.agreedToLeave()
         page.started(b)
         assertFalse("Another load may have started", page.isLeftForErrorPage)
-        page.failed()
+        page.failed(b)
         page.stopped()
         assertTrue(page.isLeftForErrorPage)
         page.shows(b, isSecure = false)
@@ -260,8 +260,339 @@ class TabPageTest {
         page.started(a)
         page.stopped()
         page.started(a)
-        page.failed()
+        page.failed(a)
         assertFalse(page.isLeftForErrorPage)
+    }
+
+    /** The page at [url] can't be loaded, as the engine reports it. */
+    private fun TabPage.fails(url: String) {
+        started(url)
+        failed(url)
+        assertNull("The error page is still to come", stopped())
+        shows(url, isSecure = false)
+    }
+
+    @Test
+    fun anErrorPage_standsAtTheAddressThatFailed_untilThePageItselfComes() {
+        visited(a)
+        assertFalse(page.isOnErrorPage)
+        page.sentTo(b)
+        page.fails(b)
+        assertTrue(page.isOnErrorPage)
+
+        // Sent elsewhere, it isn't the error page of the address the app shows
+        page.sentTo(a)
+        assertFalse(page.isOnErrorPage)
+        page.sentTo(b)
+        assertTrue(page.isOnErrorPage)
+
+        // Loaded again: without success, and then with
+        page.fails(b)
+        assertTrue(page.isOnErrorPage)
+        page.started(b)
+        assertTrue("Another page, though at the same address", page.shows(b))
+        assertFalse(page.isOnErrorPage)
+        page.started(b)
+        assertFalse("Loaded again", page.shows(b))
+        // Without success this time: the title it had is still that page's
+        page.started(b)
+        page.failed(b)
+        page.stopped()
+        assertFalse(page.shows(b, isSecure = false))
+        assertTrue(page.isOnErrorPage)
+    }
+
+    @Test
+    fun anErrorPage_isKnownByTheAddressThatFailed_howeverItIsWritten() {
+        visited(a)
+        // The engine names the address that failed in ASCII, and the page as the address bar does
+        page.started("https://b\u00fccher.example/a|b?q=1#part")
+        page.failed("https://xn--bcher-kva.example/a|b?q=1#part")
+        page.stopped()
+        page.arrived("https://b\u00fccher.example/a|b?q=1#part")
+        assertTrue(page.isOnErrorPage)
+    }
+
+    /** It would be loaded again, and what was typed there lost. */
+    @Test
+    fun aPageThatCame_isNeverTakenForAnErrorPage() {
+        visited(a)
+        // A frame failed while the page was on its way
+        page.started(b)
+        page.failed("https://ads.example/frame")
+        page.shows(b)
+        assertFalse(page.isOnErrorPage)
+
+        // Or after it came, and with the page's own address, as a hidden one for signing in has
+        page.failed(b)
+        page.arrived("$b#part")
+        assertFalse(page.isOnErrorPage)
+
+        // Loaded again without success, but the user stays on it
+        page.started(b)
+        page.failed(b)
+        page.stopped()
+        page.stayed()
+        page.arrived("$b#part")
+        assertFalse(page.isOnErrorPage)
+        assertTrue(page.isTitled("$b#part"))
+    }
+
+    @Test
+    fun anErrorPageWhoseProcessEnded_isLoadedAnew_soItIsNoneMeanwhile() {
+        visited(a)
+        page.fails(a)
+        page.processEnded(onScreen = false)
+        page.comeBack()
+        assertFalse(page.isOnErrorPage)
+        page.started(a)
+        page.shows(a)
+        assertFalse(page.isOnErrorPage)
+    }
+
+    /** The page at [url] loads, as the engine reports it. Returns whether it was taken for an error page until it said something. */
+    private fun TabPage.comes(url: String, title: String): Boolean {
+        started(url)
+        shows(url)
+        val isProven = titled(title) || loaded()
+        stopped()
+        return isProven
+    }
+
+    /** The page [a], then [b], which can't be loaded, and [a] again: Back leads to the error page. */
+    private fun leftErrorPage() {
+        page.canGoBack = true
+        assertFalse(page.comes(a, "A"))
+        page.fails(b)
+        assertFalse(page.titled("You're offline"))
+        assertFalse(page.comes(a, "A"))
+        assertFalse(page.isOnErrorPage)
+    }
+
+    /** The engine puts it back on screen, and says neither what it is nor that loading ended. */
+    private fun backOnErrorPage() {
+        leftErrorPage()
+        page.goes(-1)
+        page.started(b)
+        assertTrue("Its title isn't the last page's", page.shows(b, isSecure = false))
+        assertTrue(page.isOnErrorPage)
+        assertTrue(page.isTakenForErrorPage)
+    }
+
+    @Test
+    fun anErrorPageTheEngineKept_isKnownByItsAddress() {
+        backOnErrorPage()
+        // Loaded again, without a page start this time: without success, and then with
+        page.failed(b)
+        assertNull(page.stopped())
+        page.shows(b, isSecure = false)
+        assertTrue(page.isOnErrorPage)
+        assertFalse("This time the engine said so", page.isTakenForErrorPage)
+        assertTrue("Another page, though at the same address", page.shows(b))
+        assertFalse(page.isOnErrorPage)
+    }
+
+    @Test
+    fun anErrorPageTheEngineKept_isNotLoading_thoughItIsPaintedAndNeverEnds() {
+        backOnErrorPage()
+        assertEquals(false, page.isLoadingOnArrival)
+        // On a screen the engine counts its painting as progress, and that is the last it says of it
+        assertFalse(page.isProgress(80))
+        assertTrue(page.isProgress(100))
+    }
+
+    @Test
+    fun whatFollowsAnErrorPageTheEngineKept_isLoading_fromWhenItIsAskedForUntilItEnds() {
+        // The page itself, by its Try again: no start is reported, only that it came
+        backOnErrorPage()
+        assertFalse(page.reportsNextStart)
+        page.shows(b)
+        assertEquals(true, page.isLoadingOnArrival)
+        assertTrue(page.isProgress(80))
+        assertTrue("From here on as ever", page.reportsNextStart)
+        page.loaded()
+        page.stopped()
+        assertFalse(page.isLoading)
+
+        // One that can't be loaded either, and the start page: both are there at once
+        for (next in listOf("https://c.example/", "about:blank")) {
+            page.comes(a, "A")
+            page.fails(b)
+            page.comes(a, "A")
+            page.canGoBack = true
+            assertTrue(page.goes(-1))
+            page.started(b)
+            page.shows(b, isSecure = false)
+            assertFalse(page.reportsNextStart)
+            page.sentTo(next)
+            if (next != "about:blank") page.failed(next)
+            page.stopped()
+            page.shows(next, isSecure = false)
+            assertEquals(next, false, page.isLoadingOnArrival)
+        }
+    }
+
+    @Test
+    fun anyOtherPage_isLoading_asTheEngineSays() {
+        visited(a)
+        assertNull(page.isLoadingOnArrival)
+        page.started(b)
+        assertTrue(page.isLoading && page.isProgress(15))
+        page.shows(b)
+        assertNull("Told by its start and its end", page.isLoadingOnArrival)
+        page.arrived("${b}part")
+        assertNull("Nor by a page moving within itself", page.isLoadingOnArrival)
+
+        // With nothing to go to, nothing starts
+        page.canGoForward = false
+        assertFalse(page.goes(1))
+    }
+
+    @Test
+    fun aPageTakenForAnErrorPage_goesOnLoading_onceItSaysItIsNone() {
+        leftErrorPage()
+        page.started(b)
+        page.shows(b)
+        assertEquals(false, page.isLoadingOnArrival)
+        assertTrue(page.titled("B"))
+        assertTrue("Only its title came yet", page.isLoading)
+
+        page.stopped()
+        page.comes(a, "A")
+        page.started(b)
+        page.shows(b)
+        assertTrue(page.loaded())
+        assertFalse("Known by its end", page.isLoading)
+    }
+
+    @Test
+    fun anErrorPageAPageItselfWentBackTo_isKnownAsWell() {
+        leftErrorPage()
+        page.started(b)
+        page.shows(b, isSecure = false)
+        assertTrue(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aPageThatFailedBefore_isKnownForAPage_onceItSaysSomething() {
+        leftErrorPage()
+        assertTrue("By its title", page.comes(b, "B"))
+        assertFalse(page.isOnErrorPage)
+        assertFalse("Said once", page.titled("B, 2 new") || page.loaded())
+
+        page.comes(a, "A")
+        assertTrue("By having loaded, without a title", page.comes(b, ""))
+        page.comes(a, "A")
+        assertTrue("Or with the error page's", page.comes(b, "You're offline"))
+        assertFalse(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aPageLoadedWhereTheUserSentTheTab_isAPageAtOnce() {
+        leftErrorPage()
+        page.sentTo(b)
+        page.started(b)
+        page.shows(b)
+        assertFalse(page.isOnErrorPage)
+
+        // Also after an error page the engine had kept, which no page start follows
+        page.fails("${a}part")
+        page.comes(a, "A")
+        page.started("${a}part")
+        page.shows("${a}part", isSecure = false)
+        assertTrue(page.isOnErrorPage)
+        page.sentTo(b)
+        page.shows(b)
+        assertFalse(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aFailureWithoutAPageStart_isOneToo() {
+        // After an error page the engine had kept
+        backOnErrorPage()
+        page.sentTo("https://c.example/")
+        page.failed("https://c.example/")
+        assertNull(page.stopped())
+        page.shows("https://c.example/", isSecure = false)
+        assertTrue(page.isOnErrorPage)
+
+        // At a port the engine doesn't connect to
+        page.comes(a, "A")
+        page.failed("https://a.example:22/")
+        assertTrue(page.shows("https://a.example:22/", isSecure = false))
+        assertTrue(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aFileFromAnErrorPagesAddress_leavesTheErrorPage() {
+        backOnErrorPage()
+        page.gotFile()
+        assertFalse(page.loaded())
+        assertNull(page.stopped())
+        assertTrue(page.isOnErrorPage)
+
+        // The same with a file from an address typed there
+        page.sentTo(file)
+        page.gotFile()
+        assertFalse(page.loaded())
+        assertEquals(b, page.stopped())
+        assertTrue(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aFrameThatFailedWithThePagesAddress_makesNoErrorPageOfIt() {
+        // Before the page was asked for
+        visited(a)
+        page.failed(b)
+        assertFalse(page.comes(b, "B"))
+        assertFalse(page.isOnErrorPage)
+
+        // While it was on its way: that looks the same, until the page has loaded
+        page.started(a)
+        page.failed(a)
+        page.shows(a)
+        assertFalse(page.titled("A"))
+        assertTrue(page.loaded())
+        assertFalse(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aPageThatMovesWithinItself_isNoErrorPage_norIsOneInANewWindow() {
+        page.fails("${a}part")
+        page.comes(a, "A")
+        page.arrived("${a}part")
+        assertFalse(page.isOnErrorPage)
+
+        // What the engine had kept went with the window
+        page.processEnded(onScreen = true)
+        page.comeBack()
+        page.comes(a, "A")
+        page.started("${a}part")
+        page.shows("${a}part")
+        assertFalse(page.isOnErrorPage)
+    }
+
+    @Test
+    fun aTitle_isThatOfThePageThatCame_neverOfOneStillToCome() {
+        page.opensOn(a, byPage = false)
+        assertTrue("Saved with the tab", page.isTitled(a))
+        page.shows(a)
+        assertTrue(page.isTitled(a))
+
+        page.sentTo(b)
+        assertFalse(page.isTitled(b))
+        assertTrue("While the app still shows the page it is on", page.isTitled(a))
+        page.started(b)
+        page.shows(b)
+        assertTrue(page.isTitled(b))
+
+        // Back shows where it leads before that page is there
+        page.canGoBack = true
+        page.goes(-1)
+        page.started(a)
+        assertFalse(page.isTitled(a))
+        page.shows(a)
+        assertTrue(page.isTitled(a))
     }
 
     @Test
@@ -608,6 +939,9 @@ class TabPageTest {
         page.collected(collected)
         assertSame(collected, page.comeBack().state)
         assertNull(page.comeBack().address)
+
+        // A backslash ends the site as a slash does, so this has none
+        assertEquals("https://a.example\\@b.example/", "https://a.example\\@b.example/".withoutUserInfo())
     }
 
     @Test

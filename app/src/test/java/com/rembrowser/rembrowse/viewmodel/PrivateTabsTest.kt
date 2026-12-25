@@ -155,6 +155,23 @@ class PrivateTabsTest {
     }
 
     @Test
+    fun aPrivateTab_doesNotComeOnScreenByItself_whileThereIsAnother() {
+        val first = state.activeTabId!!
+        viewModel.navigatePane(0, "https://one.example/")
+        val secret = viewModel.openTabInBackground(SECRET, null, isPrivate = true)
+        val two = viewModel.openTabInBackground("https://two.example/", null)
+        assertEquals(listOf(first, secret, two), state.tabs.map { it.id })
+
+        viewModel.setLayoutMode(LayoutMode.SPLIT_1X2)
+        assertEquals("Nor beside the one in front", listOf(first, two), state.paneTabIds)
+        viewModel.setLayoutMode(LayoutMode.SINGLE_1X1)
+        viewModel.closeTab(first)
+        assertEquals("Though the private one is nearer", two, state.activeTabId)
+        viewModel.closeTab(two)
+        assertEquals("With no other left", secret, state.activeTabId)
+    }
+
+    @Test
     fun aSiteNotification_neverShowsAPrivateTab() {
         val id = openPrivatePage()
         val shown = viewModel.showTabForSite(SECRET)

@@ -74,6 +74,27 @@ class SiteIconsTest {
     }
 
     @Test
+    fun forTheHomeScreen_aTouchIconIsAsGoodAsAnyLargeOne_andEveryIconIsTried() {
+        val site = "https://a.example"
+        val icons = listOf(
+            icon("$site/32.png", 32),
+            icon("$site/512.png", 512),
+            icon("$site/apple.png", touch = true),
+            icon("$site/any.ico"),
+            icon("$site/16.png", 16)
+        )
+        fun tried(targetPx: Int) = SiteIcons.addressesForHomeScreen("$site/page", mapOf(site to icons), targetPx)
+        assertEquals(
+            listOf("apple.png", "512.png", "32.png", "any.ico", "16.png", "favicon.ico").map { "$site/$it" },
+            tried(targetPx = 138)
+        )
+        // Drawn a little larger than a touch icon, on the sharpest screens: it is still the one
+        assertEquals("$site/apple.png", tried(targetPx = 184).first())
+        assertEquals(listOf("$site/favicon.ico"), SiteIcons.addressesForHomeScreen("$site/page", emptyMap(), 138))
+        assertEquals(emptyList<String>(), SiteIcons.addressesForHomeScreen("about:blank", mapOf(site to icons), 138))
+    }
+
+    @Test
     fun ranked_aSmallTouchIconComesAfterLargerOnesButBeforeNothing() {
         val icons = listOf(icon("https://a.example/t16.png", 16, touch = true), icon("https://a.example/t120.png", 120, touch = true))
         assertEquals(listOf("https://a.example/t120.png", "https://a.example/t16.png"), urls(SiteIcons.ranked(icons, 55)))
@@ -121,6 +142,20 @@ class SiteIconsTest {
         assertEquals(listOf("https://other.example:8443/favicon.ico"), SiteIcons.addressesFor("https://other.example:8443/", declared, 55))
         assertEquals(emptyList<String>(), SiteIcons.addressesFor("about:blank", declared, 55))
         assertEquals(emptyList<String>(), SiteIcons.addressesFor("file:///sdcard/page.html", declared, 55))
+    }
+
+    @Test
+    fun aSitesIcons_areFoundForPagesWhoseAddressUriCannotRead() {
+        val declared = mapOf(
+            "https://a.example" to listOf(icon("https://a.example/i.png", 64)),
+            "https://xn--bcher-kva.example" to listOf(icon("https://xn--bcher-kva.example/i.png", 64))
+        )
+        listOf("https://a.example/a|b", "https://a.example/a?q={x}", "https://b\u00fccher.example/a").forEach { page ->
+            val site = SiteOrigins.originOf(page)
+            val expected = listOf("$site/i.png", "$site/favicon.ico")
+            assertEquals(page, expected, SiteIcons.addressesFor(page, declared, 55))
+            assertEquals(page, expected, SiteIcons.addressesForHomeScreen(page, declared, 138))
+        }
     }
 
     @Test

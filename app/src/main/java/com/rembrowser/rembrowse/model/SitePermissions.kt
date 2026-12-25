@@ -103,8 +103,12 @@ data class SitePermissionEntry(
  * not end up with two sets of decisions, nor two sites with one.
  */
 object SiteOrigins {
+    /**
+     * A backslash ends the host as a slash does: to the engine the two are the same in an address, so
+     * the site of `https://a.example\@b.example/` is a.example.
+     */
     private val webAddress = Regex(
-        "^(https?)://(?:[^@/?#]*@)?(\\[[^\\]/?#]*\\]|[^:/?#@]*)(?::(\\d*))?(?:[/?#].*)?$",
+        "^(https?)://(?:[^@/\\\\?#]*@)?(\\[[^\\]/\\\\?#]*\\]|[^:/\\\\?#@]*)(?::(\\d*))?(?:[/\\\\?#].*)?$",
         RegexOption.IGNORE_CASE
     )
 
@@ -143,6 +147,10 @@ object SiteOrigins {
         val usualPort = if (scheme == "https") 443 else 80
         return if (port == null || port == usualPort) "$scheme://$host" else "$scheme://$host:$port"
     }
+
+    /** The host of [url] as it is written there, or null where [originOf] has no origin. */
+    fun hostIn(url: String): String? =
+        if (originOf(url) == null) null else webAddress.matchEntire(url.trim())?.let { it.groupValues[2] }
 
     /**
      * The site of [url]: its scheme and registrable domain (one label below the public suffix),

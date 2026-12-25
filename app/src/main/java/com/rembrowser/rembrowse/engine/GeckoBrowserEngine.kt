@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.ExperimentalGeckoViewApi
 import org.mozilla.geckoview.GeckoResult
@@ -157,7 +158,12 @@ class GeckoSessionHandle(
      */
     internal var awaitingGeckoOpen = false
 
+    /** The title the engine said last, also that of an error page: see [pageTitle]. */
     internal var lastTitle: String? = null
+
+    /** What the page shown calls itself, if anything; nothing when it only says that the page couldn't be loaded. */
+    internal val pageTitle: String?
+        get() = lastTitle?.takeIf { it.isNotBlank() && !page.isOnErrorPage }
 
     /** What the page plays, and the way to control it. */
     internal val media = GeckoTabMedia(isPrivate = session.settings.usePrivateMode) { listener.onMediaChanged(tabId, it) }
@@ -174,6 +180,7 @@ class GeckoSessionHandle(
                 startAgain { goOnTo(url) }
             } else {
                 page.sentTo(url)
+                if (url != BrowserTab.NEW_TAB_URL) reportLoading()
                 whenOpen { session.loadUri(url) }
             }
         }
@@ -184,10 +191,16 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { comeBack() }
             } else {
+                reportLoading()
                 whenOpen { session.reload() }
             }
         }
     }
+
+    override val isOnErrorPage: Boolean
+        get() = page.isOnErrorPage
+
+    override fun isTitled(url: String): Boolean = page.isTitled(url)
 
     override fun stop() {
         runOnMain { if (session.isOpen) session.stop() }
@@ -202,8 +215,9 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { move(by) }
             } else if (session.isOpen) {
-                page.goes(by)
+                val canGo = page.goes(by)
                 reportDoubt()
+                if (canGo) reportLoading()
                 toPage()
             }
         }
@@ -259,7 +273,29 @@ class GeckoSessionHandle(
 
     /** The tab is still on [url], though the user sent it elsewhere. */
     internal fun reportStayed(url: String) {
-        reportAddress(url, title = lastTitle?.takeIf { it.isNotBlank() }, isSecure = page.isSecure)
+        reportAddress(url, title = pageTitle, isSecure = page.isSecure)
+    }
+
+    /** The page shown, taken for an error page until now, is a page after all: the user has just come to it. */
+    internal fun reportProven() {
+        if (!page.isAtAddress) return
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(
+                url = page.address,
+                title = pageTitle.orEmpty(),
+                // Said of its error page: not any more
+                isLoading = page.isLoading,
+                isSecure = page.isSecure
+            )
+        )
+    }
+
+    /** The user sends the tab on, or has its page loaded again. The engine tells when that starts, but not always. */
+    private fun reportLoading() {
+        if (!page.reportsNextStart) {
+            listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = true, progress = 10))
+        }
     }
 
     /** The user's Back or Forward is taking the tab to [url]. */
@@ -531,7 +567,13 @@ class GeckoBrowserEngine(
     // to every site ("No listener for GeckoView:ContentPermission")
     private val sitePermissions = GeckoSitePermissions(appContext, sitePermissionStore, androidPermissions)
 
+    private val loginForms = GeckoPagePasswords()
+
+    /** Sign-in forms on the pages in these sessions. */
+    val pagePasswords: PagePasswords get() = loginForms
+
     init {
+        loginForms.connect(runtime)
         GeckoPagePrinter.clearLeftoverPrintFiles(appContext)
         installPageMenuHelper()
         pageZoom.install(onReady = { sessions.values.forEach(::listenForZoom) })
@@ -643,6 +685,7 @@ class GeckoBrowserEngine(
             context = appContext,
             uploads = uploads,
             page = handle.page,
+            loginForms = loginForms,
             onStayed = {
                 handle.page.stayed()?.let(handle::reportStayed)
                 pageTranslator.onStayed(tabId)
@@ -666,12 +709,14 @@ class GeckoBrowserEngine(
                         SessionNavigationUpdate(
                             url = url,
                             title = "".takeIf { isOther },
+                            isLoading = handle.page.isLoadingOnArrival,
                             isSecure = handle.page.isSecure
                         )
                     )
                 }
                 sitePermissions.onLocationChange(handle, url, perms)
                 pageTranslator.onLocationChange(tabId, url)
+                loginForms.onLocationChange(tabId, url)
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -699,8 +744,8 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: WebRequestError
             ): GeckoResult<String>? {
-                handle.page.failed()
                 val failed = uri.orEmpty()
+                handle.page.failed(failed)
                 // An upgraded address asked for again fails like any other: see HttpsUpgrades
                 if (error.code == WebRequestError.ERROR_HTTPS_ONLY ||
                     httpsOnly && HttpsUpgrades.couldBeForWantOfHttps(error.code) && upgrades.wasUpgraded(tabId, failed)
@@ -745,7 +790,9 @@ class GeckoBrowserEngine(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 handle.lastTitle = title
-                if (!title.isNullOrBlank() && handle.page.isAtAddress) {
+                if (handle.page.titled(title.orEmpty())) {
+                    handle.reportProven()
+                } else if (handle.pageTitle != null && handle.page.isAtAddress) {
                     listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title))
                 }
             }
@@ -824,6 +871,7 @@ class GeckoBrowserEngine(
             private fun onPageGone() {
                 sitePermissions.onPageGone(handle)
                 pageTranslator.onPageGone(tabId)
+                loginForms.onPageGone(tabId)
                 handle.media.onPageGone()
                 videoWindow.onSourceClosed(geckoSession)
                 listener.onRecordingChanged(tabId, false)
@@ -859,6 +907,7 @@ class GeckoBrowserEngine(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (!handle.page.isProgress(progress)) return
                 listener.onSessionUpdated(
                     tabId,
                     SessionNavigationUpdate(progress = progress, isLoading = progress < 100)
@@ -867,6 +916,7 @@ class GeckoBrowserEngine(
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 handle.window.pageStopped()
+                if (success && handle.page.loaded()) handle.reportProven()
                 // Whether it was a success says nothing of a page: that a file came is one, too
                 handle.page.stopped()?.let(handle::reportStayed)
                 handle.awaitErrorPage()
@@ -913,7 +963,7 @@ class GeckoBrowserEngine(
             session = geckoSession,
             // Only a page on screen prints: a page in a background tab cannot open the print screen
             isOnScreen = { sessionOwners[geckoSession]?.session === geckoSession && handle.isVisible },
-            pageTitle = { handle.lastTitle?.takeIf { it.isNotBlank() } ?: handle.page.address?.let { Uri.parse(it).host } },
+            pageTitle = { handle.pageTitle ?: handle.page.address?.let { Uri.parse(it).host } },
             onReady = { file, name, byPage -> listener.onPrintReady(tabId, file.path, name, byPage) }
         )
     }
@@ -1101,6 +1151,7 @@ class GeckoBrowserEngine(
             }
             sitePermissions.onSessionClosed(handle)
             pageTranslator.forget(tabId)
+            loginForms.forget(tabId)
             readerView.forget(tabId, handle.listener)
             handle.close()
             onSessionClosed?.invoke(handle.session)
@@ -1111,6 +1162,7 @@ class GeckoBrowserEngine(
     override fun closeAll() {
         val allIds = sessions.keys.toList()
         allIds.forEach { releaseSession(it) }
+        runOnMain { loginForms.disconnect(runtime) }
         // The process may live on without a window
         deletePrivateUploads()
     }
@@ -1363,6 +1415,7 @@ class GeckoBrowserEngine(
                 hasMouseOrTouchpad = PointerDevices.hasMouseOrTouchpad(appContext),
                 offerTranslations = SharedPrefsTranslationStore(appContext).load().offer
             )
+            EngineConfig.deleteFormHistory(appContext.filesDir)
             // Site isolation is not set here: in GeckoView 161 each site's pages run in their own
             // content process by default (fission.autostart is true; it was off on Android in
             // 138), as on desktop Firefox. fissionEnabled(false) on this builder would turn it off.
@@ -1375,8 +1428,13 @@ class GeckoBrowserEngine(
                 .javaScriptEnabled(true)
                 .doubleTapZoomingEnabled(true)
                 .inputAutoZoomEnabled(false)
-                // Page console output can contain private data; keep it out of release logcat.
+                // No page gets a password before the user has chosen it for a field (see GeckoPagePasswords)
+                .loginAutofillEnabled(false)
+                // What pages write to their console, and the engine's own errors, which name the page
+                // they happened in, can be private: a release build keeps them out of Android's log
+                // (see also EngineConfig.DUMP_PREF)
                 .consoleOutput(BuildConfig.DEBUG)
+                .apply { if (!BuildConfig.DEBUG) debugLogging(false) }
                 .build()
             return GeckoRuntime.create(appContext, settings)
         }
@@ -1457,6 +1515,7 @@ private class GeckoPagePrompts(
     private val context: Context,
     private val uploads: UploadCache,
     private val page: TabPage,
+    private val loginForms: GeckoPagePasswords,
     /** The user was asked whether to leave the page, and stays. */
     private val onStayed: () -> Unit,
     /** The page isn't loaded again, as that would send its form once more. */
@@ -1746,6 +1805,17 @@ private class GeckoPagePrompts(
             onDismiss = { completer.complete { prompt.dismiss() } }
         )
     }
+
+    override fun onLoginSelect(
+        session: GeckoSession,
+        request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>
+    ): GeckoResult<PromptDelegate.PromptResponse> = loginForms.onLoginSelect(tabId, page, request)
+
+    override fun onLoginSave(
+        session: GeckoSession,
+        request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>
+    ): GeckoResult<PromptDelegate.PromptResponse> =
+        loginForms.onLoginSave(tabId, isPrivate = session.settings.usePrivateMode, request = request)
 
     /** A page's Share button. The page is told whether an app was chosen, and not which. */
     override fun onSharePrompt(

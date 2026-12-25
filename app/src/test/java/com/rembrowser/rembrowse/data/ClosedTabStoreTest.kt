@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.model.ClosedTab
+import com.rembrowser.rembrowse.model.TabGroup
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,6 +38,40 @@ class ClosedTabStoreTest {
         store().save(tabs)
 
         assertEquals(tabs, store().load())
+    }
+
+    private val saved get() = context.getSharedPreferences("rembrowse_closed_tabs_v1", Context.MODE_PRIVATE)
+
+    @Test
+    fun theGroupOfAClosedTab_isKeptWithIt_besideWhatAnOlderVersionReads() {
+        val work = TabGroup("g", "Work", "teal")
+        val grouped = ClosedTab("2", "https://two.example/", "Two", 3, desktopMode = true, group = work, groupIndex = 2)
+        val unnamed = ClosedTab("3", "https://three.example/", "Three", 4, desktopMode = true, group = TabGroup("h", colorKey = "a later one"))
+        val loose = ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true)
+        store().save(listOf(grouped, unnamed, loose))
+        assertEquals(listOf(grouped, unnamed, loose), store().load())
+
+        val json = JSONArray(saved.getString("tabs", null))
+        val older = setOf("id", "url", "title", "index", "desktop")
+        assertEquals("A tab in no group is written as before", older, json.getJSONObject(2).keys().asSequence().toSet())
+        assertEquals("One in a group has more", older, json.getJSONObject(0).keys().asSequence().toSet().filterNot { it.startsWith("group") }.toSet())
+        assertEquals("https://two.example/", json.getJSONObject(0).getString("url"))
+    }
+
+    @Test
+    fun aListSavedWithoutGroups_orWithTheirIdsOnly_loads() {
+        saved.edit().putString(
+            "tabs",
+            """[{"id":"2","url":"https://two.example/","title":"Two","index":3,"desktop":true,"group":"g"},
+                {"id":"1","url":"https://one.example/","title":"One","index":0,"desktop":true}]"""
+        ).commit()
+        assertEquals(
+            listOf(
+                ClosedTab("2", "https://two.example/", "Two", 3, desktopMode = true, group = TabGroup("g")),
+                ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true)
+            ),
+            store().load()
+        )
     }
 
     @Test

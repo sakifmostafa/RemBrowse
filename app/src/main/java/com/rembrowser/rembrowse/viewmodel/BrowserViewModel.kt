@@ -30,8 +30,10 @@ import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
+import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HomePage
+import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MAX_CLOSED_TABS
@@ -52,7 +54,11 @@ import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.SiteDataNotice
 import com.rembrowser.rembrowse.model.MediaCommand
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroupColors
+import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabMedia
+import com.rembrowser.rembrowse.model.TabSlot
 import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.VideoNotice
 import com.rembrowser.rembrowse.model.SiteIcons
@@ -66,8 +72,12 @@ import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.model.canBeReopened
+import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.reluctanceToShow
 import com.rembrowser.rembrowse.model.standInFor
+import com.rembrowser.rembrowse.model.withGroupedTabs
+import com.rembrowser.rembrowse.model.without
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
@@ -542,7 +552,7 @@ class BrowserViewModel(
             // A state from before free-form layouts (or a fresh start): one of the fixed ones
             val mode = if (restore) persisted.layoutMode else LayoutMode.SINGLE_1X1
             val paneTabIds = persisted.paneTabIds.filter { it in validTabIds }.toMutableList()
-            ensurePaneSlotsFilled(mode.paneCount, initialTabs, paneTabIds)
+            ensurePaneSlotsFilled(mode.paneCount, initialTabs, paneTabIds, persisted.tabGroups)
             PaneNode.preset(mode, paneTabIds, persisted.splitRatios)
         }
 
@@ -563,7 +573,8 @@ class BrowserViewModel(
             bookmarks = persisted.bookmarks,
             bookmarkFolders = persisted.bookmarkFolders,
             addressBarInput = addressTextFor(activeTab),
-            settings = persisted.settings
+            settings = persisted.settings,
+            tabGroups = if (restore) persisted.tabGroups else emptyList()
         )
         // Only tabs that are on screen get a live engine session here. Background tabs are
         // restored the first time they are shown, so launching with many tabs stays cheap.
@@ -620,7 +631,7 @@ class BrowserViewModel(
         val paneIds = current.paneTabIds.toMutableList()
         val focusedTabId = current.activeTabId
 
-        ensurePaneSlotsFilled(mode.paneCount, tabs, paneIds)
+        ensurePaneSlotsFilled(mode.paneCount, tabs, paneIds, current.tabGroups, besidePrivate = current.activeTab?.isPrivate == true)
 
         val targetPaneIds = paneIds.take(mode.paneCount).toMutableList()
         // When shrinking layouts (e.g. 2x2 -> 1x1), keep the user's focused tab visible
@@ -638,6 +649,10 @@ class BrowserViewModel(
         if (existingPane >= 0) {
             focusPane(existingPane)
         } else {
+            // Out of sight in a collapsed group: the group opens, so the list shows where it is
+            if (TabGroups.isHidden(current.groupedTabs, tabId, current.paneTabIds)) {
+                current.groupedTabs.groupOf(tabId)?.let { setTabGroupCollapsed(it.id, false) }
+            }
             assignTabToPane(current.activePaneIndex, tabId)
         }
     }
@@ -818,16 +833,19 @@ class BrowserViewModel(
         // Either at the end of the list, or right after the tab it is opened from: the page
         // that asked for it, or else the tab it replaces on screen.
         val replacedTabId = current.paneTabIds[targetPane]
-        val neighbourId = openerTabId ?: replacedTabId
-        val neighbourIndex = current.tabs.indexOfFirst { it.id == neighbourId }
-        val updatedTabs = if (current.settings.openNewTabsNextToCurrent && neighbourIndex >= 0) {
-            current.tabs.toMutableList().apply { add(neighbourIndex + 1, newTab) }
-        } else {
-            current.tabs + newTab
-        }
-        applyLayout(current, current.layout.replaceTab(replacedTabId, newTab.id), newTab.id, updatedTabs)
+        val withNewTab = current.withNewTab(newTab, beside = openerTabId ?: replacedTabId, openerTabId = openerTabId)
+        applyLayout(withNewTab, current.layout.replaceTab(replacedTabId, newTab.id), newTab.id)
         return newTab.id
     }
+
+    /**
+     * With [newTab] in the list: right after the tab [beside], or at the end, as Settings say. One a
+     * page opened in [openerTabId] goes into that tab's group, if it is in one (see [TabGroups.open]).
+     */
+    private fun BrowserUiState.withNewTab(newTab: BrowserTab, beside: String?, openerTabId: String? = null): BrowserUiState =
+        withGroupedTabs(
+            TabGroups.open(groupedTabs, newTab, beside.takeIf { settings.openNewTabsNextToCurrent }, openerTabId)
+        )
 
     fun closeTab(tabId: String) = closeTab(tabId, remember = true)
 
@@ -843,21 +861,20 @@ class BrowserViewModel(
         tabsWithContent -= tabId
         tabsGoingToStartPage -= tabId
         endPermissionsOf(tabId)
-        val remainingTabs = current.tabs.filterNot { it.id == tabId }.toMutableList()
+        var remaining = TabGroups.close(current.groupedTabs, tabId)
         var layout = current.layout
 
         // Refill the closed tab's pane in place. Every other pane keeps its tab, so the rest of
         // the layout does not reshuffle (and its web views do not have to re-attach).
         if (layout.contains(tabId)) {
-            val replacement = current.tabs.standInFor(tabId, onScreen = current.paneTabIds)
-                ?: createTabModel(BrowserTab.NEW_TAB_URL).also { remainingTabs.add(it) }
+            val replacement = current.standInFor(tabId)
+                ?: createTabModel(BrowserTab.NEW_TAB_URL).also { remaining = TabGroups.open(remaining, it) }
             layout = layout.replaceTab(tabId, replacement.id)
         }
 
         applyLayout(
-            current.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId == tabId }),
-            layout,
-            tabs = remainingTabs
+            current.copy(pendingPrompts = current.pendingPrompts.filterNot { it.tabId == tabId }).withGroupedTabs(remaining),
+            layout
         )
         if (closedTab.isPrivate && !_uiState.value.hasPrivateTabs) {
             forgetPrivateZoom()
@@ -867,36 +884,44 @@ class BrowserViewModel(
 
     private fun rememberClosedTab(tab: BrowserTab, index: Int) {
         if (!tab.canBeReopened) return
+        val content = _uiState.value.groupedTabs
         val closed = ClosedTab(
             id = tab.id,
             url = engine.addressAskedFor(tab.id, tab.url),
             title = tab.title,
             index = index,
             desktopMode = tab.desktopMode,
-            isSaved = _uiState.value.settings.keepHistory
+            isSaved = _uiState.value.settings.keepHistory,
+            group = content.group(tab.groupId),
+            groupIndex = tab.groupId?.let { content.tabsIn(it).indexOf(tab) } ?: 0
         )
         updateClosedTabs { tabs -> (listOf(closed) + tabs).take(MAX_CLOSED_TABS) }
     }
 
     /**
      * Opens the tab closed last again, or the closed tab [closedTabId], and takes it off the list:
-     * at its old place among the tabs, in the focused pane, loading its address. An untouched
-     * start page there gives way to it, as it does to a bookmark. Its history of pages is gone.
-     * Returns the new tab's id, or null when there was nothing to reopen.
+     * at its old place among the tabs, in the focused pane, loading its address; in the group it
+     * was in, which comes back with it when it is gone ([TabGroups.reopen]). An untouched start
+     * page in the pane gives way to it, as it does to a bookmark, unless a group would go with it.
+     * Its history of pages is gone. Returns the new tab's id, or null when there was nothing to
+     * reopen.
      */
     fun reopenClosedTab(closedTabId: String? = null): String? {
         val closed = _closedTabs.value.firstOrNull { closedTabId == null || it.id == closedTabId } ?: return null
-        updateClosedTabs { tabs -> tabs.filterNot { it.id == closed.id } }
+        // As it was last: it may have been renamed after this tab closed, and closed since
+        val group = closed.group?.let { known -> _closedTabs.value.firstNotNullOf { tab -> tab.group?.takeIf { it.id == known.id } } }
+        updateClosedTabs { tabs -> tabs.without(closed) }
         val tab = createTabModel(closed.url, closed.desktopMode).copy(title = closed.title)
         if (!tab.isInternalPage) ensureSessionCreated(tab)
 
         val current = _uiState.value
         val replaced = current.activeTab
-        val tabs = current.tabs.toMutableList().apply { add(closed.index.coerceIn(0, size), tab) }
         val layout = current.layout.replaceTab(current.paneTabIds[current.activePaneIndex], tab.id)
         if (current.fullscreenTabId != null) exitFullscreen()
-        applyLayout(_uiState.value, layout, tab.id, tabs)
-        if (replaced != null && replaced.isUntouchedStartPage) closeTab(replaced.id)
+        val withTab = TabGroups.reopen(current.groupedTabs, tab, closed.index, group, closed.groupIndex)
+        applyLayout(_uiState.value.withGroupedTabs(withTab), layout, tab.id)
+        val holdsGroup = replaced?.groupId?.let { withTab.tabsIn(it).size == 1 } == true
+        if (replaced != null && replaced.isUntouchedStartPage && !holdsGroup) closeTab(replaced.id)
         if (tab.isTerminal) TerminalUrls.parse(tab.url)?.let { onTerminalReopened?.invoke(tab.id, it) }
         return tab.id
     }
@@ -1203,22 +1228,17 @@ class BrowserViewModel(
     /**
      * Opens [url] in a new tab that stays in the background, next to the tab it came from (when
      * Settings say so), as a link opened in a new tab does on a desktop. It starts loading at once.
-     * Private when the tab it came from is, or with [isPrivate].
+     * Private when the tab it came from is, or with [isPrivate]. From a tab in a group, several
+     * opened one after another stand in that order ([TabGroups.open]).
      */
     fun openTabInBackground(url: String, openerTabId: String?, isPrivate: Boolean = false): String {
         val current = _uiState.value
         val opener = current.tabs.firstOrNull { it.id == openerTabId }
         val newTab = createTabModel(resolve(url), opener?.desktopMode, isPrivate || opener?.isPrivate == true)
-            .copy(openedByPage = opener != null)
+            .copy(openedByPage = opener != null, openedFromTabId = opener?.id)
         if (!newTab.isInternalPage) ensureSessionCreated(newTab)
-        val openerIndex = current.tabs.indexOfFirst { it.id == openerTabId }
-        val tabs = if (current.settings.openNewTabsNextToCurrent && openerIndex >= 0) {
-            current.tabs.toMutableList().apply { add(openerIndex + 1, newTab) }
-        } else {
-            current.tabs + newTab
-        }
         // The layout is unchanged; this pauses the new page, which nobody can see yet
-        applyLayout(current, current.layout, current.activeTabId, tabs)
+        applyLayout(current.withNewTab(newTab, beside = openerTabId, openerTabId), current.layout, current.activeTabId)
         return newTab.id
     }
 
@@ -1246,10 +1266,40 @@ class BrowserViewModel(
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
+        return showTabOr(url) { SiteOrigins.originOf(it.url) == origin }
+    }
+
+    /**
+     * Shows the tab that is at [url] already, as for that page's shortcut on the Home screen, or
+     * opens it in a new one, as [showTabForSite] does for a site. A page that couldn't be loaded
+     * the last time, without a connection say, is loaded again; any other stays as it is.
+     */
+    fun showTabForPage(url: String): String? {
+        val address = HomeScreenPage.addressIn(url) ?: return null
+        val tabId = showTabOr(address) { HomeScreenPage.isAt(it.url, address) }
+        engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.reload()
+        return tabId
+    }
+
+    /** The page in [tabId] for the Home screen, named after its site where [titleToKeep] is blank; null when there is none to put there. */
+    fun pageForHomeScreen(tabId: String): HomeScreenPage? {
+        val state = _uiState.value
+        val tab = state.tabs.firstOrNull { it.id == tabId } ?: return null
+        return HomeScreenPage.of(tab.copy(title = titleToKeep(tab)), state.settings.cleanSharedLinks)
+    }
+
+    /**
+     * The title of [tab] for what keeps its page or sends it on: blank where it isn't this page's
+     * own. While an address typed is loading it is still the last page's.
+     */
+    fun titleToKeep(tab: BrowserTab): String =
+        if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
+
+    private fun showTabOr(url: String, isWanted: (BrowserTab) -> Boolean): String {
         val state = _uiState.value
         val onScreen = state.visibleTabIds.toSet()
         val match = state.tabs
-            .filter { it.isWebPage && !it.isPrivate && SiteOrigins.originOf(it.url) == origin }
+            .filter { it.isWebPage && !it.isPrivate && isWanted(it) }
             .maxWithOrNull(compareBy<BrowserTab>({ tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen }))
         val fullscreenId = state.fullscreenTabId
         if (fullscreenId != null && fullscreenId != match?.id) exitFullscreen()
@@ -1532,14 +1582,8 @@ class BrowserViewModel(
         val current = _uiState.value
         val newTab = createTabModel(home, besideTab.desktopMode, besideTab.isPrivate)
         ensureSessionCreated(newTab)
-        val besideIndex = current.tabs.indexOfFirst { it.id == besideTab.id }
-        val tabs = if (current.settings.openNewTabsNextToCurrent && besideIndex >= 0) {
-            current.tabs.toMutableList().apply { add(besideIndex + 1, newTab) }
-        } else {
-            current.tabs + newTab
-        }
         // The layout is unchanged; this pauses the new page, which nobody can see yet
-        applyLayout(current, current.layout, current.activeTabId, tabs)
+        applyLayout(current.withNewTab(newTab, beside = besideTab.id), current.layout, current.activeTabId)
         return newTab.id
     }
 
@@ -1588,7 +1632,7 @@ class BrowserViewModel(
             listOf(
                 BookmarkItem(
                     id = idGenerator(),
-                    title = activeTab.displayTitle,
+                    title = activeTab.copy(title = titleToKeep(activeTab)).displayTitle,
                     url = activeTab.url
                 )
             ) + current.bookmarks
@@ -1717,6 +1761,80 @@ class BrowserViewModel(
             state.copy(bookmarks = BookmarkShelf.moveToFolder(state.bookmarks, state.bookmarkFolders, bookmarkId, folderId))
         }
         persistCurrentState()
+    }
+
+    /** Changes the tabs' groups or their order by one of the rules of [TabGroups]. The panes keep their tabs. */
+    private fun changeTabGroups(change: (GroupedTabs) -> GroupedTabs) {
+        _uiState.update { it.withGroupedTabs(change(it.groupedTabs)) }
+        persistCurrentState()
+    }
+
+    /**
+     * Makes a group of the tab [tabId], called [name] (which may be empty), in the colour
+     * [colorKey]. Returns the group's id, or null when the tab is gone: a page can close itself
+     * while its group is being named.
+     */
+    fun createTabGroup(tabId: String, name: String, colorKey: String): String? {
+        if (_uiState.value.tabs.none { it.id == tabId }) return null
+        val group = TabGroup(idGenerator(), TabGroups.groupName(name), TabGroupColors.resolve(colorKey))
+        changeTabGroups { TabGroups.create(it, group, tabId) }
+        return group.id
+    }
+
+    fun addTabToGroup(tabId: String, groupId: String) = changeTabGroups { TabGroups.add(it, tabId, groupId) }
+
+    fun removeTabFromGroup(tabId: String) = changeTabGroups { TabGroups.remove(it, tabId) }
+
+    fun renameTabGroup(groupId: String, name: String) =
+        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(name = TabGroups.groupName(name)) } }
+
+    fun setTabGroupColor(groupId: String, colorKey: String) =
+        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(colorKey = TabGroupColors.resolve(colorKey)) } }
+
+    /** Hides the tabs of the group [groupId] that aren't on screen under its heading, or shows them all again. */
+    fun setTabGroupCollapsed(groupId: String, collapsed: Boolean) =
+        changeTabGroups { tabs -> TabGroups.change(tabs, groupId) { it.copy(isCollapsed = collapsed) } }
+
+    /** Takes the group [groupId] apart; its tabs stay open, where they are. */
+    fun ungroupTabs(groupId: String) = changeTabGroups { TabGroups.ungroup(it, groupId) }
+
+    /** Moves the tab [tabId] to [slot], where it was dropped on the rail. */
+    fun moveTab(tabId: String, slot: TabSlot) = changeTabGroups { TabGroups.move(it, tabId, slot) }
+
+    /** Moves the whole group [groupId] before the tab [beforeTabId] (and that tab's group), or to the end. */
+    fun moveTabGroup(groupId: String, beforeTabId: String?) =
+        changeTabGroups { TabGroups.moveGroup(it, groupId, beforeTabId) }
+
+    /** Moves the tab [tabId] one step down ([delta] 1) or up (-1): dragging, for a keyboard or a phone. */
+    fun stepTab(tabId: String, delta: Int) =
+        changeTabGroups { TabGroups.step(it, tabId, delta, onScreen = _uiState.value.paneTabIds) }
+
+    /** Moves the whole group [groupId] past the tab or group next to it, as [stepTab] does a tab. */
+    fun stepTabGroup(groupId: String, delta: Int) = changeTabGroups { TabGroups.stepGroup(it, groupId, delta) }
+
+    /**
+     * Opens a start page as the last tab of the group [groupId], private when its tabs are, and
+     * shows the group's tabs. Returns the new tab's id, or null when the group is gone.
+     */
+    fun openNewTabInGroup(groupId: String): String? {
+        val content = _uiState.value.groupedTabs
+        if (content.group(groupId) == null) return null
+        val tabId = openNewTab(isPrivate = content.isPrivate(groupId))
+        addTabToGroup(tabId, groupId)
+        setTabGroupCollapsed(groupId, false)
+        return tabId
+    }
+
+    /**
+     * Closes every tab of the group [groupId], and the group with them. Those on screen go last:
+     * their panes are then never filled with a tab about to close, and [reopenClosedTab] brings
+     * them back first.
+     */
+    fun closeTabGroup(groupId: String) {
+        val current = _uiState.value
+        current.groupedTabs.tabsIn(groupId)
+            .sortedBy { it.id in current.paneTabIds }
+            .forEach { closeTab(it.id) }
     }
 
     /**
@@ -2056,12 +2174,13 @@ class BrowserViewModel(
     /**
      * A tab showed a page ([shownUrl]) or learned its title. Only ordinary web pages are kept:
      * the start page, the settings page, extension pages and other internal addresses are not, and
-     * nothing from a private tab is.
+     * nothing from a private tab is. A page that couldn't be loaded wasn't visited: one visited
+     * before stays listed as it was.
      */
     private fun recordHistory(tabId: String, shownUrl: String?, title: String?) {
         if (!_uiState.value.settings.keepHistory) return
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
-        if (tab.isPrivate) return
+        if (tab.isPrivate || engine.getSession(tabId)?.isOnErrorPage == true) return
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
             val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
@@ -2552,17 +2671,26 @@ class BrowserViewModel(
             isPrivate = tab.isPrivate
         )
 
+    /**
+     * Adds tabs to [paneTabIds] until there are enough for [requiredPaneCount] panes: of those not
+     * on screen the ones that suit it best ([GroupedTabs.reluctanceToShow]), in the order of the
+     * list, and then new start pages.
+     */
     private fun ensurePaneSlotsFilled(
         requiredPaneCount: Int,
         tabs: MutableList<BrowserTab>,
-        paneTabIds: MutableList<String>
+        paneTabIds: MutableList<String>,
+        groups: List<TabGroup>,
+        besidePrivate: Boolean = false
     ) {
         val distinctIds = LinkedHashSet(paneTabIds)
         paneTabIds.clear()
         paneTabIds.addAll(distinctIds)
 
+        val content = GroupedTabs(tabs, groups)
         while (paneTabIds.size < requiredPaneCount) {
-            val unusedExisting = tabs.firstOrNull { it.id !in paneTabIds }
+            val unusedExisting = tabs.filter { it.id !in paneTabIds }
+                .minByOrNull { content.reluctanceToShow(it, besidePrivate) }
             if (unusedExisting != null) {
                 paneTabIds.add(unusedExisting.id)
             } else {
@@ -2641,7 +2769,8 @@ class BrowserViewModel(
             layout = state.layout,
             bookmarkFolders = state.bookmarkFolders,
             // Set for the device at start (forDevice), before the first save
-            desktopSiteSetForDevice = true
+            desktopSiteSetForDevice = true,
+            tabGroups = state.tabGroups
         )
         if (persisted == lastPersisted) return
         lastPersisted = persisted

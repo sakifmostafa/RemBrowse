@@ -66,7 +66,7 @@ class TerminalViewModelTest {
 
     private fun server(auth: SshAuthMethod = SshAuthMethod.PASSWORD, password: String? = null, keyId: String? = null): SshHost =
         vm.saveHost(
-            SshHost(id = "", label = "Home server", hostname = "home.example", port = 2222, username = "sakif", auth = auth, keyId = keyId),
+            SshHost(id = "", label = "Home server", hostname = "home.example", port = 2222, username = "maria", auth = auth, keyId = keyId),
             password = password
         )
 
@@ -84,7 +84,7 @@ class TerminalViewModelTest {
         val request = connector.requests.single()
         assertEquals("home.example", request.hostname)
         assertEquals(2222, request.port)
-        assertEquals("sakif", request.username)
+        assertEquals("maria", request.username)
         assertEquals(SshCredentials.Password("secret"), request.credentials)
         assertEquals(80, request.columns)
         assertEquals(24, request.rows)
@@ -229,11 +229,11 @@ class TerminalViewModelTest {
         assertEquals("Until the shell names itself, the tab has the host's name", "Home server", titles["tab"])
 
         val shell = connector.shells.single()
-        shell.print("\u001b]0;sakif@home: ~\u0007Welcome to home\r\n$ ")
+        shell.print("\u001b]0;maria@home: ~\u0007Welcome to home\r\n$ ")
         idle()
         val screen = vm.session("tab").emulator.screen.transcriptText
         assertTrue(screen, screen.contains("Welcome to home"))
-        assertEquals("sakif@home: ~", titles["tab"])
+        assertEquals("maria@home: ~", titles["tab"])
 
         vm.session("tab").sendInput("ls -la\r")
         assertEquals("ls -la\r", shell.typed())

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Menu
@@ -64,6 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -81,9 +84,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DownloadItem
+import com.rembrowser.rembrowse.model.HomeScreenPage
+import com.rembrowser.rembrowse.model.HomeScreenResult
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.SharedContent
@@ -99,11 +107,13 @@ import com.rembrowser.rembrowse.model.ReadingListEntry
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
+import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.BoxWithConstraints
 import com.rembrowser.rembrowse.ui.components.interfaceSizeCommands
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
+import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
@@ -123,9 +133,17 @@ import com.rembrowser.rembrowse.ui.components.ExtensionButtonTargets
 import com.rembrowser.rembrowse.ui.components.ExtensionPopupDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionsPanelActions
 import com.rembrowser.rembrowse.ui.components.HistoryActions
+import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
+import com.rembrowser.rembrowse.ui.components.HomeScreenNoticeBar
 import com.rembrowser.rembrowse.ui.components.PageContextMenuOverlay
+import com.rembrowser.rembrowse.ui.components.PasswordNoticeBar
+import com.rembrowser.rembrowse.ui.components.PasswordOfferOverlay
+import com.rembrowser.rembrowse.ui.components.PasswordSettingsSection
+import com.rembrowser.rembrowse.ui.components.PasswordSuggestionsOverlay
 import com.rembrowser.rembrowse.ui.components.PermissionPromptOverlay
+import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SitePermissionActions
+import com.rembrowser.rembrowse.ui.components.PagePasswordActions
 import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
@@ -155,6 +173,8 @@ import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncNoticeBar
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.ui.components.TabDragGhost
+import com.rembrowser.rembrowse.ui.components.TabGroupEdit
+import com.rembrowser.rembrowse.ui.components.TabGroupEditor
 import com.rembrowser.rembrowse.ui.components.TabDragState
 import com.rembrowser.rembrowse.ui.components.TabRail
 import com.rembrowser.rembrowse.ui.components.TabRailScrim
@@ -162,6 +182,7 @@ import com.rembrowser.rembrowse.ui.components.TabSwitcher
 import com.rembrowser.rembrowse.ui.components.TerminalPage
 import com.rembrowser.rembrowse.ui.components.TerminalSettingsActions
 import com.rembrowser.rembrowse.ui.components.TiledBrowserGrid
+import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
 import com.rembrowser.rembrowse.ui.components.windowNarrowerSideDp
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
@@ -172,7 +193,9 @@ import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
+import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
 import com.rembrowser.rembrowse.viewmodel.TerminalViewModel
 import com.rembrowser.rembrowse.viewmodel.TranslateButton
@@ -203,6 +226,9 @@ class BrowserChromeState {
 
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
+
+    /** The page being put on the Home screen, while the dialog for it is open. */
+    var pageForHomeScreen by mutableStateOf<HomeScreenPage?>(null)
     var showBookmarks by mutableStateOf(false)
     /** The folder the bookmarks list opens at, when the rail sent the user to one. */
     var bookmarksFolder by mutableStateOf<String?>(null)
@@ -266,6 +292,7 @@ class BrowserChromeState {
         }
         showCommandPalette = false
         pageToSend = null
+        pageForHomeScreen = null
         showTabSwitcher = false
         showGoToAddress = true
     }
@@ -287,6 +314,9 @@ class BrowserChromeState {
 
     /** The screenshot overlay (Ctrl+Alt+S) and the notice after it. */
     val screenCapture = ScreenCaptureState()
+
+    /** A tab or a group being dragged from the rail. */
+    val tabDrag = TabDragState()
 
     /** Moves keyboard focus to the address bar (and selects its text) on the next frame. */
     fun focusAddressBar() {
@@ -316,6 +346,19 @@ class BrowserChromeState {
      */
     fun focusContent() {
         pendingContentFocus = true
+    }
+
+    /**
+     * A page is asked for from outside: a link in another app, a page on the Home screen, a
+     * notification. What was open here to go somewhere else makes way for it, and an address being
+     * typed ([wasTyping]) is dropped, as when a link is followed.
+     */
+    fun makeWayForPage(wasTyping: Boolean) {
+        if (wasTyping || showTabSwitcher || tabRailOverlayOpen) focusContent()
+        showTabSwitcher = false
+        showCommandPalette = false
+        showGoToAddress = false
+        closeTabRailOverlay(giveFocusBack = false)
     }
 }
 
@@ -356,8 +399,13 @@ fun RemBrowseScreen(
     syncViewModel: SyncViewModel? = null,
     /** Translating pages; null leaves it out. */
     translationViewModel: TranslationViewModel? = null,
+    /** Saved passwords on pages, and Settings → Passwords; either null leaves both out. */
+    passwordsViewModel: PasswordsViewModel? = null,
+    savedPasswordsViewModel: SavedPasswordsViewModel? = null,
     /** Pages saved to read later; null leaves them out. */
     readingListViewModel: ReadingListViewModel? = null,
+    /** Pages on the Home screen; null leaves them out. */
+    homeScreen: HomeScreenShortcuts? = null,
     /**
      * Copies the window pixels in the area (window coordinates, the overlay already gone) to the
      * clipboard as a picture, and says what became of it. Cancelled if it takes too long, after
@@ -443,7 +491,7 @@ fun RemBrowseScreen(
     // Back leaves it before doing anything else.
     val fullscreen = browserState.fullscreenTabId != null
     BackHandler(enabled = fullscreen, onBack = browserViewModel::exitFullscreen)
-    val tabDrag = remember { TabDragState() }
+    val tabDrag = chrome.tabDrag
 
     val openNewTab = {
         browserViewModel.openNewTab()
@@ -466,6 +514,9 @@ fun RemBrowseScreen(
         browserState.activeTabId?.let { browserViewModel.closeTab(it) }
         Unit
     }
+    // The group being made, named or recoloured, for the dialog at the end
+    var tabGroupEdit by remember { mutableStateOf<TabGroupEdit?>(null) }
+    val tabGroupActions = rememberTabGroupActions(browserViewModel, chrome, hasKeyboard) { tabGroupEdit = it }
     val openSettings = { section: SettingsSection? ->
         chrome.showTabSwitcher = false
         browserViewModel.openSettings(section)
@@ -528,6 +579,25 @@ fun RemBrowseScreen(
             )
         } ?: TranslationActions()
     }
+    val passwords = passwordsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val passwordActions = remember(passwordsViewModel) {
+        passwordsViewModel?.let {
+            PagePasswordActions(
+                onChoose = it::choose,
+                onCloseSuggestions = it::closeSuggestions,
+                onSave = it::save,
+                onNeverSave = it::neverSave,
+                onNotNow = it::notNow
+            )
+        } ?: PagePasswordActions()
+    }
+    val passwordFiles = rememberPasswordFilePicker(savedPasswordsViewModel)
+    val passwordSettings: (@Composable () -> Unit)? =
+        if (passwordsViewModel != null && savedPasswordsViewModel != null) {
+            { PasswordSettingsSection(passwordsViewModel, savedPasswordsViewModel, passwordFiles) }
+        } else {
+            null
+        }
     val terminalActions = remember(terminalViewModel) {
         terminalViewModel?.let { terminal ->
             TerminalSettingsActions(
@@ -554,6 +624,7 @@ fun RemBrowseScreen(
     val openDownloads = { openSettings(SettingsSection.DOWNLOADS) }
     val openHistory = { openSettings(SettingsSection.HISTORY) }
     val openSitePermissions = { openSettings(SettingsSection.SITE_PERMISSIONS) }
+    val openPasswords = { openSettings(SettingsSection.PASSWORDS) }
     val history by browserViewModel.history.collectAsStateWithLifecycle()
     val findInPage by browserViewModel.findInPage.collectAsStateWithLifecycle()
     val pageMenu by browserViewModel.pageMenu.collectAsStateWithLifecycle()
@@ -647,10 +718,13 @@ fun RemBrowseScreen(
     // Whether the keyboard's focus is in the tab rail, read when the rail opens over the page
     val railHasFocus = remember { booleanArrayOf(false) }
 
-    // A tab picked up from the rail over the page: the rail steps back to its icons, so every pane
-    // shows for the drop. The tile under the pointer stays, and so does the drag.
-    LaunchedEffect(tabDrag.draggedTabId) {
-        if (tabDrag.draggedTabId != null) chrome.closeTabRailOverlay()
+    // A tab dragged off the rail over the page: the rail steps back to its icons, so every pane
+    // shows for the drop. The tile it was picked up by stays, and so does the drag. While the tab is
+    // over the rail it may be on its way to another place there, and the rail stays as it is.
+    LaunchedEffect(tabDrag) {
+        snapshotFlow { tabDrag.draggedTabId != null && !tabDrag.isOverRail }.collect { offTheRail ->
+            if (offTheRail) chrome.closeTabRailOverlay()
+        }
     }
     val openFindInPage = {
         chrome.showTabSwitcher = false
@@ -686,7 +760,7 @@ fun RemBrowseScreen(
                 if (readingListEntry != null) {
                     readingListViewModel?.remove(readingListEntry.id)
                 } else {
-                    readingListViewModel?.add(tab.url, tab.title)
+                    readingListViewModel?.add(tab.url, browserViewModel.titleToKeep(tab))
                 }
             }
         }
@@ -694,7 +768,19 @@ fun RemBrowseScreen(
     // The page is remembered from when it was asked for: a pane can change under the dialog
     val sendToDevice: (() -> Unit)? = browserState.activeTab
         ?.takeIf { otherDevices.isNotEmpty() && UrlResolver.isWebUrl(it.url) }
-        ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, tab.title) } }
+        ?.let { tab -> { chrome.pageToSend = SyncedPage(tab.url, browserViewModel.titleToKeep(tab)) } }
+    var homeScreenResult by remember { mutableStateOf<HomeScreenResult?>(null) }
+    // Another launcher may be in use by the time the user is back
+    var launcherTakesPages by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { launcherTakesPages = homeScreen?.isSupported == true }
+    val addToHomeScreen: (() -> Unit)? = browserState.activeTab
+        ?.takeIf { launcherTakesPages && HomeScreenPage.isIn(it) }
+        ?.let { tab ->
+            {
+                homeScreenResult = null
+                chrome.pageForHomeScreen = browserViewModel.pageForHomeScreen(tab.id)
+            }
+        }
     val showOtherDevices: (() -> Unit)? = if (otherDevices.isEmpty()) null else {
         { openSettings(SettingsSection.SYNC) }
     }
@@ -823,6 +909,7 @@ fun RemBrowseScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .keepsHeldKeyInPlace()
             .background(MaterialTheme.colorScheme.background)
             // Fullscreen reaches under the (hidden) system bars and around any cutout
             .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
@@ -945,6 +1032,7 @@ fun RemBrowseScreen(
                         openExtensions()
                     },
                     extensionButtons = extensionButtons,
+                    groupActions = tabGroupActions,
                     modifier = Modifier
                         .zIndex(1f)
                         .onFocusChanged { railHasFocus[0] = it.hasFocus }
@@ -1006,6 +1094,7 @@ fun RemBrowseScreen(
                         onShare = sharePage,
                         onCopyCleanLink = copyCleanLink,
                         onSendToDevice = sendToDevice,
+                        onAddToHomeScreen = addToHomeScreen,
                         onShowOtherDevices = showOtherDevices,
                         translateButton = translation?.buttonFor(browserState.activeTab) ?: TranslateButton.HIDDEN,
                         translateUnavailable = translateUnavailable,
@@ -1097,7 +1186,8 @@ fun RemBrowseScreen(
                                     translation = translation,
                                     translationActions = translationActions,
                                     sitePermissions = sitePermissions,
-                                    sitePermissionActions = sitePermissionActions
+                                    sitePermissionActions = sitePermissionActions,
+                                    passwords = passwordSettings
                                 )
                                 }
                             },
@@ -1112,6 +1202,17 @@ fun RemBrowseScreen(
                                     findBarOpen = findInPage?.tabId == tab.id,
                                     onAnswer = browserViewModel::answerPermission,
                                     onReturnFocus = chrome::focusContent
+                                )
+                                // In the same place, so it waits for the page's questions
+                                PasswordOfferOverlay(
+                                    offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
+                                    findBarOpen = findInPage?.tabId == tab.id,
+                                    actions = passwordActions,
+                                    onReturnFocus = chrome::focusContent
+                                )
+                                PasswordSuggestionsOverlay(
+                                    suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
+                                    actions = passwordActions
                                 )
                                 ReaderControlsOverlay(
                                     tab = tab,
@@ -1178,6 +1279,7 @@ fun RemBrowseScreen(
                                 onDismiss = closeTabSwitcher,
                                 onSearchFocusChange = { chrome.isTabSearchFocused = it },
                                 searchFocusRequests = chrome.tabSearchFocusRequests,
+                                groupActions = tabGroupActions,
                                 modifier = (if (compact) Modifier else Modifier.padding(end = 6.dp, bottom = 6.dp))
                                     // Over the panes: a click on the screenshot overlay there takes the switcher
                                     .reportCaptureRegion(chrome.screenCapture, CaptureRegions.TAB_SWITCHER, layer = 1)
@@ -1257,6 +1359,8 @@ fun RemBrowseScreen(
                     onDismiss = { syncViewModel?.dismissNotice() }
                 )
                 TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
+                HomeScreenNoticeBar(result = homeScreenResult, onDismiss = { homeScreenResult = null })
+                PasswordNoticeBar(notice = passwords?.notice, onDismiss = { passwordsViewModel?.dismissNotice() })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
                     notice = capture.notice,
@@ -1271,7 +1375,7 @@ fun RemBrowseScreen(
             }
         }
 
-        TabDragGhost(dragState = tabDrag, tabs = browserState.tabs)
+        TabDragGhost(dragState = tabDrag, tabs = browserState.tabs, groups = browserState.tabGroups)
 
         extensionsState.activePopup?.takeUnless { pictureInPicture }?.let { popup ->
             // A dialog of its own for each popup: one opened in place of another gets its own
@@ -1456,6 +1560,12 @@ fun RemBrowseScreen(
             sendToDevice?.let { send ->
                 PaletteCommand("send_to_device", "Send to your device…", Icons.Outlined.Devices, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = send)
             },
+            addToHomeScreen?.let { add ->
+                PaletteCommand(
+                    "home_screen", "Add to Home screen…", Icons.AutoMirrored.Outlined.AddToHomeScreen,
+                    keywords = listOf("shortcut", "launcher", "install"), promotable = false, action = add
+                )
+            },
             showOtherDevices?.let { show ->
                 PaletteCommand("other_devices", "Tabs on other devices", Icons.Outlined.Sync, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = show)
             },
@@ -1476,6 +1586,14 @@ fun RemBrowseScreen(
             PaletteCommand("downloads", "Downloads", Icons.Outlined.FileDownload, "Ctrl+J", keywords = listOf("files"), action = openDownloads),
             PaletteCommand("extensions", "Extensions", Icons.Outlined.Extension, keywords = listOf("addons"), action = openExtensions),
             PaletteCommand("site_permissions", "Site permissions", Icons.Outlined.Tune, action = openSitePermissions),
+            if (passwordSettings != null) {
+                PaletteCommand(
+                    "passwords", "Passwords", Icons.Outlined.Key,
+                    keywords = listOf("logins", "sign in", "username"), action = openPasswords
+                )
+            } else {
+                null
+            },
             // As in the More menu: only worth offering when there is a keyboard to press them on
             if (hasKeyboard) {
                 PaletteCommand(
@@ -1488,7 +1606,8 @@ fun RemBrowseScreen(
             PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
                 openSettings(null)
             }
-        ) + interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
+        ) + tabGroupCommands(browserState, tabGroupActions) +
+            interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -1545,7 +1664,22 @@ fun RemBrowseScreen(
         )
     }
 
+    tabGroupEdit?.let { edit ->
+        TabGroupEditor(
+            edit = edit,
+            content = browserState.groupedTabs,
+            onCreate = browserViewModel::createTabGroup,
+            onRename = browserViewModel::renameTabGroup,
+            onRecolour = browserViewModel::setTabGroupColor,
+            onDismiss = { tabGroupEdit = null },
+            onEnterTaken = { chrome.swallowNextEnterUp = true }
+        )
+    }
+
     translation?.takeIf { it.dialog != null }?.let { TranslateDialog(state = it, actions = translationActions) }
+
+    // Here, not in the section: two panes can both show it
+    savedPasswordsViewModel?.takeUnless { pictureInPicture }?.let { SavedPasswordDialogs(it) }
 
     chrome.pageToSend?.let { page ->
         SendToDeviceDialog(
@@ -1555,6 +1689,19 @@ fun RemBrowseScreen(
                 syncViewModel?.sendPage(device.id, page.url, page.title)
             },
             onDismiss = { chrome.pageToSend = null }
+        )
+    }
+
+    if (homeScreen != null) chrome.pageForHomeScreen?.let { page ->
+        HomeScreenDialog(
+            page = page,
+            homeScreen = homeScreen,
+            onDone = { result ->
+                chrome.pageForHomeScreen = null
+                homeScreenResult = result
+            },
+            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onDismiss = { chrome.pageForHomeScreen = null }
         )
     }
 

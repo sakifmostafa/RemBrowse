@@ -27,6 +27,7 @@ import android.view.Menu
 import androidx.compose.ui.platform.ComposeView
 import android.view.MotionEvent
 import android.view.WindowInsetsController
+import android.view.autofill.AutofillManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -55,15 +56,18 @@ import com.rembrowser.rembrowse.data.ImageClipboard
 import com.rembrowser.rembrowse.data.GeckoImageClipboard
 import com.rembrowser.rembrowse.data.ScreenshotClipboard
 import com.rembrowser.rembrowse.data.AndroidDownloadStorage
+import com.rembrowser.rembrowse.data.AndroidPasswordClipboard
 import com.rembrowser.rembrowse.data.DownloadTarget
 import com.rembrowser.rembrowse.data.AndroidUpdateInstaller
 import com.rembrowser.rembrowse.data.CoilSiteIconCache
 import com.rembrowser.rembrowse.data.KeystoreSecretStore
 import com.rembrowser.rembrowse.data.OkHttpAmoApiClient
 import com.rembrowser.rembrowse.data.OkHttpUpdateSource
+import com.rembrowser.rembrowse.data.PasswordFiles
 import com.rembrowser.rembrowse.data.SharedPrefsAddonUpdatePreferences
 import com.rembrowser.rembrowse.data.SharedPrefsDefaultExtensionStore
 import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
+import com.rembrowser.rembrowse.data.SharedPrefsPasswordSettingsStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
 import com.rembrowser.rembrowse.data.SharedPrefsTerminalStore
 import com.rembrowser.rembrowse.data.SharedPrefsTranslationStore
@@ -115,7 +119,9 @@ import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
+import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
+import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
@@ -212,6 +218,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val terminal: TerminalViewModel
     val sync: SyncViewModel
     val translation: TranslationViewModel
+    val passwords: PasswordsViewModel
+    val savedPasswords: SavedPasswordsViewModel
     val readingList = ReadingListViewModel((application as RemBrowseApplication).readingListStore)
 
     /**
@@ -229,6 +237,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
         onAnswered = { id -> browser.resolvePrompt(id) }
     )
 
+    /** Pages on the Home screen. */
+    val homeScreen = HomeScreenShortcuts(application) { browser.declaredSiteIcons.value }
+
     /** Fetches pictures and other media from pages to save (the page menu's Save image). */
     private val mediaFetcher: GeckoMediaFetcher
 
@@ -243,6 +254,9 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      * need, through the activity on screen. Kept here so a request survives activity re-creation.
      */
     val androidPermissions = ActivityPermissionBridge(application)
+
+    /** Asks for the device's screen lock, before Settings shows a saved password. */
+    val screenLock = AndroidScreenLock(application)
 
     /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
     val keepAlive = (application as RemBrowseApplication).backgroundKeepAlive
@@ -390,6 +404,19 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                     privateTabId = tabId.takeIf { tab == null || tab.isPrivate }
                 )
             }
+        )
+        passwords = PasswordsViewModel(
+            pages = engine.pagePasswords,
+            store = app.passwordStore,
+            settingsStore = SharedPrefsPasswordSettingsStore(application),
+            scope = viewModelScope
+        )
+        savedPasswords = SavedPasswordsViewModel(
+            store = app.passwordStore,
+            lock = screenLock,
+            clipboard = AndroidPasswordClipboard(application),
+            files = PasswordFiles(application.contentResolver),
+            scope = viewModelScope
         )
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
@@ -546,6 +573,8 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pictureInPicture.onModeChanged(isInPictureInPictureMode)
+        // Only the video is left on screen, and the user is in another app
+        if (isInPictureInPictureMode) holder.savedPasswords.onWindowGone() else holder.savedPasswords.onWindowShown()
     }
 
     // The window was made fullscreen for a page and should be given back when the page leaves it
@@ -606,18 +635,20 @@ class MainActivity : ComponentActivity() {
         val extensionManager = holder.extensionManager
 
         // Only for a fresh launch: a re-created activity still carries the original intent and
-        // would otherwise open the same link again.
-        if (savedInstanceState == null) {
+        // would otherwise open the same link again. So would one that Back had closed, opened from
+        // Recents: Android sends the intent that started it once more.
+        if (savedInstanceState == null && !intent.isSentAgain) {
             handleIncomingIntent(intent)
         }
         offerPageElsewhere()
         pictureInPicture.start(lifecycleScope)
-        keepPrivateTabsOutOfRecents()
+        keepPrivateThingsOutOfRecents()
 
         val initialSettings = holder.browser.uiState.value.settings
         val settingsFlow = holder.browser.uiState.map { it.settings }.distinctUntilChanged()
         val fullscreenFlow = holder.browser.uiState.map { it.fullscreenTabId != null }.distinctUntilChanged()
         val inPrivateFlow = holder.browser.uiState.map { it.activeTab?.isPrivate == true }.distinctUntilChanged()
+        val passwordsOnFlow = holder.passwords.uiState.map { it.isOn }.distinctUntilChanged()
 
         // The interface's size is that of the context its view is made with, which the windows it
         // opens (menus, dialogs, tooltips) then have as well
@@ -717,7 +748,10 @@ class MainActivity : ComponentActivity() {
                             terminalViewModel = holder.terminal,
                             syncViewModel = holder.sync,
                             translationViewModel = holder.translation,
+                            passwordsViewModel = holder.passwords,
+                            savedPasswordsViewModel = holder.savedPasswords,
                             readingListViewModel = holder.readingList,
+                            homeScreen = holder.homeScreen,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
                             },
@@ -725,6 +759,7 @@ class MainActivity : ComponentActivity() {
                                 // A page shown another way needs another view: the choice is made
                                 // once, when the view is created
                                 val rendering = settings.pageRendering
+                                val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
                                 key(rendering) {
                                     val geckoViewHolder = remember { arrayOfNulls<GeckoView>(1) }
                                     val swipeArrow = remember { SwipeIndicatorState() }
@@ -758,6 +793,8 @@ class MainActivity : ComponentActivity() {
                                                 geckoViewHolder[0] = view
                                                 paneViewTabs[view] = tab.id
                                                 engine.attachSessionToView(tab.id, view)
+                                                // With both, two lists would come up for one field
+                                                view.setAutofillEnabled(!passwordsOn)
                                             }
                                         )
                                         SwipeNavigationIndicator(swipeArrow, Modifier.matchParentSize())
@@ -935,8 +972,11 @@ class MainActivity : ComponentActivity() {
         holder.keepAlive.setWindowShown(true, windowToken)
         holder.sync.setWindowShown(true)
         holder.translation.setWindowShown(true)
+        holder.passwords.onWindowShown()
+        holder.savedPasswords.onWindowShown()
         // Only a window on screen can show the system's permission dialog
         holder.androidPermissions.attach(launchAndroidPermissions)
+        holder.screenLock.attach(this)
     }
 
     // Gecko only pauses a page when its view's surface goes, and a TextureView's survives the
@@ -952,8 +992,16 @@ class MainActivity : ComponentActivity() {
             holder.keepAlive.setWindowShown(false, windowToken)
             holder.mediaPlayback.setWindowShown(false)
             holder.sync.setWindowShown(false)
+            holder.savedPasswords.onWindowGone()
         }
         holder.androidPermissions.detach(launchAndroidPermissions)
+        holder.screenLock.detach(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Looked at each time: which app fills in passwords, if any, is chosen in Android's settings
+        if (hasFocus) holder.passwords.setAutofillApp(getSystemService(AutofillManager::class.java)?.isEnabled == true)
     }
 
     override fun onResume() {
@@ -962,12 +1010,19 @@ class MainActivity : ComponentActivity() {
         holder.updates.onResumed()
     }
 
-    /** Android keeps a picture of the window for its Recents screen: not while a private tab is open, on screen or listed. */
-    private fun keepPrivateTabsOutOfRecents() {
+    /**
+     * Android keeps a picture of the window for its Recents screen: not while a private tab is open,
+     * on screen or listed, nor while the sites and user names of saved passwords are on show.
+     */
+    private fun keepPrivateThingsOutOfRecents() {
         lifecycleScope.launch {
-            holder.browser.uiState.map { it.hasPrivateTabs }.distinctUntilChanged().collect { open ->
-                setRecentsScreenshotEnabled(!open)
-            }
+            combine(
+                holder.browser.uiState.map { it.hasPrivateTabs },
+                holder.passwords.uiState.map { it.showsLogins },
+                holder.savedPasswords.uiState.map { it.isOnScreen }
+            ) { privateTabs, onPage, inSettings -> privateTabs || onPage || inSettings }
+                .distinctUntilChanged()
+                .collect { hide -> setRecentsScreenshotEnabled(!hide) }
         }
     }
 
@@ -1017,7 +1072,8 @@ class MainActivity : ComponentActivity() {
      */
     private var browserKeys: BrowserKeys? = null
     private val keys: BrowserKeys
-        get() = browserKeys ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText).also { browserKeys = it }
+        get() = browserKeys
+            ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText, holder.passwords).also { browserKeys = it }
 
     @VisibleForTesting
     internal fun useKeys(keys: BrowserKeys) {
@@ -1253,7 +1309,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == AndroidMediaOutput.ACTION_SHOW_TAB) {
-            chrome.showTabSwitcher = false
+            makeWayForPage()
             intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let(holder.browser::showPlayingTab)
             return
         }
@@ -1264,11 +1320,20 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_SEND) {
             // Another app's extras: whatever is in there, it must not end RemBrowse
             val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
-            if (text != null) holder.browser.openShared(text)
+            if (text != null) {
+                makeWayForPage()
+                holder.browser.openShared(text)
+            }
             return
         }
         PageHandoff.urlIn(intent)?.let { page ->
+            makeWayForPage()
             holder.browser.openNewTab(url = page)
+            return
+        }
+        HomeScreenShortcuts.urlIn(intent)?.let { page ->
+            makeWayForPage()
+            holder.browser.showTabForPage(page)
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return
@@ -1276,11 +1341,14 @@ class MainActivity : ComponentActivity() {
         // Any app can send this activity a VIEW intent. Only ordinary web links are accepted;
         // file:, javascript:, about: or extension URLs from outside are ignored.
         if (UrlResolver.isWebUrl(dataUrl)) {
+            makeWayForPage()
             holder.browser.openNewTab(url = dataUrl)
         } else if (dataUrl.isNotEmpty()) {
             Log.w(TAG, "Ignored VIEW intent with a non-web URL scheme")
         }
     }
+
+    private fun makeWayForPage() = chrome.makeWayForPage(wasTyping = holder.browser.uiState.value.isAddressBarFocused)
 
     /**
      * A site notification, or one of its buttons, was tapped, which brought the window forward:
@@ -1293,7 +1361,7 @@ class MainActivity : ComponentActivity() {
     private fun openSiteNotification(intent: Intent) {
         val tap = GeckoSiteNotifications.takeTapOf(this, intent)
         val page = tap?.notification?.source ?: GeckoSiteNotifications.sourceOf(intent)
-        chrome.showTabSwitcher = false
+        makeWayForPage()
         if (page != null) holder.browser.showTabForSite(page)
         tap?.let {
             runCatching {
@@ -1303,6 +1371,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/**
+ * Whether Android sends this intent once more, to open a window from Recents that had been closed.
+ * What it asks for was done when it first came: the user may have closed that page since.
+ */
+internal val Intent?.isSentAgain: Boolean
+    get() = this != null && flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
 /** The page view of a video shown by itself (see GeckoVideoWindow). A texture, which shrinks with its window. */
 @Composable

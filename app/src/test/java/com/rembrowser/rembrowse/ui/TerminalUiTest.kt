@@ -175,7 +175,7 @@ class TerminalUiTest {
 
     @Test
     fun goToAddress_connectsToASavedHost_byPartOfItsName() {
-        val host = terminalVm.saveHost(SshHost(id = "", label = "Home server", hostname = "home.example", username = "sakif"))
+        val host = terminalVm.saveHost(SshHost(id = "", label = "Home server", hostname = "home.example", username = "maria"))
         launch()
         composeRule.runOnUiThread { chrome.toggleGoToAddress() }
         composeRule.waitForIdle()
@@ -184,7 +184,7 @@ class TerminalUiTest {
 
         composeRule.onNodeWithTag("palette_ssh_${host.id}").assertIsDisplayed().assertIsSelected()
         composeRule.onNode(
-            hasText("Connect to Home server (sakif@home.example)") and hasAnyAncestor(hasTestTag("palette_ssh_${host.id}")),
+            hasText("Connect to Home server (maria@home.example)") and hasAnyAncestor(hasTestTag("palette_ssh_${host.id}")),
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("go_to_address_input").performKeyInput { pressKey(Key.Enter) }
@@ -205,7 +205,7 @@ class TerminalUiTest {
         composeRule.onNodeWithTag("host_save").assertIsNotEnabled()
         composeRule.onNodeWithTag("host_label").performTextInput("Home")
         composeRule.onNodeWithTag("host_hostname").performTextInput("home.example")
-        composeRule.onNodeWithTag("host_username").performTextInput("sakif")
+        composeRule.onNodeWithTag("host_username").performTextInput("maria")
         // Password or key: one of two buttons, password first
         composeRule.onNodeWithTag("host_auth_password").assertIsOn()
         composeRule.onNodeWithTag("host_auth_key").assertIsOff().performClick()
@@ -219,7 +219,7 @@ class TerminalUiTest {
 
         val host = terminalVm.uiState.value.hosts.single()
         assertTrue(host.hasSavedPassword)
-        composeRule.onNodeWithText("sakif@home.example · saved password").assertIsDisplayed()
+        composeRule.onNodeWithText("maria@home.example · saved password").assertIsDisplayed()
 
         composeRule.onNodeWithTag("terminal_connect_${host.id}").performClick()
         waitForTag("terminal_host_key_new")

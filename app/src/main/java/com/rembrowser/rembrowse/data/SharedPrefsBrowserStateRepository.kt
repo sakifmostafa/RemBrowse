@@ -11,6 +11,7 @@ import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.CustomSearchEngine
 import com.rembrowser.rembrowse.model.CustomSearchEngines
+import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
@@ -25,6 +26,9 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SearchEngine
 import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.model.SplitRatios
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.TabGroupColors
+import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.ThemeMode
 import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONArray
@@ -122,6 +126,13 @@ class SharedPrefsBrowserStateRepository(
         private const val KEY_BOOKMARK_FOLDERS = "bookmarkFolders"
         private const val KEY_BOOKMARK_FOLDER_ID = "folderId"
 
+        /**
+         * The tab groups, and a tab's group: new keys too, for the same reason. An older version
+         * finds every tab where it was, in no group, and saves them that way.
+         */
+        private const val KEY_TAB_GROUPS = "tabGroups"
+        private const val KEY_TAB_GROUP_ID = "groupId"
+
         /** [PersistedBrowserState.desktopSiteSetForDevice], in the saved settings. */
         private const val KEY_DESKTOP_SITE_SET_FOR_DEVICE = "desktopSiteSetForDevice"
 
@@ -149,10 +160,24 @@ class SharedPrefsBrowserStateRepository(
                         put("url", tab.url)
                         put("title", tab.title)
                         put("desktopMode", tab.desktopMode)
+                        tab.groupId?.let { put(KEY_TAB_GROUP_ID, it) }
                     }
                 )
             }
             root.put("tabs", tabsArray)
+
+            val groupsArray = JSONArray()
+            state.tabGroups.forEach { group ->
+                groupsArray.put(
+                    JSONObject().apply {
+                        put("id", group.id)
+                        put("name", group.name)
+                        put("color", group.colorKey)
+                        put("collapsed", group.isCollapsed)
+                    }
+                )
+            }
+            root.put(KEY_TAB_GROUPS, groupsArray)
 
             val paneIdsArray = JSONArray()
             state.paneTabIds.forEach { paneIdsArray.put(it) }
@@ -257,11 +282,32 @@ class SharedPrefsBrowserStateRepository(
                             id = id,
                             url = obj.optString("url", BrowserTab.NEW_TAB_URL),
                             title = obj.optString("title", ""),
-                            desktopMode = obj.optBoolean("desktopMode", true)
+                            desktopMode = obj.optBoolean("desktopMode", true),
+                            groupId = obj.optString(KEY_TAB_GROUP_ID, "").takeIf { it.isNotBlank() }
                         )
                     )
                 }
             }
+
+            // Absent before groups. Whatever is wrong with them, every tab is kept (TabGroups.tidied)
+            val groups = mutableListOf<TabGroup>()
+            val groupsArray = root.optJSONArray(KEY_TAB_GROUPS)
+            if (groupsArray != null) {
+                for (i in 0 until groupsArray.length()) {
+                    val obj = groupsArray.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: continue
+                    groups.add(
+                        TabGroup(
+                            id = id,
+                            name = TabGroups.groupName(obj.optString("name", "")),
+                            // A colour only a later version knows is kept, and drawn in grey
+                            colorKey = obj.optString("color", "").ifBlank { TabGroupColors.DEFAULT },
+                            isCollapsed = obj.optBoolean("collapsed", false)
+                        )
+                    )
+                }
+            }
+            val groupedTabs = TabGroups.tidied(GroupedTabs(tabs, groups))
 
             val paneTabIds = mutableListOf<String>()
             val paneIdsArray = root.optJSONArray("paneTabIds")
@@ -363,7 +409,7 @@ class SharedPrefsBrowserStateRepository(
             return PersistedBrowserState(
                 layoutMode = layoutMode,
                 splitRatios = splitRatios,
-                tabs = tabs,
+                tabs = groupedTabs.tabs,
                 paneTabIds = paneTabIds,
                 activePaneIndex = activePaneIndex,
                 // A bookmark whose folder is gone (dropped above, or never saved) is loose again
@@ -373,7 +419,8 @@ class SharedPrefsBrowserStateRepository(
                 // Absent in states saved before layouts became free-form; unreadable ones are
                 // dropped the same way, and the layout is rebuilt from the fields above.
                 layout = root.optJSONObject("layout")?.let { decodeLayout(it, depth = 0) },
-                desktopSiteSetForDevice = settingsObj?.optBoolean(KEY_DESKTOP_SITE_SET_FOR_DEVICE, false) ?: false
+                desktopSiteSetForDevice = settingsObj?.optBoolean(KEY_DESKTOP_SITE_SET_FOR_DEVICE, false) ?: false,
+                tabGroups = groupedTabs.groups
             )
         }
 

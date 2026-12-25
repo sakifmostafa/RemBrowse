@@ -96,7 +96,7 @@ class TerminalSnapshotTest {
     private lateinit var terminalVm: TerminalViewModel
 
     private val hosts = listOf(
-        SshHost("homelab", "Homelab", "homelab.local", 22, "sakif", SshAuthMethod.KEY, keyId = "k1"),
+        SshHost("homelab", "Homelab", "homelab.local", 22, "maria", SshAuthMethod.KEY, keyId = "k1"),
         SshHost("vps", "Web server", "203.0.113.24", 2222, "deploy", SshAuthMethod.PASSWORD, hasSavedPassword = true),
         SshHost("pi", "", "raspberrypi.lan", 22, "pi", SshAuthMethod.PASSWORD)
     )
@@ -200,10 +200,10 @@ class TerminalSnapshotTest {
 
     private fun printSession(shell: FakeSshConnector.FakeShell) {
         val e = "\u001b"
-        val prompt = "$e[1;32msakif@homelab$e[0m:$e[1;34m~/projects/rembrowse$e[0m$ "
+        val prompt = "$e[1;32mmaria@homelab$e[0m:$e[1;34m~/projects/rembrowse$e[0m$ "
         composeRule.runOnUiThread {
             shell.print(
-                "$e]0;sakif@homelab: ~/projects/rembrowse\u0007" +
+                "$e]0;maria@homelab: ~/projects/rembrowse\u0007" +
                     "Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)\r\n\r\n" +
                     "  System load:  0.08              Processes:             214\r\n" +
                     "  Usage of /:   41.2% of 456.9GB  Users logged in:       1\r\n" +
@@ -216,13 +216,13 @@ class TerminalSnapshotTest {
                     "\t$e[31mmodified:   docs/USER_GUIDE.md$e[0m\r\n\r\n" +
                     prompt + "ls -la\r\n" +
                     "total 116\r\n" +
-                    "drwxr-xr-x 10 sakif sakif  4096 Nov 21 16:37 $e[1;34m.$e[0m\r\n" +
-                    "drwxr-xr-x  4 sakif sakif  4096 Nov 20 03:37 $e[1;34m..$e[0m\r\n" +
-                    "-rw-r--r--  1 sakif sakif 30671 Nov 21 16:35 CHANGELOG.md\r\n" +
-                    "-rw-r--r--  1 sakif sakif  7373 Nov 21 16:37 README.md\r\n" +
-                    "drwxr-xr-x  4 sakif sakif  4096 Nov 20 13:58 $e[1;34mapp$e[0m\r\n" +
-                    "drwxr-xr-x  3 sakif sakif  4096 Nov 21 16:28 $e[1;34mdocs$e[0m\r\n" +
-                    "-rwxr-xr-x  1 sakif sakif  8762 Nov 19 23:03 $e[1;32mgradlew$e[0m\r\n" +
+                    "drwxr-xr-x 10 maria maria  4096 Nov 21 16:37 $e[1;34m.$e[0m\r\n" +
+                    "drwxr-xr-x  4 maria maria  4096 Nov 20 03:37 $e[1;34m..$e[0m\r\n" +
+                    "-rw-r--r--  1 maria maria 30671 Nov 21 16:35 CHANGELOG.md\r\n" +
+                    "-rw-r--r--  1 maria maria  7373 Nov 21 16:37 README.md\r\n" +
+                    "drwxr-xr-x  4 maria maria  4096 Nov 20 13:58 $e[1;34mapp$e[0m\r\n" +
+                    "drwxr-xr-x  3 maria maria  4096 Nov 21 16:28 $e[1;34mdocs$e[0m\r\n" +
+                    "-rwxr-xr-x  1 maria maria  8762 Nov 19 23:03 $e[1;32mgradlew$e[0m\r\n" +
                     prompt + "docker ps --format 'table {{.Names}}\\t{{.Status}}'\r\n" +
                     "NAMES        STATUS\r\nplex         Up 3 days (healthy)\r\nhome-assist  Up 3 days\r\n$e[33mbackup       Restarting (1) 4 seconds ago$e[0m\r\n" +
                     prompt
