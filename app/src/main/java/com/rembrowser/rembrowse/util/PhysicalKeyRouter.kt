@@ -65,6 +65,8 @@ class PhysicalKeyRouter {
             else -> return false
         }
         if (event.repeatCount > 0) return taken[event.keyCode]?.sendKeyPastKeyboardApp(event) ?: false
+        // Its last release went missing, to another window perhaps; the next one belongs to this press
+        taken.remove(event.keyCode)
         val page = focusedPage ?: return false
         if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
         page.forgetModifiersLetGo(event)

@@ -39,8 +39,8 @@ val GeckoSession.isTextBoxCutOff: Boolean
  * has the keyboard, and adds what it noted to every key: after Shift+Tab from a text box to a link,
  * Tab went on backwards and Enter was Shift+Enter, until Shift was pressed in a text box again.
  *
- * Android's own text fields go by the key alone, too, but on small keyboards where Shift can be pressed
- * before the letter instead of with it: there it counts for the next key although it was let go.
+ * Android's own text fields type by the key alone, too, but on small keyboards where Shift can be
+ * pressed before the letter instead of with it: there it counts for the next key although it was let go.
  */
 @UiThread
 fun GeckoSession.forgetModifiersLetGo(key: KeyEvent) {

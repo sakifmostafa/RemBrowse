@@ -110,6 +110,18 @@ class PhysicalKeyRouterTest {
     }
 
     @Test
+    fun aKeyWhoseReleaseWentMissing_isPressedAnew_forTheKeyboardAppAlone() {
+        val a = KeyEvent.KEYCODE_A
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(a)))
+        // Another window got its release
+        page.losesWhatKeyboardAppTypes = false
+        assertFalse(route(down(a)))
+        assertFalse("The release belongs to the press before it", route(up(a)))
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to a), page.sent)
+    }
+
+    @Test
     fun whatIsTypedInATextBoxThatIsCutOff_goesThere_wholeThoughTheBoxIsBackMeanwhile() {
         val a = KeyEvent.KEYCODE_A
         assertFalse("The keyboard app has it otherwise", route(down(a)))
