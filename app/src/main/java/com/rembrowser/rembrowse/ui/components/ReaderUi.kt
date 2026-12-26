@@ -50,6 +50,7 @@ import com.rembrowser.rembrowse.model.ReaderStyle
 import com.rembrowser.rembrowse.model.ReaderTheme
 import com.rembrowser.rembrowse.model.ReaderWidth
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlinx.coroutines.delay
 
 /** The address bar's button for the reader view, shown on articles. */
@@ -59,7 +60,7 @@ internal fun ReaderButton(state: ReaderState, onClick: () -> Unit, modifier: Mod
     RemIconButton(
         icon = Icons.AutoMirrored.Outlined.ChromeReaderMode,
         label = if (open) "Close reader view" else "Reader view",
-        shortcut = "Ctrl+Alt+R",
+        shortcut = BrowserShortcut.READER_VIEW,
         onClick = onClick,
         enabled = state != ReaderState.OPENING,
         tint = if (open) MaterialTheme.colorScheme.primary else Color.Unspecified,

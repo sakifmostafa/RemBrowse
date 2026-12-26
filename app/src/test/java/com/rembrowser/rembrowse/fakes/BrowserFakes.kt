@@ -42,6 +42,7 @@ class FakeSessionHandle(
         private set(value) {
             field = value
             isOnErrorPage = false
+            loadedFrom = value
         }
     var desktopModeEnabled: Boolean = initialDesktopMode
 
@@ -84,6 +85,9 @@ class FakeSessionHandle(
         private set
 
     override fun isTitled(url: String): Boolean = url == committedUrl
+
+    override var loadedFrom: String? = initialUrl
+        private set
 
     override fun stop() { stopCount++ }
     override fun goBack() { goBackCount++ }
@@ -236,6 +240,14 @@ class FakeSessionHandle(
                 canGoForward = false
             )
         )
+    }
+
+    /** The page moved on to [url] within itself: nothing was loaded. */
+    fun simulateMoveWithin(url: String) {
+        val address = loadedFrom
+        committedUrl = url
+        loadedFrom = address
+        listener.onSessionUpdated(tabId, SessionNavigationUpdate(url = url))
     }
 
     /** The user moved through this tab's history (back or forward) and landed on [url]. */

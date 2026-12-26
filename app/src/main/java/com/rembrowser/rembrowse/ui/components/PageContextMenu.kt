@@ -20,6 +20,7 @@ import com.rembrowser.rembrowse.model.PageContextMenu
 import com.rembrowser.rembrowse.model.PageMediaType
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.pageMenuSections
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlin.math.roundToInt
 
 /**
@@ -65,7 +66,7 @@ fun BoxScope.PageContextMenuOverlay(
                     section.forEach { entry ->
                         RemMenuItem(
                             text = { Text(labelFor(entry.action, menu.mediaType, isBookmarked, tab.isPrivate)) },
-                            trailingIcon = shortcutFor(entry.action)?.let { hint -> { ShortcutHint(hint) } },
+                            trailingIcon = shortcutFor(entry.action)?.let { shortcut -> { ShortcutHint(shortcut) } },
                             enabled = entry.enabled,
                             onClick = { onAction(entry.action) },
                             modifier = Modifier.testTag("page_menu_${entry.action.name.lowercase()}")
@@ -110,13 +111,13 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
     }
 }
 
-private fun shortcutFor(action: PageMenuAction): String? = when (action) {
-    PageMenuAction.BACK -> "Alt+Left"
-    PageMenuAction.FORWARD -> "Alt+Right"
-    PageMenuAction.RELOAD -> "Ctrl+R"
-    PageMenuAction.BOOKMARK -> "Ctrl+D"
-    PageMenuAction.FIND_IN_PAGE -> "Ctrl+F"
-    PageMenuAction.PRINT -> "Ctrl+P"
-    PageMenuAction.SCREENSHOT -> "Ctrl+Alt+S"
+private fun shortcutFor(action: PageMenuAction): BrowserShortcut? = when (action) {
+    PageMenuAction.BACK -> BrowserShortcut.BACK
+    PageMenuAction.FORWARD -> BrowserShortcut.FORWARD
+    PageMenuAction.RELOAD -> BrowserShortcut.RELOAD
+    PageMenuAction.BOOKMARK -> BrowserShortcut.TOGGLE_BOOKMARK
+    PageMenuAction.FIND_IN_PAGE -> BrowserShortcut.FIND_IN_PAGE
+    PageMenuAction.PRINT -> BrowserShortcut.PRINT
+    PageMenuAction.SCREENSHOT -> BrowserShortcut.SCREENSHOT
     else -> null
 }

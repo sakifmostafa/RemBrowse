@@ -227,6 +227,16 @@ class CompactWindowUiTest {
         composeRule.onNodeWithTag("downloads_panel").assertIsDisplayed()
     }
 
+    /** As RemBrowse comes back to the tab that was in front: nothing has its place yet. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun compactWindow_aStartWithSettingsInFront_hasTheOpenSectionInView() {
+        browserVm.openSettings(SettingsSection.ABOUT)
+        launch()
+
+        composeRule.onNodeWithTag("settings_section_about").assertIsDisplayed().assertIsSelected()
+    }
+
     @Test
     fun compactWindow_keepsSplitViewReachableFromTheMenu() {
         launch()

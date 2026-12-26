@@ -1,0 +1,94 @@
+package com.rembrowser.rembrowse.ui.components
+
+import android.view.KeyEvent
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.rembrowser.rembrowse.ui.typesWithRightAlt
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.PhysicalTyping
+import com.rembrowser.rembrowse.util.ShortcutKeys
+import com.rembrowser.rembrowse.util.TakenKeys
+import com.rembrowser.rembrowse.util.modifierWords
+import com.rembrowser.rembrowse.util.whyNotChosen
+
+/** Keys that were pressed to be chosen, and the [problem] with them, if any. The same keys once more are news again. */
+internal class PressedKeys(val keys: ShortcutKeys, val problem: String?)
+
+/**
+ * The keys pressed while the dialog for [shortcut] asks for new ones. It is given every key before
+ * the keyboard app and before anything in the dialog, and takes all that could be keys for a
+ * command, with their repeats and their release. What is left to the dialog: Tab, which goes on to
+ * its buttons, and, once one of those has the focus, whatever is pressed without Ctrl and Alt.
+ *
+ * Enter and Esc answer the dialog as they are let go, so that no half of them reaches the window
+ * behind it.
+ */
+@Stable
+internal class KeyRecorder(
+    private val shortcut: BrowserShortcut,
+    /** Enter, once keys were pressed that can be chosen. */
+    private val onUse: (ShortcutKeys) -> Unit,
+    private val onLeave: () -> Unit
+) {
+    var pressed by mutableStateOf<PressedKeys?>(null)
+        private set
+
+    /** Ctrl, Alt and Shift as they go down, until the key comes that they are held for. */
+    var held by mutableStateOf(emptyList<String>())
+        private set
+
+    private val taken = TakenKeys()
+
+    /** The keys that were pressed last, if they can be chosen. */
+    val usable: ShortcutKeys?
+        get() = pressed?.takeIf { it.problem == null }?.keys
+
+    /** As if [keys] had been pressed. */
+    fun show(keys: ShortcutKeys, meta: Boolean = false, typesCharacter: Boolean = false) {
+        held = emptyList()
+        pressed = PressedKeys(keys, whyNotChosen(keys, shortcut, meta, typesCharacter))
+    }
+
+    /** Whether [event] was taken here. [fieldHasFocus]: the keyboard is with the field that shows the keys, not with a button. */
+    fun onKey(event: KeyEvent, fieldHasFocus: Boolean): Boolean {
+        val code = event.keyCode
+        if (KeyEvent.isModifierKey(code)) {
+            if (event.action == KeyEvent.ACTION_DOWN || held.isNotEmpty()) {
+                held = modifierWords(event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
+            }
+            return false
+        }
+        if (taken.takesFollowUp(event.action, code, event.repeatCount)) {
+            if (event.action == KeyEvent.ACTION_UP) letGo(code)
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0 || event.isSystem) return false
+        val keys = ShortcutKeys.pressed(code, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
+        val alone = !keys.ctrl && !keys.alt && !event.isMetaPressed
+        when {
+            alone && code == KeyEvent.KEYCODE_ESCAPE && !keys.shift -> Unit
+            // Says why it isn't taken for keys, but never at the cost of those already pressed
+            alone && code == KeyEvent.KEYCODE_TAB -> {
+                if (fieldHasFocus && pressed == null) show(keys)
+                return false
+            }
+            alone && !fieldHasFocus && code !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> return false
+            alone && PhysicalTyping.isEnter(code) && !keys.shift && usable != null -> Unit
+            else -> show(keys, event.isMetaPressed, event.typesWithRightAlt)
+        }
+        answer = code.takeIf { alone && !keys.shift && (it == KeyEvent.KEYCODE_ESCAPE || PhysicalTyping.isEnter(it) && usable != null) }
+        taken.take(code)
+        return true
+    }
+
+    /** The key going down that answers the dialog when it is let go. */
+    private var answer: Int? = null
+
+    private fun letGo(code: Int) {
+        if (code != answer) return
+        answer = null
+        if (code == KeyEvent.KEYCODE_ESCAPE) onLeave() else usable?.let(onUse)
+    }
+}

@@ -4,13 +4,17 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
 import android.view.MotionEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.ShortcutKeys
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +52,23 @@ class MainActivityInputTest {
         }
 
         assertEquals("Ctrl+T opened a tab", tabs + 1, browser.uiState.value.tabs.size)
+    }
+
+    /** The system's Keyboard Shortcuts sheet (Meta+/) asks the activity, and hears of the keys as they are now. */
+    @Test
+    fun theSystemsSheet_isGivenTheKeysThatWereChosen() {
+        activity.useKeys(BrowserKeys(BrowserViewModel(FakeBrowserEngine(), FakeBrowserStateRepository()), BrowserChromeState()))
+        fun keyOf(label: String): Int? {
+            val groups = mutableListOf<KeyboardShortcutGroup>()
+            activity.onProvideKeyboardShortcuts(groups, null, 0)
+            return groups.flatMap { it.items }.firstOrNull { it.label.toString() == label }?.keycode
+        }
+        assertEquals(KeyEvent.KEYCODE_P, keyOf("Print"))
+        val shortcuts = (activity.application as RemBrowseApplication).shortcuts
+        shortcuts.choose(BrowserShortcut.PRINT, ShortcutKeys(KeyEvent.KEYCODE_F8))
+        assertEquals(KeyEvent.KEYCODE_F8, keyOf("Print"))
+        shortcuts.choose(BrowserShortcut.PRINT, null)
+        assertNull(keyOf("Print"))
     }
 
     @Test

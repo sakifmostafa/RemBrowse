@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -68,7 +67,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.util.function.Consumer
 
@@ -132,6 +133,7 @@ fun GoToAddressDialog(
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val shortcuts = LocalShortcuts.current
     var value by remember { mutableStateOf(TextFieldValue(currentAddress, TextRange(0, currentAddress.length))) }
     var edited by remember { mutableStateOf(false) }
     var highlighted by remember { mutableIntStateOf(0) }
@@ -257,9 +259,9 @@ fun GoToAddressDialog(
                                         onDismiss()
                                         true
                                     }
-                                    // Ctrl+G again closes it: the popup is its own window, so
-                                    // the activity's shortcuts don't see the key here
-                                    event.key == Key.G && event.isCtrlPressed -> {
+                                    // The keys that opened it close it again: the popup is its
+                                    // own window, so the activity's shortcuts don't see them here
+                                    shortcuts.isPress(event.nativeKeyEvent, BrowserShortcut.GO_TO_ADDRESS) -> {
                                         onDismiss()
                                         true
                                     }

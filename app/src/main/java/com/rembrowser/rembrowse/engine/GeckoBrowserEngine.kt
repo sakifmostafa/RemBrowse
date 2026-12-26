@@ -136,6 +136,14 @@ private fun afterPageCaughtUp(reachPage: () -> GeckoResult<*>?, then: () -> Unit
     reached.accept({ then() }, { then() })
 }
 
+/**
+ * The address that the page with [permissions] was loaded from. Only the tracking exception among
+ * them says it, which GeckoView gives an app for each web page, to turn on: a permission that is
+ * stored names the site. RemBrowse turns no exception on, so none is stored.
+ */
+internal fun addressLoaded(permissions: List<GeckoSession.PermissionDelegate.ContentPermission>): String? =
+    permissions.firstOrNull { it.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING }?.uri
+
 class GeckoSessionHandle(
     override val tabId: String,
     private val runtime: GeckoRuntime,
@@ -251,6 +259,9 @@ class GeckoSessionHandle(
         get() = page.isOnErrorPage
 
     override fun isTitled(url: String): Boolean = page.isTitled(url)
+
+    override var loadedFrom: String? = null
+        internal set
 
     override fun stop() {
         runOnMain { if (session.isOpen) session.stop() }
@@ -820,6 +831,7 @@ class GeckoBrowserEngine(
                         )
                     )
                 }
+                handle.loadedFrom = addressLoaded(perms)
                 sitePermissions.onLocationChange(handle, url, perms)
                 pageTranslator.onLocationChange(tabId, url)
                 loginForms.onLocationChange(tabId, url)

@@ -24,6 +24,9 @@ class Emulator:
     """An emulator with root access, so a "Google APIs" image and not a "Google Play" one."""
 
     PORT = 2828
+    # Many emulators for tests have none. Pages are then asked to move less, and Mozilla's tools say
+    # so in a line that takes room
+    ANIMATIONS = "window_animation_scale", "transition_animation_scale", "animator_duration_scale"
 
     def __init__(self):
         sdk = os.environ.get("ANDROID_HOME", os.path.expanduser("~/Android/Sdk"))
@@ -38,6 +41,8 @@ class Emulator:
             self.adb("root")
             self.adb("wait-for-device")
         self.screen_before = [re.search(r"Override \w+: (\S+)", self.shell("wm " + what)) for what in ("size", "density")]
+        self.animations_before = {name: self.shell("settings get global " + name).strip() for name in self.ANIMATIONS}
+        self.animations(dict.fromkeys(self.ANIMATIONS, "1"))
 
     def raw(self, *arguments, seconds=120, **options):
         serial = ["-s", self.serial] if self.serial else []
@@ -69,6 +74,11 @@ class Emulator:
         """Another screen; without a size and a density, the one that was there before the checks."""
         before = [found[1] if found else "reset" for found in self.screen_before]
         self.shell("wm size %s; wm density %s" % (size or before[0], density or before[1]))
+
+    def animations(self, scales):
+        for name, scale in scales.items():
+            # What nobody has set is "null"
+            self.shell("settings delete global " + name if scale == "null" else "settings put global %s %s" % (name, scale))
 
     def dp(self, length):
         """That many dp in pixels."""
@@ -181,6 +191,7 @@ class Emulator:
         self.adb("forward", "--remove", "tcp:%d" % self.PORT)
         self.adb("reverse", "--remove", "tcp:%d" % Site.PORT)
         self.screen()
+        self.animations(self.animations_before)
 
 
 class Keyboard:
@@ -192,23 +203,30 @@ class Keyboard:
     # Linux's numbers for the keys of a US keyboard
     KEYS = {"\n": 28, " ": 57, **{letter: first + place for first, row in (
         (2, "1234567890-"), (16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")) for place, letter in enumerate(row)}}
+    SHIFT = 42
 
     def __init__(self, emulator):
         self.process = emulator.feed("uinput -")
         self.tell("register", name="Keyboard of check-devtools", vid=1, pid=1, bus="usb", configuration=[
-            {"type": 100, "data": [1]}, {"type": 101, "data": sorted(self.KEYS.values())}])
+            {"type": 100, "data": [1]}, {"type": 101, "data": sorted([self.SHIFT, *self.KEYS.values()])}])
         # Android and its keyboard app take a while to get used to it
         time.sleep(6)
+        # `uinput` dates a keyboard's first event back to when it was plugged in. Android takes that key
+        # for one held ever since and repeats it at once, so it mustn't be a letter
+        self.press(self.SHIFT)
 
     def tell(self, command, **what):
         self.process.stdin.write(json.dumps({"id": 1, "command": command, **what}).encode() + b"\n")
         self.process.stdin.flush()
 
+    def press(self, key):
+        for is_down in (1, 0):
+            self.tell("inject", events=[1, key, is_down, 0, 0, 0])
+            self.tell("delay", duration=30 if is_down else 90)
+
     def type(self, text):
         for letter in text:
-            for is_down in (1, 0):
-                self.tell("inject", events=[1, self.KEYS[letter], is_down, 0, 0, 0])
-                self.tell("delay", duration=30 if is_down else 90)
+            self.press(self.KEYS[letter])
         time.sleep(len(text) * 0.13 + 0.5)
 
     def __enter__(self):

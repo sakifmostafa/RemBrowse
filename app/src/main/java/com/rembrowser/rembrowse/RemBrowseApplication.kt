@@ -20,6 +20,7 @@ import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
 import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.SharedPrefsReadingListStore
+import com.rembrowser.rembrowse.data.SharedPrefsShortcutStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
@@ -35,6 +36,7 @@ import com.rembrowser.rembrowse.service.AndroidMediaOutput
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
 import com.rembrowser.rembrowse.service.MediaPlayback
+import com.rembrowser.rembrowse.ui.Shortcuts
 import com.rembrowser.rembrowse.util.callLater
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -81,6 +83,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     /** The saved passwords. One for the process too, but any browser may write to it: it reads what is there first. */
     val passwordStore: PasswordStore by lazy { PasswordStore(this) }
+
+    /** The keys of RemBrowse's commands, with those that were chosen (see the class). One for the process: every window has the same. */
+    val shortcuts: Shortcuts by lazy { Shortcuts(SharedPrefsShortcutStore(this)) }
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null

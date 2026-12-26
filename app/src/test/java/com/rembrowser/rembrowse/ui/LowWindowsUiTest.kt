@@ -82,8 +82,10 @@ import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.ChooseKeysDialog
 import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
 import com.rembrowser.rembrowse.ui.components.CommandPalette
+import com.rembrowser.rembrowse.ui.components.ConnectKeyboardDialog
 import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
 import com.rembrowser.rembrowse.ui.components.DevToolsPane
 import com.rembrowser.rembrowse.ui.components.DevToolsPickingBar
@@ -113,6 +115,7 @@ import com.rembrowser.rembrowse.ui.components.ReadingListSection
 import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SearchEngineDialog
 import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
+import com.rembrowser.rembrowse.ui.components.StandardKeysDialog
 import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncSettingsSection
 import com.rembrowser.rembrowse.ui.components.TabGroupEdit
@@ -125,6 +128,8 @@ import com.rembrowser.rembrowse.ui.components.TranslationSettingsSection
 import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
 import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.keys
 import com.rembrowser.rembrowse.viewmodel.DownloadedLanguages
 import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
 import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
@@ -521,6 +526,14 @@ class LowWindowsUiTest {
         Shown("add a device", "Done", content = sync(pairingCode = "KX4M-7PQ2-9RTW-3HVN")),
         Shown("send to device", "Close") { SendToDeviceDialog(listOf(laptop, laptop.copy(id = "b", name = "Phone")), {}, {}) },
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
+        Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
+        Shown("keys that another command has", "Move them here", "Cancel", press = hasTestTag("shortcut_standard"),
+            news = "History has these keys. If you move them here, it has none. In a terminal the shell gets these keys.",
+            again = { pressAgain(hasTestTag("shortcut_standard")) }) {
+            ChooseKeysDialog(BrowserShortcut.PRINT, remember { Shortcuts().apply { choose(BrowserShortcut.OPEN_HISTORY, keys("Ctrl+P")) } }, {})
+        },
+        Shown("keys without a keyboard", "OK") { ConnectKeyboardDialog(BrowserShortcut.PICK_ELEMENT, {}) },
+        Shown("standard keys", "Bring back", "Cancel") { StandardKeysDialog({}, {}) },
         Shown("search engine", "Close") { SearchEngineDialog(CustomSearchEngine("", "", ""), { _, _ -> }, {}) },
         Shown("translate", "Close") {
             TranslateDialog(
