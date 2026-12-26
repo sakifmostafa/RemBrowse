@@ -21,7 +21,8 @@ export class LinksBesideParent extends JSWindowActorParent {
   async receiveMessage({ data: { url, referrerInfo, policyContainer } }) {
     const uri = Services.io.newURI(url);
     const window = this.browsingContext.topChromeWindow;
-    if (!window || !(uri.schemeIs("http") || uri.schemeIs("https"))) {
+    // A busy page can hand its click over once the user has left it
+    if (!window || !this.manager.isCurrentGlobal || !(uri.schemeIs("http") || uri.schemeIs("https"))) {
       return false;
     }
     const options = {
@@ -46,10 +47,19 @@ export class LinksBesideParent extends JSWindowActorParent {
     // Without a name the app has seen to it itself
     const target = name && (await windowNamed(name));
     if (target) {
+      if (uri.hasRef && showsErrorPage(target.browser)) {
+        options.loadFlags = Ci.nsIWebNavigation.LOAD_FLAGS_BYPASS_CACHE;
+      }
       target.browser.loadURI(uri, options);
     }
     return true;
   }
+}
+
+// An error page keeps the address that failed. Sent there again with a # in it, the engine would only
+// look for that place in the error page, unless it is to load past its cache.
+function showsErrorPage({ documentURI }) {
+  return Boolean(documentURI) && !/^(https?:|about:blank)/.test(documentURI.spec);
 }
 
 // The window the app calls that. One it has only just asked for is still to come.

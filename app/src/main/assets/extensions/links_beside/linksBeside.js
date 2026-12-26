@@ -19,8 +19,9 @@ const ACTOR = "LinksBeside";
 const TABS = "RemBrowse:LinksBeside";
 
 // The engine loads such scripts from resource: addresses only, so the extension's folder gets one.
-// Pages have no access to it.
-const FOLDER = "rembrowse-links-beside";
+// Pages have no access to it, but could tell by its name that there is one. So it has another at
+// each start.
+const FOLDER = `links-beside-${Services.uuid.generateUUID().toString().slice(1, -1)}`;
 const resources = Services.io.getProtocolHandler("resource").QueryInterface(Ci.nsIResProtocolHandler);
 const script = name => ({ esModuleURI: `resource://${FOLDER}/${name}` });
 

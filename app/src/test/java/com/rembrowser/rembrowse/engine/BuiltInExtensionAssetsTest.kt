@@ -335,6 +335,12 @@ class BuiltInExtensionAssetsTest {
         assertTrue(browser.contains("sendRequestForResult(\"$LINK_CLICKED\", { url: uri.spec })"))
     }
 
+    @Test
+    fun linksBeside_versionWasBumpedSoInstalledCopiesUpdate() {
+        // Versions already built: an installed copy of the same version keeps its old scripts
+        assertFalse(linksBesideManifest.getString("version") in listOf("1.0.0"))
+    }
+
     // --- The page menu helper ---
 
     private val pageMenuDir = File(assets, PAGE_MENU_EXTENSION_URI.removePrefix("resource://android/assets/"))

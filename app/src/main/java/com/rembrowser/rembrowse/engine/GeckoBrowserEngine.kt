@@ -215,21 +215,25 @@ class GeckoSessionHandle(
         runOnMain {
             when {
                 closed -> link.leaveToPage()
-                // Without a window, or on an error page that has to be told apart, it is for the app to load
-                page.isGone || page.needsFreshLoad(link.url) -> {
-                    link.taken()
-                    loadUrl(link.url)
-                }
+                page.isGone -> startAgain(link) { goOnTo(link.url) }
                 else -> {
                     page.sentTo(link.url)
                     reportLoading(link.url)
                     whenOpen {
                         leavingPage()
-                        session.engineWindowName?.let(link::openIn)
+                        openHere(link)
                     }
                 }
             }
         }
+    }
+
+    /**
+     * The engine loads the page, as it does for any link. An address that the app loads itself counts
+     * as typed by the user, which sites trust more.
+     */
+    private fun openHere(link: ClickedLink) {
+        session.engineWindowName?.let(link::openIn)
     }
 
     override fun reload() {
@@ -515,14 +519,22 @@ class GeckoSessionHandle(
         }
     }
 
-    /** Opens a new window for a tab whose page is gone, to go on from where [from] says. */
-    private fun startAgain(from: TabPage.() -> TabPage.Start?) {
+    /** Opens a new window for a tab whose page is gone, to go on from where [from] says, by a [link] if one leads there. */
+    private fun startAgain(link: ClickedLink? = null, from: TabPage.() -> TabPage.Start?) {
         if (closed) return
         val start = page.from() ?: return
         if (!session.isOpen) openWindow()
         tellActivity()
         start.state?.let { session.restoreState(it) }
-        start.address?.let { session.loadUri(it) }
+        when {
+            link == null -> start.address?.let { session.loadUri(it) }
+            // It leads to the page that is gone, which comes back
+            start.address == null -> link.taken()
+            // The engine knows of the new window before it deals with what was just sent there. Given
+            // its name now, it would load the page and then put the history back over it. So it is
+            // asked something first, which it answers in turn.
+            else -> session.isPdfJs().accept({ openHere(link) }, { openHere(link) })
+        }
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(crashed = false))
     }
 

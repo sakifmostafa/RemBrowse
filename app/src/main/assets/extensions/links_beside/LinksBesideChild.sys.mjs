@@ -14,8 +14,10 @@ const XLINK = "http://www.w3.org/1999/xlink";
 // A click that the app doesn't want is given back to the page, unless it was too long ago
 const GIVE_BACK_MS = 2000;
 
-// What may have a use of its own for a click: a menu's name, also where that is a link itself …
-const SWITCHES = `[aria-expanded], [aria-haspopup]:not([aria-haspopup="false"]), [role="checkbox"], [role="switch"], [role="tab"]`;
+// What may have a use of its own for a click: a menu's name, also where that is a link itself, or a
+// link that asks first or sends more than its address (onclick, and what Rails goes by) …
+const SWITCHES = `[aria-expanded], [aria-haspopup]:not([aria-haspopup="false"]), [role="checkbox"], [role="switch"], [role="tab"],
+  [onclick], [data-confirm], [data-method], [data-turbo-confirm], [data-turbo-method]`;
 
 // … and inside a link, "Watch later" on a film's picture
 const CONTROLS = `${SWITCHES}, [role="button"], [role^="menuitem"], :read-write, [controls],
@@ -33,6 +35,10 @@ export class LinksBesideChild extends JSWindowActorChild {
     }
     // As the engine has it: with a key held or another button, a click does something else
     if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+      return;
+    }
+    // What a sandbox keeps in or forbids would be free to go in another tab
+    if (this.document.sandboxFlagsAsString !== null) {
       return;
     }
     const { link, isControl } = linkAround(event.composedTarget);
@@ -133,14 +139,19 @@ function addressOf(link) {
   if (link.hasAttribute("download") || link.matches(":read-write")) {
     return null;
   }
+  const written = link.getAttribute("href") ?? link.getAttributeNS(XLINK, "href") ?? "";
+  // Many buttons are made of "#". Where the page has a <base>, that is the address of another page
+  if (written.trim().startsWith("#")) {
+    return null;
+  }
   // SVG and MathML have links as well
-  const address = typeof link.href === "string" ? link.href : (link.getAttribute("href") ?? link.getAttributeNS(XLINK, "href"));
+  const address = typeof link.href === "string" ? link.href : written;
   let uri;
   try {
     uri = Services.io.newURI(address, null, link.baseURIObject);
   } catch {
     return null;
   }
-  // Not a place in the page itself, nor the page itself: many buttons are made of "#"
+  // Not a place in the page itself, nor the page itself
   return (uri.schemeIs("http") || uri.schemeIs("https")) && !uri.equalsExceptRef(link.ownerDocument.documentURIObject) ? uri : null;
 }
