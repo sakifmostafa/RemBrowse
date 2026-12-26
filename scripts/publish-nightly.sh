@@ -184,7 +184,7 @@ main() {
     [ ! -f "$NIGHTLY/update.json" ] || live_name="$(json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none)"
     if [ "$FORCE" = 0 ] && [ "$ALLOW_OLDER" = 0 ] && [[ "$live_name" =~ ^(.*-nightly\.)([0-9]{1,9})$ ]] \
       && [ "${BASH_REMATCH[1]}$N" = "$EXPECTED_VN" ] && [ "$N" -le "${BASH_REMATCH[2]}" ]; then
-      fail "nightly $N isn't above the live $live_name, so no app would offer it. Was next fast-forwarded to a branch it had been merged into? Merge that branch into next with --no-ff instead"
+      fail "nightly $N isn't above the live $live_name, so no app would offer it. If next was fast-forwarded to a branch it had been merged into, set it back to $REMOTE/next, the last one published, and merge that branch with --no-ff. If not, raise nextVersion in app/build.gradle.kts"
     fi
     echo "    decision: publish (live nightly: $live_name)"
   fi
