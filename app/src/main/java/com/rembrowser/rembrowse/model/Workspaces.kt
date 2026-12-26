@@ -199,20 +199,30 @@ object Workspaces {
     /**
      * With the page that opened the tab [tabId] in front of it, which is about to close, as when a
      * popup window closes: in its pane, or with the focus if that was there and the page is on screen
-     * beside it. So too in a workspace that isn't in front: it is found that way later.
+     * beside it. The pane made for a link beside that page goes then, or has its tab back
+     * ([BrowserTab.besidePlace]), also when that page is gone. So too in a workspace that isn't in
+     * front: it is found that way later.
      */
     fun returnToOpener(state: BrowserUiState, tabId: String): BrowserUiState {
         val tab = state.groupedTabs.tab(tabId) ?: return state
-        val opener = state.openerOf(tab)?.id ?: return state
-        val panes = state.panesOf(tab.workspaceId) ?: return state
-        val shown = panes.layout.tabIds
-        val returned = when {
-            tabId !in shown -> return state
-            opener !in shown -> panes.copy(layout = panes.layout.replaceTab(tabId, opener))
-            shown.getOrNull(panes.activePaneIndex) == tabId -> panes.copy(activePaneIndex = shown.indexOf(opener))
-            else -> return state
+        val panes = state.panesOf(tab.workspaceId)?.takeIf { it.layout.contains(tabId) } ?: return state
+        val opener = state.openerOf(tab)?.id
+        val focused = panes.layout.tabIds.getOrNull(panes.activePaneIndex)
+        val layout = when {
+            opener != null && !panes.layout.contains(opener) -> panes.layout.replaceTab(tabId, opener)
+            tab.besidePlace != null -> state.givingBack(tab, tab.besidePlace, panes.layout)
+            else -> panes.layout
         }
-        return state.withPanes(tab.workspaceId, returned)
+        val focus = layout.tabIds.indexOf(if (focused == tabId) opener else focused)
+        val returned = WorkspacePanes(layout, if (focus >= 0) focus else panes.activePaneIndex.coerceAtMost(layout.paneCount - 1))
+        return if (returned == panes) state else state.withPanes(tab.workspaceId, returned)
+    }
+
+    /** [layout] as it was before [tab] got its [place] there. Its pane stays if it is the only one. */
+    private fun BrowserUiState.givingBack(tab: BrowserTab, place: BesidePlace, layout: PaneNode): PaneNode {
+        val before = (place as? BesidePlace.InsteadOf)?.tabId
+            ?.takeIf { id -> !layout.contains(id) && groupedTabs.tab(id)?.workspaceId == tab.workspaceId }
+        return if (before != null) layout.replaceTab(tab.id, before) else layout.remove(tab.id) ?: layout
     }
 
     /**

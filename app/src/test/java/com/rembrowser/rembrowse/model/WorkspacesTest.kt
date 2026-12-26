@@ -202,8 +202,10 @@ class WorkspacesTest {
     }
 
     /** [line], with the tab p opened by the page of the tab a. */
-    private fun withPopup(line: String, focusOn: String? = null): BrowserUiState = state(line).let { state ->
-        val opened = state.copy(tabs = state.tabs.map { if (it.id == "p") it.copy(openedByPage = true, openerTabId = "a") else it })
+    private fun withPopup(line: String, focusOn: String? = null, place: BesidePlace? = null): BrowserUiState = state(line).let { state ->
+        val opened = state.copy(
+            tabs = state.tabs.map { if (it.id == "p") it.copy(openedByPage = true, openerTabId = "a", besidePlace = place) else it }
+        )
         val panes = opened.panesOf("1")!!
         opened.withPanes("1", panes.copy(activePaneIndex = panes.layout.tabIds.indexOf(focusOn).coerceAtLeast(0)))
     }
@@ -232,8 +234,67 @@ class WorkspacesTest {
     }
 
     @Test
+    fun aPaneMadeForALink_goesWithItsTab_inFrontOrBehind() {
+        fun returned(line: String, focusOn: String) = returned(withPopup(line, focusOn, BesidePlace.NewPane))
+        for ((front, behind) in listOf(">" to "", "" to ">")) {
+            assertEquals("${front}a! p b | ${behind}c!, a", returned("${front}a! p! b | ${behind}c", focusOn = "p"))
+            assertEquals("The focus stays with its tab", "${front}a! p b! | ${behind}c!, b", returned("${front}a! p! b! | ${behind}c", focusOn = "b"))
+        }
+        assertEquals("The page out of sight takes it", ">a! b! p | c!, a", returned(">a b! p! | c", focusOn = "p"))
+        assertEquals("With that page closed", ">b! p | c!, b", returned(">b! p! | c", focusOn = "p"))
+        assertEquals("The only pane is taken, whatever was made for", ">a! p | c!, a", returned(">a p! | c", focusOn = "p"))
+    }
+
+    @Test
+    fun aPaneTakenForALink_hasItsTabBack_ifThatIsStillThereAndOutOfSight() {
+        fun returned(line: String, focusOn: String) = returned(withPopup(line, focusOn, BesidePlace.InsteadOf("t")))
+        for ((front, behind) in listOf(">" to "", "" to ">")) {
+            assertEquals("The focus isn't given to what comes back", "${front}a! t! p | ${behind}c!, a", returned("${front}a! t p! | ${behind}c", focusOn = "p"))
+            assertEquals("${front}a! t! b! p | ${behind}c!, b", returned("${front}a! t b! p! | ${behind}c", focusOn = "b"))
+        }
+        assertEquals("In another pane by now", ">a! t! p | c!, a", returned(">a! t! p! | c", focusOn = "p"))
+        assertEquals("In another workspace by now", ">a! p | t!, a", returned(">a! p! | t", focusOn = "p"))
+        assertEquals("Closed", ">a! p | c!, a", returned(">a! p! | c", focusOn = "p"))
+        assertEquals("The page out of sight comes first", ">a! t b! p | c!, a", returned(">a t b! p! | c", focusOn = "p"))
+        assertEquals("With that page closed, also of the only pane", ">t! p | c!, t", returned(">t p! | c", focusOn = "p"))
+    }
+
+    @Test
+    fun aPlaceBesideAPage_isKeptWhileItsTabIsOnScreen_inWhicheverWorkspace() {
+        fun BrowserUiState.place() = groupedTabs.tab("p")!!.besidePlace
+        for (line in listOf(">a! p!", "a! p! | >c", ">p!")) {
+            val state = withPopup(line, place = BesidePlace.NewPane)
+            assertSame(line, state, state.withoutPlacesLeft())
+        }
+        for (line in listOf(">a! p", "a! p | >c")) {
+            val state = withPopup(line, place = BesidePlace.NewPane)
+            assertEquals(BesidePlace.NewPane, state.place())
+            assertEquals(line, null, state.withoutPlacesLeft().place())
+            assertEquals("Nothing else of it", withPopup(line).tabs, state.withoutPlacesLeft().tabs)
+        }
+    }
+
+    /** As it is there again when the one in its pane closes. */
+    @Test
+    fun aPlaceBesideAPage_isKeptUnderAWindowThatItsPageOpened_orAnotherLinksTab() {
+        fun kept(line: String, change: (BrowserTab) -> BrowserTab): Boolean {
+            val state = withPopup(line, place = BesidePlace.NewPane).let { it.copy(tabs = it.tabs.map(change)) }
+            return state.withoutPlacesLeft().groupedTabs.tab("p")!!.besidePlace != null
+        }
+        fun BrowserTab.over(id: String) = copy(openedByPage = true, openerTabId = id)
+        assertTrue(kept(">a! p w!") { if (it.id == "w") it.over("p") else it })
+        assertTrue("In a workspace behind", kept("a! p w! | >c!") { if (it.id == "w") it.over("p") else it })
+        assertTrue("And of a window over that", kept(">a! p w v!") { if (it.id == "w") it.over("p") else if (it.id == "v") it.over("w") else it })
+        assertTrue(kept(">a! p w!") { if (it.id == "w") it.copy(besidePlace = BesidePlace.InsteadOf("p")) else it })
+        assertFalse("That window is out of sight too", kept(">a! p w") { if (it.id == "w") it.over("p") else it })
+        assertFalse("That window is in another workspace by now", kept(">a! p | w!") { if (it.id == "w") it.over("p") else it })
+        assertFalse(kept(">a! p w!") { it })
+    }
+
+    @Test
     fun aTabNoPageHereOpened_orThatIsNotOnScreen_changesNothing() {
-        for (state in listOf(state(">a p! | c"), withPopup(">a! p | c"), withPopup("a! p | >c"), withPopup(">b | a! p"))) {
+        val withoutItsPane = withPopup(">a! p | c", place = BesidePlace.NewPane)
+        for (state in listOf(state(">a p! | c"), withPopup(">a! p | c"), withPopup("a! p | >c"), withPopup(">b | a! p"), withoutItsPane)) {
             assertSame(state, Workspaces.returnToOpener(state, "p"))
             assertSame(state, Workspaces.returnToOpener(state, "gone"))
         }

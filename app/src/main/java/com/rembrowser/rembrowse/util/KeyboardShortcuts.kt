@@ -2,60 +2,73 @@ package com.rembrowser.rembrowse.util
 
 import android.view.KeyEvent
 
-enum class BrowserShortcut {
-    NEW_TAB,
+/** A command that keys can press; which keys, [ShortcutTable] says. The keys named here are the standard ones. */
+enum class BrowserShortcut(
+    /** What the keys chosen for it are saved under: never to be changed, nor used again for another command. */
+    val id: String
+) {
+    NEW_TAB("new_tab"),
 
     /** Ctrl+Shift+N, as in Chrome. In a terminal those keys are the shell window's "new tab". */
-    NEW_PRIVATE_TAB,
+    NEW_PRIVATE_TAB("new_private_tab"),
 
     /** A new terminal tab (Ctrl+Shift+T everywhere, as in terminal apps). */
-    NEW_TERMINAL,
-    CLOSE_TAB,
+    NEW_TERMINAL("new_terminal"),
+    CLOSE_TAB("close_tab"),
 
     /** Alt+Shift+T: Ctrl+Shift+T, which other browsers use, opens a terminal here. */
-    REOPEN_CLOSED_TAB,
-    FOCUS_ADDRESS_BAR,
-    RELOAD,
-    BACK,
-    FORWARD,
+    REOPEN_CLOSED_TAB("reopen_closed_tab"),
+    FOCUS_ADDRESS_BAR("focus_address_bar"),
+    RELOAD("reload"),
+    BACK("back"),
+    FORWARD("forward"),
 
     /** The home page chosen in Settings (Alt+Home, as in Chrome and Firefox). */
-    HOME,
-    NEXT_TAB,
-    PREVIOUS_TAB,
-    TOGGLE_BOOKMARK,
-    COMMAND_PALETTE,
-    OPEN_SETTINGS,
-    OPEN_DOWNLOADS,
-    OPEN_HISTORY,
-    TOGGLE_SPLIT_VIEW,
-    LAYOUT_SINGLE,
-    LAYOUT_SIDE_BY_SIDE,
-    LAYOUT_STACKED,
-    LAYOUT_GRID,
+    HOME("home"),
+    NEXT_TAB("next_tab"),
+    PREVIOUS_TAB("previous_tab"),
+    TOGGLE_BOOKMARK("toggle_bookmark"),
+    COMMAND_PALETTE("command_palette"),
+    OPEN_SETTINGS("open_settings"),
+    OPEN_DOWNLOADS("open_downloads"),
+    OPEN_HISTORY("open_history"),
+    TOGGLE_SPLIT_VIEW("toggle_split_view"),
+    LAYOUT_SINGLE("layout_single"),
+    LAYOUT_SIDE_BY_SIDE("layout_side_by_side"),
+    LAYOUT_STACKED("layout_stacked"),
+    LAYOUT_GRID("layout_grid"),
 
     /** One pane on the left, two stacked on the right. */
-    LAYOUT_ONE_AND_TWO,
-    FIND_IN_PAGE,
-    FIND_NEXT,
-    FIND_PREVIOUS,
+    LAYOUT_ONE_AND_TWO("layout_one_and_two"),
+    FIND_IN_PAGE("find_in_page"),
+    FIND_NEXT("find_next"),
+    FIND_PREVIOUS("find_previous"),
 
     /** The Go to address popup (Ctrl+G). */
-    GO_TO_ADDRESS,
+    GO_TO_ADDRESS("go_to_address"),
 
     /** The print dialog for the page (Ctrl+P), which can also save it as a PDF. */
-    PRINT,
+    PRINT("print"),
 
     /** Take a screenshot of part of the window (Ctrl+Alt+S, also in a terminal). */
-    SCREENSHOT,
+    SCREENSHOT("screenshot"),
 
     /** The page larger or smaller, or back to the usual size; in a terminal, its text. */
-    ZOOM_IN,
-    ZOOM_OUT,
-    ZOOM_RESET,
+    ZOOM_IN("zoom_in"),
+    ZOOM_OUT("zoom_out"),
+    ZOOM_RESET("zoom_reset"),
 
     /** The article alone, or its page again (F9, or Ctrl+Alt+R as many laptops have no F keys). */
-    READER_VIEW
+    READER_VIEW("reader_view"),
+
+    /** The page's developer tools, open or closed (F12 and Ctrl+Shift+I, as in every other browser). */
+    DEV_TOOLS("dev_tools"),
+
+    /** Choosing an element of the page to see in them, or no more (Ctrl+Shift+C, which copies in a terminal). */
+    PICK_ELEMENT("pick_element"),
+
+    /** The page's console, in them (Ctrl+Shift+J). */
+    PAGE_CONSOLE("page_console")
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -125,81 +138,23 @@ object KeyboardShortcuts {
     )
 
     /**
-     * What the system's Keyboard Shortcuts sheet lists, by group, in the More menu's words: the
-     * shortcuts as they work outside a terminal. [helpGroups] gives them as they work in a
-     * terminal; the terminal's own keys are in the user guide.
+     * What the system's Keyboard Shortcuts sheet lists of the standard keys, by group, in the More
+     * menu's words: the shortcuts as they work outside a terminal.
      */
-    val HELP_GROUPS: List<Pair<String, List<ShortcutHelp>>> = listOf(
-        "Tabs" to listOf(
-            ShortcutHelp("New tab", KeyEvent.KEYCODE_T, shortcut = BrowserShortcut.NEW_TAB),
-            ShortcutHelp("New private tab", KeyEvent.KEYCODE_N, shift = true, shortcut = BrowserShortcut.NEW_PRIVATE_TAB),
-            ShortcutHelp("New terminal", KeyEvent.KEYCODE_T, shift = true, shortcut = BrowserShortcut.NEW_TERMINAL),
-            ShortcutHelp("Close tab", KeyEvent.KEYCODE_W, shortcut = BrowserShortcut.CLOSE_TAB),
-            ShortcutHelp(
-                "Reopen closed tab",
-                KeyEvent.KEYCODE_T,
-                ctrl = false,
-                shift = true,
-                alt = true,
-                shortcut = BrowserShortcut.REOPEN_CLOSED_TAB
-            ),
-            ShortcutHelp("Next tab", KeyEvent.KEYCODE_TAB, shortcut = BrowserShortcut.NEXT_TAB),
-            ShortcutHelp("Previous tab", KeyEvent.KEYCODE_TAB, shift = true, shortcut = BrowserShortcut.PREVIOUS_TAB)
-        ),
-        "Navigation" to listOf(
-            ShortcutHelp("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true, shortcut = BrowserShortcut.BACK),
-            ShortcutHelp("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = false, alt = true, shortcut = BrowserShortcut.FORWARD),
-            ShortcutHelp("Home page", KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, alt = true, shortcut = BrowserShortcut.HOME),
-            ShortcutHelp("Reload", KeyEvent.KEYCODE_R, shortcut = BrowserShortcut.RELOAD),
-            ShortcutHelp("Address bar", KeyEvent.KEYCODE_L, shortcut = BrowserShortcut.FOCUS_ADDRESS_BAR),
-            ShortcutHelp("Go to address", KeyEvent.KEYCODE_G, shortcut = BrowserShortcut.GO_TO_ADDRESS)
-        ),
-        "Page" to listOf(
-            ShortcutHelp("Find in page", KeyEvent.KEYCODE_F, shortcut = BrowserShortcut.FIND_IN_PAGE),
-            ShortcutHelp("Print", KeyEvent.KEYCODE_P, shortcut = BrowserShortcut.PRINT),
-            ShortcutHelp("Zoom in", KeyEvent.KEYCODE_EQUALS, shortcut = BrowserShortcut.ZOOM_IN),
-            ShortcutHelp("Zoom out", KeyEvent.KEYCODE_MINUS, shortcut = BrowserShortcut.ZOOM_OUT),
-            ShortcutHelp("Reset zoom", KeyEvent.KEYCODE_0, shortcut = BrowserShortcut.ZOOM_RESET),
-            ShortcutHelp("Reader view", KeyEvent.KEYCODE_R, alt = true, shortcut = BrowserShortcut.READER_VIEW),
-            ShortcutHelp("Bookmark this page", KeyEvent.KEYCODE_D, shortcut = BrowserShortcut.TOGGLE_BOOKMARK),
-            ShortcutHelp("Take screenshot", KeyEvent.KEYCODE_S, alt = true, shortcut = BrowserShortcut.SCREENSHOT)
-        ),
-        "Split view" to listOf(
-            ShortcutHelp("Split view on or off", KeyEvent.KEYCODE_BACKSLASH, shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW),
-            ShortcutHelp("Single pane", KeyEvent.KEYCODE_1, shortcut = BrowserShortcut.LAYOUT_SINGLE),
-            ShortcutHelp("Side by side", KeyEvent.KEYCODE_2, shortcut = BrowserShortcut.LAYOUT_SIDE_BY_SIDE),
-            ShortcutHelp("Stacked", KeyEvent.KEYCODE_3, shortcut = BrowserShortcut.LAYOUT_STACKED),
-            ShortcutHelp("Grid", KeyEvent.KEYCODE_4, shortcut = BrowserShortcut.LAYOUT_GRID),
-            ShortcutHelp("One left, two right", KeyEvent.KEYCODE_5, shortcut = BrowserShortcut.LAYOUT_ONE_AND_TWO)
-        ),
-        "RemBrowse" to listOf(
-            ShortcutHelp("Command palette", KeyEvent.KEYCODE_K, shortcut = BrowserShortcut.COMMAND_PALETTE),
-            ShortcutHelp("History", KeyEvent.KEYCODE_H, shortcut = BrowserShortcut.OPEN_HISTORY),
-            ShortcutHelp("Downloads", KeyEvent.KEYCODE_J, shortcut = BrowserShortcut.OPEN_DOWNLOADS),
-            ShortcutHelp("Settings", KeyEvent.KEYCODE_COMMA, shortcut = BrowserShortcut.OPEN_SETTINGS)
-        )
-    )
+    val HELP_GROUPS: List<Pair<String, List<ShortcutHelp>>> = helpGroups(inTerminal = false)
 
     /**
-     * [HELP_GROUPS] as they work where the keyboard is. With a terminal focused ([inTerminal], as
-     * [resolve] is asked), each row is checked against [resolve]: it keeps its keys where they
-     * still reach the browser (Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+T, Ctrl+Alt+S), takes the
-     * Ctrl+Shift version of its Ctrl keys where that is what reaches it (Address bar, Go to
-     * address, Command palette, Settings, Split view on or off), and is left out otherwise; a
-     * group left empty is left out too. So the sheet can't list keys that do something else.
+     * What the sheet lists where the keyboard is ([ShortcutTable.helpGroups]). With a terminal
+     * focused ([inTerminal]) a command has the keys that still reach the browser there (Ctrl+T,
+     * Ctrl+Tab, Ctrl+Shift+T, or Ctrl+Shift+L where a page has Ctrl+L) or is left out, and with the
+     * developer tools focused ([inDevTools]) those are left out whose keys are theirs. The
+     * terminal's own keys are in the user guide.
      */
-    fun helpGroups(inTerminal: Boolean): List<Pair<String, List<ShortcutHelp>>> =
-        HELP_GROUPS
-            .map { (title, rows) -> title to rows.mapNotNull { it.asWorkingIn(inTerminal) } }
-            .filter { (_, rows) -> rows.isNotEmpty() }
-
-    /** This row with the keys that press its shortcut ([helpGroups]), or null if none do. */
-    private fun ShortcutHelp.asWorkingIn(inTerminal: Boolean): ShortcutHelp? {
-        val ctrlShift = if (inTerminal && ctrl && !shift && !alt) copy(shift = true) else null
-        return listOfNotNull(this, ctrlShift).firstOrNull { help ->
-            resolve(help.keyCode, help.ctrl, help.shift, help.alt, inTerminal = inTerminal) == shortcut
-        }
-    }
+    fun helpGroups(
+        inTerminal: Boolean,
+        inDevTools: Boolean = false,
+        table: ShortcutTable = ShortcutTable.STANDARD
+    ): List<Pair<String, List<ShortcutHelp>>> = table.helpGroups(inTerminal, inDevTools)
 
     /**
      * Whether a press of [keyCode] closes the find bar: a plain Esc while the bar is open
@@ -265,7 +220,8 @@ object KeyboardShortcuts {
      * bar, find, the palette, Go to address, a new terminal, the print screen, the screenshot
      * overlay. The tab rail it closes ([closesTabRail]) then leaves the focus to it, rather than
      * giving it back to where it was before the rail opened, as it does for the rest (another
-     * tab, Back, Reload, a layout...).
+     * tab, Back, Reload, a layout...). The developer tools' aren't among them: they place it where
+     * there is a page for them, and take it from the rail themselves then (DevToolsCommands).
      */
     fun placesFocus(shortcut: BrowserShortcut): Boolean = when (shortcut) {
         BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
@@ -275,6 +231,7 @@ object KeyboardShortcuts {
         else -> false
     }
 
+    /** The command that a key press gives, by the [table] of keys: null leaves it to whatever has the keyboard. */
     fun resolve(
         keyCode: Int,
         ctrl: Boolean,
@@ -282,103 +239,21 @@ object KeyboardShortcuts {
         alt: Boolean = false,
         meta: Boolean = false,
         repeatCount: Int = 0,
-        /**
-         * A terminal has the keyboard. Its shell owns Ctrl+R, Ctrl+L, Ctrl+D, Ctrl+C and the rest,
-         * Alt combinations and the function keys. The browser keeps Ctrl+Tab, and Ctrl+T and
-         * Ctrl+W (a new tab, close the tab) as everywhere else, the owner's choice: the shell
-         * loses swapping two letters and deleting a word with them (Alt+Backspace still deletes
-         * a word). The other letter shortcuts move to Ctrl+Shift (Ctrl+Shift+N and Ctrl+Shift+W
-         * too), as terminal apps do. Ctrl+Shift+T opens another terminal, here as everywhere
-         * else, and Ctrl+Alt+S takes a screenshot. Copy and paste stay with the terminal itself
-         * (TerminalScreenView): Ctrl+C copies a selection (with none it is the shell's), Ctrl+V
-         * pastes unless Settings give it to the program, and Ctrl+Shift+C and V always do.
-         */
-        inTerminal: Boolean = false
+        /** A terminal has the keyboard, and its shell most keys: see [SHORTCUT_GROUPS]. */
+        inTerminal: Boolean = false,
+        /** The page's developer tools have the keyboard, and most keys for themselves. */
+        inDevTools: Boolean = false,
+        /** The right Alt key writes something with this key: see [ShortcutTable.commandFor]. */
+        typesCharacter: Boolean = false,
+        table: ShortcutTable = ShortcutTable.STANDARD
     ): BrowserShortcut? {
         // A held key must not open a tab (or close one) per auto-repeat tick.
         if (repeatCount > 0 || meta) return null
-        // A mouse's Forward button arrives as this key (its Back button as the system's Back)
+        // A mouse's Forward button arrives as this key (its Back button as the system's Back). It is
+        // about the page wherever the keyboard is, and stays what it is whatever keys were chosen.
         if (keyCode == KeyEvent.KEYCODE_FORWARD && !ctrl && !shift && !alt) return BrowserShortcut.FORWARD
-        // The same keys everywhere, a terminal included: a shell has no use for Ctrl+Alt+S
-        if (isScreenshot(keyCode, ctrl, shift, alt)) return BrowserShortcut.SCREENSHOT
-        if (ctrl && !alt) zoomKey(keyCode, shift)?.let { return it }
-        if (inTerminal) return resolveInTerminal(keyCode, ctrl, shift, alt)
-
-        if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F5) {
-            return BrowserShortcut.RELOAD
-        }
-
-        if (!ctrl && !alt && !shift && keyCode == KeyEvent.KEYCODE_F9) return BrowserShortcut.READER_VIEW
-        if (ctrl && alt && !shift && keyCode == KeyEvent.KEYCODE_R) return BrowserShortcut.READER_VIEW
-
-        if (!ctrl && !alt && keyCode == KeyEvent.KEYCODE_F3) {
-            return if (shift) BrowserShortcut.FIND_PREVIOUS else BrowserShortcut.FIND_NEXT
-        }
-
-        if (alt && !ctrl && !shift) {
-            return when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> BrowserShortcut.BACK
-                KeyEvent.KEYCODE_DPAD_RIGHT -> BrowserShortcut.FORWARD
-                KeyEvent.KEYCODE_MOVE_HOME -> BrowserShortcut.HOME
-                KeyEvent.KEYCODE_D -> BrowserShortcut.FOCUS_ADDRESS_BAR
-                else -> null
-            }
-        }
-
-        if (alt && shift && !ctrl) return if (keyCode == KeyEvent.KEYCODE_T) BrowserShortcut.REOPEN_CLOSED_TAB else null
-
-        if (!ctrl || alt) return null
-
-        if (keyCode == KeyEvent.KEYCODE_TAB) {
-            return if (shift) BrowserShortcut.PREVIOUS_TAB else BrowserShortcut.NEXT_TAB
-        }
-        // Ctrl+G is Go to address; finding the next and previous match stays on F3, Shift+F3 and
-        // Enter in the find bar. Ctrl+Shift+G is left to the page.
-        if (keyCode == KeyEvent.KEYCODE_G) {
-            return if (shift) null else BrowserShortcut.GO_TO_ADDRESS
-        }
-        // A new terminal, as in terminal apps: the same keys inside a terminal and out
-        if (keyCode == KeyEvent.KEYCODE_T && shift) return BrowserShortcut.NEW_TERMINAL
-        if (keyCode == KeyEvent.KEYCODE_N && shift) return BrowserShortcut.NEW_PRIVATE_TAB
-        // Other Ctrl+Shift+<key> combinations belong to the page or the system, not to us.
-        if (shift) return null
-
-        return when (keyCode) {
-            KeyEvent.KEYCODE_T -> BrowserShortcut.NEW_TAB
-            KeyEvent.KEYCODE_W -> BrowserShortcut.CLOSE_TAB
-            KeyEvent.KEYCODE_L -> BrowserShortcut.FOCUS_ADDRESS_BAR
-            KeyEvent.KEYCODE_R -> BrowserShortcut.RELOAD
-            KeyEvent.KEYCODE_D -> BrowserShortcut.TOGGLE_BOOKMARK
-            KeyEvent.KEYCODE_K -> BrowserShortcut.COMMAND_PALETTE
-            KeyEvent.KEYCODE_COMMA -> BrowserShortcut.OPEN_SETTINGS
-            KeyEvent.KEYCODE_J -> BrowserShortcut.OPEN_DOWNLOADS
-            KeyEvent.KEYCODE_H -> BrowserShortcut.OPEN_HISTORY
-            KeyEvent.KEYCODE_F -> BrowserShortcut.FIND_IN_PAGE
-            KeyEvent.KEYCODE_P -> BrowserShortcut.PRINT
-            KeyEvent.KEYCODE_BACKSLASH -> BrowserShortcut.TOGGLE_SPLIT_VIEW
-            KeyEvent.KEYCODE_1 -> BrowserShortcut.LAYOUT_SINGLE
-            KeyEvent.KEYCODE_2 -> BrowserShortcut.LAYOUT_SIDE_BY_SIDE
-            KeyEvent.KEYCODE_3 -> BrowserShortcut.LAYOUT_STACKED
-            KeyEvent.KEYCODE_4 -> BrowserShortcut.LAYOUT_GRID
-            KeyEvent.KEYCODE_5 -> BrowserShortcut.LAYOUT_ONE_AND_TWO
-            else -> null
-        }
+        return table.commandFor(ShortcutKeys.pressed(keyCode, ctrl, alt, shift), inTerminal, inDevTools, typesCharacter)
     }
-
-    /**
-     * The zoom keys, the same everywhere: a terminal's text has a size too. Plus is Shift with =
-     * on many keyboards, so either will do. Minus and 0 only without Shift: a shell undoes with
-     * Ctrl+Shift+Minus (Ctrl+_).
-     */
-    private fun zoomKey(keyCode: Int, shift: Boolean): BrowserShortcut? = when (keyCode) {
-        KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> BrowserShortcut.ZOOM_IN
-        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> BrowserShortcut.ZOOM_OUT.takeUnless { shift }
-        KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> BrowserShortcut.ZOOM_RESET.takeUnless { shift }
-        else -> null
-    }
-
-    private fun isScreenshot(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): Boolean =
-        keyCode == KeyEvent.KEYCODE_S && ctrl && alt && !shift
 
     /**
      * What a key press does while the screenshot overlay is up (see [ScreenCaptureKey]). Read
@@ -418,28 +293,4 @@ object KeyboardShortcuts {
         KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
         KeyEvent.KEYCODE_SYM, KeyEvent.KEYCODE_NUM, KeyEvent.KEYCODE_FUNCTION
     )
-
-    private fun resolveInTerminal(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): BrowserShortcut? {
-        if (!ctrl || alt) return null
-        if (keyCode == KeyEvent.KEYCODE_TAB) return if (shift) BrowserShortcut.PREVIOUS_TAB else BrowserShortcut.NEXT_TAB
-        // Opening and closing tabs take the same keys as everywhere else
-        if (!shift) {
-            return when (keyCode) {
-                KeyEvent.KEYCODE_T -> BrowserShortcut.NEW_TAB
-                KeyEvent.KEYCODE_W -> BrowserShortcut.CLOSE_TAB
-                else -> null
-            }
-        }
-        return when (keyCode) {
-            KeyEvent.KEYCODE_T -> BrowserShortcut.NEW_TERMINAL
-            KeyEvent.KEYCODE_N -> BrowserShortcut.NEW_TAB
-            KeyEvent.KEYCODE_W -> BrowserShortcut.CLOSE_TAB
-            KeyEvent.KEYCODE_L -> BrowserShortcut.FOCUS_ADDRESS_BAR
-            KeyEvent.KEYCODE_K -> BrowserShortcut.COMMAND_PALETTE
-            KeyEvent.KEYCODE_G -> BrowserShortcut.GO_TO_ADDRESS
-            KeyEvent.KEYCODE_COMMA -> BrowserShortcut.OPEN_SETTINGS
-            KeyEvent.KEYCODE_BACKSLASH -> BrowserShortcut.TOGGLE_SPLIT_VIEW
-            else -> null
-        }
-    }
 }

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "RemBrowse links beside",
+  "description": "Part of RemBrowse: hands a clicked link to RemBrowse instead of following it, in the tabs whose links are to open in the pane beside them.",
+  "version": "1.0.1",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "links-beside@rembrowse"
+    }
+  },
+  "permissions": ["geckoViewAddons"],
+  "experiment_apis": {
+    "linksBeside": {
+      "schema": "linksBeside.json",
+      "parent": {
+        "events": ["startup"],
+        "scopes": ["addon_parent"],
+        "script": "linksBeside.js",
+        "paths": [["linksBeside"]]
+      }
+    }
+  }
+}

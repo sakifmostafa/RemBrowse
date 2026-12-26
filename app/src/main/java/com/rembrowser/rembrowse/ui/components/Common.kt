@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -119,6 +120,13 @@ import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -141,11 +149,16 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.window.Dialog
@@ -164,6 +177,7 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.launch
@@ -207,8 +221,8 @@ fun RemIconButton(
     bordered: Boolean = false,
     /** Whether the pointer over it, or a finger held on it, shows its tooltip. */
     tooltipEnabled: Boolean = true,
-    /** Keys that do the same ("Alt+Home"), shown after the label in the tooltip. */
-    shortcut: String? = null
+    /** The command it gives, whose keys are shown after the label in the tooltip. */
+    shortcut: BrowserShortcut? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val contentColor = when {
@@ -224,15 +238,10 @@ fun RemIconButton(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
             tooltip = {
                 PlainTooltip {
-                    if (shortcut == null) {
-                        Text(label)
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(shortcut, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
+                    NameAndKeys(
+                        name = { Text(label) },
+                        keys = { shortcut?.let { ShortcutHint(it, color = LocalContentColor.current) } }
+                    )
                 }
             },
             state = rememberTooltipState(),
@@ -781,25 +790,63 @@ private val MinMenuRoomBelow = 144.dp
 internal fun menuRoomBelow(frameHeight: Dp, anchorBottom: Dp, offsetY: Dp): Dp? =
     (frameHeight - anchorBottom - offsetY - MenuWindowMargin).takeIf { it >= MinMenuRoomBelow }
 
-/** From the top of one row in a menu to the top of the next, and the space above the first and below the last. */
-private val MenuRowPitch = 48.dp
+/** The space in a menu above its first row and below the last. */
 private val MenuEndPadding = 8.dp
 
+/** What is lower than this in a menu is no row but a divider or a heading. */
+private val LeastMenuRowHeight = 40.dp
+
 /**
- * The height for a menu that is longer than its [room]: a little less, so that it ends in the
- * middle of a row. One that ended between two rows looked complete, with Settings out of sight
- * below. Dividers and rows of two lines shift this by a little; the row is still cut.
+ * How much to show of a menu's [rows], as tall as they are, in a [room] too low for all of them: a
+ * little less than that, so that the menu ends in the middle of one. A menu that ended between two
+ * rows looked complete, with Settings out of sight below. What is lower than [least] is no row.
  */
-internal fun menuHeightThroughARow(room: Dp): Dp {
-    val shown = MenuRowPitch * 0.55f
-    val ofLastRow = ((room - MenuEndPadding * 2).value % MenuRowPitch.value).dp
-    return room - ofLastRow + shown - (if (ofLastRow < shown) MenuRowPitch else 0.dp)
+internal fun menuHeightThroughARow(rows: List<Int>, room: Int, least: Int): Int {
+    var top = 0
+    var end = room
+    for (row in rows) {
+        val middle = top + row * 55 / 100
+        if (row >= least && middle <= room) end = middle
+        top += row
+    }
+    return end
 }
 
-/** At most [room] tall, and when the menu is longer than that, ending in the middle of a row. */
-private fun Modifier.menuHeightWithin(room: Dp): Modifier = layout { measurable, constraints ->
-    val whole = measurable.maxIntrinsicHeight(constraints.maxWidth)
-    val most = minOf(constraints.maxHeight, (if (whole <= room.roundToPx()) room else menuHeightThroughARow(room)).roundToPx())
+/**
+ * Puts a menu's rows below each other, as the Column they are in would, and notes how tall each is
+ * when it is asked for the height of all: two lines of keys make a row taller than the others.
+ */
+private class MenuRows : MeasurePolicy {
+    var heights = emptyList<Int>()
+        private set
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+        heights = measurables.map { it.maxIntrinsicHeight(width) }
+        return heights.sum()
+    }
+
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val rows = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val width = constraints.constrainWidth(rows.maxOfOrNull { it.width } ?: 0)
+        return layout(width, constraints.constrainHeight(rows.sumOf { it.height })) {
+            rows.fold(0) { top, row ->
+                row.placeRelative(0, top)
+                top + row.height
+            }
+        }
+    }
+}
+
+/** At most [room] tall, and when the menu with these [rows] is longer than that, ending in the middle of a row. */
+private fun Modifier.menuHeightWithin(room: Dp, rows: MenuRows): Modifier = layout { measurable, constraints ->
+    // As wide as it will be. Asked about the whole window's width, all rows had one line
+    val whole = measurable.maxIntrinsicHeight(constraints.constrainWidth(measurable.maxIntrinsicWidth(Constraints.Infinity)))
+    val within = room.roundToPx()
+    val ends = MenuEndPadding.roundToPx() * 2
+    val most = minOf(
+        constraints.maxHeight,
+        if (whole <= within) within else menuHeightThroughARow(rows.heights, within - ends, LeastMenuRowHeight.roundToPx()) + ends
+    )
     val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, most), maxHeight = most))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
@@ -859,6 +906,7 @@ fun RemDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val roomBelow = anchor?.let { menuRoomBelow(it, offset.y) }
+    val rows = remember { MenuRows() }
     if (expanded) {
         LocalOpenMenus.current?.NoteOne()
         NotesItsGoing()
@@ -869,7 +917,7 @@ fun RemDropdownMenu(
         modifier = modifier
             .ignoresHeldKey()
             .widthIn(min = 220.dp)
-            .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow) else Modifier),
+            .then(if (roomBelow != null) Modifier.menuHeightWithin(roomBelow, rows) else Modifier),
         offset = offset,
         scrollState = scrollState,
         properties = properties,
@@ -878,7 +926,7 @@ fun RemDropdownMenu(
         tonalElevation = 0.dp,
         shadowElevation = 8.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        content = content
+        content = if (anchor == null) content else ({ Layout(content = { content() }, measurePolicy = rows) })
     )
 }
 
@@ -951,17 +999,17 @@ internal fun KeyEvent.isPress(): Boolean = type == KeyEventType.KeyDown && key i
 private val PressingKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter)
 
 /**
- * A menu row's padding: Material 3 Expressive's, 12dp above and below the text, at the usual font
- * sizes; from [LargeFontScale] none above and below, as Material's classic rows had, the row
- * keeping Material's 48dp minimum height. At 200% the expressive padding makes every row 62dp
- * tall, and a long menu (More) longer than a laptop's window.
+ * A menu row's padding: 8dp above and below the text, and from [LargeFontScale] none, as Material's
+ * classic rows had. So a row keeps Material's 48dp minimum height at every font size, and at the
+ * usual one also with keys on two lines. With Material 3 Expressive's 12dp every row is 62dp tall
+ * at 200%, and a long menu (More) longer than a laptop's window.
  */
 @Composable
 private fun menuItemPadding(): PaddingValues =
     if (LocalDensity.current.fontScale >= LargeFontScale) {
         MenuDefaults.DropdownMenuItemContentPadding
     } else {
-        MenuDefaults.DropdownMenuSelectableItemContentPadding
+        PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     }
 
 /**
@@ -979,17 +1027,33 @@ fun RemMenuItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true
 ) {
+    val colors = MenuDefaults.itemColors()
     DropdownMenuItem(
         onClick = onClick,
-        text = text,
+        text = if (trailingIcon == null) text else ({
+            MenuTextAndEnd(text, trailingIcon, if (enabled) colors.trailingIconColor else colors.disabledTrailingIconColor)
+        }),
         shape = MenuDefaults.itemShapes().shape,
         modifier = modifier,
         leadingIcon = leadingIcon,
-        trailingContent = trailingIcon,
         enabled = enabled,
+        colors = colors,
         contentPadding = menuItemPadding()
     )
 }
+
+/**
+ * What a menu row says and what stands at its [end], both in the place Material has for the [text]
+ * alone: its own place for the end gets what the text leaves, and long keys were cut there.
+ */
+@Composable
+private fun MenuTextAndEnd(text: @Composable () -> Unit, end: @Composable () -> Unit, endColor: Color) = NameAndKeys(
+    name = text,
+    keys = { CompositionLocalProvider(LocalContentColor provides endColor, content = end) },
+    modifier = Modifier.fillMaxWidth(),
+    gap = MenuDefaults.DropdownMenuItemHorizontalArrangement.spacing,
+    minKeysWidth = MenuEndWidth
+)
 
 /**
  * A menu row that is on or off, such as Desktop site: Material 3 Expressive's checkable menu item.
@@ -1004,22 +1068,25 @@ fun RemCheckableMenuItem(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** The keys that do the same ([ShortcutHint]), before the tick. */
+    hint: (@Composable () -> Unit)? = null
 ) {
+    val colors = selectableMenuItemColors()
     CheckableDropdownMenuItem(
         checked = checked,
         onCheckedChange = onCheckedChange,
-        text = text,
+        text = if (hint == null) text else ({
+            Box(if (checked) Modifier.leavingRoom(MenuTickRoom) else Modifier) {
+                MenuTextAndEnd(text, hint, if (enabled) colors.trailingContentColor else colors.disabledTrailingContentColor)
+            }
+        }),
         shapes = MenuDefaults.itemShapes(),
         modifier = modifier,
         leadingIcon = leadingIcon,
-        trailingContent = if (checked) {
-            { MenuTick() }
-        } else {
-            null
-        },
+        trailingContent = if (checked) ({ MenuTick() }) else null,
         enabled = enabled,
-        colors = selectableMenuItemColors(),
+        colors = colors,
         contentPadding = menuItemPadding()
     )
 }
@@ -1039,21 +1106,23 @@ fun RemSelectableMenuItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true
 ) {
-    val hasEnd = selected || trailingIcon != null
+    val colors = selectableMenuItemColors()
     SelectableDropdownMenuItem(
         selected = selected,
         onClick = onClick,
-        text = if (hasEnd) ({ Box(Modifier.leavingRoom(MenuTickRoom)) { text() } }) else text,
+        text = when {
+            selected -> ({ Box(Modifier.leavingRoom(MenuTickRoom)) { text() } })
+            trailingIcon != null -> ({
+                MenuTextAndEnd(text, trailingIcon, if (enabled) colors.trailingContentColor else colors.disabledTrailingContentColor)
+            })
+            else -> text
+        },
         shapes = MenuDefaults.itemShapes(),
         modifier = modifier,
         leadingIcon = leadingIcon,
-        trailingContent = if (selected) {
-            { MenuTick() }
-        } else {
-            trailingIcon
-        },
+        trailingContent = if (selected) ({ MenuTick() }) else null,
         enabled = enabled,
-        colors = selectableMenuItemColors(),
+        colors = colors,
         contentPadding = menuItemPadding()
     )
 }
@@ -1072,14 +1141,17 @@ private fun MenuTick() {
 }
 
 /** What Material counts for the tick when it sizes a menu: a slot of 20dp and 8dp before it. */
-private val MenuTickRoom = 28.dp
+internal val MenuTickRoom = 28.dp
+
+/** That slot: a narrower end, such as a tick or F5, stands in its middle. */
+private val MenuEndWidth = 20.dp
 
 /**
  * Leaves [room] of the width there is to what follows. Material's selectable menu item measures
  * its text first and gives the tick what remains: nothing beside a long name, or a text that fills
  * the row.
  */
-private fun Modifier.leavingRoom(room: Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.leavingRoom(room: Dp): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints.offset(horizontal = -room.roundToPx()))
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }
@@ -1383,15 +1455,24 @@ internal fun noticeFocusRing(colors: ColorScheme): RippleConfiguration = RippleC
 /** How wide a notice ([NoticeSnackbar]) can grow; shorter ones are as wide as their text. */
 internal val NoticeMaxWidth = 520.dp
 
-/** Keyboard shortcut hint shown at the trailing edge of menu and palette rows. */
+/**
+ * Keyboard shortcut hint shown at the trailing edge of menu and palette rows. One with several keys
+ * goes on to another line where it must, between two of them ([NameAndKeys]).
+ */
 @Composable
 fun ShortcutHint(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    val style = MaterialTheme.typography.labelMedium
+    val keys = remember(text) { unbrokenKeys(text) }
     Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
+        text = keys.joinToString(""),
+        style = style,
         color = color,
-        maxLines = 1,
+        textAlign = TextAlign.End,
+        maxLines = if (keys.size == 1) 1 else Int.MAX_VALUE,
         modifier = modifier
+            .then(rememberKeyLines(keys, style))
+            // Without what is in it for the line breaks
+            .semantics { this.text = AnnotatedString(text) }
     )
 }
 

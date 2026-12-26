@@ -11,9 +11,10 @@ See the script's header for every step and option.
 ## Before the first run
 
 1. A local branch `next`, holding the work queued for the next stable release (`nightly` is only
-   the pre-release's tag). Nightlies are built from it: merge finished work into it (or
-   `--branch <name>` once) to ship new commits. After a stable release, bump `releaseVersion` on
-   `next` too: a tag `vX.Y.Z` newer than it stops the run.
+   the pre-release's tag). Nightlies are built from it: merge finished work into it with
+   `git merge --no-ff` to ship it. A merge counts once in the nightly's number, which stops at 98.
+   After a stable release, bump `releaseVersion` on `next` too: a tag `vX.Y.Z` newer than it stops
+   the run.
 2. The build worktree. The first run creates it, with `signing` and `.env` linked to
    `../RemBrowser/` like the other worktrees. Run it once by hand:
 
@@ -49,9 +50,10 @@ journalctl --user -u rembrowse-nightly.service -e    # the last run's output
 systemctl --user disable --now rembrowse-nightly.timer
 ```
 
-A failed run (no new commits since the stable tag, a build error, or with `--virustotal` a detection) shows as
-a failed unit; nothing is published then. After a stable release, the nightly number starts again
-at 1 with the first commit after the release tag.
+A failed run (a build error, a nightly number that isn't above the live one, or with `--virustotal`
+a detection) shows as a failed unit; nothing is published then. With no new commits since the stable
+tag there is nothing to build, which isn't a failure. After a stable release, the nightly number
+starts again at 1 with the first commit after the release tag.
 
 ## Limits
 

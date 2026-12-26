@@ -18,12 +18,12 @@ RemBrowse is a minimal, tiled web browser with Firefox extension support, built 
 
 **Toolbar (top)**, left to right:
 
-* **Back**, and **Forward** when there is somewhere to go forward to. In a tab a link opened (one that opens in a new tab), Back closes it and shows the page it came from. On a laptop, Back with nothing to go back to does nothing, so a three-finger swipe on the touchpad no longer minimizes RemBrowse. Android's Back (the gesture, button or key) first puts the on-screen keyboard away (or the keyboard app's toolbar, such as Gboard's with a physical keyboard), and does nothing else; the next Back closes what is in front, even if the keyboard didn't go. With nothing else for Back to close, it goes to the keyboard app itself, as before, which may close its own emoji or clipboard panel first. Back then closes things in this order: the screenshot overlay, a fullscreen video, the tab rail open over the page, the tab switcher, the find bar; then a dialog or pop-up the page itself has open, such as a sign-in box or a menu, and the next Back goes back as the Back button does. A page with nothing open goes back at once. Pressing Back twice quickly closes the page's dialog and then goes back one page. The page's dialog closes this way while the page has the focus, as after you tap or type in it; with the address bar in use, Back goes back past it, and on a tab's first page it stays open. The toolbar's Back button, `Alt+←` and the touchpad's two-finger swipe always go straight back, as on a desktop. A slow Back swipe previews where it goes: Android's home screen when there is nothing left to go back to on a phone, or the tab switcher shrinking away; move your finger back to cancel.
+* **Back**, and **Forward** when there is somewhere to go forward to. In a tab a link opened (one that opens in a new tab), Back closes it and shows the page it came from. On a laptop, Back with nothing to go back to does nothing, so a three-finger swipe on the touchpad no longer minimizes RemBrowse. Android's Back (the gesture, button or key) first puts the on-screen keyboard away (or the keyboard app's toolbar, such as Gboard's with a physical keyboard), and does nothing else; the next Back closes what is in front, even if the keyboard didn't go. With nothing else for Back to close, it goes to the keyboard app itself, as before, which may close its own emoji or clipboard panel first. Back then closes things in this order: the screenshot overlay, a fullscreen video, the tab rail open over the page, the tab switcher, the find bar, the page's developer tools (on a laptop only a menu open in them); then a dialog or pop-up the page itself has open, such as a sign-in box or a menu, and the next Back goes back as the Back button does. A page with nothing open goes back at once. Pressing Back twice quickly closes the page's dialog and then goes back one page. The page's dialog closes this way while the page has the focus, as after you tap or type in it; with the address bar in use, Back goes back past it, and on a tab's first page it stays open. The toolbar's Back button, `Alt+←` and the touchpad's two-finger swipe always go straight back, as on a desktop. A slow Back swipe previews where it goes: Android's home screen when there is nothing left to go back to on a phone, or the tab switcher shrinking away; move your finger back to cancel.
 * **Reload** (becomes **Stop** while a page loads).
 * **Home** (optional, on by default) — goes to your home page, the start page unless you chose an address. See [The Home button](#the-home-button).
 * **Address bar** — type an address (`github.com`, `localhost:3000`, `about:config`) or a search and press Enter. Searches use Google unless you choose another engine in Settings. Clicking into the bar selects the whole address, ready to replace; click again to place the cursor, double-click a word to select it (it stops at dots, slashes and hyphens, so double-clicking `example` in `www.example.com` selects just `example`), drag to select part of the address, or triple-click to select all of it. Right-click the bar for **Cut**, **Copy**, **Paste**, **Paste and go** and **Select all**. All of this works the same with a mouse and with the touchpad. Suggestions open as you type (see [Address suggestions](#address-suggestions)). Esc cancels the edit, and so does going to another tab. After Enter or Esc, keyboard focus moves to the page. The bar shows the address of the page on screen. One you typed shows at once, and gives way again if no page comes of it (a file to download, say). A lock means the connection is verified secure; an open red lock means it is not.
 * **Star** — bookmarks the current page.
-* **More (⋯)** — new tab, new private tab, new terminal, close tab, reopen closed tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, clear cookies and site data for the site you are on (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)), keyboard shortcuts (with a keyboard attached), settings. A row that is also a command in the command palette has the icon the palette shows for it.
+* **More (⋯)** — new tab, new private tab, new terminal, close tab, reopen closed tab, command palette, find in page, print, take screenshot, bookmarks, history, downloads, extensions, desktop site, clear cookies and site data for the site you are on (see [Clearing a site's cookies and data](#clearing-a-sites-cookies-and-data)), [developer tools](#developer-tools), keyboard shortcuts (with a keyboard attached), settings. A row that is also a command in the command palette has the icon the palette shows for it.
 * **Split** — opens the current tab beside another one. While a split is open the button is filled, and its menu holds the split's controls.
 
 ### The expanded tab rail
@@ -185,6 +185,24 @@ When a page can't be translated, the row under **Page tools** is grey and says w
 
 **What is sent and what isn't.** Pages are translated on your device, by the browser engine. No text of a page, and no address, is sent to anyone for it. What is contacted are Mozilla's servers: for the list of languages, when you first open a web page, for a language's files, when you translate with it for the first time, and for the translator itself, with the first of them. With **Offer to translate pages** turned off, the list is only fetched when you open Translate page (or select **List languages** in Settings → Translation). Once the list is on your device, the browser engine checks it for changes about once a day, with the rest of its own data, whether the offer is on or off. **When Mozilla has improved a language you have downloaded, the engine may replace its files, or the translator, at that check: without asking, and also on a connection that may cost money.** RemBrowse can't prevent that, but a language you remove in Settings → Translation is left alone. The engine also counts translations and their languages, never text, for statistics of Mozilla's; RemBrowse keeps their sending turned off. Like any server you download from, they see your IP address, and which files you ask for.
 
+### Developer tools
+
+Look into a page: what it is built of, what it loads, and what goes wrong in it. RemBrowse has Firefox's own tools for this: Inspector, Console, Debugger, Network, Style Editor, Storage, Memory, Accessibility and Application. [Mozilla's guide to them](https://firefox-source-docs.mozilla.org/devtools-user/) applies here too.
+
+* **Open and close** them with `F12` or `Ctrl + Shift + I`, or with **More → Page tools → Developer tools**, which has a tick while they are open. The **×** at the end of their bar closes them too, and so does Back on a phone.
+* **One element.** Right-click it and select **Inspect element**, the last row of the page's menu. Or press `Ctrl + Shift + C`, which does the same as the arrow at the start of the tools' bar, and click the element; **Cancel** or Esc ends that. On a web page that is itself a terminal, too, these keys pick an element, and don't copy. On a phone, **Inspect element** is in the menu of a link or picture you long-press while the tools are open.
+* **Straight to a tool.** `Ctrl + Shift + J` shows the page's console. The command palette has **Page console** and **Network requests**.
+* **Where they are.** Right of the page when there is room for both side by side, else below it. Drag the divider between the two to move it; a double click puts it back. RemBrowse remembers its place. In a split, the tools share the pane of their page, and the other panes stay as they are.
+* **They belong to their tab.** Another tab is shown without them, and they are there again when you come back. They close with the tab, and no tab has them open after a restart.
+* **Keys.** While you type in the tools, most keys are theirs: `Ctrl + F` searches in them, `Ctrl + Plus` and `Ctrl + Minus` change the size of their text, and `F8` and `F10` go on in the debugger. New tab, close tab, next and previous tab, the address bar, the command palette and Settings stay RemBrowse's, and `Ctrl + R` loads the page again.
+* **A script stopped by the debugger** keeps its page still until you let it go on. Loading the page again and closing the tools do that too. When it happens in a tab you don't see, a notice says so and leads there.
+
+They work on web pages. On the start page, in Settings, in a terminal and on an extension's page there is nothing for them to look into, so the row in the menu is grey, and a note says so when you press the keys. Only in a terminal there is no note: `F12` and the tools' other keys go to the program there, and `Ctrl + Shift + C` copies. When a page with the tools open leads to such a place, they say so there, or close with the page.
+
+**With a screen reader** such as TalkBack the tools can't be used yet. The page beside them can be read as always.
+
+**What is kept.** What the tools note for the next time, such as the console's history or your breakpoints, stays on the device, and of a private tab nothing is kept: only how wide the parts of the tools are, and which one you used last. A link you open from the tools of a private tab opens in a private tab. The tools use nothing until you open them, ask the network for nothing of their own, and no other computer can connect to them.
+
 ## 2. Find in page
 
 Press `Ctrl+F` (or **More → Find in page**) to search the page you are on. A bar drops into the top corner of that page, in a split on the page you are searching, and every match is highlighted as you type.
@@ -202,10 +220,11 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link beside** (in the pane beside this page; see [Links that open beside](#links-that-open-beside)), **Open link in split view** (in a pane of its own beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
 * **A video** also has **Picture-in-picture**, where the device can do it; see [Picture-in-picture](#picture-in-picture).
 * **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address** (and **Copy clean link** when the address carries tracking parts), **Find in page** and **Print…**.
+* **Inspect element** is the last row of each of these. It opens the page's [developer tools](#developer-tools) with the element you clicked. On a phone it is there only while the tools are open.
 
 The menu opens where you clicked; select a row, or click anywhere else (or press Esc) to close it. Sites with their own right-click menus, such as Google Docs, keep showing theirs. With text selected, a right-click shows the toolbar for the selection (Copy, Select all and so on) instead. In a page's text fields, right-click does nothing; use `Ctrl+C`, `Ctrl+X` and `Ctrl+V` (the address bar has its own right-click menu). On a touchscreen, long-press a link or picture for the same menu; long-pressing text selects it, as in any Android browser.
 
@@ -322,12 +341,14 @@ The **Split** menu, beside **More** in the toolbar, has buttons for the common l
 | **Stacked** | Two panes, top and bottom |
 | **Grid** | Four panes |
 | **One left, two right** | The current tab full height on the left, two more stacked on the right |
+| **Open links beside** | The split comes with the first link you click; see [Links that open beside](#links-that-open-beside) |
 
 "Another tab" is one of your background tabs if you have any, otherwise a new start page. Tabs hidden in a collapsed group come after the others and, beside an ordinary tab, private ones last. Focus stays on the page you were on.
 
 While a split is open, the **Split** button is filled and the same menu holds its controls:
 
 * **Swap panes** — exchanges the focused pane with the next one. Focus follows your page.
+* **Open links beside** — links you click in the focused pane open in the pane beside it. Ticked while it is on.
 * **Size** — **50 / 50** or **70 / 30** for the first pane. The current size is highlighted and ticked. Offered when there are two panes.
 * **Layout** — **Side by side**, **Stacked**, **Grid** or **One left, two right**, highlighted and ticked when the current arrangement is one of them. Choosing a two-pane layout while three or four pages are on screen keeps the first two and the focused one.
 * **Close this pane** — the focused pane goes and its neighbour takes the room. Its tab stays open in the rail.
@@ -347,6 +368,21 @@ Working in a split:
 * Your layout, its sizes and which tab is where come back the next time RemBrowse starts.
 
 On a phone-sized window there is no rail to drag from, but any layout is shown, and panes can be closed from the menu.
+
+### Links that open beside
+
+Going through a list of results, a feed or a news page? Turn on **Split → Open links beside** (on a phone **More → Split view → Open links beside**, or type `links beside` in the command palette). Each link you click on that page then opens in the pane beside it, one after the other, and the list stays as it is.
+
+* **To see that it is on, and to turn it off**: while the pane is the focused one, the address bar has an icon at its end, an arrow going into a window. Select it, or choose the menu's row again.
+* **Where a link opens**: in the next pane, and from the last pane in the first. Without a split, the first link makes one: on the right, or below your page on a phone held upright.
+* **Back** there returns to the link before. From the first link in a new tab it closes that tab: the pane made for it goes again, or shows what was there before.
+* **A terminal or Settings** in the next pane is passed over for the next page on screen. If there is none, a new tab takes its place there, and the terminal stays open among your tabs. The one you are using keeps its pane, and the link gets a new one.
+* **A private page's links** open beside it in a private tab, and an ordinary page's in an ordinary one. If the pane beside shows the other kind, a new tab takes its place there and the old one stays open.
+* **It belongs to the tab.** It stays on when the tab goes to another page, another pane or another workspace, and after a restart, until you turn it off.
+* **A link that turns out to be a file** is saved as always. If a pane was made for it, that goes again.
+* **What works as always**: `Ctrl+click` and middle click, links to another place on the same page, links the page itself marks as a download, forms, and buttons inside a link.
+
+To open just one link this way, choose **Open link beside** in its [right-click menu](#3-right-click-menus). Nothing needs to be turned on for that.
 
 ### Fullscreen video
 
@@ -369,7 +405,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**, in whichever [workspace](#workspaces) it is;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, open links beside (`links beside`; ticked while it is on), expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, developer tools, pick an element to inspect, page console, network requests, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, change keyboard shortcuts (`customise`), settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -411,11 +447,12 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
+* **Shortcuts** — every command that has a keyboard shortcut, with its keys, which you can change. See [Your own shortcuts](#your-own-shortcuts).
 * **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
-Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/shortcuts`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 
@@ -586,11 +623,13 @@ Some requests are answered without asking: sites may keep their data on the devi
 
 **Settings → Site permissions** lists every site you have answered, with a switch for each decision (Allowed or Blocked), **×** to forget one (the site asks again next time) and **Reset** to forget all of a site's. Blocking the camera or microphone there stops a page that is using it. If Android's notifications are off for RemBrowse, a notice there says so and opens Android's settings.
 
-**Notifications** from sites you allowed appear as Android notifications, with the site's name. Tapping one opens that site's tab (or the page, if it isn't open) and lets the page react, for example Telegram opening the chat. A site can add up to two buttons of its own, such as **Reply** or **Mark as read**, shown when you expand the notification; tapping one also opens the site's tab, tells the page which button it was and takes the notification away. Sites can notify while their tab is open, also in the background, and while RemBrowse is the last app you used; once Android pauses RemBrowse they wait until you come back. Icons from addresses on your own device or home network are not fetched.
+**Notifications** from sites you allowed appear as Android notifications, with the site's name. Tapping one goes to the tab it came from and lets the page react, for example Telegram opening the chat. If no tab has that page any more, another one on the site comes up, and with none the page opens again. A site can add up to two buttons of its own, such as **Reply** or **Mark as read**, shown when you expand the notification; tapping one also opens the site's tab, tells the page which button it was and takes the notification away. Sites can notify while their tab is open, also in the background, and while RemBrowse is the last app you used; once Android pauses RemBrowse they wait until you come back. Icons from addresses on your own device or home network are not fetched.
 
 ---
 
 ## 13. Keyboard shortcuts
+
+These are the standard keys, which this guide names everywhere. You can choose others in Settings: see [Your own shortcuts](#your-own-shortcuts).
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -613,7 +652,11 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `↑` / `↓`, then `Enter` | Choose from the saved passwords listed for a sign-in field (`Esc` closes the list) |
 | `Ctrl + R` or `F5` | Reload / stop |
 | `Alt + ←` / `Alt + →` | Back / forward (a mouse's Forward button goes forward too) |
+| `Alt + Home` | Your home page |
 | `Ctrl + D` | Bookmark this page |
+| `F12` or `Ctrl + Shift + I` | Developer tools, open or closed |
+| `Ctrl + Shift + C` | Pick an element to inspect (`Esc` ends it) |
+| `Ctrl + Shift + J` | The page's console |
 | `Ctrl + ,` | Settings |
 | `Ctrl + H` | History |
 | `Ctrl + J` | Downloads |
@@ -622,7 +665,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 
 These work anywhere in the window, also while you are typing in a web page's text box.
 
-**The list on screen.** Android's Keyboard Shortcuts sheet (`Meta + /` on most keyboards) lists RemBrowse's shortcuts in five groups: Tabs, Navigation, Page, Split view and RemBrowse, and the screenshot overlay's own keys (`Enter`, `P` and `Esc`) in a sixth, **While taking a screenshot**. It also opens from **More → Keyboard shortcuts** (shown when a keyboard is attached) and from **Keyboard shortcuts** in the command palette. While a terminal has the keyboard, it lists the keys that work there, such as `Ctrl + Shift + L` for the address bar (see below).
+**The list on screen.** Android's Keyboard Shortcuts sheet (`Meta + /` on most keyboards) lists RemBrowse's shortcuts in six groups: Tabs, Navigation, Page, Developer tools, Split view and RemBrowse, and the screenshot overlay's own keys (`Enter`, `P` and `Esc`) in a seventh, **While taking a screenshot**. It also opens from **More → Keyboard shortcuts** (shown when a keyboard is attached) and from **Keyboard shortcuts** in the command palette. It names the keys you chose, if you did. While a terminal has the keyboard, it lists the keys that work there, such as `Ctrl + Shift + L` for the address bar (see below), and while the developer tools have it, those that stay RemBrowse's.
 
 **Moving around with the keyboard.** `Tab` and `Shift + Tab` move between the toolbar's buttons, the tabs and group headings in the rail and the tab switcher, the rows in Settings, History and Bookmarks, and the choices in dialogs; `Enter` presses the one with the focus and, held down, opens the menu of a tab, a group's heading or a pinned site on the rail. It is marked with Android's focus ring: two thin lines just inside its edge, the accent colour outside and a contrasting one inside, so it shows on any background. A control with an outline of its own (the **Split** button, the tabs and buttons on the rail, the cards in the tab switcher, the Settings sections, the command palette's rows) gets an accent ring just outside its outline instead, with a small gap, which shows even when the outline is already the accent colour. The ring shows only while you are using the keyboard; touching the screen hides it.
 
@@ -642,3 +685,18 @@ These work anywhere in the window, also while you are typing in a web page's tex
 | `Ctrl + Shift + C` or `Ctrl + Insert` / `Ctrl + Shift + V` or `Shift + Insert` | Copy / paste, always |
 | `Shift + Page Up` / `Shift + Page Down` | Scroll back through earlier output |
 | `Tab` or `→` | Take the suggested command |
+
+### Your own shortcuts
+
+**Settings → Shortcuts**, or **Change keyboard shortcuts** in the command palette, lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them. With a terminal in front they name the keys that work there, and none where there are none.
+
+* **Which keys**: `Ctrl` or `Alt`, with or without `Shift`, and another key; or `F1` to `F12`, alone or with any of those. RemBrowse says why when it can't take what you pressed. Copying, pasting, undoing and selecting everything keep their keys, and Android has `Alt + Tab` and everything with `Meta` for itself. The letter printed on the key counts, whatever language your keyboard is for. Signs go by their names on an American keyboard, which on yours may not be what is printed on the key.
+* **Keys that another command has**: RemBrowse says which. **Move them here** gives them to this one, and the other has to do without them.
+* **No keys** leaves a command without any, so that a website can use them.
+* **Standard keys** brings back what the command came with, and **Bring back all standard keys**, at the end of the page, does so for all of them. That one asks first.
+
+New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more. Where a command has several, RemBrowse names those that will stop working before you confirm.
+
+In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. Programs in the terminal then no longer get them, and some have a use for such keys: Bash undoes with `Ctrl + Shift + Minus`, and `Ctrl + Alt + F` is Emacs's. RemBrowse says so before you confirm. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
+
+Your choices are kept on this device. Sync doesn't carry them to the others.

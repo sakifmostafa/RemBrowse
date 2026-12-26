@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
@@ -98,6 +99,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.HomeScreenResult
@@ -130,9 +132,13 @@ import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
+import com.rembrowser.rembrowse.ui.components.changeShortcutsCommand
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
+import com.rembrowser.rembrowse.ui.components.DevToolsMenuEntry
+import com.rembrowser.rembrowse.ui.components.DevToolsNoticeBar
+import com.rembrowser.rembrowse.ui.components.PaneDevTools
 import com.rembrowser.rembrowse.ui.components.DownloadNoticeBar
 import com.rembrowser.rembrowse.ui.components.FindInPageActions
 import com.rembrowser.rembrowse.ui.components.FindInPageOverlay
@@ -163,6 +169,8 @@ import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
 import com.rembrowser.rembrowse.ui.components.PrintScreen
+import com.rembrowser.rembrowse.ui.components.LINKS_BESIDE_LABEL
+import com.rembrowser.rembrowse.ui.components.LinksBesideIcon
 import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.CaptureRegionLifetime
 import com.rembrowser.rembrowse.ui.components.CaptureRegionMarker
@@ -207,9 +215,12 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.LinkCleaner
+import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
@@ -303,6 +314,12 @@ class BrowserChromeState {
      */
     var swallowNextEnterUp = false
 
+    /**
+     * The presses that BrowserKeys took in the browser's window, and one that closed a popup as it
+     * went down: the rest of them must not reach the page either.
+     */
+    internal val takenKeys = TakenKeys()
+
     /** Opens the Go to address popup, or closes it if it is open. */
     fun toggleGoToAddress() {
         if (showGoToAddress) {
@@ -327,6 +344,20 @@ class BrowserChromeState {
 
     internal var addressFocusRequests by mutableIntStateOf(0)
         private set
+
+    /** The request answered last: the address bar has the keyboard, or couldn't take it. */
+    private var addressFocusAnswered by mutableIntStateOf(0)
+
+    /**
+     * True from the asking until the address bar has the keyboard, a frame later. A terminal that
+     * connects in between must not take it: the address would go to its shell.
+     */
+    internal val isAddressBarAwaitingFocus: Boolean
+        get() = addressFocusAnswered != addressFocusRequests
+
+    internal fun onAddressFocusAnswered() {
+        addressFocusAnswered = addressFocusRequests
+    }
 
     /** The keyboard's way to the page in the focused pane. */
     internal val contentFocus = ContentFocus()
@@ -372,12 +403,18 @@ class BrowserChromeState {
     }
 
     /**
-     * Hands keyboard focus to the page in the focused pane. Used whenever a text field is done
-     * (Enter or Esc in the address bar, closing the tab switcher) so focus always lands
-     * somewhere deliberate instead of on whichever button happens to be first in the window.
+     * Hands keyboard focus to the page in the focused pane, or to its developer tools if they had it
+     * last. Used whenever a text field is done (Enter or Esc in the address bar, closing the tab
+     * switcher) so focus always lands somewhere deliberate instead of on whichever button happens to
+     * be first in the window.
      */
     fun focusContent() {
         contentFocus.request()
+    }
+
+    /** As [focusContent], but to the page in any case: an address was sent, or a search in it is over. */
+    fun focusPage() {
+        contentFocus.request(forDevTools = false)
     }
 
     /**
@@ -442,6 +479,10 @@ fun RemBrowseScreen(
     savedPasswordsViewModel: SavedPasswordsViewModel? = null,
     /** Pages saved to read later; null leaves them out. */
     readingListViewModel: ReadingListViewModel? = null,
+    /** The developer tools of the pages; null leaves them out. */
+    devToolsViewModel: DevToolsViewModel? = null,
+    /** The developer tools open for a tab. */
+    devToolsViewport: @Composable (tabId: String, modifier: Modifier) -> Unit = { _, _ -> },
     /** Pages on the Home screen; null leaves them out. */
     homeScreen: HomeScreenShortcuts? = null,
     /**
@@ -488,6 +529,7 @@ fun RemBrowseScreen(
         if (chrome.addressFocusRequests > 0) {
             withFrameNanos { }
             runCatching { chrome.addressBarFocusRequester.requestFocus() }
+            chrome.onAddressFocusAnswered()
         }
     }
 
@@ -515,6 +557,28 @@ fun RemBrowseScreen(
     val pageBackOn = !chrome.showTabSwitcher && browserState.canNavigateBack(browserState.activeTab)
     BackHandler(enabled = pageBackOn) {
         browserViewModel.goBack(pageFirst = true)
+    }
+    val devTools = remember(browserViewModel, devToolsViewModel, chrome) {
+        devToolsViewModel?.let { DevToolsCommands(browserViewModel, it, chrome) }
+    }
+    val devToolsOpen = devToolsViewModel?.open?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val devToolsShares = devToolsViewModel?.shares?.collectAsStateWithLifecycle()?.value ?: DevToolsShares()
+    val devToolsNotice = devToolsViewModel?.notice?.collectAsStateWithLifecycle()?.value
+    val paneDevTools = remember(devTools, devToolsOpen, devToolsShares, devToolsViewport) {
+        devTools?.let {
+            PaneDevTools(devToolsOpen, devToolsShares, it) { tabId, modifier ->
+                Box(modifier = modifier) {
+                    devToolsViewport(tabId, Modifier.matchParentSize())
+                    CaptureRegionMarker(chrome.screenCapture, CaptureRegions.devTools(tabId))
+                }
+            }
+        }
+    }
+    // Before the page's: a menu open in them closes first. Then, where a finger is all there is to work
+    // them, the tools do; with a mouse Back is the page's, as in every browser.
+    val devToolsBackOn = !chrome.showTabSwitcher && browserState.activeTabId in devToolsOpen
+    BackHandler(enabled = devToolsBackOn) {
+        devTools?.goBack(closesThem = !backAtRootStays) { if (pageBackOn) browserViewModel.goBack(pageFirst = true) }
     }
     val closeTabSwitcher = {
         chrome.showTabSwitcher = false
@@ -594,6 +658,10 @@ fun RemBrowseScreen(
             is TerminalTarget.SavedHost -> terminalState?.hosts?.firstOrNull { it.id == target.hostId }?.let { "ssh ${it.address}" } ?: "Terminal"
         }
     }
+    // One that asks for a server, a password or an answer leaves the keyboard to its fields and buttons
+    val terminalInFront = browserState.activeTab?.takeIf { it.isTerminal }?.let { tab ->
+        key(tab.id) { terminalViewModel?.session(tab.id)?.status?.collectAsStateWithLifecycle()?.value?.hearsKeys }
+    } == true
     val syncState = syncViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     val syncNotice = syncViewModel?.notice?.collectAsStateWithLifecycle()?.value
     val syncActions = remember(syncViewModel) {
@@ -708,7 +776,7 @@ fun RemBrowseScreen(
             onClose = {
                 browserViewModel.closeFindInPage()
                 // Back to the page that was being searched
-                chrome.focusContent()
+                chrome.focusPage()
             }
         )
     }
@@ -973,6 +1041,24 @@ fun RemBrowseScreen(
         if (!chrome.isOverPanes && browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
+    // The on-screen keyboard was for a page that is out of sight now. It would cover half of the one
+    // that came in its place, with nothing to type into; a field there that wants it brings it back.
+    // An address being typed keeps it, or what is looked for in the tab switcher, and a terminal has a
+    // use for it. From one pane of a split to the other it stays as well: the page would move under
+    // the finger that taps its field. Once a pane is out of sight, closed or behind the other one's
+    // fullscreen, it goes as well, unless a field in what is left has it.
+    val tabsInSight = browserState.fullscreenTabId?.let(::listOf) ?: browserState.layout.tabIds
+    val tabsLastInSight = remember { arrayOf(tabsInSight) }
+    LaunchedEffect(browserState.activeTabId, tabsInSight) {
+        val before = tabsLastInSight[0]
+        tabsLastInSight[0] = tabsInSight
+        val cameIntoSight = browserState.activeTabId !in before
+        val wasForAnotherPane = !tabsInSight.containsAll(before) && !composeView.isTypedInto
+        val isBeingTypedElsewhere = browserState.isAddressBarFocused || chrome.showTabSwitcher && chrome.isTabSearchFocused
+        val isForWhatWasThere = !isBeingTypedElsewhere && browserState.activeTab?.isTerminal != true
+        if ((cameIntoSight || wasForAnotherPane) && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
+    }
+
     // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
     // well. With a start page in a narrow window that is the address bar, the window's first control.
     fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isNewTabPage == false)
@@ -986,6 +1072,7 @@ fun RemBrowseScreen(
         if (pageIsLeftOut && chrome.contentFocus.isNowhere) chrome.contentFocus.fallBack()
     }
 
+    CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1029,6 +1116,10 @@ fun RemBrowseScreen(
             railShown = showRail
             railBesidePage = besidePage
         }
+        // By the window's own size: this box gets lower with the on-screen keyboard, wider than high on
+        // a phone held upright
+        val upright = screenSizeDp().run { height > width }
+        SideEffect { browserViewModel.opensPanesBelow = compact && upright }
         // The rail is only ever over the page on a window narrower than 840dp that shows it
         LaunchedEffect(showRail, besidePage) {
             if (!showRail || besidePage) chrome.closeTabRailOverlay()
@@ -1168,6 +1259,7 @@ fun RemBrowseScreen(
                         onSubmitAddressBar = {
                             chrome.showTabSwitcher = false
                             browserViewModel.submitAddressBar()
+                            chrome.focusPage()
                         },
                         onLeaveAddressBar = chrome::focusContent,
                         onBack = { browserViewModel.goBack() },
@@ -1187,6 +1279,7 @@ fun RemBrowseScreen(
                         onSwapPanes = browserViewModel::swapFocusedPane,
                         onSetSplitPreset = browserViewModel::setSplitPreset,
                         onClosePane = { browserViewModel.closePane() },
+                        onToggleLinksBeside = { browserViewModel.toggleLinksBeside() },
                         onNewTab = openNewTab,
                         onCloseActiveTab = closeActiveTab,
                         onOpenTabSwitcher = { chrome.showTabSwitcher = !chrome.showTabSwitcher },
@@ -1217,10 +1310,18 @@ fun RemBrowseScreen(
                         onToggleReader = browserViewModel::toggleReader,
                         inReadingList = readingListEntry != null,
                         onToggleReadingList = toggleReadingList,
+                        devTools = devTools?.let { tools ->
+                            DevToolsMenuEntry(
+                                isOpen = browserState.activeTabId in devToolsOpen,
+                                canInspect = { browserState.activeTabId?.let { devToolsViewModel?.canInspect(it) } == true },
+                                onToggle = tools::toggle
+                            )
+                        },
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
                             browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                            chrome.focusPage()
                             closeTabSwitcher()
                         },
                         onSelectTab = { tabId ->
@@ -1241,6 +1342,7 @@ fun RemBrowseScreen(
                             dragState = tabDrag,
                             onReloadPane = browserViewModel::reloadOrStop,
                             contentFocus = chrome.contentFocus,
+                            devTools = paneDevTools,
                             onFocusWebContent = onFocusWebContent,
                             internalPage = { tab, pageModifier ->
                                 if (tab.isTerminal && terminalViewModel != null) {
@@ -1248,7 +1350,8 @@ fun RemBrowseScreen(
                                         tab = tab,
                                         terminal = terminalViewModel,
                                         isInFront = browserState.activeTabId == tab.id && !chrome.isOverPanes,
-                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused && !chrome.isOverPanes,
+                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused &&
+                                            !chrome.isAddressBarAwaitingFocus && !chrome.isOverPanes,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
                                         modifier = pageModifier,
@@ -1354,11 +1457,15 @@ fun RemBrowseScreen(
                                             }
                                             if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
                                             if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
+                                            if (action == PageMenuAction.INSPECT_ELEMENT) devTools?.inspectPressedElement(menu.tabId)
                                         }
                                         browserViewModel.onPageMenuAction(action)
                                     },
                                     onDismiss = browserViewModel::dismissPageMenu,
-                                    canShrinkVideo = onShrinkVideo != null
+                                    canShrinkVideo = onShrinkVideo != null,
+                                    canInspect = {
+                                        devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.canInspect(tab.id)
+                                    }
                                 )
                             }
                         )
@@ -1446,6 +1553,14 @@ fun RemBrowseScreen(
                     }
                 )
                 VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
+                // That a script has stopped is said until its tools are seen, or gone
+                val isSeen = devToolsNotice?.tabId?.let { it !in devToolsOpen || (!fullscreen && it in browserState.paneTabIds) } == true
+                LaunchedEffect(devToolsNotice, isSeen) { if (isSeen) devToolsNotice?.let { devToolsViewModel?.dismiss(it) } }
+                DevToolsNoticeBar(
+                    notice = devToolsNotice?.takeUnless { isSeen },
+                    onShow = { tabId -> devTools?.goTo(tabId) },
+                    onDismiss = { devToolsNotice?.let { devToolsViewModel?.dismiss(it) } }
+                )
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)
                 ReaderFailureBar(failure = readerFailure, onDismiss = browserViewModel::dismissReaderFailure)
@@ -1503,6 +1618,7 @@ fun RemBrowseScreen(
                 )
             }
         }
+    }
     }
 
     // Over everything else in the window, the chrome included
@@ -1565,7 +1681,7 @@ fun RemBrowseScreen(
     // other handler's enabled condition is in anotherBackHandlerOn: a new handler belongs there too.
     KeyboardFirstBackHandler(
         keyboardUp = keyboardUp,
-        anotherBackHandlerOn = backAtRootStays || pageBackOn || chrome.showTabSwitcher || fullscreen ||
+        anotherBackHandlerOn = backAtRootStays || pageBackOn || devToolsBackOn || chrome.showTabSwitcher || fullscreen ||
             findBarBackOn || terminalTouchSelectionOn || chrome.tabRailOverlayOpen || screenCapture.isSelecting
     )
 
@@ -1580,11 +1696,11 @@ fun RemBrowseScreen(
         return listOfNotNull(
             // Neither is offered by Go to address: one would drop what was typed there, the other
             // would only open it again
-            PaletteCommand("search", "Search the web", Icons.Outlined.Search, "Ctrl+L", inGoToAddress = false) {
+            PaletteCommand("search", "Search the web", Icons.Outlined.Search, BrowserShortcut.FOCUS_ADDRESS_BAR, inGoToAddress = false) {
                 chrome.focusAddressBar()
             },
             PaletteCommand(
-                "go_to_address", "Go to address…", Icons.Outlined.Language, "Ctrl+G",
+                "go_to_address", "Go to address…", Icons.Outlined.Language, BrowserShortcut.GO_TO_ADDRESS,
                 keywords = listOf("url"), inGoToAddress = false
             ) {
                 chrome.toggleGoToAddress()
@@ -1597,10 +1713,18 @@ fun RemBrowseScreen(
                 id = "split_view",
                 label = if (isSplit) "Exit split view" else "Split view",
                 icon = Icons.AutoMirrored.Outlined.ViewSidebar,
-                shortcut = "Ctrl+\\",
+                shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW,
                 promotable = false,
                 action = toggleSplitView
             ),
+            browserState.activeTab?.takeUnless { it.isInternalPage }?.let { tab ->
+                PaletteCommand(
+                    "links_beside", LINKS_BESIDE_LABEL, LinksBesideIcon,
+                    promotedBy = listOf("links beside"), isOn = tab.opensLinksBeside
+                ) {
+                    browserViewModel.toggleLinksBeside()
+                }
+            },
             // Only with the rail on screen: a phone-sized window has none
             if (railShown) {
                 PaletteCommand(
@@ -1614,24 +1738,24 @@ fun RemBrowseScreen(
             } else {
                 null
             },
-            PaletteCommand("new_tab", "New tab", Icons.Outlined.Add, "Ctrl+T", action = openNewTab),
+            PaletteCommand("new_tab", "New tab", Icons.Outlined.Add, BrowserShortcut.NEW_TAB, action = openNewTab),
             PaletteCommand(
-                "new_private_tab", "New private tab", PrivateTabIcon, "Ctrl+Shift+N",
+                "new_private_tab", "New private tab", PrivateTabIcon, BrowserShortcut.NEW_PRIVATE_TAB,
                 keywords = listOf("incognito"), action = openNewPrivateTab
             ),
             reopenClosedTab?.let {
                 PaletteCommand(
-                    "reopen_closed_tab", "Reopen closed tab", Icons.AutoMirrored.Outlined.Undo, "Alt+Shift+T",
+                    "reopen_closed_tab", "Reopen closed tab", Icons.AutoMirrored.Outlined.Undo, BrowserShortcut.REOPEN_CLOSED_TAB,
                     keywords = listOf("undo", "restore"), promotable = false, action = it
                 )
             },
             PaletteCommand(
-                "new_terminal", "New terminal", Icons.Outlined.Terminal, "Ctrl+Shift+T",
+                "new_terminal", "New terminal", Icons.Outlined.Terminal, BrowserShortcut.NEW_TERMINAL,
                 keywords = listOf("terminal", "ssh", "shell", "console")
             ) {
                 openTerminal(TerminalTarget.Picker)
             },
-            PaletteCommand("close_tab", "Close tab", Icons.Outlined.Close, "Ctrl+W", promotable = false, action = closeActiveTab),
+            PaletteCommand("close_tab", "Close tab", Icons.Outlined.Close, BrowserShortcut.CLOSE_TAB, promotable = false, action = closeActiveTab),
             PaletteCommand("bookmarks", "Bookmarks", Icons.Outlined.StarBorder, keywords = listOf("favourites", "favorites")) {
                 chrome.showBookmarks = true
             },
@@ -1651,8 +1775,8 @@ fun RemBrowseScreen(
                     action = toggle
                 )
             },
-            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
-            PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
+            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, BrowserShortcut.FIND_IN_PAGE, action = openFindInPage),
+            PaletteCommand("print", "Print…", Icons.Outlined.Print, BrowserShortcut.PRINT, keywords = listOf("pdf"), action = printPage),
             translatePage?.takeIf { translateUnavailable == null }?.let { translate ->
                 PaletteCommand("translate", "Translate page…", Icons.Outlined.Translate, keywords = listOf("language"), promotable = false, action = translate)
             },
@@ -1660,7 +1784,7 @@ fun RemBrowseScreen(
                 "reader",
                 if (browserState.activeTab?.showsReader == true) "Close reader view" else "Reader view",
                 Icons.AutoMirrored.Outlined.ChromeReaderMode,
-                "Ctrl+Alt+R",
+                BrowserShortcut.READER_VIEW,
                 keywords = listOf("article"),
                 action = browserViewModel::toggleReader
             ).takeIf { browserState.activeTab?.let { it.isWebPage && it.reader != ReaderState.NONE } == true },
@@ -1680,7 +1804,7 @@ fun RemBrowseScreen(
                 PaletteCommand("other_devices", "Tabs on other devices", Icons.Outlined.Sync, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = show)
             },
             PaletteCommand(
-                "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, "Ctrl+Alt+S",
+                "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, BrowserShortcut.SCREENSHOT,
                 keywords = listOf("screenshot", "capture", "snip"), action = takeScreenshot
             ),
             // Only for a web page in the focused pane, straight to the clipboard without the overlay
@@ -1692,8 +1816,14 @@ fun RemBrowseScreen(
                     chrome.screenCapture.captureWholePage(tab.id)
                 }
             },
-            PaletteCommand("history", "History", Icons.Outlined.History, "Ctrl+H", keywords = listOf("recent"), action = openHistory),
-            PaletteCommand("downloads", "Downloads", Icons.Outlined.FileDownload, "Ctrl+J", keywords = listOf("files"), action = openDownloads),
+            PaletteCommand(
+                "history", "History", Icons.Outlined.History, BrowserShortcut.OPEN_HISTORY,
+                keywords = listOf("recent"), action = openHistory
+            ),
+            PaletteCommand(
+                "downloads", "Downloads", Icons.Outlined.FileDownload, BrowserShortcut.OPEN_DOWNLOADS,
+                keywords = listOf("files"), action = openDownloads
+            ),
             PaletteCommand("extensions", "Extensions", Icons.Outlined.Extension, keywords = listOf("addons"), action = openExtensions),
             PaletteCommand("site_permissions", "Site permissions", Icons.Outlined.Tune, action = openSitePermissions),
             if (passwordSettings != null) {
@@ -1713,10 +1843,14 @@ fun RemBrowseScreen(
             } else {
                 null
             },
-            PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
+            changeShortcutsCommand { openSettings(SettingsSection.SHORTCUTS) }.takeIf { hasKeyboard },
+            PaletteCommand(
+                "settings", "Open settings", Icons.Outlined.Settings, BrowserShortcut.OPEN_SETTINGS,
+                keywords = listOf("preferences", "options")
+            ) {
                 openSettings(null)
             }
-        ) + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
+        ) + devTools?.let(::devToolsCommands).orEmpty() + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
             interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
@@ -1725,7 +1859,7 @@ fun RemBrowseScreen(
         }
     }
 
-    if (chrome.showCommandPalette) {
+    if (chrome.showCommandPalette) CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
         CommandPalette(
             commands = paletteCommands(),
             tabs = browserState.tabs,
@@ -1734,6 +1868,7 @@ fun RemBrowseScreen(
             otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                chrome.focusPage()
                 closeTabSwitcher()
             },
             onSelectTab = { tabId ->
@@ -1745,7 +1880,7 @@ fun RemBrowseScreen(
         )
     }
 
-    if (chrome.showGoToAddress) {
+    if (chrome.showGoToAddress) CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
         val tab = browserState.activeTab
         // The window's own width (a freeform window included), without the system bars up to
         // Android 14 (see screenSizeDp)
@@ -1760,6 +1895,7 @@ fun RemBrowseScreen(
             otherWorkspaces = browserState.otherWorkspaceNames,
             onNavigate = { input ->
                 browserViewModel.navigatePane(browserState.activePaneIndex, input)
+                chrome.focusPage()
                 closeTabSwitcher()
             },
             onNavigateInNewTab = { input ->
@@ -1772,7 +1908,7 @@ fun RemBrowseScreen(
                 browserViewModel.selectTab(tabId)
                 closeTabSwitcher()
             },
-            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onKeyTaken = chrome.takenKeys::take,
             onDismiss = chrome::closeGoToAddress
         )
     }
@@ -2049,6 +2185,10 @@ internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> Browse
 @Composable
 private fun contentInsets(): WindowInsets =
     WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
+
+/** Whether what has the keyboard in this window takes text: a field of RemBrowse's or of a page, or a terminal. */
+private val View.isTypedInto: Boolean
+    get() = context.getSystemService(InputMethodManager::class.java)?.isAcceptingText == true
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
 internal fun View.hideSoftKeyboard() {

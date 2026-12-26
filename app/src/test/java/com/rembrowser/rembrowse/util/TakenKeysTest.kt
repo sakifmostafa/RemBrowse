@@ -22,6 +22,7 @@ class TakenKeysTest {
         assertTrue(down(s, repeat = 1))
         assertTrue(down(s, repeat = 30))
         assertTrue("Its release", up(s))
+        assertFalse("Only the one", up(s))
 
         // Typing S in a page afterwards: its key-up reaches the page
         assertFalse(down(s))

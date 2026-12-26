@@ -1,0 +1,269 @@
+Only pages from the web: not those of extensions, RemBrowse or the engine
+
+diff --git a/chrome/devtools/modules/devtools/client/application/initializer.js b/chrome/devtools/modules/devtools/client/application/initializer.js
+--- a/chrome/devtools/modules/devtools/client/application/initializer.js
++++ b/chrome/devtools/modules/devtools/client/application/initializer.js
+@@ -81,6 +81,25 @@ window.Application = {
+       "devtools/preview/speculative-loads.ftl",
+     ]);
+ 
++    // RemBrowse: the server doesn't list the workers of the whole browser. Those of this page's site
++    // that run are known as targets
++    const { targetCommand } = commands;
++    this.runningWorkers = new Set();
++    this.workerWatch = {
++      types: [targetCommand.TYPES.SERVICE_WORKER],
++      onAvailable: ({ targetFront }) => {
++        this.runningWorkers.add(targetFront);
++        return this.safeUpdateWorkers();
++      },
++      onDestroyed: ({ targetFront }) => {
++        this.runningWorkers.delete(targetFront);
++        this.safeUpdateWorkers();
++      },
++    };
++    targetCommand.listenForServiceWorkers = true;
++    await targetCommand.startListening();
++    await targetCommand.watchTargets(this.workerWatch);
++
+     await this.updateWorkers();
+     this.workersListener = new WorkersListener(this.client.mainRoot);
+     this.workersListener.addListener(this.safeUpdateWorkers);
+@@ -132,7 +151,9 @@ window.Application = {
+ 
+   async updateWorkers() {
+     const registrationsWithWorkers =
+-      await this.client.mainRoot.listAllServiceWorkers();
++      await this.client.mainRoot.listAllServiceWorkers([
++        ...this.runningWorkers,
++      ]);
+     this.actions.updateWorkers(registrationsWithWorkers);
+   },
+ 
+@@ -221,6 +242,7 @@ window.Application = {
+     this.store.dispatch(START_IGNORE_ACTION);
+ 
+     this.workersListener.removeListener();
++    this._commands.targetCommand.unwatchTargets(this.workerWatch);
+ 
+     this._commands.resourceCommand.unwatchResources(this._watchedResources, {
+       onAvailable: this.onResourcesAvailable,
+diff --git a/chrome/devtools/modules/devtools/client/debugger/src/components/PrimaryPanes/SourcesTree.js b/chrome/devtools/modules/devtools/client/debugger/src/components/PrimaryPanes/SourcesTree.js
+--- a/chrome/devtools/modules/devtools/client/debugger/src/components/PrimaryPanes/SourcesTree.js
++++ b/chrome/devtools/modules/devtools/client/debugger/src/components/PrimaryPanes/SourcesTree.js
+@@ -375,13 +375,6 @@ class SourcesTree extends _react.Component {
+       label: L10N.getStr("settings.hideIgnoredSources.label"),
+       tooltip: L10N.getStr("settings.hideIgnoredSources.tooltip"),
+       onClick: () => this.props.setHideOrShowIgnoredSources(!_prefs.prefs.hideIgnoredSources)
+-    }), _react.default.createElement(MenuItem, {
+-      key: "debugger-settings-menu-item-show-content-scripts",
+-      className: "menu-item debugger-settings-menu-item-show-content-scripts",
+-      checked: _prefs.prefs.showContentScripts,
+-      label: L10N.getStr("sources-settings.showContentScripts.label"),
+-      tooltip: L10N.getStr("sources-settings.showContentScripts.tooltip"),
+-      onClick: () => this.props.setShowContentScripts(!_prefs.prefs.showContentScripts)
+     }));
+   }
+ 
+diff --git a/chrome/devtools/modules/devtools/server/actors/target-configuration.js b/chrome/devtools/modules/devtools/server/actors/target-configuration.js
+--- a/chrome/devtools/modules/devtools/server/actors/target-configuration.js
++++ b/chrome/devtools/modules/devtools/server/actors/target-configuration.js
+@@ -170,7 +170,11 @@ class TargetConfigurationActor extends Actor {
+       !isBrowsingContextPartOfContext(
+         browsingContext,
+         this.watcherActor.sessionContext,
+-        { acceptNoWindowGlobal: true, forceAcceptTopLevelTarget: true }
++        {
++          acceptAnyPage: true,
++          acceptNoWindowGlobal: true,
++          forceAcceptTopLevelTarget: true,
++        }
+       )
+     ) {
+       return;
+diff --git a/chrome/devtools/modules/devtools/server/actors/watcher/browsing-context-helpers.sys.mjs b/chrome/devtools/modules/devtools/server/actors/watcher/browsing-context-helpers.sys.mjs
+--- a/chrome/devtools/modules/devtools/server/actors/watcher/browsing-context-helpers.sys.mjs
++++ b/chrome/devtools/modules/devtools/server/actors/watcher/browsing-context-helpers.sys.mjs
+@@ -68,6 +68,8 @@ export function getAddonIdForWindowGlobal(windowGlobal) {
+  *        is disabled. In case of client side target switching, the top browsing context
+  *        is debugged via a target actor that is being instantiated manually by the frontend.
+  *        And this target actor isn't created, nor managed by the watcher actor.
++ * @param {boolean} options.acceptAnyPage
++ *        RemBrowse: accept a tab whatever page it shows, for what is about the tab and not the page.
+  * @param {boolean} options.acceptUncommitedInitialDocument
+  *        By default, we ignore initial about:blank documents/WindowGlobals.
+  *        But some code cares about all the WindowGlobals, this flag allows to also accept them.
+@@ -94,6 +96,7 @@ export function isBrowsingContextPartOfContext(
+   options = {}
+ ) {
+   let {
++    acceptAnyPage = false,
+     forceAcceptTopLevelTarget = false,
+     acceptNoWindowGlobal = false,
+     windowGlobal,
+@@ -170,6 +173,10 @@ export function isBrowsingContextPartOfContext(
+       return false;
+     }
+ 
++    if (windowGlobal && !acceptAnyPage && !isPageFromTheWeb(windowGlobal)) {
++      return false;
++    }
++
+     // For client-side target switching, only mention the "remote frames".
+     // i.e. the frames which are in a distinct process compared to their parent document
+     // If there is no parent, this is most likely the top level document which we want to ignore.
+@@ -205,6 +212,35 @@ export function isBrowsingContextPartOfContext(
+   throw new Error("Unsupported session context type: " + sessionContext.type);
+ }
+ 
++/**
++ * RemBrowse: whether a document comes from the web. No other may be inspected in a tab, as the
++ * pages of RemBrowse, of extensions and of the engine can do more than a page from the web.
++ *
++ * @param {WindowGlobalParent|WindowGlobalChild|null} windowGlobal
++ * @returns {boolean}
++ */
++export function isPageFromTheWeb(windowGlobal) {
++  return isPrincipalFromTheWeb(
++    windowGlobal?.documentPrincipal ??
++      windowGlobal?.browsingContext.window?.document.nodePrincipal
++  );
++}
++
++/**
++ * @param {nsIPrincipal|undefined} principal
++ * @returns {boolean}
++ */
++export function isPrincipalFromTheWeb(principal) {
++  // A sandboxed frame or a data: address belongs to whoever put it there
++  if (principal?.isNullPrincipal) {
++    principal = principal.precursorPrincipal;
++  }
++  return (
++    !!principal?.isContentPrincipal &&
++    (principal.schemeIs("https") || principal.schemeIs("http"))
++  );
++}
++
+ /**
+  * Return true for popups to debug when debugging a browser-element.
+  *
+@@ -437,6 +473,9 @@ export function getAllBrowsingContextsForContext(
+     // it would only be returned if sessionContext.isServerSideTargetSwitching is enabled.
+     isBrowsingContextPartOfContext(bc, sessionContext, {
+       forceAcceptTopLevelTarget: true,
++      // The callers mark the tab as inspected, and take the mark off again: the page may have
++      // changed in between
++      acceptAnyPage: onlyTopLevelBrowsingContext,
+     })
+   );
+ }
+diff --git a/chrome/devtools/modules/devtools/server/actors/watcher/session-context.js b/chrome/devtools/modules/devtools/server/actors/watcher/session-context.js
+--- a/chrome/devtools/modules/devtools/server/actors/watcher/session-context.js
++++ b/chrome/devtools/modules/devtools/server/actors/watcher/session-context.js
+@@ -86,9 +86,17 @@ function createBrowserSessionContext({
+  */
+ function createBrowserElementSessionContext(browserElement, config) {
+   const type = SESSION_TYPES.BROWSER_ELEMENT;
++  const { privateBrowsingId, userContextId, geckoViewSessionContextId } =
++    browserElement.browsingContext.originAttributes;
+   return {
+     type,
+     browserId: browserElement.browserId,
++    // RemBrowse: a private tab has service workers of its own, see target-watchers/worker.sys.mjs
++    originAttributes: {
++      privateBrowsingId,
++      userContextId,
++      geckoViewSessionContextId,
++    },
+     // Nowaday, it should always be enabled except for WebExtension special
+     // codepath and some tests.
+     isServerTargetSwitchingEnabled: config.isServerTargetSwitchingEnabled,
+@@ -165,10 +173,8 @@ function getWatcherSupportedTargets(type) {
+     // Bug 1607778 - Shared workers aren't yet exposed in tab toolboxes
+     [Targets.TYPES.SHARED_WORKER]: type == SESSION_TYPES.ALL,
+ 
+-    // Content scripts may only be exposed to tab and browser toolboxes
+-    // (and not the extension toolboxes)
+-    [Targets.TYPES.CONTENT_SCRIPT]:
+-      type == SESSION_TYPES.BROWSER_ELEMENT || type == SESSION_TYPES.ALL,
++    // RemBrowse: content scripts are extensions' and RemBrowse's own code, not the page's
++    [Targets.TYPES.CONTENT_SCRIPT]: type == SESSION_TYPES.ALL,
+   };
+ }
+ 
+diff --git a/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs b/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
+--- a/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
++++ b/chrome/devtools/modules/devtools/server/connectors/js-process-actor/target-watchers/worker.sys.mjs
+@@ -6,6 +6,14 @@ import { ContentProcessWatcherRegistry } from "resource://devtools/server/connec
+ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
+ 
+ const lazy = {};
++ChromeUtils.defineESModuleGetters(
++  lazy,
++  {
++    isPrincipalFromTheWeb:
++      "resource://devtools/server/actors/watcher/browsing-context-helpers.sys.mjs",
++  },
++  { global: "contextual" }
++);
+ XPCOMUtils.defineLazyServiceGetter(
+   lazy,
+   "wdm",
+@@ -361,6 +369,12 @@ export class WorkerTargetWatcherClass {
+       );
+     }
+ 
++    // RemBrowse: an extension can put a frame of its own into a page, and its workers run as the
++    // extension, like the frame
++    if (!lazy.isPrincipalFromTheWeb(dbg.principal)) {
++      return false;
++    }
++
+     if (dbg.type === TYPE_DEDICATED) {
+       // Assume that all dedicated workers executes in the same process as the debugged document.
+       const browsingContext = BrowsingContext.getCurrentTopByBrowserId(
+@@ -391,6 +405,15 @@ export class WorkerTargetWatcherClass {
+         return false;
+       }
+ 
++      // RemBrowse: those of private tabs are not for the tools of an ordinary one, and the other
++      // way round
++      const { originAttributes } = sessionData.sessionContext;
++      for (const name in originAttributes) {
++        if (dbg.principal.originAttributes[name] !== originAttributes[name]) {
++          return false;
++        }
++      }
++
+       const workerHost = dbg.principal.hostPort;
+       return workerHost == sessionData["browser-element-host"][0];
+     }
+diff --git a/chrome/devtools/modules/devtools/shared/network-observer/NetworkUtils.sys.mjs b/chrome/devtools/modules/devtools/shared/network-observer/NetworkUtils.sys.mjs
+--- a/chrome/devtools/modules/devtools/shared/network-observer/NetworkUtils.sys.mjs
++++ b/chrome/devtools/modules/devtools/shared/network-observer/NetworkUtils.sys.mjs
+@@ -11,6 +11,9 @@ ChromeUtils.defineESModuleGetters(
+       "resource://devtools/shared/network-observer/NetworkHelper.sys.mjs",
+     NetworkTimings:
+       "resource://devtools/shared/network-observer/NetworkTimings.sys.mjs",
++
++    isPrincipalFromTheWeb:
++      "resource://devtools/server/actors/watcher/browsing-context-helpers.sys.mjs",
+   },
+   { global: "contextual" }
+ );
+@@ -583,7 +586,13 @@ function matchRequest(channel, filters) {
+         browsingContext = topFrame?.browsingContext;
+       }
+ 
+-      return browsingContext?.browserId == filters.sessionContext.browserId;
++      // RemBrowse: not what an extension's page or content script asks for. A tab's own page has
++      // no loading principal, it isn't loaded by any document.
++      const { loadingPrincipal } = channel.loadInfo;
++      return (
++        browsingContext?.browserId == filters.sessionContext.browserId &&
++        (!loadingPrincipal || lazy.isPrincipalFromTheWeb(loadingPrincipal))
++      );
+     }
+     if (type == "webextension") {
+       return (

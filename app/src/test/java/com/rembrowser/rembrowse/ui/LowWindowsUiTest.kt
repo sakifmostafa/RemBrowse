@@ -5,10 +5,14 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
@@ -41,6 +46,7 @@ import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.data.FakePasswordKey
 import com.rembrowser.rembrowse.data.PasswordFiles
 import com.rembrowser.rembrowse.data.PasswordStore
+import com.rembrowser.rembrowse.engine.DevToolsState
 import com.rembrowser.rembrowse.engine.EngineFetch
 import com.rembrowser.rembrowse.engine.LoginField
 import com.rembrowser.rembrowse.engine.iconImageLoader
@@ -57,6 +63,7 @@ import com.rembrowser.rembrowse.model.DateTimeRequest
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DownloadedLanguage
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
+import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
@@ -77,9 +84,13 @@ import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.ChooseKeysDialog
 import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
 import com.rembrowser.rembrowse.ui.components.CommandPalette
+import com.rembrowser.rembrowse.ui.components.ConnectKeyboardDialog
 import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
+import com.rembrowser.rembrowse.ui.components.DevToolsPane
+import com.rembrowser.rembrowse.ui.components.DevToolsPickingBar
 import com.rembrowser.rembrowse.ui.components.DownloadPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionInstallPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionsPanel
@@ -90,6 +101,9 @@ import com.rembrowser.rembrowse.ui.components.HistoryActions
 import com.rembrowser.rembrowse.ui.components.HistoryPanel
 import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
 import com.rembrowser.rembrowse.ui.components.PagePasswordActions
+import com.rembrowser.rembrowse.ui.components.PaneDevTools
+import com.rembrowser.rembrowse.ui.components.PaneDevToolsActions
+import com.rembrowser.rembrowse.ui.components.PaneKeyboard
 import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.PasswordOfferOverlay
@@ -103,6 +117,7 @@ import com.rembrowser.rembrowse.ui.components.ReadingListSection
 import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SearchEngineDialog
 import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
+import com.rembrowser.rembrowse.ui.components.StandardKeysDialog
 import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncSettingsSection
 import com.rembrowser.rembrowse.ui.components.TabGroupEdit
@@ -115,6 +130,8 @@ import com.rembrowser.rembrowse.ui.components.TranslationSettingsSection
 import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
 import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.keys
 import com.rembrowser.rembrowse.viewmodel.DownloadedLanguages
 import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
 import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
@@ -245,6 +262,17 @@ class LowWindowsUiTest {
         composeRule.onNode(button and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    /** Presses Ctrl with a key in the window in front, on the way to the keyboard app. */
+    private fun pressKeys(text: String) {
+        composeRule.runOnUiThread {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                WindowInspector.getGlobalWindowViews().last()
+                    .dispatchKeyEventPreIme(KeyEvent(0, 0, action, keys(text).keyCode, 0, KeyEvent.META_CTRL_ON))
+            }
+        }
+        front.settle()
+    }
+
     /** For design review: with room for all of it, at the sizes at either end and at 100%, there also on a phone. */
     @Test
     fun inPictures() {
@@ -336,6 +364,23 @@ class LowWindowsUiTest {
             ),
             findBarOpen = findBarOpen,
             onAnswer = { _, _ -> }
+        )
+    }
+
+    /** What there is to say in the developer tools' place, below a page that has shared its pane with them. */
+    private fun developerTools(state: DevToolsState) = overPage {
+        val actions = object : PaneDevToolsActions {
+            override fun isOpen(tabId: String) = true
+            override fun stopPicking(tabId: String) = Unit
+            override fun tryAgain(tabId: String) = Unit
+            override fun close(tabId: String) = Unit
+            override fun resize(isBeside: Boolean, share: Float) = Unit
+            override fun keepSize() = Unit
+            override fun resetSize(isBeside: Boolean) = Unit
+        }
+        DevToolsPane(
+            "t", state, PaneDevTools(mapOf("t" to state), DevToolsShares(), actions) { _, _ -> }, compact = true,
+            keyboard = PaneKeyboard(), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().fillMaxHeight(0.5f)
         )
     }
 
@@ -494,6 +539,24 @@ class LowWindowsUiTest {
         Shown("add a device", "Done", content = sync(pairingCode = "KX4M-7PQ2-9RTW-3HVN")),
         Shown("send to device", "Close") { SendToDeviceDialog(listOf(laptop, laptop.copy(id = "b", name = "Phone")), {}, {}) },
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
+        Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
+        Shown("keys that another command has", "Move them here", "Cancel", press = hasTestTag("shortcut_standard"),
+            news = "History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+P.",
+            again = { pressAgain(hasTestTag("shortcut_standard")) }) {
+            ChooseKeysDialog(BrowserShortcut.PRINT, remember { Shortcuts().apply { choose(BrowserShortcut.OPEN_HISTORY, keys("Ctrl+P")) } }, {})
+        },
+        Shown("keys for one with others", "Move them here", "Cancel", then = { pressKeys("Ctrl+H") },
+            news = "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
+                "In a terminal the shell gets Ctrl+H.",
+            again = { pressKeys("Ctrl+H") }) {
+            ChooseKeysDialog(BrowserShortcut.RELOAD, remember { Shortcuts() }, {})
+        },
+        // There is no more to say about any keys than about these. With large text it takes scrolling to read to the end
+        Shown("keys that change a lot", "Move them here", "Cancel", then = { pressKeys("Ctrl+\\") }) {
+            ChooseKeysDialog(BrowserShortcut.FOCUS_ADDRESS_BAR, remember { Shortcuts() }, {})
+        },
+        Shown("keys without a keyboard", "OK") { ConnectKeyboardDialog(BrowserShortcut.PICK_ELEMENT, {}) },
+        Shown("standard keys", "Bring back", "Cancel") { StandardKeysDialog({}, {}) },
         Shown("search engine", "Close") { SearchEngineDialog(CustomSearchEngine("", "", ""), { _, _ -> }, {}) },
         Shown("translate", "Close") {
             TranslateDialog(
@@ -527,6 +590,11 @@ class LowWindowsUiTest {
         Shown("cookies, below the find bar", "Block", "Allow",
             content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true)),
         Shown("save password", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save)),
+        Shown("developer tools that didn't open", "Try again", "Close developer tools", content = developerTools(DevToolsState(hasFailed = true))),
+        Shown("choosing an element for the developer tools", "Cancel", content = overPage {
+            DevToolsPickingBar(isColour = false, onCancel = {}, modifier = Modifier.align(Alignment.BottomCenter))
+        }),
+        Shown("developer tools out of reach", "Close developer tools", content = developerTools(DevToolsState(isPageOutOfReach = true))),
         Shown("save password, may be a code", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save, username = "")),
         Shown("save password, not saved", "Never for this site", "Not now", "Save", news = "It couldn't be saved just now. Try again.",
             again = { failures++ }, content = overPage {

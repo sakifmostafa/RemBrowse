@@ -1,0 +1,399 @@
+No requests of the tools' own to the network
+
+diff --git a/chrome/devtools/content/application/index.html b/chrome/devtools/content/application/index.html
+--- a/chrome/devtools/content/application/index.html
++++ b/chrome/devtools/content/application/index.html
+@@ -6,7 +6,7 @@
+   <head>
+     <meta
+       http-equiv="Content-Security-Policy"
+-      content="default-src chrome: resource:; img-src http: https: data: chrome:;"
++      content="default-src chrome: resource:; img-src data: chrome:;"
+     />
+     <link
+       rel="stylesheet"
+diff --git a/chrome/devtools/modules/devtools/client/application/src/components/manifest/ManifestIconItem.js b/chrome/devtools/modules/devtools/client/application/src/components/manifest/ManifestIconItem.js
+--- a/chrome/devtools/modules/devtools/client/application/src/components/manifest/ManifestIconItem.js
++++ b/chrome/devtools/modules/devtools/client/application/src/components/manifest/ManifestIconItem.js
+@@ -69,19 +69,8 @@ class ManifestIconItem extends PureComponent {
+       {
+         label: this.renderLabel(),
+       },
+-      Localized(
+-        {
+-          id: "manifest-icon-img",
+-          attrs: {
+-            alt: true,
+-          },
+-        },
+-        img({
+-          className: "manifest-item__icon",
+-          src,
+-          title: this.getLocalizedImgTitle(),
+-        })
+-      ),
++      // RemBrowse: where the picture is instead of the picture, which the tools would have to load
++      span({ title: this.getLocalizedImgTitle() }, src),
+       br({}),
+       Localized(
+         {
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/components/request-details/ResponsePanel.js b/chrome/devtools/modules/devtools/client/netmonitor/src/components/request-details/ResponsePanel.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/components/request-details/ResponsePanel.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/components/request-details/ResponsePanel.js
+@@ -51,9 +51,7 @@ const FontPreview = createFactory(
+ const SourcePreview = createFactory(
+   require("resource://devtools/client/netmonitor/src/components/previews/SourcePreview.js")
+ );
+-const HtmlPreview = createFactory(
+-  require("resource://devtools/client/netmonitor/src/components/previews/HtmlPreview.js")
+-);
++
+ let {
+   NotificationBox,
+   PriorityLevels,
+@@ -293,7 +291,7 @@ class ResponsePanel extends Component {
+    */
+   renderJsonHtmlAndSource() {
+     const { request, targetSearchResult } = this.props;
+-    const { responseContent, responseHeaders, url } = request;
++    const { responseContent, url } = request;
+     let { encoding, mimeType, text } = responseContent.content;
+     const { filterText, rawResponsePayloadDisplayed } = this.state;
+ 
+@@ -350,11 +348,8 @@ class ResponsePanel extends Component {
+       };
+       hasFormattedDisplay = true;
+     } else if (Filters.html(this.props.request)) {
+-      // Display HTML
++      // RemBrowse: shown as text. As a page it would load what it consists of once more.
+       responsePayloadLabel = HTML_RESPONSE;
+-      component = HtmlPreview;
+-      componentProps = { responseContent, responseHeaders, url };
+-      hasFormattedDisplay = true;
+     }
+     if (!hasFormattedDisplay || rawResponsePayloadDisplayed) {
+       component = SourcePreview;
+@@ -512,13 +507,8 @@ class ResponsePanel extends Component {
+       xssiStrippedCharsInfoBox,
+     } = this.renderJsonHtmlAndSource();
+ 
+-    const classList = ["panel-container"];
+-    if (Filters.html(this.props.request)) {
+-      classList.push("contains-html-preview");
+-    }
+-
+     return div(
+-      { className: classList.join(" ") },
++      { className: "panel-container" },
+       error && div({ className: "response-error-header", title: error }, error),
+       json &&
+         div(
+diff --git a/chrome/devtools/modules/devtools/client/shared/source-map-loader/index.js b/chrome/devtools/modules/devtools/client/shared/source-map-loader/index.js
+--- a/chrome/devtools/modules/devtools/client/shared/source-map-loader/index.js
++++ b/chrome/devtools/modules/devtools/client/shared/source-map-loader/index.js
+@@ -37,6 +37,30 @@ class SourceMapLoader extends WorkerDispatcher {
+   #getOriginalSourceText = this.task("getOriginalSourceText");
+   #targetCommand = null;
+ 
++  /**
++   * RemBrowse: the worker asks here for what it needs from the network, see
++   * utils/network-request.js, and the page's own process gets it. The tools have no cookies of
++   * the page, and know no private ones.
++   */
++  start() {
++    const worker = super.start();
++    worker.addEventListener("message", async ({ data: { wanted } }) => {
++      if (!wanted) {
++        return;
++      }
++      const answer = { id: wanted.id };
++      try {
++        const front =
++          await this.#targetCommand.targetFront.getFront("networkContent");
++        answer.content = await front.fetchForSourceMaps(wanted.url);
++      } catch (e) {
++        answer.error = e.message;
++      }
++      worker.postMessage({ answer });
++    });
++    return worker;
++  }
++
+   async getOriginalURLs(urlInfo) {
+     try {
+       return await this.#getOriginalURLs(urlInfo);
+diff --git a/chrome/devtools/modules/devtools/client/shared/source-map-loader/source-map.js b/chrome/devtools/modules/devtools/client/shared/source-map-loader/source-map.js
+--- a/chrome/devtools/modules/devtools/client/shared/source-map-loader/source-map.js
++++ b/chrome/devtools/modules/devtools/client/shared/source-map-loader/source-map.js
+@@ -422,11 +422,7 @@ async function getOriginalSourceText(originalSourceId) {
+   let text = map.sourceContentFor(url, true);
+   if (!text) {
+     try {
+-      const response = await networkRequest(url, {
+-        sourceMapBaseURL: map.sourceMapBaseURL,
+-        loadFromCache: false,
+-        allowsRedirects: false,
+-      });
++      const response = await networkRequest(url);
+       text = response.content;
+     } catch (err) {
+       // Workers exceptions are processed by worker-utils module and
+diff --git a/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/fetchSourceMap.js b/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/fetchSourceMap.js
+--- a/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/fetchSourceMap.js
++++ b/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/fetchSourceMap.js
+@@ -18,9 +18,6 @@ const {
+ const {
+   WasmRemap,
+ } = require("resource://devtools/client/shared/source-map-loader/utils/wasmRemap");
+-const {
+-  convertToJSON,
+-} = require("resource://devtools/client/shared/source-map-loader/wasm-dwarf/convertToJSON");
+ 
+ // URLs which have been seen in a completed source map request.
+ const originalURLs = new Set();
+@@ -67,17 +64,7 @@ function resolveSourceMapURL(source) {
+ }
+ 
+ async function _fetch(generatedSource, resolvedSourceMapURL, baseURL) {
+-  let fetched = await networkRequest(resolvedSourceMapURL, {
+-    loadFromCache: false,
+-    // Blocking redirects on the sourceMappingUrl as its not easy to verify if the
+-    // redirect protocol matches the supported ones.
+-    allowRedirects: false,
+-    sourceMapBaseURL: generatedSource.sourceMapBaseURL,
+-  });
+-
+-  if (fetched.isDwarf) {
+-    fetched = { content: await convertToJSON(fetched.content) };
+-  }
++  const fetched = await networkRequest(resolvedSourceMapURL);
+ 
+   // Create the source map and fix it up.
+   let map = await new SourceMapConsumer(fetched.content, baseURL);
+diff --git a/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/network-request.js b/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/network-request.js
+--- a/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/network-request.js
++++ b/chrome/devtools/modules/devtools/client/shared/source-map-loader/utils/network-request.js
+@@ -4,43 +4,40 @@
+ 
+ "use strict";
+ 
+-async function networkRequest(url, opts) {
+-  const supportedProtocols = ["http:", "https:", "data:"];
+-
+-  // Add file, chrome or moz-extension if the initial source was served by the
+-  // same protocol.
+-  const ADDITIONAL_PROTOCOLS = ["chrome:", "file:", "moz-extension:"];
+-  for (const protocol of ADDITIONAL_PROTOCOLS) {
+-    if (opts.sourceMapBaseURL?.startsWith(protocol)) {
+-      supportedProtocols.push(protocol);
+-    }
++// RemBrowse: the tools make no requests of their own, the page's process does it for them. It is
++// asked through the main thread, see ../index.js.
++let lastId = 0;
++const waiting = new Map();
++
++self.addEventListener("message", event => {
++  const { answer } = event.data;
++  if (!answer) {
++    return;
++  }
++  // Not one of the calls worker.js answers
++  event.stopImmediatePropagation();
++  const { resolve, reject } = waiting.get(answer.id);
++  waiting.delete(answer.id);
++  if (answer.error) {
++    reject(new Error(answer.error));
++  } else {
++    resolve({ content: answer.content });
+   }
++});
+ 
+-  if (supportedProtocols.every(protocol => !url.startsWith(protocol))) {
++async function networkRequest(url) {
++  if (url.startsWith("data:")) {
++    const response = await fetch(url);
++    return { content: await response.text() };
++  }
++  if (!url.startsWith("http:") && !url.startsWith("https:")) {
+     throw new Error(`unsupported protocol for sourcemap request ${url}`);
+   }
+-
+-  const response = await fetch(url, {
+-    cache: opts.loadFromCache ? "default" : "no-cache",
+-    // See Bug 1899389, by default fetch calls from the system principal no
+-    // longer use credentials.
+-    credentials: "same-origin",
+-    redirect: opts.allowRedirects ? "follow" : "error",
++  return new Promise((resolve, reject) => {
++    const id = ++lastId;
++    waiting.set(id, { resolve, reject });
++    self.postMessage({ wanted: { id, url } });
+   });
+-
+-  if (response.ok) {
+-    if (response.headers.get("Content-Type") === "application/wasm") {
+-      const buffer = await response.arrayBuffer();
+-      return {
+-        content: buffer,
+-        isDwarf: true,
+-      };
+-    }
+-    const text = await response.text();
+-    return { content: text };
+-  }
+-
+-  throw new Error(`request failed with status ${response.status}`);
+ }
+ 
+ module.exports = { networkRequest };
+diff --git a/chrome/devtools/modules/devtools/client/shared/worker-utils.js b/chrome/devtools/modules/devtools/client/shared/worker-utils.js
+--- a/chrome/devtools/modules/devtools/client/shared/worker-utils.js
++++ b/chrome/devtools/modules/devtools/client/shared/worker-utils.js
+@@ -26,6 +26,7 @@ class WorkerDispatcher {
+       console.error(`Error in worker ${this.#url}`, err.message);
+     };
+     this.#worker.addEventListener("message", this.#onMessage);
++    return this.#worker;
+   }
+ 
+   stop() {
+diff --git a/chrome/devtools/modules/devtools/server/actors/network-monitor/network-content.js b/chrome/devtools/modules/devtools/server/actors/network-monitor/network-content.js
+--- a/chrome/devtools/modules/devtools/server/actors/network-monitor/network-content.js
++++ b/chrome/devtools/modules/devtools/server/actors/network-monitor/network-content.js
+@@ -138,6 +138,52 @@ class NetworkContentActor extends Actor {
+     });
+   }
+ 
++  /**
++   * RemBrowse: loads a source map, or a file one refers to, with the page's rights and cookies,
++   * which for a private page are its own. Only the page's security policy doesn't count, as in
++   * Firefox: it is about what the page itself may load, which can be nothing at all.
++   *
++   * @param {string} url
++   * @returns {string}
++   */
++  async fetchForSourceMaps(url) {
++    if (!/^https?:/i.test(url)) {
++      throw new Error(`not an address on the web: ${url}`);
++    }
++    const { document } = this.targetActor.window;
++    const channel = lazy.NetUtil.newChannel({
++      uri: url,
++      // For the document as loadingNode its policy would hold
++      loadingPrincipal: document.nodePrincipal,
++      securityFlags: Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL,
++      contentPolicyType: Ci.nsIContentPolicy.TYPE_OTHER,
++    }).QueryInterface(Ci.nsIHttpChannel);
++    channel.loadInfo.cookieJarSettings = document.cookieJarSettings;
++    channel.loadInfo.isInDevToolsContext = true;
++    channel.loadGroup = document.documentLoadGroup;
++    channel.loadFlags |= Ci.nsIRequest.VALIDATE_ALWAYS;
++
++    const stream = await new Promise((resolve, reject) =>
++      lazy.NetUtil.asyncFetch(channel, (loaded, status) =>
++        Components.isSuccessCode(status)
++          ? resolve(loaded)
++          : reject(new Error(`request failed with code ${status}`))
++      )
++    );
++    if (!channel.requestSucceeded) {
++      throw new Error(`request failed with status ${channel.responseStatus}`);
++    }
++    let size = 0;
++    try {
++      size = stream.available();
++    } catch {
++      // An empty answer
++    }
++    return size
++      ? new TextDecoder().decode(lazy.NetUtil.readInputStream(stream, size))
++      : "";
++  }
++
+   /**
+    * Gets the stacktrace for the specified network resource.
+    *
+diff --git a/chrome/devtools/modules/devtools/shared/compatibility/compatibility-user-settings.js b/chrome/devtools/modules/devtools/shared/compatibility/compatibility-user-settings.js
+--- a/chrome/devtools/modules/devtools/shared/compatibility/compatibility-user-settings.js
++++ b/chrome/devtools/modules/devtools/shared/compatibility/compatibility-user-settings.js
+@@ -4,9 +4,9 @@
+ 
+ "use strict";
+ 
+-const { RemoteSettings } = ChromeUtils.importESModule(
+-  "resource://services-settings/remote-settings.sys.mjs"
+-);
++// RemBrowse: the list Firefox was released with, instead of one from Mozilla's servers
++const BROWSERS_URL =
++  "resource://devtools/shared/compatibility/dataset/browsers.json";
+ 
+ loader.lazyRequireGetter(
+   this,
+@@ -15,26 +15,9 @@ loader.lazyRequireGetter(
+   true
+ );
+ 
+-class TargetBrowserFilter {
+-  async filterEntry(record) {
+-    if (
+-      !TARGET_BROWSER_ID.includes(record.browserid) ||
+-      !TARGET_BROWSER_STATUS.includes(record.status)
+-    ) {
+-      return null;
+-    }
+-    return {
+-      id: record.browserid,
+-      name: record.name,
+-      version: record.version,
+-      status: record.status,
+-    };
+-  }
+-}
+-
+ /**
+- * Returns the full list of browsers in the RemoteSetting devtools-compatibility-browsers
+- * collection (which is a flat copy of MDN compat data), sorted by browser and version.
++ * Returns the full list of browsers of the devtools-compatibility-browsers collection
++ * (which is a flat copy of MDN compat data), sorted by browser and version.
+  *
+  * @returns Promise<Array<Object>> : Objects in the array have the following shape:
+  *          - {string} id: The browser id (e.g. `firefox`,`safari_ios`). Should be one of TARGET_BROWSER_ID
+@@ -43,9 +26,20 @@ class TargetBrowserFilter {
+  *          - {string} status: The browser status (e.g. `current`,`beta`, …). Should be one of TARGET_BROWSER_STATUS
+  */
+ async function getBrowsersList() {
+-  const records = await RemoteSettings("devtools-compatibility-browsers", {
+-    filterCreator: async () => new TargetBrowserFilter(),
+-  }).get();
++  const response = await fetch(BROWSERS_URL);
++  const { data } = await response.json();
++  const records = data
++    .filter(
++      ({ browserid, status }) =>
++        TARGET_BROWSER_ID.includes(browserid) &&
++        TARGET_BROWSER_STATUS.includes(status)
++    )
++    .map(({ browserid: id, name, version, status }) => ({
++      id,
++      name,
++      version,
++      status,
++    }));
+ 
+   const numericCollator = new Intl.Collator([], { numeric: true });
+   records.sort((a, b) => {
+diff --git a/chrome/devtools/modules/devtools/shared/specs/network-content.js b/chrome/devtools/modules/devtools/shared/specs/network-content.js
+--- a/chrome/devtools/modules/devtools/shared/specs/network-content.js
++++ b/chrome/devtools/modules/devtools/shared/specs/network-content.js
+@@ -19,6 +19,11 @@ const networkContentSpec = generateActorSpec({
+       },
+       response: RetVal("number"),
+     },
++    // RemBrowse: for client/shared/source-map-loader/index.js
++    fetchForSourceMaps: {
++      request: { url: Arg(0, "string") },
++      response: { content: RetVal("string") },
++    },
+     getStackTrace: {
+       request: { resourceId: Arg(0) },
+       response: {

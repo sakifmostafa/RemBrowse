@@ -1,0 +1,203 @@
+The window: opened by RemBrowse, without desktop start-up service, about page and remote debugging
+
+diff --git a/chrome/devtools/content/framework/toolbox.xhtml b/chrome/devtools/content/framework/toolbox.xhtml
+--- a/chrome/devtools/content/framework/toolbox.xhtml
++++ b/chrome/devtools/content/framework/toolbox.xhtml
+@@ -35,7 +35,6 @@
+     <html:link rel="localization" href="devtools/client/tooltips.ftl" />
+   </linkset>
+ 
+-  <html:link href="chrome://browser/skin/window.svg" rel="shortcut icon" />
+   <script src="chrome://devtools/content/shared/theme-switching.js" />
+   <script src="chrome://global/content/viewSourceUtils.js" />
+ 
+diff --git a/chrome/devtools/modules/devtools/client/framework/components/MeatballMenu.js b/chrome/devtools/modules/devtools/client/framework/components/MeatballMenu.js
+--- a/chrome/devtools/modules/devtools/client/framework/components/MeatballMenu.js
++++ b/chrome/devtools/modules/devtools/client/framework/components/MeatballMenu.js
+@@ -41,11 +41,6 @@ const openDevToolsDocsLink = () => {
+   openDocLink("https://firefox-source-docs.mozilla.org/devtools-user/");
+ };
+ 
+-const openCommunityLink = () => {
+-  openDocLink(
+-    "https://discourse.mozilla.org/c/devtools?utm_source=devtools&utm_medium=tabbar-menu"
+-  );
+-};
+ 
+ class MeatballMenu extends PureComponent {
+   static get propTypes() {
+@@ -292,15 +287,6 @@ class MeatballMenu extends PureComponent {
+       })
+     );
+ 
+-    // Give feedback
+-    items.push(
+-      MenuItem({
+-        id: "toolbox-meatball-menu-community",
+-        key: "community",
+-        l10nID: "toolbox-meatball-menu-community-label",
+-        onClick: openCommunityLink,
+-      })
+-    );
+ 
+     return MenuList({ id: "toolbox-meatball-menu" }, items);
+   }
+diff --git a/chrome/devtools/modules/devtools/client/framework/devtools.js b/chrome/devtools/modules/devtools/client/framework/devtools.js
+--- a/chrome/devtools/modules/devtools/client/framework/devtools.js
++++ b/chrome/devtools/modules/devtools/client/framework/devtools.js
+@@ -4,9 +4,6 @@
+ 
+ "use strict";
+ 
+-const { DevToolsShim } = ChromeUtils.importESModule(
+-  "chrome://devtools-startup/content/DevToolsShim.sys.mjs"
+-);
+ 
+ const { DEFAULT_SANDBOX_NAME } = ChromeUtils.importESModule(
+   "resource://devtools/shared/loader/Loader.sys.mjs"
+@@ -123,10 +120,6 @@ class DevTools extends EventEmitter {
+     // start registering all default tools and themes: create menuitems, keys, emit
+     // related events.
+     this.registerDefaults();
+-
+-    // Register this DevTools instance on the DevToolsShim, which is used by non-devtools
+-    // code to interact with DevTools.
+-    DevToolsShim.register(this);
+   }
+ 
+   // The windowtype of the main window, used in various tools. This may be set
+@@ -996,14 +989,6 @@ class DevTools extends EventEmitter {
+ 
+     removeThemeObserver(this.#onThemeChanged);
+ 
+-    // Do not unregister devtools from the DevToolsShim if the destroy is caused by an
+-    // application shutdown. For instance SessionStore needs to save the Browser Toolbox
+-    // state on shutdown.
+-    if (!shuttingDown) {
+-      // Notify the DevToolsShim that DevTools are no longer available, particularly if
+-      // the destroy was caused by disabling/removing DevTools.
+-      DevToolsShim.unregister();
+-    }
+ 
+     // Cleaning down the toolboxes: i.e.
+     //   for (let [, toolbox] of this.#toolboxesPerCommands) toolbox.destroy();
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox-host-manager.js b/chrome/devtools/modules/devtools/client/framework/toolbox-host-manager.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox-host-manager.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox-host-manager.js
+@@ -133,7 +133,7 @@ class ToolboxHostManager {
+     // Prevent reloading the toolbox when loading the tools in a tab
+     // (e.g. from about:debugging)
+     const location = this.host.frame.contentWindow.location;
+-    if (!location.href.startsWith("about:devtools-toolbox")) {
++    if (!location.href.startsWith("chrome://devtools/content/framework/toolbox.xhtml")) {
+       this.host.frame.setAttribute("src", "about:devtools-toolbox");
+     }
+ 
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox-hosts.js b/chrome/devtools/modules/devtools/client/framework/toolbox-hosts.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox-hosts.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox-hosts.js
+@@ -742,9 +742,8 @@ class PageHost {
+ 
+   // Focus the tab owning the browser element.
+   raise() {
+-    // See @constructor, for the page host, the frame is also the browser
+-    // element.
+-    focusTab(this.frame.documentGlobal.gBrowser.getTabForBrowser(this.frame));
++    // The tools have a window of their own in RemBrowse, which decides how to show it
++    this.frame.contentWindow.RemBrowse.raise();
+   }
+ 
+   // Do nothing.
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -39,10 +39,6 @@ const {
+   START_IGNORE_ACTION,
+ } = require("resource://devtools/client/shared/redux/middleware/ignore.js");
+ 
+-var Startup = Cc["@mozilla.org/devtools/startup-clh;1"].getService(
+-  Ci.nsISupports
+-).wrappedJSObject;
+-
+ const { BrowserLoader } = ChromeUtils.importESModule(
+   "resource://devtools/shared/loader/browser-loader.sys.mjs"
+ );
+@@ -52,7 +48,6 @@ const {
+ } = require("resource://devtools/shared/l10n.js");
+ const L10N = new MultiLocalizationHelper(
+   "devtools/client/locales/toolbox.properties",
+-  "chrome://branding/locale/brand.properties",
+   "devtools/client/locales/menus.properties"
+ );
+ 
+@@ -158,12 +153,6 @@ loader.lazyRequireGetter(
+   "resource://devtools/shared/commands/target/selectors/targets.js",
+   true
+ );
+-loader.lazyRequireGetter(
+-  this,
+-  "remoteClientManager",
+-  "resource://devtools/client/shared/remote-debugging/remote-client-manager.js",
+-  true
+-);
+ loader.lazyRequireGetter(
+   this,
+   "ResponsiveUIManager",
+@@ -450,7 +439,7 @@ class Toolbox extends EventEmitter {
+     PAGE: "page",
+   };
+ 
+-  #URL = "about:devtools-toolbox";
++  #URL = "chrome://devtools/content/framework/toolbox.xhtml";
+ 
+   #prefs = {
+     LAST_TOOL: "devtools.toolbox.selectedTool",
+@@ -1424,7 +1413,7 @@ class Toolbox extends EventEmitter {
+ 
+     const shortcuts = this.#windowHostShortcuts;
+ 
+-    for (const item of Startup.KeyShortcuts) {
++    for (const item of []) {
+       const { id, toolId, shortcut, modifiers } = item;
+       const electronKey = KeyShortcuts.parseXulKey(modifiers, shortcut);
+ 
+@@ -1512,15 +1501,9 @@ class Toolbox extends EventEmitter {
+   };
+ 
+   #getDebugTargetData() {
+-    const url = URL.parse(this.win.location);
+-    const remoteId = url ? url.searchParams.get("remoteId") : null;
+-    const runtimeInfo = remoteClientManager.getRuntimeInfoByRemoteId(remoteId);
+-    const connectionType =
+-      remoteClientManager.getConnectionTypeByRemoteId(remoteId);
+-
+     return {
+-      connectionType,
+-      runtimeInfo,
++      connectionType: null,
++      runtimeInfo: null,
+       descriptorType: this.#descriptorFront.descriptorType,
+       descriptorName: this.#descriptorFront.name,
+     };
+@@ -1969,7 +1952,7 @@ class Toolbox extends EventEmitter {
+   #buildDockOptions() {
+     if (!this.#descriptorFront.isLocalTab) {
+       this.component.setDockOptionsEnabled(false);
+-      this.component.setCanCloseToolbox(false);
++      this.component.setCanCloseToolbox(true);
+       return;
+     }
+ 
+@@ -5049,10 +5032,8 @@ class Toolbox extends EventEmitter {
+   #setDebugTargetData() {
+     // Note that local WebExtension are debugged via WINDOW host,
+     // but we still want to display target data.
+-    if (
+-      this.hostType === Toolbox.HostType.PAGE ||
+-      this.#descriptorFront.isWebExtensionDescriptor
+-    ) {
++    // RemBrowse shows the page and its address beside the tools
++    if (this.#descriptorFront.isWebExtensionDescriptor) {
+       // Displays DebugTargetInfo which shows the basic information of debug target,
+       // if `about:devtools-toolbox` URL opens directly.
+       // DebugTargetInfo requires this.#debugTargetData to be populated

@@ -7,6 +7,7 @@ import android.graphics.PointF
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -16,8 +17,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
-import android.widget.FrameLayout
 import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import androidx.test.core.app.ApplicationProvider
@@ -40,6 +41,7 @@ import org.junit.runner.RunWith
 import org.mozilla.gecko.GeckoAppShell
 import org.mozilla.gecko.IGeckoEditableChild
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -228,6 +230,115 @@ class PaneGeckoViewTest {
         view.releaseSession()
     }
 
+    /** Android connects the keyboard app to the page by itself as well, as each time a menu has closed. */
+    @Test
+    fun theOnScreenKeyboard_comesUpForATextBox_notAgainWhenTheWindowIsBack() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        val view = PaneGeckoView(activity)
+        var asked = 0
+        session.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
+            // At once, as Android does it for the view that has the focus
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                view.onCreateInputConnection(EditorInfo())
+            }
+
+            override fun showSoftInput(session: GeckoSession) {
+                asked++
+            }
+        })
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        view.setSession(session)
+        view.requestFocus()
+
+        // A finger has put the page's focus in a text box
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        val hasFocus = 1
+        val byTheUser = 1 shl 1
+        ReflectionHelpers.setField(input, "mIMEState", hasFocus)
+        ReflectionHelpers.setField(input, "mIMEFlags", byTheUser)
+        session.textInput.delegate.restartInput(session, GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS)
+        assertEquals(1, asked)
+
+        // The user has put the keyboard away, and opens and closes a menu
+        fun whileAnotherWindowIsInFront(action: () -> Unit) {
+            view.onWindowFocusChanged(false)
+            action()
+            view.onWindowFocusChanged(true)
+            view.onCreateInputConnection(EditorInfo())
+        }
+        whileAnotherWindowIsInFront {}
+        assertEquals("Nobody asked for it", 1, asked)
+
+        // Android's list of keyboard apps is such a window as well, and nobody else brings up the one chosen there
+        whileAnotherWindowIsInFront { chooseKeyboardApp("another.keyboard/.Keys") }
+        assertEquals(2, asked)
+        whileAnotherWindowIsInFront {}
+        assertEquals("Nobody asked for the new one either", 2, asked)
+
+        // It crashes while the user is typing, and Android starts it anew
+        SystemClock.sleep(2_000)
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals(3, asked)
+
+        // The focus was in the address bar for a moment
+        view.clearFocus()
+        view.requestFocus()
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals("Nobody asked for it there", 3, asked)
+
+        // The same box is tapped once more: it has the page's focus already, so the keyboard app isn't started anew
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            input,
+            "toggleSoftInput",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true),
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, hasFocus)
+        )
+        assertEquals(4, asked)
+
+        // Up already, it stays, as when the device is turned
+        val up = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 300))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        ReflectionHelpers.setField(view.rootView.parent, "mLastWindowInsets", up)
+        whileAnotherWindowIsInFront {}
+        assertEquals(5, asked)
+        view.releaseSession()
+    }
+
+    private fun chooseKeyboardApp(name: String) {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, name)
+    }
+
+    /** What is shown to a hardware keyboard's user is the keyboard app's own business. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun withAHardwareKeyboard_theKeyboardAppIsAskedEachTime() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        var asked = 0
+        session.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
+            override fun showSoftInput(session: GeckoSession) {
+                asked++
+            }
+        })
+        val view = PaneGeckoView(activity)
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        view.setSession(session)
+        view.requestFocus()
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        ReflectionHelpers.setField(input, "mIMEState", 1)
+        ReflectionHelpers.setField(input, "mIMEFlags", 1 shl 1)
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals(1, asked)
+        view.releaseSession()
+    }
+
     /**
      * A text box notes that Shift went down, and a shortcut takes the keyboard away before it is let
      * go. Back in the page, Enter was Shift+Enter, and the arrows selected.
@@ -347,6 +458,21 @@ class PaneGeckoViewTest {
     fun takesKeysPastTheKeyboardApp_isFalseWithoutAPage() {
         assertEquals(false, view.takesKeysPastKeyboardApp(enter = false))
         assertEquals(false, view.takesKeysPastKeyboardApp(enter = true))
+    }
+
+    /** A page's own fields say it themselves, through the engine, when their tab is private. */
+    @Test
+    fun theDeveloperToolsOfAPrivatePage_askTheKeyboardAppNotToLearn() {
+        GeckoAppShell.setApplicationContext(context)
+        for (isPrivate in listOf(false, true)) {
+            val tools = PaneGeckoView(context).apply {
+                takesCode = true
+                setSession(GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(isPrivate).build()))
+            }
+            val told = EditorInfo()
+            tools.onCreateInputConnection(told)
+            assertEquals(isPrivate, told.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        }
     }
 
     // A web view keeps Compose's made-up hover moves from the page only during a two-finger

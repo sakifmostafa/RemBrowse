@@ -92,6 +92,7 @@ import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+import com.rembrowser.rembrowse.util.BrowserShortcut
 
 /**
  * Grid overview of the open tabs with search. Covers the content area; the toolbar and rail
@@ -494,7 +495,7 @@ private fun TabCard(
             }
             RemMenuItem(
                 text = { Text("Close tab") },
-                trailingIcon = { ShortcutHint("Ctrl+W") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.CLOSE_TAB) },
                 onClick = {
                     showMenu = false
                     onClose()
@@ -511,7 +512,7 @@ private fun TabCard(
             )
             RemMenuItem(
                 text = { Text("Reopen closed tab") },
-                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.REOPEN_CLOSED_TAB) },
                 enabled = onReopenClosed != null,
                 onClick = {
                     showMenu = false

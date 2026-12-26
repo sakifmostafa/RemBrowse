@@ -652,6 +652,41 @@ class SitePermissionsCoreTest {
         assertEquals(tab3, viewModel.uiState.value.activeTabId)
     }
 
+    /**
+     * It alone does what a click on the notification asks for. The notification tells where it was
+     * loaded from, and a page such as a chat moves on from there within itself.
+     */
+    @Test
+    fun showTabForSitePrefersThePageTheNotificationCameFrom() {
+        val sender = secondTab("$site/app")
+        val other = secondTab("$site/sign-in")
+        engine.sessions.getValue(sender).simulateMoveWithin("$site/app/chat/5")
+        engine.sessions.getValue(other).simulateMoveWithin("$site/app")
+        assertEquals(sender, viewModel.showTabForSite("$site/app"))
+        assertEquals(sender, viewModel.uiState.value.activeTabId)
+
+        viewModel.selectTab(other)
+        assertEquals("Not only when it is the one used last", sender, viewModel.showTabForSite("$site/app"))
+
+        // Any of them can be the sender once they were loaded from the same address
+        engine.sessions.getValue(other).simulatePageLoad("$site/app", "App")
+        viewModel.selectTab(sender)
+        viewModel.selectTab("tab-1")
+        assertEquals(sender, viewModel.showTabForSite("$site/app"))
+        viewModel.selectTab(other)
+        viewModel.selectTab("tab-1")
+        assertEquals(other, viewModel.showTabForSite("$site/app"))
+    }
+
+    /** The engine says of a picture or a file a page has made itself that it was loaded from the site's first page. */
+    @Test
+    fun showTabForSiteGoesToThePage_notToWhatItHasMade() {
+        val sender = secondTab("$site/")
+        val picture = secondTab("$site/")
+        engine.sessions.getValue(picture).simulateMoveWithin("blob:$site/0f7a")
+        assertEquals(sender, viewModel.showTabForSite("$site/"))
+    }
+
     @Test
     fun showTabForSiteOpensANewTabWhenNoneIsOnThatOrigin() {
         val before = viewModel.uiState.value.tabs.size

@@ -19,6 +19,7 @@ class PageContextMenuTest {
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.COPY_LINK_TEXT,
@@ -40,13 +41,14 @@ class PageContextMenuTest {
     }
 
     @Test
-    fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit() {
+    fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit_butStillThePaneBeside() {
         val menu = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a")
         assertEquals(
             listOf(
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.SHARE_LINK,
                     PageMenuAction.READ_LINK_LATER
@@ -69,6 +71,7 @@ class PageContextMenuTest {
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.SHARE_LINK,
@@ -119,6 +122,17 @@ class PageContextMenuTest {
         assertEquals("Nowhere to go forward to", false, forward.enabled)
         assertEquals("Print is always offered on the page's own menu", true, sections[1].single { it.action == PageMenuAction.PRINT }.enabled)
         assertEquals("So is a screenshot", true, sections[1].single { it.action == PageMenuAction.SCREENSHOT }.enabled)
+    }
+
+    @Test
+    fun inspectElement_isTheLastRowOfEveryMenu_unlessTheToolsAreLeftOut() {
+        for (menu in listOf(PageContextMenu(tabId = "t", linkUrl = "https://example.com/a"), PageContextMenu(tabId = "t"))) {
+            val sections = pageMenuSections(menu, tab, canSplit = true, canInspect = true)
+            assertEquals(listOf(PageMenuEntry(PageMenuAction.INSPECT_ELEMENT)), sections.last())
+            val greyedOut = pageMenuSections(menu, tab, canSplit = true, canInspect = false)
+            assertEquals(listOf(PageMenuEntry(PageMenuAction.INSPECT_ELEMENT, enabled = false)), greyedOut.last())
+            assertEquals(sections.dropLast(1), pageMenuSections(menu, tab, canSplit = true))
+        }
     }
 
     @Test

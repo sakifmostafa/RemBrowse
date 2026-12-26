@@ -69,6 +69,7 @@ import com.rembrowser.rembrowse.model.SshKeyInfo
 import com.rembrowser.rembrowse.model.TerminalCursorStyle
 import com.rembrowser.rembrowse.model.TerminalFont
 import com.rembrowser.rembrowse.model.TerminalThemePreset
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
 
 /** What Settings → Terminal can do. */
@@ -104,8 +105,10 @@ fun TerminalSettingsSection(state: TerminalUiState, actions: TerminalSettingsAct
     var importing by remember { mutableStateOf(false) }
     var showingKey by remember { mutableStateOf<SshKeyInfo?>(null) }
 
+    val terminalKeys = shortcutText(BrowserShortcut.NEW_TERMINAL)?.let { "with $it, " }.orEmpty()
+    val paletteKeys = shortcutText(BrowserShortcut.COMMAND_PALETTE)?.let { " ($it)" }.orEmpty()
     Text(
-        text = "Open a terminal with Ctrl+Shift+T, from More → New terminal, the command palette (Ctrl+K), or Connect below. " +
+        text = "Open a terminal ${terminalKeys}from More → New terminal, the command palette$paletteKeys, or Connect below. " +
             "Passwords and keys are encrypted on this device and never leave it.",
         style = MaterialTheme.typography.bodyMedium,
         color = colors.onSurfaceVariant

@@ -57,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.CountDownLatch
 
 /**
  * A connected terminal with the keyboard, its keys going through the window as MainActivity's
@@ -183,6 +184,12 @@ class TerminalKeysUiTest {
                 if (!decor.dispatchKeyEventPreIme(event)) decor.dispatchKeyEvent(event)
             }
         }
+        composeRule.waitForIdle()
+    }
+
+    /** As Ctrl+L does; told to the composition, whose clock stands still. */
+    private fun askForTheAddressBar() {
+        composeRule.runOnUiThread { chrome.focusAddressBar() }
         composeRule.waitForIdle()
     }
 
@@ -335,6 +342,59 @@ class TerminalKeysUiTest {
         assertEquals("abc", shell.typed())
     }
 
+    /** The page was busy when its link was clicked, and the terminal is typed into by the time the click comes. */
+    @Test
+    fun aLinkClickedInThePageBesideTheTerminal_opensBetweenThem_withoutTakingTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        onScreen { browserVm.swapPanes(0, 1) }
+        onScreen { browserVm.toggleLinksBeside(paneIndex = 0) }
+        onScreen { browserVm.focusPane(1) }
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+        assertEquals(listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+
+        press(KeyEvent.KEYCODE_A)
+        engine.holdLoadsOfNewSessions = true
+        onScreen { engine.sessions.getValue(page).simulateLinkClick("https://link.example/") }
+        press(KeyEvent.KEYCODE_B)
+        val link = browserVm.uiState.value.tabs.last().id
+        assertEquals(listOf(page, link, terminal), browserVm.uiState.value.paneTabIds)
+        composeRule.onNodeWithTag("browser_pane_2").assertIsDisplayed()
+        onScreen { engine.sessions.getValue(link).simulateDownload("https://link.example/", "file.zip") }
+        press(KeyEvent.KEYCODE_C)
+        assertEquals("It was a file", listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+
+        waitFor { shell.typed().length >= 3 }
+        assertEquals("abc", shell.typed())
+        assertTrue(focus() is TerminalScreenView)
+    }
+
+    /** Back on the link's page shows the terminal again where it was, and is meant for the page beside it. */
+    @Test
+    fun theTerminalWhosePaneALinkTook_isBack_withoutTakingTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        onScreen { browserVm.swapPanes(0, 1) }
+        onScreen { browserVm.focusPane(1) }
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+        onScreen { browserVm.focusPane(0) }
+        onScreen { browserVm.toggleLinksBeside() }
+        onScreen { engine.sessions.getValue(page).simulateLinkClick("https://link.example/") }
+        assertFalse(terminal in browserVm.uiState.value.paneTabIds)
+
+        onScreen { browserVm.focusPane(1) }
+        onScreen { browserVm.goBack(pageFirst = true) }
+        assertEquals(listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+        assertEquals(page, browserVm.uiState.value.activeTabId)
+        composeRule.onNodeWithTag("browser_pane_1").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_A)
+        assertFalse(focus() is TerminalScreenView)
+        assertEquals("", shell.typed())
+        assertFalse("It goes on meanwhile", shell.closed)
+    }
+
     @Test
     fun goingToTheTerminalFromAFullscreenPageBesideIt_showsItAndGivesItTheKeyboard() {
         launch()
@@ -443,6 +503,68 @@ class TerminalKeysUiTest {
 
         press(KeyEvent.KEYCODE_ESCAPE)
         waitFor { focus() is TerminalScreenView }
+    }
+
+    /**
+     * The address bar gets the keyboard a frame after it is asked for. A server that answered right
+     * then gave it to the shell, or to the password's field, and the whole address went there.
+     */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun theAddressBar_hasTheKeyboard_wheneverTheServerAnswers() {
+        launch()
+        for (password in listOf("secret", null)) {
+            val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password)
+            for (frames in 0..3) {
+                val answers = CountDownLatch(1)
+                connector.answers = answers
+                val target = TerminalTarget.SavedHost(host.id)
+                var tab = ""
+                onScreen {
+                    tab = browserVm.openTerminal(target)
+                    terminalVm.connect(tab, target)
+                }
+                val terminal = terminalVm.session(tab)
+
+                composeRule.mainClock.autoAdvance = false
+                askForTheAddressBar()
+                repeat(frames) { composeRule.mainClock.advanceTimeByFrame() }
+                answers.countDown()
+                waitFor { terminal.status.value.let { if (password != null) it is TerminalStatus.Connected else it is TerminalStatus.NeedsPassword } }
+                repeat(4) { composeRule.mainClock.advanceTimeByFrame() }
+                composeRule.mainClock.autoAdvance = true
+                composeRule.waitForIdle()
+
+                val case = "${terminal.status.value}, $frames frames after it was asked for"
+                assertTrue(case, browserVm.uiState.value.isAddressBarFocused)
+                composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
+                press(KeyEvent.KEYCODE_ESCAPE)
+                assertFalse(case, browserVm.uiState.value.isAddressBarFocused)
+            }
+        }
+    }
+
+    /** From the tab switcher, too, where the terminal has the keyboard again as that closes. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun theAddressBar_askedForInTheTabSwitcher_doesNotLeaveALetterToTheShellBehindIt() {
+        launch()
+        val shell = connectedTerminal()
+        for (frames in 0..3) {
+            onScreen { chrome.showTabSwitcher = true }
+            composeRule.mainClock.autoAdvance = false
+            askForTheAddressBar()
+            repeat(frames) { composeRule.mainClock.advanceTimeByFrame() }
+            press(KeyEvent.KEYCODE_A)
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertEquals("$frames frames later", "", shell.typed())
+            assertTrue(browserVm.uiState.value.isAddressBarFocused)
+            press(KeyEvent.KEYCODE_ESCAPE)
+            // The letter that reached the bar opened its suggestions: those close first
+            if (browserVm.uiState.value.isAddressBarFocused) press(KeyEvent.KEYCODE_ESCAPE)
+            waitFor { focus() is TerminalScreenView }
+        }
     }
 
     /** Side by side shows a tab that was out of sight: the page in front keeps the keyboard. */

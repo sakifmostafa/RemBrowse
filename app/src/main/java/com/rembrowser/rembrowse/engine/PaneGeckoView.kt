@@ -2,8 +2,11 @@ package com.rembrowser.rembrowse.engine
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.PointF
 import android.graphics.Rect
+import android.provider.Settings
+import android.text.InputType
 import android.view.MotionEvent
 import android.text.Selection
 import android.view.inputmethod.BaseInputConnection
@@ -18,10 +21,10 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.SurroundingText
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
 import android.view.View
@@ -49,6 +52,9 @@ import com.rembrowser.rembrowse.util.unscaled
  * how long the typing has to pause for it to have the keys again.
  */
 internal const val KEYBOARD_APP_STARTS_MS = 500L
+
+/** For how long Android may still connect the keyboard app to a page because the focus is back there, with plenty to spare. */
+private const val FOCUS_BACK_MS = 1_000L
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -192,13 +198,82 @@ class PaneGeckoView(
         removeWindowInsetsListener("KEYBOARD_WINDOW_INSETS_LISTENER")
     }
 
+    /**
+     * Whether what is typed here is code, as in the developer tools. Keyboard apps then neither
+     * suggest nor correct, and type letter by letter: a word still being composed comes without
+     * key events, and fields there complete names on those.
+     */
+    var takesCode = false
+
+    /** Whether GeckoView is having the keyboard app started anew, as for each text box the page's focus goes to. */
+    internal var isRestartingInput = false
+
+    private var isConnecting = false
+
+    private val chosenKeyboardApp: String?
+        get() = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+
+    // The keyboard app there was when the window or this view last lost the focus
+    private var keyboardAppLeft = chosenKeyboardApp
+    private var focusBackAt = -FOCUS_BACK_MS
+
+    /**
+     * Whether the on-screen keyboard stays down though GeckoView wants it up: it does each time
+     * Android connects the keyboard app to the page, for as long as a text box has the page's focus.
+     * But Android does so by itself as well, whenever the window or this view gets the focus back.
+     * After a menu was closed the keyboard the user had put away came up over the page, for Android
+     * to take it down again a tenth of a second later.
+     *
+     * Another keyboard app than before is left alone, as is one that connects at any other time, after
+     * a crash for example. The user has just chosen it from Android's list, or was typing with it, and
+     * GeckoView is the only one to bring it up.
+     */
+    internal val keepsKeyboardDown: Boolean
+        get() = isConnecting && !isRestartingInput &&
+            SystemClock.uptimeMillis() - focusBackAt < FOCUS_BACK_MS && chosenKeyboardApp == keyboardAppLeft &&
+            resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY &&
+            rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
+
+    private fun noteFocus(isHere: Boolean) {
+        if (isHere) focusBackAt = SystemClock.uptimeMillis() else keyboardAppLeft = chosenKeyboardApp
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        noteFocus(hasWindowFocus)
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        noteFocus(gainFocus)
+        if (!gainFocus) betweenBoxes.forget()
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+    }
+
+    override fun setSession(session: GeckoSession) {
+        super.setSession(session)
+        val textInput = session.textInput
+        if (textInput.delegate !is KeyboardCalls) textInput.setDelegate(KeyboardCalls(textInput.delegate))
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         // The keyboard app starts anew, and does so again once a box that was cut off is back. It isn't
         // asked here whether one is: each change from one box to the next looks like that for a moment
         if (SystemClock.uptimeMillis() < keyboardAppBackAt) {
             keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
         }
-        val connection = super.onCreateInputConnection(outAttrs)
+        isConnecting = true
+        val connection = try {
+            super.onCreateInputConnection(outAttrs)
+        } finally {
+            isConnecting = false
+        }
+        if (takesCode) {
+            outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
+            // The engine says it of a page; the tools of a private one are a window of their own
+            if (session?.settings?.usePrivateMode == true) {
+                outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+        }
         val wrapped = connection?.let { target ->
             ComposingAwareInputConnection(
                 target,
@@ -232,20 +307,9 @@ class PaneGeckoView(
         }
     })
 
-    override fun setSession(session: GeckoSession) {
-        super.setSession(session)
-        val textInput = session.textInput
-        if (textInput.delegate !is KeyboardCalls) textInput.setDelegate(KeyboardCalls(textInput.delegate))
-    }
-
     override fun releaseSession(): GeckoSession? {
         betweenBoxes.forget()
         return super.releaseSession()
-    }
-
-    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
-        if (!gainFocus) betweenBoxes.forget()
-        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
     }
 
     /** The keyboard app was told to start anew, for one of GeckoView's reasons. */
@@ -390,9 +454,8 @@ class PaneGeckoView(
         }
 
     private fun keyboardNow(): KeyboardAppHabits.Keyboard {
-        val app = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val subtype = keyboardSubtype
-        return KeyboardAppHabits.Keyboard(app.orEmpty(), subtype.hashCode(), subtype?.language.orEmpty())
+        return KeyboardAppHabits.Keyboard(chosenKeyboardApp.orEmpty(), subtype.hashCode(), subtype?.language.orEmpty())
     }
 
     /**
@@ -492,6 +555,40 @@ class PaneGeckoView(
         letNextTextureFrameThrough()
         super.requestNewSurface()
     }
+}
+
+/**
+ * What GeckoView wants of Android's keyboard app for a page, passed on to its [own] way of doing it:
+ * all but bringing the on-screen keyboard up when nobody asked for it ([PaneGeckoView.keepsKeyboardDown]).
+ * And when the keyboard app is started anew, the view hears why: a text box of the page has lost the keyboard,
+ * or one has it. GeckoView tells nobody else.
+ */
+private class KeyboardCalls(private val own: GeckoSession.TextInputDelegate) : GeckoSession.TextInputDelegate {
+
+    override fun restartInput(session: GeckoSession, reason: Int) {
+        val view = session.textInput.view as? PaneGeckoView
+        view?.isRestartingInput = true
+        try {
+            own.restartInput(session, reason)
+        } finally {
+            view?.isRestartingInput = false
+        }
+        view?.onInputRestarted(reason)
+    }
+
+    override fun showSoftInput(session: GeckoSession) {
+        if ((session.textInput.view as? PaneGeckoView)?.keepsKeyboardDown != true) own.showSoftInput(session)
+    }
+
+    override fun hideSoftInput(session: GeckoSession) = own.hideSoftInput(session)
+
+    override fun updateSelection(session: GeckoSession, selStart: Int, selEnd: Int, compositionStart: Int, compositionEnd: Int) =
+        own.updateSelection(session, selStart, selEnd, compositionStart, compositionEnd)
+
+    override fun updateExtractedText(session: GeckoSession, request: ExtractedTextRequest, text: ExtractedText) =
+        own.updateExtractedText(session, request, text)
+
+    override fun updateCursorAnchorInfo(session: GeckoSession, info: CursorAnchorInfo) = own.updateCursorAnchorInfo(session, info)
 }
 
 /**
@@ -675,30 +772,6 @@ internal class ComposingAwareInputConnection(
     }
 }
 
-/**
- * Passes everything on to GeckoView's [own], and tells the view that shows the page when a text box of the page
- * loses the keyboard or gets it. GeckoView tells nobody else.
- */
-private class KeyboardCalls(private val own: GeckoSession.TextInputDelegate) : GeckoSession.TextInputDelegate {
-
-    override fun restartInput(session: GeckoSession, reason: Int) {
-        own.restartInput(session, reason)
-        (session.textInput.view as? PaneGeckoView)?.onInputRestarted(reason)
-    }
-
-    override fun showSoftInput(session: GeckoSession) = own.showSoftInput(session)
-
-    override fun hideSoftInput(session: GeckoSession) = own.hideSoftInput(session)
-
-    override fun updateSelection(session: GeckoSession, selStart: Int, selEnd: Int, compositionStart: Int, compositionEnd: Int) =
-        own.updateSelection(session, selStart, selEnd, compositionStart, compositionEnd)
-
-    override fun updateExtractedText(session: GeckoSession, request: ExtractedTextRequest, text: ExtractedText) =
-        own.updateExtractedText(session, request, text)
-
-    override fun updateCursorAnchorInfo(session: GeckoSession, info: CursorAnchorInfo) = own.updateCursorAnchorInfo(session, info)
-}
-
 /** The [nodes] a page shows to screen readers, with [onClick] told before one of them is clicked. */
 private class ClickHearingNodes(val nodes: AccessibilityNodeProvider, private val onClick: () -> Unit) : AccessibilityNodeProvider() {
 
@@ -732,3 +805,11 @@ private fun touchpadNaturalScrolling(context: Context): Boolean =
     runCatching {
         android.provider.Settings.System.getInt(context.contentResolver, "touchpad_natural_scrolling", 1) != 0
     }.getOrDefault(true)
+
+/** A text field's [type] with the look of a visible password, which every keyboard app types as it is. */
+internal fun inputTypeForCode(type: Int): Int {
+    if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return type
+    val lines = type and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE)
+    return InputType.TYPE_CLASS_TEXT or lines or
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+}

@@ -1,0 +1,53 @@
+# Files outside the tools' own folders that they use and GeckoView leaves out: the looks and icons
+# Firefox shares between its windows, and which browser versions the compatibility check asks about.
+# That list gets another place ("as"): once a day the engine asks Mozilla's servers for changes to
+# every list it finds in defaults/settings, whether the tools are used or not.
+chrome/toolkit/content/global/editMenuOverlay.js
+chrome/toolkit/skin/classic/global/autocomplete.css
+chrome/toolkit/skin/classic/global/button.css
+chrome/toolkit/skin/classic/global/checkbox.css
+chrome/toolkit/skin/classic/global/close-icon.css
+chrome/toolkit/skin/classic/global/colorpicker-common.css
+chrome/toolkit/skin/classic/global/design-system/panel.css
+chrome/toolkit/skin/classic/global/design-system/text-and-typography.css
+chrome/toolkit/skin/classic/global/design-system/tokens-platform.css
+chrome/toolkit/skin/classic/global/design-system/tokens-shared.css
+chrome/toolkit/skin/classic/global/design-system/toolbar.css
+chrome/toolkit/skin/classic/global/findbar.css
+chrome/toolkit/skin/classic/global/global-shared.css
+chrome/toolkit/skin/classic/global/global.css
+chrome/toolkit/skin/classic/global/icons/Authentication.png
+chrome/toolkit/skin/classic/global/icons/arrow-down-12.svg
+chrome/toolkit/skin/classic/global/icons/arrow-down.svg
+chrome/toolkit/skin/classic/global/icons/arrow-left-12.svg
+chrome/toolkit/skin/classic/global/icons/arrow-left.svg
+chrome/toolkit/skin/classic/global/icons/arrow-right-12.svg
+chrome/toolkit/skin/classic/global/icons/arrow-right.svg
+chrome/toolkit/skin/classic/global/icons/arrow-up.svg
+chrome/toolkit/skin/classic/global/icons/autoscroll-horizontal.svg
+chrome/toolkit/skin/classic/global/icons/autoscroll-vertical.svg
+chrome/toolkit/skin/classic/global/icons/autoscroll.svg
+chrome/toolkit/skin/classic/global/icons/badge-blue.svg
+chrome/toolkit/skin/classic/global/icons/check.svg
+chrome/toolkit/skin/classic/global/icons/close.svg
+chrome/toolkit/skin/classic/global/icons/columnpicker.svg
+chrome/toolkit/skin/classic/global/icons/developer.svg
+chrome/toolkit/skin/classic/global/icons/edit.svg
+chrome/toolkit/skin/classic/global/icons/experiments.svg
+chrome/toolkit/skin/classic/global/icons/reload.svg
+chrome/toolkit/skin/classic/global/icons/undo.svg
+chrome/toolkit/skin/classic/global/menu.css
+chrome/toolkit/skin/classic/global/notification.css
+chrome/toolkit/skin/classic/global/numberinput.css
+chrome/toolkit/skin/classic/global/popup.css
+chrome/toolkit/skin/classic/global/popupnotification.css
+chrome/toolkit/skin/classic/global/radio.css
+chrome/toolkit/skin/classic/global/richlistbox.css
+chrome/toolkit/skin/classic/global/splitter.css
+chrome/toolkit/skin/classic/global/tabbox.css
+chrome/toolkit/skin/classic/global/toolbar.css
+chrome/toolkit/skin/classic/global/toolbarbutton.css
+chrome/toolkit/skin/classic/global/tree/sort-asc.svg
+chrome/toolkit/skin/classic/global/tree/sort-dsc.svg
+chrome/toolkit/skin/classic/global/tree/tree.css
+defaults/settings/main/devtools-compatibility-browsers.json as chrome/devtools/modules/devtools/shared/compatibility/dataset/browsers.json

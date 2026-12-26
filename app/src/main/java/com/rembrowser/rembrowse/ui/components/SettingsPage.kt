@@ -1,6 +1,5 @@
 package com.rembrowser.rembrowse.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -38,6 +35,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
@@ -63,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +111,7 @@ import com.rembrowser.rembrowse.model.UpdateStatus
 import com.rembrowser.rembrowse.model.UpdatesUiState
 import com.rembrowser.rembrowse.SYSTEM_THEME_DESCRIPTION
 import com.rembrowser.rembrowse.ui.theme.tones
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.ByteSizes
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.TranslationUiState
@@ -146,6 +144,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
         SettingsSection.EXTENSIONS -> Icons.Outlined.Extension
         SettingsSection.TRANSLATION -> Icons.Outlined.Translate
+        SettingsSection.SHORTCUTS -> Icons.Outlined.Keyboard
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal
         SettingsSection.SYNC -> Icons.Outlined.Sync
         SettingsSection.ABOUT -> Icons.Outlined.Info
@@ -207,8 +206,6 @@ class DefaultBrowserActions(
  * The page is drawn entirely by the app: its tab has no engine session, and web content
  * cannot open or navigate to a `rem://` address.
  */
-// BringIntoViewRequester is stable from Compose Foundation 1.8; this build is on 1.7.
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPage(
     section: SettingsSection,
@@ -366,6 +363,7 @@ fun SettingsPage(
                         SettingsSection.TRANSLATION -> if (translation != null) {
                             TranslationSettingsSection(state = translation, actions = translationActions)
                         }
+                        SettingsSection.SHORTCUTS -> ShortcutSettingsSection()
                         SettingsSection.EXTENSIONS, SettingsSection.HISTORY -> Unit
                     }
                 }
@@ -415,17 +413,13 @@ fun SettingsPage(
                 ) {
                     SettingsSection.entries.forEach { item ->
                         val selected = item == section
-                        // The row scrolls, so the open section's chip is brought into view:
-                        // opening Extensions directly must not leave its chip off screen.
-                        val bringIntoView = remember { BringIntoViewRequester() }
-                        LaunchedEffect(selected) {
-                            if (selected) bringIntoView.bringIntoView()
-                        }
                         SectionNavItem(
                             section = item,
                             selected = selected,
                             onClick = { onSelectSection(item) },
-                            modifier = Modifier.bringIntoViewRequester(bringIntoView)
+                            // The row scrolls: Extensions opened from the menu, say, or a start with
+                            // Settings in front must not leave its chip off screen
+                            modifier = Modifier.comesInSight(item.takeIf { selected })
                         )
                     }
                 }
@@ -713,7 +707,7 @@ internal fun SettingsRows(
  * own row colour), the chosen one in secondaryContainer as Material has it.
  */
 @Composable
-private fun settingsRowColors() = ListItemDefaults.segmentedColors(
+internal fun settingsRowColors() = ListItemDefaults.segmentedColors(
     containerColor = MaterialTheme.colorScheme.surfaceContainer
 )
 
@@ -940,12 +934,13 @@ private fun AppearanceSection(
 private fun HomeButtonGroup(settings: BrowserSettings, actions: SettingsActions) {
     val on = settings.showHomeButton
     val rows = if (on) 3 else 1
+    val homeKeys = shortcutText(BrowserShortcut.HOME)
     GroupTitle("Home button")
     Spacer(modifier = Modifier.height(8.dp))
     SettingsRows {
         SwitchRow(
             title = "Show home button",
-            description = "A Home button beside Reload. Alt+Home works either way",
+            description = "A Home button beside Reload" + if (homeKeys == null) "" else ". $homeKeys works either way",
             checked = on,
             onCheckedChange = actions.onSetShowHomeButton,
             testTag = "setting_show_home_button",

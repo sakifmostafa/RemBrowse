@@ -179,6 +179,10 @@ class WorkspacesViewModelTest {
         viewModel.showTabForSite(page("nowhere"))
         assertEquals("1", state.workspaceId)
         assertEquals("With none, a new tab here", page("nowhere"), state.activeTab!!.url)
+
+        viewModel.selectTab("b")
+        viewModel.showTabForSite(page("b") + "inbox")
+        assertEquals("The page it came from, wherever that is", "c", state.activeTabId)
     }
 
     @Test
