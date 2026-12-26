@@ -487,20 +487,27 @@ internal fun DevToolsDivider(
     )
 }
 
-/** A drag of the divider, wherever it was taken: how far it is from where it began decides the size. */
+/** A drag of a divider, wherever it was taken: how far it is from where it began decides the size. */
 @Stable
-internal class DevToolsDrag(private val place: () -> DevToolsPlace?, private val actions: () -> PaneDevToolsActions?) {
+internal interface DividerDrag {
+    fun start()
+    fun move(travel: Float)
+    fun end()
+}
+
+@Stable
+internal class DevToolsDrag(private val place: () -> DevToolsPlace?, private val actions: () -> PaneDevToolsActions?) : DividerDrag {
     private var from: DevToolsPlace? = null
 
-    fun start() {
+    override fun start() {
         from = place()
     }
 
-    fun move(travel: Float) {
+    override fun move(travel: Float) {
         from?.let { actions()?.resize(it.isBeside, it.shareAfter(travel)) }
     }
 
-    fun end() {
+    override fun end() {
         from = null
         actions()?.keepSize()
     }
@@ -508,13 +515,13 @@ internal class DevToolsDrag(private val place: () -> DevToolsPlace?, private val
 
 /**
  * Lets a finger take the divider, whose middle is [middle] from the left or top edge of this, from up
- * to 24dp away: a strip of 48dp, of which the page and the tools lose nothing. They hear of the press
- * and of a scroll along the divider as ever, and only a move across it is taken from them.
+ * to 24dp away: a strip of 48dp, of which what is beside it loses nothing. It hears of the press
+ * and of a scroll along the divider as ever, and only a move across it is taken from it.
  */
 internal fun Modifier.fingersTakeDivider(
     isBeside: Boolean,
     middle: () -> Dp,
-    drag: DevToolsDrag,
+    drag: DividerDrag,
     onHeldChange: (Boolean) -> Unit
 ): Modifier = pointerInput(isBeside, drag) {
     // The divider hears of presses on itself on its own

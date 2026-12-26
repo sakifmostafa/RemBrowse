@@ -263,8 +263,8 @@ internal fun nearestShelfPlaces(ids: List<String>, at: Int): List<String> {
  * as Material's modal navigation rail is (its large shape, 16dp), with a level 2 shadow.
  */
 private val FloatingRailCorner = 16.dp
-private val FloatingRailShape = RoundedCornerShape(topEnd = FloatingRailCorner, bottomEnd = FloatingRailCorner)
-private val FloatingRailElevation = 3.dp
+internal val FloatingRailShape = RoundedCornerShape(topEnd = FloatingRailCorner, bottomEnd = FloatingRailCorner)
+internal val FloatingRailElevation = 3.dp
 
 /** How much the page behind the rail drawn over it is dimmed: Material's scrim, 32%. */
 internal const val RailScrimAlpha = 0.32f
@@ -288,7 +288,7 @@ internal fun railScrimAlpha(scheme: ColorScheme): Float = if (scheme.isDark()) D
  */
 internal fun floatingRailEdge(scheme: ColorScheme): Color? = if (scheme.isDark()) scheme.outline else null
 
-private val FloatingRailEdgeWidth = 1.dp
+internal val FloatingRailEdgeWidth = 1.dp
 
 /**
  * The colours of the pinned sites' shelf, from the theme's roles only: the same tonal surface and
