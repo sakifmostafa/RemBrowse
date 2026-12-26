@@ -212,7 +212,7 @@ class PaneGeckoView(
      * Whether the on-screen keyboard stays down though GeckoView wants it up: it does each time
      * Android connects the keyboard app to the page, for as long as a text box has the page's focus.
      * But Android does so by itself as well, whenever the window or this view gets the focus back.
-     * After a menu was closed the keyboard the user had put away came up over the page, for GeckoView
+     * After a menu was closed the keyboard the user had put away came up over the page, for Android
      * to take it down again a tenth of a second later.
      *
      * Another keyboard app than before is left alone, as is one that connects at any other time, after
