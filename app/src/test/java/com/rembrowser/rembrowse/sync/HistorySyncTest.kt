@@ -318,31 +318,29 @@ class HistorySyncTest {
     @Test
     fun aFullServerIsNotSentTheListWithEachPage() = runTest {
         for (isMetered in listOf(false, true)) {
-            val (room, visitors) = devices("Phone")
-            val a = visitors.single()
-            room.join(a.device)
+            val (room, visitors) = devices("Phone", "Laptop")
+            val (a, b) = visitors
+            room.join(a.device, b.device)
+            // The laptop's history is there, with a page taken out
+            b.device.turn(KIND)
+            b.visit("private")
+            b.remove("private")
+            room.settle(MINUTE)
             a.device.isMetered = isMetered
             var tries = 0
-            room.server.refuses = { if (it.endsWith("-$KIND")) SyncException("The sync server is full.").also { tries++ } else null }
+            val isFull = { id: String -> if (id == "${a.device.id}-$KIND") SyncException("The sync server is full.").also { tries++ } else null }
+            room.server.refuses = isFull
             a.device.turn(KIND)
             assertEquals(1, tries)
+            // A page a minute, and on mobile data the phone is put away after each
             repeat(120) {
                 a.visit("page$it")
-                room.settle(MINUTE)
+                room.settle(50_000)
+                if (isMetered) a.device.sync.setWindowShown(false)
+                room.settle(10_000)
+                a.device.sync.setWindowShown(true)
             }
             assertTrue("$tries tries in two hours", tries in if (isMetered) 2..3 else 6..7)
-
-            // What is taken out goes at once, but only once
-            tries = 0
-            a.remove("page0")
-            room.settle(MINUTE + 5_000)
-            repeat(15) {
-                a.visit("more$it")
-                room.settle(MINUTE)
-            }
-            assertEquals(1, tries)
-            room.settle(10 * MINUTE)
-            assertEquals(mapOf(KIND to "The sync server is full."), a.device.state.problems)
 
             // A start has forgotten it, and tries once
             if (isMetered) {
@@ -355,13 +353,61 @@ class HistorySyncTest {
                 assertEquals(1, tries)
             }
 
-            // There is room again: it goes by itself after a while though no page was opened, or when the user asks
+            // What is taken out is tried at once, and every five minutes from then on
+            tries = 0
+            a.remove("page0")
+            room.settle(MINUTE + 5_000)
+            repeat(15) {
+                a.visit("more$it")
+                room.settle(MINUTE)
+            }
+            assertEquals(4, tries)
+            assertEquals(mapOf(KIND to "The sync server is full."), a.device.state.problems)
+
+            // There is room again: it goes by itself soon, or when the user asks
             room.server.refuses = { null }
-            if (isMetered) a.device.sync.syncNow() else room.settle(20 * MINUTE)
+            a.visit("last")
+            if (isMetered) a.device.sync.syncNow() else room.settle(5 * MINUTE)
             room.settle(1_000)
-            assertTrue("more14.example" in a.document())
+            assertTrue("last.example" in a.document())
             assertTrue(a.device.state.problems.isEmpty())
-            a.device.sync.setWindowShown(false)
+
+            // Gone from the server, which has no room for it then: it goes by itself after a while, with nothing new in it
+            room.server.refuses = isFull
+            room.server.docs.keys.removeAll { it.endsWith("/${a.device.id}-$KIND") }
+            room.settle(MINUTE)
+            assertEquals(mapOf(KIND to "The sync server is full."), a.device.state.problems)
+            room.server.refuses = { null }
+            room.settle((if (isMetered) 60 else 20) * MINUTE)
+            assertNotNull(a.device.sealed(KIND))
+            assertTrue(a.device.state.problems.isEmpty())
+            visitors.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun whatIsTakenOutWhileItsDocumentIsRefusedIsGoneFromTheOthersSoonAfter() = runTest {
+        for (isMetered in listOf(false, true)) {
+            val (room, visitors) = devices("Phone", "Laptop")
+            val (a, b) = visitors
+            room.join(a.device, b.device)
+            visitors.forEach { it.device.turn(KIND) }
+            a.device.isMetered = isMetered
+            a.visit("private")
+            a.device.sync.syncNow()
+            room.settle(2 * MINUTE)
+            assertEquals(listOf("private"), b.pages)
+
+            // Something in front of the server answers for a minute
+            room.server.refuses = { if (it == "${a.device.id}-$KIND") SyncException("There is no RemBrowse sync server at that address.") else null }
+            a.remove("private")
+            room.settle(MINUTE)
+            assertEquals(listOf("private"), b.pages)
+            room.server.refuses = { null }
+            room.settle(5 * MINUTE)
+            assertTrue(b.pages.isEmpty())
+            assertTrue(a.device.state.problems.isEmpty())
+            visitors.forEach { it.device.sync.setWindowShown(false) }
         }
     }
 

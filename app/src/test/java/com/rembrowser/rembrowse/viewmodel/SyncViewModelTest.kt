@@ -10,7 +10,10 @@ import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
 import com.rembrowser.rembrowse.sync.KindDocument
+import com.rembrowser.rembrowse.sync.SyncException
+import com.rembrowser.rembrowse.sync.SyncKeys
 import com.rembrowser.rembrowse.sync.SyncMemory
+import com.rembrowser.rembrowse.sync.SyncRoom
 import com.rembrowser.rembrowse.sync.SyncRound
 import com.rembrowser.rembrowse.sync.SyncServer
 import com.rembrowser.rembrowse.sync.SyncStore
@@ -25,6 +28,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -462,14 +466,52 @@ class SyncViewModelTest {
     }
 
     /** Of any size. */
-    private class Note : SyncedKind {
+    private class Note(override val name: String = "note") : SyncedKind {
         val text = MutableStateFlow(byteArrayOf(1))
-        override val name = "note"
         override val changes = text
         override val revision get() = text.value
         override suspend fun bringTogether(documents: List<KindDocument>, round: SyncRound) = Unit
         override suspend fun document(round: SyncRound) = text.value.copyOf()
         override suspend fun hasAllItSent() = true
+    }
+
+    @Test
+    fun aRequestThatArrivesLateCostsNothing_whenAnotherKindIsTurnedOnBeforeTheNextAnswerEither() = runTest {
+        // At once, or after the newer document was sent again in vain
+        for (isTriedAgain in listOf(false, true)) {
+            val note = Note()
+            val other = Note("other")
+            val room = SyncedDevices(this)
+            val device = room.Device("Phone") { listOf(note, other) }
+            room.join(device)
+            device.turn(note.name)
+            room.server.holdsUp = { it.endsWith("-note") }
+            note.text.value = byteArrayOf(2)
+            room.settle(5_000)
+            room.server.holdsUp = { false }
+            note.text.value = byteArrayOf(3)
+            room.settle(60_000)
+            device.sync.setWindowShown(false)
+            room.server.letIn()
+
+            device.sync.setWindowShown(true)
+            if (isTriedAgain) {
+                room.server.refuses = { if (it.endsWith("-note")) SyncException("no answer", isTransient = true) else null }
+                room.settle(1_000)
+                assertEquals("no answer", device.state.error)
+                room.server.refuses = { null }
+            }
+            // The server is asked for all there is, and has the older one
+            device.turn(other.name)
+            val keys = SyncKeys.decode(device.secrets.get("sync")!!)!!
+            val onServer = SyncRoom(keys.secret).openKind("${device.id}-note", device.sealed("note")!!)
+            assertArrayEquals("tried again: $isTriedAgain", byteArrayOf(3), onServer)
+
+            val puts = room.server.puts
+            room.settle(10 * 60_000)
+            assertEquals("Once is enough", puts, room.server.puts)
+            device.sync.setWindowShown(false)
+        }
     }
 
     @Test

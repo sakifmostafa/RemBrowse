@@ -61,11 +61,11 @@ class HistorySync(
 
     override fun keepsWhatIsGone(sent: Any?) = isNewTo(listOfNotNull(saidHere, (sent as? Content)?.marks))
 
-    /** Whether something was taken out of which none of these knows. */
+    /** Whether something was taken out of which none of these knows. Where there are none, nobody has it. */
     private fun isNewTo(said: List<HistoryMarks>): Boolean {
         val marks = removals.marks.value
-        return said.none { it.clearedAt >= marks.clearedAt } ||
-            marks.removed.any { (mark, at) -> said.none { (it.removed[mark] ?: 0) >= at } }
+        return said.isNotEmpty() && (said.none { it.clearedAt >= marks.clearedAt } ||
+            marks.removed.any { (mark, at) -> said.none { (it.removed[mark] ?: 0) >= at } })
     }
 
     override fun syncedWith(marker: Marker?) {
