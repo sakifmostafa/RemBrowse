@@ -11,6 +11,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +89,46 @@ class PageKeysTest {
 
         for (key in keys) assertTrue(session.sendKeyToWindow(key))
         assertEquals(geckoViews, sent)
+    }
+
+    /** The engine holds on to each key it is to tell of. */
+    @Test
+    fun thePageIsAskedToTellOfAKey_onlyIfSomebodyWantsToKnow() {
+        aPageWithATextBox()
+        shadowOf(Looper.getMainLooper()).idle()
+        focusInATextBox(false)
+        val release = key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB) { 0 }
+        val told = mutableListOf<KeyEvent>()
+        session.sendKeyToWindow(release)
+        session.sendKeyToWindow(release) { told += it }
+        assertEquals(listOf(false, true), sent.map { it.last() })
+
+        editable.onDefaultKeyEvent(editable.asBinder(), release)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(release), told)
+    }
+
+    @Test
+    fun aTextBoxThatWantsNoKeyboardApp_isOneAllTheSame() {
+        assertFalse(session.hasTextBox)
+        focusInATextBox(true)
+        assertTrue(session.hasTextBox)
+        assertFalse(session.wantsNoKeyboardApp)
+        for (state in listOf(SessionTextInput.EditableListener.IME_STATE_DISABLED, SessionTextInput.EditableListener.IME_STATE_UNKNOWN)) {
+            setState(state)
+            editable.mFocusedChild = engine
+            assertTrue(session.wantsNoKeyboardApp)
+            editable.mFocusedChild = null
+            assertFalse("A link has the focus", session.wantsNoKeyboardApp)
+        }
+    }
+
+    @Test
+    fun whatATextBoxIsSent_isUnansweredAtFirst() {
+        aPageWithATextBox()
+        assertNull(session.unanswered)
+        press(KeyEvent.KEYCODE_TAB)
+        assertNotNull(session.unanswered)
     }
 
     @Test
