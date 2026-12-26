@@ -17,6 +17,7 @@ import com.rembrowser.rembrowse.model.assertWorkspacesHold
 import com.rembrowser.rembrowse.model.workspacesFrom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -541,6 +542,7 @@ class LinksBesideViewModelTest {
         session(made).simulateHistoryMove(BrowserTab.NEW_TAB_URL, canGoBack = false, canGoForward = false)
         assertFalse(state.canNavigateBack(tab(made)))
         assertEquals(listOf("a", "new"), panes())
+        assertNull("Nor does it know of the tab whose pane it took", tab(made).besidePlace)
     }
 
     @Test
