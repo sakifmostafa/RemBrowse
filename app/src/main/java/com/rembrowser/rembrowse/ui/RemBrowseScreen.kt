@@ -135,12 +135,14 @@ import com.rembrowser.rembrowse.model.otherWorkspaceNames
 import com.rembrowser.rembrowse.model.page
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.model.workspaceRows
+import com.rembrowser.rembrowse.ui.components.AddWebPanelDialog
 import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.BoxWithConstraints
 import com.rembrowser.rembrowse.ui.components.DividerGrabMargin
 import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
 import com.rembrowser.rembrowse.ui.components.PanelEdgeDrag
+import com.rembrowser.rembrowse.ui.components.RailPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelEdge
 import com.rembrowser.rembrowse.ui.components.WebPanelPane
@@ -1041,6 +1043,19 @@ fun RemBrowseScreen(
             onKeepWidth = browserViewModel.webPanels::saveWidth
         )
     }
+    val railPanelActions = remember(panels, chrome) {
+        RailPanelActions(
+            onToggle = { id ->
+                panels.toggle(id)
+                chrome.closeTabRailOverlay()
+            },
+            onAdd = {
+                chrome.closeTabRailOverlay()
+                chrome.showAddPanel = true
+            },
+            onDropTab = panels::addPageOf
+        )
+    }
     val toggleSplitView = {
         if (browserState.isSplit) {
             browserViewModel.setLayoutMode(LayoutMode.SINGLE_1X1)
@@ -1405,6 +1420,7 @@ fun RemBrowseScreen(
                     groupActions = tabGroupActions,
                     workspaces = workspaceRows,
                     workspaceActions = workspaceActions,
+                    panelActions = railPanelActions,
                     modifier = Modifier
                         .zIndex(1f)
                         .onFocusChanged {
@@ -2126,6 +2142,16 @@ fun RemBrowseScreen(
                 syncViewModel?.sendPage(device.id, page.url, page.title)
             },
             onDismiss = { chrome.pageToSend = null }
+        )
+    }
+
+    if (chrome.showAddPanel) {
+        val pageHere = browserState.activeTab?.takeIf(WebPanels::canHold)?.url?.takeIf { browserState.panels.at(it) == null }
+        AddWebPanelDialog(
+            address = pageHere.orEmpty(),
+            onAdd = panels::addTyped,
+            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onDismiss = { chrome.showAddPanel = false }
         )
     }
 

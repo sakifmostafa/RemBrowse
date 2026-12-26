@@ -9,25 +9,33 @@ import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
@@ -631,6 +639,181 @@ class WebPanelsUiTest {
             assertEquals("Neither page's view was made anew", 1, viewsMadeFor(tab))
             assertEquals(1, viewsMadeFor("chat"))
         }
+    }
+
+    // --- the icons on the tab rail ---
+
+    private fun assertState(tag: String, expected: String) {
+        node(tag).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expected))
+    }
+
+    @Test
+    fun withoutAPanel_nothingOfThemIsOnTheRail() {
+        store.saved = emptyList()
+        launch()
+        node("rail_panels").assertDoesNotExist()
+        composeRule.runOnIdle { controls.addPageOf(tab) }
+        node("rail_panels").assertIsDisplayed()
+        panel.assertIsDisplayed()
+        node("rail_panel_add").assertIsDisplayed()
+        node("web_panel_menu").performClick()
+        node("web_panel_remove").performClick()
+        node("rail_panels").assertDoesNotExist()
+    }
+
+    @Test
+    fun anIcon_showsItsPanel_andPutsItAway() {
+        launch()
+        node("rail_panel_chat").assertContentDescriptionEquals("Chat").assertIsNotSelected().performClick()
+        composeRule.waitForIdle()
+        node("rail_panel_chat").assertIsSelected()
+        assertHasTheKeyboard("chat")
+        node("rail_panel_music").performClick()
+        node("rail_panel_chat").assertIsNotSelected()
+        assertHasTheKeyboard("music")
+        node("rail_panel_music").performClick()
+        panel.assertDoesNotExist()
+        assertHasTheKeyboard(tab)
+
+        node("rail_panel_chat").requestFocus()
+        press(KeyEvent.KEYCODE_ENTER)
+        assertHasTheKeyboard("chat", "With the keyboard")
+        assertTrue("As tall as a finger needs", node("rail_panel_chat").fetchSemanticsNode().touchBoundsInRoot.height >= 48f)
+    }
+
+    @Test
+    fun theIcons_sayWhatGoesOnInTheirPanels() {
+        launch()
+        open()
+        val chat = app.engine.sessions.getValue("chat")
+        composeRule.runOnIdle { controls.hide() }
+        composeRule.runOnIdle {
+            chat.simulatePageLoad("https://chat.example/", "(3) Chat", canGoBack = false)
+            chat.simulateMedia(TabMedia(playing = true))
+        }
+        assertState("rail_panel_chat", "3 new, Playing sound")
+        composeRule.runOnIdle { chat.simulateMedia(TabMedia(playing = true, muted = true)) }
+        assertState("rail_panel_chat", "3 new, Muted")
+        composeRule.runOnIdle {
+            chat.simulateMedia(null)
+            chat.simulatePageLoad("https://chat.example/", "Chat", canGoBack = false)
+        }
+        node("rail_panel_chat").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun addAPanel_asksForItsAddress() {
+        launch()
+        node("rail_panel_add").performClick()
+        node("add_panel_address").assertTextContains("https://example.com/")
+        node("add_panel_address").performTextReplacement("no address at all")
+        node("add_panel_confirm").performClick()
+        composeRule.onNodeWithText("Enter a web address, such as example.com.").assertIsDisplayed()
+        node("add_panel_address").performTextReplacement("notes.example")
+        composeRule.onNodeWithText("Enter a web address, such as example.com.").assertDoesNotExist()
+        node("add_panel_name").performTextInput("My notes")
+        press(KeyEvent.KEYCODE_ENTER)
+        node("add_panel_dialog").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals("My notes" to "https://notes.example", store.saved.last().run { name to address.trimEnd('/') }) }
+        assertHasTheKeyboard(store.saved.last().id, "It is shown at once")
+        node("rail_panel_${store.saved.last().id}").assertIsSelected()
+    }
+
+    /** It says nothing of a private tab, whose page can't be a panel either. */
+    @Test
+    fun addAPanel_doesNotOfferAPrivatePage() {
+        launch()
+        composeRule.runOnIdle { app.browser.openNewTab("https://secret.example/", isPrivate = true) }
+        node("rail_panel_add").performClick()
+        node("add_panel_address").assert(hasText("secret", substring = true).not())
+        node("add_panel_confirm").assertIsNotEnabled()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        node("add_panel_dialog").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(2, store.saved.size) }
+    }
+
+    private fun drag(from: String, over: String) {
+        node(from).performMouseInput {
+            moveTo(center)
+            press()
+            moveBy(Offset(0f, 12f))
+        }
+        val at = node(from).fetchSemanticsNode().boundsInRoot
+        val to = node(over).fetchSemanticsNode().boundsInRoot
+        node(from).performMouseInput { moveTo(Offset(to.center.x - at.left, to.center.y - at.top)) }
+        composeRule.waitForIdle()
+    }
+
+    private fun drop(from: String) {
+        node(from).performMouseInput { release() }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun aTabLetGoOnTheIcons_becomesAPanel_andStaysATab() {
+        launch()
+        composeRule.runOnIdle { app.browser.openNewTab("https://second.example/") }
+        composeRule.runOnIdle { app.browser.openNewTab("https://secret.example/", isPrivate = true) }
+        val order = app.browser.uiState.value.tabs.map { it.id }
+        val secret = order.last()
+
+        drag("tab_bar_item_$secret", over = "rail_panels")
+        assertFalse("Nothing of a private tab", app.chrome.tabDrag.becomesPanel)
+        drop("tab_bar_item_$secret")
+        drag("tab_bar_item_$tab", over = "rail_panels")
+        assertTrue(app.chrome.tabDrag.becomesPanel)
+        assertNull("It is no place among the tabs", app.chrome.tabDrag.railTarget)
+        drop("tab_bar_item_$tab")
+
+        composeRule.runOnIdle {
+            assertEquals(listOf("https://chat.example/", "https://music.example/", "https://example.com/"), store.saved.map { it.address })
+            assertEquals(order, app.browser.uiState.value.tabs.map { it.id })
+            assertEquals(store.saved.last().id, panels.shownId)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun inALowWindow_theIconsAreInAMenu() {
+        launch()
+        node("rail_panel_chat").assertIsDisplayed()
+        node("rail_panel_add").assertDoesNotExist()
+        node("rail_panels_more").assertContentDescriptionEquals("More web panels").performClick()
+        node("web_panel_item_chat").assertDoesNotExist()
+        node("web_panel_item_add").assertIsDisplayed()
+        node("web_panel_item_music").assertIsNotSelected().performClick()
+        composeRule.runOnIdle { assertEquals("music", panels.shownId) }
+        node("rail_panels_more").assertIsSelected().performClick()
+        node("web_panel_item_music").assertIsSelected().performClick()
+        composeRule.runOnIdle { assertNull(panels.shownId) }
+    }
+
+    @Test
+    @Config(qualifiers = "w700dp-h800dp-mdpi")
+    fun onTheRailOpenOverThePage_theyHaveTheirNames_andAChoiceClosesIt() {
+        launch()
+        composeRule.runOnIdle { app.chrome.tabRailOverlayOpen = true }
+        composeRule.onNodeWithTag("rail_panel_title_chat", useUnmergedTree = true).assertIsDisplayed()
+        node("rail_panel_chat").performClick()
+        composeRule.runOnIdle { assertFalse(app.chrome.tabRailOverlayOpen) }
+        assertHasTheKeyboard("chat")
+        composeRule.runOnIdle { app.chrome.tabRailOverlayOpen = true }
+        node("rail_panel_chat").performClick()
+        composeRule.runOnIdle { assertFalse(app.chrome.tabRailOverlayOpen) }
+        assertHasTheKeyboard(tab)
+    }
+
+    /** The open rail holds the keyboard: its last place is one of these now. */
+    @Test
+    @Config(qualifiers = "w700dp-h800dp-mdpi")
+    fun onTheRailOpenOverThePage_theKeyboardsTabGoesRound() {
+        launch()
+        composeRule.runOnIdle { app.chrome.tabRailOverlayOpen = true }
+        node("rail_panel_add").requestFocus()
+        press(KeyEvent.KEYCODE_TAB)
+        node("tab_rail_toggle").assertIsFocused()
+        press(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+        node("rail_panel_add").assertIsFocused()
     }
 
     private fun DpRect.isWithin(other: DpRect) =
