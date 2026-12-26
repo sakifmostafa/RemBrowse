@@ -386,7 +386,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**, in whichever [workspace](#workspaces) it is;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, developer tools, pick an element to inspect, page console, network requests, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, developer tools, pick an element to inspect, page console, network requests, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, change keyboard shortcuts (`customise`), settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -667,14 +667,14 @@ These work anywhere in the window, also while you are typing in a web page's tex
 
 ### Your own shortcuts
 
-**Settings → Shortcuts** lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them.
+**Settings → Shortcuts**, or **Change keyboard shortcuts** in the command palette, lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them. With a terminal in front they name the keys that work there, and none where there are none.
 
 * **Which keys**: `Ctrl` or `Alt`, with or without `Shift`, and another key; or `F1` to `F12`, alone or with any of those. RemBrowse says why when it can't take what you pressed. Copying, pasting, undoing and selecting everything keep their keys, and Android has `Alt + Tab` and everything with `Meta` for itself. The letter printed on the key counts, whatever language your keyboard is for. Signs go by their names on an American keyboard, which on yours may not be what is printed on the key.
 * **Keys that another command has**: RemBrowse says which. **Move them here** gives them to this one, and the other has to do without them.
 * **No keys** leaves a command without any, so that a website can use them.
 * **Standard keys** brings back what the command came with, and **Bring back all standard keys**, at the end of the page, does so for all of them. That one asks first.
 
-New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more.
+New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more. Where a command has several, RemBrowse names those that will stop working before you confirm.
 
 In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
 

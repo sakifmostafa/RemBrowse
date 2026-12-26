@@ -86,7 +86,8 @@ Test suites included:
 * `DownloadFileNamesTest` / `DownloadRequestsTest` — file names from `Content-Disposition` or the address, sanitising hostile names, numbering taken names, size formatting, reading download headers.
 * `KeyboardShortcutsTest` — shortcut mapping, key-repeat suppression, modifier handling.
 * `ShortcutTableTest` / `ShortcutRulesTest` / `ShortcutStoreTest` / `ShortcutsTest` / `BrowserKeysShortcutsTest` — shortcuts people chose: which command has which keys in a page, a terminal and the developer tools, what can't be chosen and why, what is saved, and the presses themselves.
-* `ShortcutSettingsUiTest` / `ShortcutHintsTest` — Settings → Shortcuts by keyboard, mouse and touch, and hints that follow the choice. The second also finds any hint written out by hand.
+* `ShortcutSettingsUiTest` / `ShortcutNotesTest` / `ShortcutHintsTest` — Settings → Shortcuts by keyboard, mouse and touch, what it says about the keys that stop working, and hints that follow the choice and the pane in front. The last also finds any hint written out by hand.
+* `WholeKeysUiTest` / `NameAndKeysTest` — no menu, tooltip or palette row cuts a key's name short, with the longest keys and with large text.
 * `ErrorPagesTest` — error page content and HTML escaping of the failed address.
 * `EngineConfigTest` — the engine's startup configuration file: which devices get it, its contents as read back by GeckoView's own parser, and starting without it when anything goes wrong.
 * `MozillaArchivesTest` / `TextChangesTest` / `DevToolsClientTest` — packing the developer tools at build time: reading Firefox's archives (and stopping at a damaged one), changes applied only where their text is found exactly once, and the build stopping for another engine's release, a change that no longer fits, a file that is in the way or missing, and an engine file changed by accident.

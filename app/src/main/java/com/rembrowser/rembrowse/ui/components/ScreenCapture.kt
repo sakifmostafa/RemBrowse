@@ -107,6 +107,7 @@ import com.rembrowser.rembrowse.ui.theme.screenDensity
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.ScreenCaptureKey
+import com.rembrowser.rembrowse.util.text
 import com.rembrowser.rembrowse.util.unscaled
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
@@ -900,7 +901,7 @@ fun ScreenshotNoticeBar(
         delay(if (saveable) SAVEABLE_NOTICE_MILLIS else SCREENSHOT_NOTICE_MILLIS)
         latestOnDismiss()
     }
-    val (title, detail) = screenshotNoticeText(result, saving, shortcutText(BrowserShortcut.SCREENSHOT))
+    val (title, detail) = screenshotNoticeText(result, saving, keysInFront(BrowserShortcut.SCREENSHOT)?.text)
 
     NoticeSnackbar(
         testTag = "screenshot_notice",

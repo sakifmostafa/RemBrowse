@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.ui
 
 import android.view.KeyEvent
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -75,3 +76,9 @@ val KeyEvent.typesWithRightAlt: Boolean
  * the hints and not the menus around them. By default the standard keys, for tests and previews.
  */
 val LocalShortcuts = staticCompositionLocalOf { Shortcuts() }
+
+/**
+ * Whether the pane in front is a terminal that hears the keys, where other keys give the commands, or
+ * none. For what acts on that pane, wherever it is itself; RemBrowseScreen provides it.
+ */
+val LocalTerminalInFront = compositionLocalOf { false }

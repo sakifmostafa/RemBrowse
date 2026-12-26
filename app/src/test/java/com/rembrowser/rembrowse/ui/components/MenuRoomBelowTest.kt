@@ -51,13 +51,17 @@ class MenuRoomBelowTest {
         assertTrue(menuRoomBelow(839.dp, moreButtonFoot, offset)!! < moreMenuAt100)
     }
 
+    /** However tall each row is: one with keys on two lines is taller, a divider is no row. */
     @Test
     fun aMenuLongerThanItsRoom_endsInTheMiddleOfARow() {
-        for (room in 144..900) {
-            val height = menuHeightThroughARow(room.dp)
-            assertTrue("$height in $room", height <= room.dp && height > (room - 48).dp)
-            // Less the padding at both ends, whole rows and a bit more than half of one
-            assertEquals(26.4f, (height.value - 16f) % 48f, 0.01f)
+        val rows = listOf(48, 48, 67, 48, 1, 48, 28, 58, 48, 1, 67, 48, 48, 48, 96, 48)
+        for (room in 144 until rows.sum()) {
+            val height = menuHeightThroughARow(rows, room, least = 40)
+            val cut = rows.indices.first { rows.take(it + 1).sum() >= height }
+            val shown = height - rows.take(cut).sum()
+            assertTrue("$height in $room", height <= room)
+            assertTrue("$height in $room shows $shown of ${rows[cut]}", rows[cut] >= 48 && shown * 100 / rows[cut] in 53..55)
+            assertTrue("$height in $room leaves out a row", room - height < 48 + rows.max())
         }
     }
 

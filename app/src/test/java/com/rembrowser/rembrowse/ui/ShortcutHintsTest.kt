@@ -4,13 +4,18 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
+import com.rembrowser.rembrowse.model.SshHost
+import com.rembrowser.rembrowse.model.TerminalTarget
+import com.rembrowser.rembrowse.terminal.TerminalStatus
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.keys
 import java.io.File
@@ -21,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * The keys that menus, the palette, tooltips and descriptions name are the ones of now. Written out
@@ -53,7 +59,7 @@ class ShortcutHintsTest {
         // A word to find the command by, not a hint
         "DevToolsCommands.kt" to listOf("f12"),
         // Which keys can be chosen
-        "ShortcutRules.kt" to listOf("Hold Ctrl or Alt with it, or use F1 to F12."),
+        "ShortcutRules.kt" to listOf("Hold \${whatHelps(keys, shortcut)} with it, or use F1 to F12."),
         "ShortcutSettings.kt" to listOf(
             "Hold Ctrl or Alt with another key, or use F1 to F12. Keys that Android keeps for itself never get here."
         )
@@ -148,6 +154,82 @@ class ShortcutHintsTest {
         composeRule.waitForIdle()
         assertEquals(listOf("New tab", "Ctrl", "Alt", "M"), row("palette_new_tab"))
         assertTrue(said().none { it == "Ctrl+T" })
+    }
+
+    /** The keys that the row with [tag] names after its command, "" for none. */
+    private fun keysIn(tag: String): String {
+        val texts = composeRule.onAllNodes(hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        assertTrue("$tag isn't there", texts.isNotEmpty())
+        return texts.drop(1).joinToString("+")
+    }
+
+    /** That More and the palette name these keys, by the tags of their rows. */
+    private fun assertNamed(inMore: Map<String, String>, inPalette: Map<String, String>) {
+        open("more_button")
+        assertEquals(inMore, inMore.mapValues { keysIn(it.key) })
+        composeRule.onNodeWithTag("menu_page_tools").performScrollTo()
+        open("menu_page_tools")
+        assertEquals("Ctrl+Alt+S", keysIn("menu_screenshot"))
+        open("menu_page_tools_back")
+        composeRule.onNodeWithTag("menu_command_palette").performScrollTo()
+        open("menu_command_palette")
+        val list = composeRule.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("command_palette")))
+        assertEquals(inPalette, inPalette.mapValues { (tag, _) ->
+            list.performScrollToNode(hasTestTag(tag))
+            keysIn(tag)
+        })
+        composeRule.runOnUiThread { app.chrome.showCommandPalette = false }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertAPagesKeysAreNamed() = assertNamed(
+        inMore = mapOf(
+            "menu_new_tab" to "Ctrl+T", "menu_new_private_tab" to "Ctrl+Shift+N", "menu_new_terminal" to "Ctrl+Shift+T",
+            "menu_command_palette" to "Ctrl+K", "menu_history" to "Ctrl+H", "menu_downloads" to "Ctrl+J", "menu_settings" to "Ctrl+,"
+        ),
+        inPalette = mapOf(
+            "palette_split_view" to "Ctrl+\\", "palette_new_tab" to "Ctrl+T", "palette_new_private_tab" to "Ctrl+Shift+N",
+            "palette_close_tab" to "Ctrl+W", "palette_history" to "Ctrl+H", "palette_settings" to "Ctrl+,"
+        )
+    )
+
+    /** In a terminal Ctrl+Shift+N opens an ordinary tab, and Ctrl+H is the shell's. */
+    private fun assertATerminalsKeysAreNamed() = assertNamed(
+        inMore = mapOf(
+            "menu_new_tab" to "Ctrl+T", "menu_new_private_tab" to "", "menu_new_terminal" to "Ctrl+Shift+T",
+            "menu_command_palette" to "Ctrl+Shift+K", "menu_history" to "", "menu_downloads" to "", "menu_settings" to "Ctrl+Shift+,"
+        ),
+        inPalette = mapOf(
+            "palette_split_view" to "Ctrl+Shift+\\", "palette_new_tab" to "Ctrl+T", "palette_new_private_tab" to "",
+            "palette_close_tab" to "Ctrl+W", "palette_history" to "", "palette_settings" to "Ctrl+Shift+,"
+        )
+    )
+
+    @Test
+    fun withATerminalInFront_theKeysThatWorkThereAreNamed_andNoneWhereThereAreNone() {
+        val host = app.terminal.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "me"), password = "secret")
+        app.browser.navigatePane(0, "https://example.com/")
+        val page = app.browser.uiState.value.activeTabId!!
+        val terminal = app.browser.openTerminal()
+        app.show()
+        composeRule.waitForIdle()
+
+        // It asks for a server, and has the keyboard in a field or on a button
+        assertEquals(TerminalStatus.Idle, app.terminal.session(terminal).status.value)
+        assertAPagesKeysAreNamed()
+
+        composeRule.runOnUiThread { app.terminal.connect(terminal, TerminalTarget.SavedHost(host.id)) }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            app.terminal.session(terminal).status.value is TerminalStatus.Connected
+        }
+        composeRule.waitForIdle()
+        assertATerminalsKeysAreNamed()
+
+        composeRule.runOnUiThread { app.browser.selectTab(page) }
+        composeRule.waitForIdle()
+        assertAPagesKeysAreNamed()
     }
 
     private companion object {

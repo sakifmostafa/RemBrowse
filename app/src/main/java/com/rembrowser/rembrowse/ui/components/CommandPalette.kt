@@ -67,7 +67,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HistoryEntry
-import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.util.words
@@ -93,6 +92,11 @@ data class PaletteCommand(
      * when the label's own words do.
      */
     val promotedBy: List<String>? = null,
+    /**
+     * Everyday words that only list it, below the search: "customise" finds the keyboard shortcuts,
+     * and "custom" and Enter stays a search.
+     */
+    val listedBy: List<String> = emptyList(),
     /** False for commands Go to address leaves out: they would open it again or drop what was typed. */
     val inGoToAddress: Boolean = true,
     /** At the row's end, where a long label leaves it in sight: the workspace of a tab that is in another one. */
@@ -293,6 +297,7 @@ internal fun PaletteRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val content = if (isHighlighted) colors.onPrimaryContainer else colors.onSurface
+    val keys = command.shortcut?.let { keysInFront(it) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -310,7 +315,7 @@ internal fun PaletteRow(
             )
             .semantics { selected = isHighlighted }
             .testTag("palette_${command.id}")
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -320,12 +325,27 @@ internal fun PaletteRow(
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(14.dp))
-        Text(
-            text = command.label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        NameAndKeys(
+            name = {
+                Text(
+                    text = command.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = content,
+                    // The title of a page can be any length, a command's name gives way to its keys
+                    maxLines = if (keys == null) 1 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            keys = {
+                if (keys != null) {
+                    KeyCaps(
+                        words = keys.words,
+                        color = if (isHighlighted) content else colors.onSurfaceVariant,
+                        outline = if (isHighlighted) content.copy(alpha = 0.4f) else colors.outlineVariant,
+                        align = Alignment.End
+                    )
+                }
+            },
             modifier = Modifier.weight(1f)
         )
         command.place?.let { place ->
@@ -338,13 +358,6 @@ internal fun PaletteRow(
                 modifier = Modifier
                     .padding(start = 12.dp)
                     .widthIn(max = 140.dp)
-            )
-        }
-        command.shortcut?.let { LocalShortcuts.current.table.keysOf(it) }?.let { keys ->
-            KeyCaps(
-                words = keys.words,
-                color = if (isHighlighted) content else colors.onSurfaceVariant,
-                outline = if (isHighlighted) content.copy(alpha = 0.4f) else colors.outlineVariant
             )
         }
     }
@@ -366,9 +379,9 @@ internal fun PaletteRow(
  *   lists them all).
  * - Then the row that opens or searches for the text, hosts with the text (3 letters or more)
  *   starting a word of their address ("root" → root@nas), other commands whose label contains the
- *   text, matching open tabs (those of the workspace in front before those of the
- *   [otherWorkspaces], names by id, which are said beside them), and matching pages from the
- *   history that are not open.
+ *   text or that it only lists ([PaletteCommand.listedBy]), matching open tabs (those of the
+ *   workspace in front before those of the [otherWorkspaces], names by id, which are said beside
+ *   them), and matching pages from the history that are not open.
  *
  * With nothing typed, every command is listed, then every host.
  */
@@ -421,7 +434,7 @@ internal fun buildPaletteResults(
     )
     results += hostsByAddress.map(::hostRow)
     val promotedIds = promoted.mapTo(HashSet()) { it.id }
-    results += commands.filter { it.id !in promotedIds && it.label.contains(needle, ignoreCase = true) }
+    results += commands.filter { it.id !in promotedIds && (it.label.contains(needle, ignoreCase = true) || isListedBy(needle, it)) }
     results += tabs
         .filter {
             !it.isNewTabPage &&
@@ -490,6 +503,10 @@ private fun promotionRank(command: PaletteCommand, needle: String): Int? {
         else -> null
     }
 }
+
+/** Whether [needle] is one of the words that only list [command], or the start of one (4 letters or more). */
+private fun isListedBy(needle: String, command: PaletteCommand): Boolean =
+    needle.length >= MIN_KEYWORD_PREFIX_LENGTH && command.listedBy.any { it.startsWith(needle, ignoreCase = true) }
 
 /** The lower-case words of [text]: runs of letters and digits ("Print…" → "print"). */
 private fun words(text: String): List<String> = text.lowercase().split(NON_WORD).filter { it.isNotEmpty() }

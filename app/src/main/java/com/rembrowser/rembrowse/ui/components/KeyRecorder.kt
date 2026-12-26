@@ -20,7 +20,8 @@ internal class PressedKeys(val keys: ShortcutKeys, val problem: String?)
  * The keys pressed while the dialog for [shortcut] asks for new ones. It is given every key before
  * the keyboard app and before anything in the dialog, and takes all that could be keys for a
  * command, with their repeats and their release. What is left to the dialog: Tab, which goes on to
- * its buttons, and, once one of those has the focus, whatever is pressed without Ctrl and Alt.
+ * its buttons as in any other, and, once one of those has the focus, whatever is pressed without
+ * Ctrl and Alt.
  *
  * Enter and Esc answer the dialog as they are let go, so that no half of them reaches the window
  * behind it.
@@ -51,8 +52,20 @@ internal class KeyRecorder(
         pressed = PressedKeys(keys, whyNotChosen(keys, shortcut, meta, typesCharacter))
     }
 
+    /**
+     * What is held is no longer known, nor whether it is meant for this dialog: another window has
+     * the keyboard. The keys that were pressed stay.
+     */
+    fun forgetHeld() {
+        held = emptyList()
+        answer = null
+    }
+
     /** Whether [event] was taken here. [fieldHasFocus]: the keyboard is with the field that shows the keys, not with a button. */
     fun onKey(event: KeyEvent, fieldHasFocus: Boolean): Boolean {
+        // Not let go by anybody: Android ends the press for a window that loses the keyboard, and
+        // says of Alt that it is still held
+        if (event.isCanceled) forgetHeld()
         val code = event.keyCode
         if (KeyEvent.isModifierKey(code)) {
             if (event.action == KeyEvent.ACTION_DOWN || held.isNotEmpty()) {
@@ -69,11 +82,7 @@ internal class KeyRecorder(
         val alone = !keys.ctrl && !keys.alt && !event.isMetaPressed
         when {
             alone && code == KeyEvent.KEYCODE_ESCAPE && !keys.shift -> Unit
-            // Says why it isn't taken for keys, but never at the cost of those already pressed
-            alone && code == KeyEvent.KEYCODE_TAB -> {
-                if (fieldHasFocus && pressed == null) show(keys)
-                return false
-            }
+            alone && code == KeyEvent.KEYCODE_TAB -> return false
             alone && !fieldHasFocus && code !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> return false
             alone && PhysicalTyping.isEnter(code) && !keys.shift && usable != null -> Unit
             else -> show(keys, event.isMetaPressed, event.typesWithRightAlt)
