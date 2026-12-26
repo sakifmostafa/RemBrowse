@@ -999,15 +999,15 @@ internal fun KeyEvent.isPress(): Boolean = type == KeyEventType.KeyDown && key i
 private val PressingKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter)
 
 /**
- * A menu row's padding: 8dp above and below the text, and from [LargeFontScale] none, as Material's
- * classic rows had. So a row keeps Material's 48dp minimum height at every font size, and at the
- * usual one also with keys on two lines. With Material 3 Expressive's 12dp every row is 62dp tall
+ * A menu row's padding: 8dp above and below the text, and from [LargeFontScale] 2dp, which keeps the
+ * keys of two rows apart. So a row keeps Material's 48dp minimum height at every font size, and at
+ * the usual one also with keys on two lines. With Material 3 Expressive's 12dp every row is 62dp tall
  * at 200%, and a long menu (More) longer than a laptop's window.
  */
 @Composable
 private fun menuItemPadding(): PaddingValues =
     if (LocalDensity.current.fontScale >= LargeFontScale) {
-        MenuDefaults.DropdownMenuItemContentPadding
+        PaddingValues(horizontal = 12.dp, vertical = 2.dp)
     } else {
         PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     }

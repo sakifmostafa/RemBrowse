@@ -184,7 +184,7 @@ class ShortcutSettingsUiTest {
 
         press("Ctrl+M")
         assertField("Ctrl+M")
-        assertNote("In a terminal the shell gets Ctrl+M.")
+        assertNote("Ctrl+M won't work in a terminal.")
         assertTrue("Not before they are confirmed", shortcuts.table.chosen.isEmpty())
         // Others can still be pressed
         press("Ctrl+Shift+M")
@@ -260,7 +260,7 @@ class ShortcutSettingsUiTest {
         launch()
         choose(BrowserShortcut.PRINT)
         press("Ctrl+H")
-        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+H.")
+        assertNote("History has these keys. If you move them here, it has none. Ctrl+H won't work in a terminal.")
         node("shortcut_use").assertTextEquals("Move them here").performClick()
 
         assertDialogIsGone()
@@ -274,8 +274,8 @@ class ShortcutSettingsUiTest {
         launch()
         choose(BrowserShortcut.PRINT)
         for ((pressed, note) in listOf(
-            "F5" to "Reload has these keys. If you move them here, it still has Ctrl+R. In a terminal the shell gets F5.",
-            "Ctrl+R" to "Reload has these keys. If you move them here, it still has F5. In a terminal the shell gets Ctrl+R.",
+            "F5" to "Reload has these keys. If you move them here, it still has Ctrl+R. F5 won't work in a terminal.",
+            "Ctrl+R" to "Reload has these keys. If you move them here, it still has F5. Ctrl+R won't work in a terminal.",
             "Ctrl+W" to "Close tab has these keys. If you move them here, it still has Ctrl+Shift+W in a terminal.",
             "Ctrl+Shift+W" to "In a terminal, Close tab has these keys. If you move them here, it still has Ctrl+W there.",
             "Ctrl+Shift+L" to "In a terminal, Address bar has these keys. If you move them here, it has none there.",
@@ -294,11 +294,11 @@ class ShortcutSettingsUiTest {
         choose(BrowserShortcut.RELOAD)
         for ((pressed, note) in listOf(
             "Ctrl+Shift+M" to "Ctrl+R and F5 will stop working.",
-            "Ctrl+M" to "Ctrl+R and F5 will stop working. In a terminal the shell gets Ctrl+M.",
-            "F5" to "Ctrl+R will stop working. In a terminal the shell gets F5.",
+            "Ctrl+M" to "Ctrl+R and F5 will stop working. Ctrl+M won't work in a terminal.",
+            "F5" to "Ctrl+R will stop working. F5 won't work in a terminal.",
             "Ctrl+Alt+F" to "Ctrl+R and F5 will stop working. Programs in a terminal will no longer get Ctrl+Alt+F.",
             "Ctrl+H" to "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
-                "In a terminal the shell gets Ctrl+H."
+                "Ctrl+H won't work in a terminal."
         )) {
             press(pressed)
             assertField(pressed)
@@ -341,7 +341,7 @@ class ShortcutSettingsUiTest {
         choose(BrowserShortcut.PRINT)
         node("shortcut_standard").performClick()
         assertField("Ctrl+P")
-        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+P.")
+        assertNote("History has these keys. If you move them here, it has none. Ctrl+P won't work in a terminal.")
         node("shortcut_use").assertTextEquals("Move them here").performClick()
         assertRow(BrowserShortcut.PRINT, "Ctrl+P", "Not in a terminal")
         assertRow(BrowserShortcut.OPEN_HISTORY, "No keys", "Standard: Ctrl+H")

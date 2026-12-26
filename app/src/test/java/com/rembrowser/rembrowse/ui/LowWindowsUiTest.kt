@@ -541,13 +541,13 @@ class LowWindowsUiTest {
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
         Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
         Shown("keys that another command has", "Move them here", "Cancel", press = hasTestTag("shortcut_standard"),
-            news = "History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+P.",
+            news = "History has these keys. If you move them here, it has none. Ctrl+P won't work in a terminal.",
             again = { pressAgain(hasTestTag("shortcut_standard")) }) {
             ChooseKeysDialog(BrowserShortcut.PRINT, remember { Shortcuts().apply { choose(BrowserShortcut.OPEN_HISTORY, keys("Ctrl+P")) } }, {})
         },
         Shown("keys for one with others", "Move them here", "Cancel", then = { pressKeys("Ctrl+H") },
             news = "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
-                "In a terminal the shell gets Ctrl+H.",
+                "Ctrl+H won't work in a terminal.",
             again = { pressKeys("Ctrl+H") }) {
             ChooseKeysDialog(BrowserShortcut.RELOAD, remember { Shortcuts() }, {})
         },

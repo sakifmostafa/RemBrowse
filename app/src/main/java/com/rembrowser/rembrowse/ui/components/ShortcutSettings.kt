@@ -253,7 +253,7 @@ internal fun ShortcutTable.inTerminalWith(keys: ShortcutKeys, shortcut: BrowserS
     return when {
         keys in there -> "Programs in a terminal will no longer get ${keys.text}."
             .takeIf { wouldMiss && commandFor(keys, inTerminal = true) == null }
-        there.isEmpty() -> "In a terminal the shell gets ${keys.text}."
+        there.isEmpty() -> "${keys.text} won't work in a terminal."
         else -> "In a terminal it's ${there.first().text}."
     }
 }
