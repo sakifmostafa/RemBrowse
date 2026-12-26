@@ -73,10 +73,10 @@ internal class BrowserKeys(
         }
 
     /**
-     * Presses taken by a shortcut or by the screenshot overlay: their repeats and their release
-     * are taken too, and nothing after them (see [TakenKeys]).
+     * Presses taken by a shortcut, by the screenshot overlay or by a popup that closed on them: their
+     * repeats and their release are taken too, and nothing after them (see [TakenKeys]).
      */
-    private val takenKeys = TakenKeys()
+    private val takenKeys = chrome.takenKeys
 
     /** The key (Esc, or a keyboard's Back) that closed the find bar; its release is ours too. */
     private var escapeTakenForFindBar = KeyEvent.KEYCODE_UNKNOWN

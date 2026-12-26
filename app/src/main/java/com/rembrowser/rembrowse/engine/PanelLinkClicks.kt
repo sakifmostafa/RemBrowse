@@ -14,7 +14,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *
  * Main thread only, and one for each session.
  */
-internal class ClickedLinks(
+internal class PanelLinkClicks(
     private val after: (millis: Long, block: () -> Unit) -> (() -> Unit),
     private val clock: () -> Long
 ) {

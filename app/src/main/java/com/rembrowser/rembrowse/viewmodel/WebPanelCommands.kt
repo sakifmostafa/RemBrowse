@@ -251,6 +251,11 @@ class WebPanelCommands internal constructor(
         if (isOverPages) hide() else setActive(false)
     }
 
+    /** A link on the page [pageId] opens beside it. Nobody would see that under a panel that lies over the pages. */
+    internal fun letSeeBeside(pageId: String) {
+        if (isOverPages && state.value.panels.shownId == pageId) hide()
+    }
+
     /** Only the tabs [tabIds] are left. */
     internal fun forgetTabsOtherThan(tabIds: Set<String>) {
         openedInPlaceOf.keys.retainAll(tabIds)

@@ -51,9 +51,12 @@ import com.rembrowser.rembrowse.fakes.FakeWebPanelStore
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PagePrompt
+import com.rembrowser.rembrowse.model.SshHost
 import com.rembrowser.rembrowse.model.TabMedia
+import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.WebPanel
 import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,6 +69,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
@@ -985,6 +989,36 @@ class WebPanelsUiTest {
             assertEquals(2, state.tabs.size)
             assertFalse(state.panels.isActive)
         }
+    }
+
+    /** Where most commands have other keys, as the shell has the usual ones. */
+    @Test
+    fun besideATerminal_thePanelHasThePagesKeys_andTheTerminalHasItsOwnAgainAfterIt() {
+        launch()
+        val host = app.terminal.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = "secret")
+        composeRule.runOnIdle {
+            val target = TerminalTarget.SavedHost(host.id)
+            app.terminal.connect(app.browser.openTerminal(target), target)
+        }
+        fun assertSettingsHas(keys: String) {
+            node("more_button").performClick()
+            composeRule.onNode(hasText(keys) and hasAnyAncestor(hasTestTag("menu_settings")), useUnmergedTree = true).assertExists()
+            composeRule.runOnIdle { app.chrome.focusContent() }
+            press(KeyEvent.KEYCODE_ESCAPE)
+        }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            focused() is TerminalScreenView
+        }
+        assertSettingsHas("Ctrl+Shift+,")
+
+        open()
+        assertHasTheKeyboard("chat")
+        assertSettingsHas("Ctrl+,")
+        assertHasTheKeyboard("chat")
+        press(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON, KeyEvent.META_CTRL_LEFT_ON)
+        panel.assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue("${focused()}", focused() is TerminalScreenView) }
     }
 
     /** As a site's notification does when it is tapped. */

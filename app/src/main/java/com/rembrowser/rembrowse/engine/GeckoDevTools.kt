@@ -44,6 +44,8 @@ class GeckoDevTools internal constructor(
     private val isFromTheWeb: (tabId: String) -> Boolean = { true },
     /** The tools of a tab have opened or closed. */
     private val onInspected: (tabId: String, isInspected: Boolean) -> Unit = { _, _ -> },
+    /** In the page of a tab something is being picked, or no longer ([DevToolsState.picksInPage]). */
+    private val onPicksInPage: (tabId: String) -> Unit = {},
     /** What the engine calls the window of a page, or null when it has none any more. */
     private val nameOf: (page: GeckoSession) -> String? = { it.engineWindowName },
     /** The tools of a private tab are gone, and with them their private session. */
@@ -224,6 +226,7 @@ class GeckoDevTools internal constructor(
             // Their window may still be there for a moment, but nobody is to press anything in it
             views[tabId]?.let { showIn(it, null) }
             _open.value -= tabId
+            if (state.picksInPage) onPicksInPage(tabId)
             files.values.forEach { it.breakOff() }
             files.clear()
         }
@@ -238,8 +241,11 @@ class GeckoDevTools internal constructor(
         }
 
         private fun report(state: DevToolsState) {
+            val picked = this.state.picksInPage
             this.state = state
-            if (tools[tabId] === this) _open.value += tabId to state
+            if (tools[tabId] !== this) return
+            _open.value += tabId to state
+            if (state.picksInPage != picked) onPicksInPage(tabId)
         }
 
         override fun onOrderAsked(): DevToolsWindow.Order? {

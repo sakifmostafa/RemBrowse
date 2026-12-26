@@ -220,7 +220,7 @@ Only web pages can be searched, not the start page or Settings.
 
 Right-click on a page, with a mouse or the touchpad (a two-finger tap, or a click in the pad's bottom-right corner), for a menu of what is under the pointer:
 
-* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link in split view** (beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
+* **A link** — **Open link in new tab** (it opens in the background, next to the page it came from, and starts loading), **Open link in private tab** (the same, in a private tab; see [Private tabs](#private-tabs)), **Open link beside** (in the pane beside this page; see [Links that open beside](#links-that-open-beside)), **Open link in split view** (in a pane of its own beside this page, which keeps focus; offered while there is room for another pane), **Copy link**, **Copy link text**, **Share link…** and **Add link to reading list**. When the link carries tracking parts, **Copy clean link** copies it without them (see [Clean links](#clean-links)).
 * **A picture, video or sound** — **Open image in new tab**, **Copy image** and **Copy image address** (or video, or audio, which have no Copy). **Copy image** puts the picture itself on the clipboard, ready to paste into a document, a chat or an image editor; it is fetched again as the page loaded it, with the site's sign-in, and WebP and AVIF pictures are turned into PNG so other apps can paste them. A linked picture gets both the link's and the picture's rows. A site's own button for copying a picture, such as an image viewer's **Copy**, puts it on the clipboard the same way. As in other browsers, a site can do this only right after you click or press a key. PNG pictures up to 20 MB are copied; if the site copies text with the picture, only the picture is copied.
 * **A video** also has **Picture-in-picture**, where the device can do it; see [Picture-in-picture](#picture-in-picture).
 * **Anywhere else on the page** — **Back**, **Forward**, **Reload**, **Bookmark this page**, **Copy page address** (and **Copy clean link** when the address carries tracking parts), **Find in page** and **Print…**.
@@ -341,12 +341,14 @@ The **Split** menu, beside **More** in the toolbar, has buttons for the common l
 | **Stacked** | Two panes, top and bottom |
 | **Grid** | Four panes |
 | **One left, two right** | The current tab full height on the left, two more stacked on the right |
+| **Open links beside** | The split comes with the first link you click; see [Links that open beside](#links-that-open-beside) |
 
 "Another tab" is one of your background tabs if you have any, otherwise a new start page. Tabs hidden in a collapsed group come after the others and, beside an ordinary tab, private ones last. Focus stays on the page you were on.
 
 While a split is open, the **Split** button is filled and the same menu holds its controls:
 
 * **Swap panes** — exchanges the focused pane with the next one. Focus follows your page.
+* **Open links beside** — links you click in the focused pane open in the pane beside it. Ticked while it is on.
 * **Size** — **50 / 50** or **70 / 30** for the first pane. The current size is highlighted and ticked. Offered when there are two panes.
 * **Layout** — **Side by side**, **Stacked**, **Grid** or **One left, two right**, highlighted and ticked when the current arrangement is one of them. Choosing a two-pane layout while three or four pages are on screen keeps the first two and the focused one.
 * **Close this pane** — the focused pane goes and its neighbour takes the room. Its tab stays open in the rail.
@@ -366,6 +368,21 @@ Working in a split:
 * Your layout, its sizes and which tab is where come back the next time RemBrowse starts.
 
 On a phone-sized window there is no rail to drag from, but any layout is shown, and panes can be closed from the menu.
+
+### Links that open beside
+
+Going through a list of results, a feed or a news page? Turn on **Split → Open links beside** (on a phone **More → Split view → Open links beside**, or type `links beside` in the command palette). Each link you click on that page then opens in the pane beside it, one after the other, and the list stays as it is.
+
+* **To see that it is on, and to turn it off**: while the pane is the focused one, the address bar has an icon at its end, an arrow going into a window. Select it, or choose the menu's row again.
+* **Where a link opens**: in the next pane, and from the last pane in the first. Without a split, the first link makes one: on the right, or below your page on a phone held upright.
+* **Back** there returns to the link before. From the first link in a new tab it closes that tab: the pane made for it goes again, or shows what was there before.
+* **A terminal or Settings** in the next pane is passed over for the next page on screen. If there is none, a new tab takes its place there, and the terminal stays open among your tabs. The one you are using keeps its pane, and the link gets a new one.
+* **A private page's links** open beside it in a private tab, and an ordinary page's in an ordinary one. If the pane beside shows the other kind, a new tab takes its place there and the old one stays open.
+* **It belongs to the tab.** It stays on when the tab goes to another page, another pane or another workspace, and after a restart, until you turn it off.
+* **A link that turns out to be a file** is saved as always. If a pane was made for it, that goes again.
+* **What works as always**: `Ctrl+click` and middle click, links to another place on the same page, links the page itself marks as a download, forms, and buttons inside a link.
+
+To open just one link this way, choose **Open link beside** in its [right-click menu](#3-right-click-menus). Nothing needs to be turned on for that.
 
 ### Fullscreen video
 
@@ -388,7 +405,7 @@ Press `Ctrl+K` (or **More → Command palette**), then type:
 * words to **search the web**, or an address to **open it** (a command whose name or keyword starts with what you type, three letters or more, comes first, as in Go to address: `ter` + Enter opens a terminal);
 * part of a tab's title to **switch to that tab**, in whichever [workspace](#workspaces) it is;
 * part of a page's title or address to **open it again from your history** (up to five matches, below the open tabs);
-* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, developer tools, pick an element to inspect, page console, network requests, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, settings.
+* a command name: new tab, new private tab, close tab, reopen closed tab, find in page, print, take screenshot, screenshot whole page (with a web page in the focused pane), split view, open links beside (`links beside`; ticked while it is on), expand or collapse the tab rail (`rail`), the commands for [tab groups](#tab-groups) (`group`) and [workspaces](#workspaces) (`workspace`), interface larger or smaller, developer tools, pick an element to inspect, page console, network requests, bookmarks, history, downloads, extensions, passwords, keyboard shortcuts, change keyboard shortcuts (`customise`), settings.
 
 Use ↑/↓ to move, Enter to run, Esc to close.
 
@@ -669,15 +686,15 @@ These work anywhere in the window, also while you are typing in a web page's tex
 
 ### Your own shortcuts
 
-**Settings → Shortcuts** lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them.
+**Settings → Shortcuts**, or **Change keyboard shortcuts** in the command palette, lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them. With a terminal in front they name the keys that work there, and none where there are none.
 
 * **Which keys**: `Ctrl` or `Alt`, with or without `Shift`, and another key; or `F1` to `F12`, alone or with any of those. RemBrowse says why when it can't take what you pressed. Copying, pasting, undoing and selecting everything keep their keys, and Android has `Alt + Tab` and everything with `Meta` for itself. The letter printed on the key counts, whatever language your keyboard is for. Signs go by their names on an American keyboard, which on yours may not be what is printed on the key.
 * **Keys that another command has**: RemBrowse says which. **Move them here** gives them to this one, and the other has to do without them.
 * **No keys** leaves a command without any, so that a website can use them.
 * **Standard keys** brings back what the command came with, and **Bring back all standard keys**, at the end of the page, does so for all of them. That one asks first.
 
-New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more.
+New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more. Where a command has several, RemBrowse names those that will stop working before you confirm.
 
-In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
+In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. Programs in the terminal then no longer get them, and some have a use for such keys: Bash undoes with `Ctrl + Shift + Minus`, and `Ctrl + Alt + F` is Emacs's. RemBrowse says so before you confirm. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
 
 Your choices are kept on this device. Sync doesn't carry them to the others.

@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PointF
+import android.graphics.Rect
+import android.provider.Settings
 import android.text.InputType
 import android.view.MotionEvent
 import android.text.Selection
@@ -42,6 +44,9 @@ import com.rembrowser.rembrowse.util.unscaled
  * how long the typing has to pause for it to have the keys again.
  */
 private const val KEYBOARD_APP_STARTS_MS = 500L
+
+/** For how long Android may still connect the keyboard app to a page because the focus is back there, with plenty to spare. */
+private const val FOCUS_BACK_MS = 1_000L
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -196,17 +201,43 @@ class PaneGeckoView(
 
     private var isConnecting = false
 
+    private val chosenKeyboardApp: String?
+        get() = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+
+    // The keyboard app there was when the window or this view last lost the focus
+    private var keyboardAppLeft = chosenKeyboardApp
+    private var focusBackAt = -FOCUS_BACK_MS
+
     /**
      * Whether the on-screen keyboard stays down though GeckoView wants it up: it does each time
      * Android connects the keyboard app to the page, for as long as a text box has the page's focus.
      * But Android does so by itself as well, whenever the window or this view gets the focus back.
-     * After a menu was closed the keyboard the user had put away came up over the page, for GeckoView
+     * After a menu was closed the keyboard the user had put away came up over the page, for Android
      * to take it down again a tenth of a second later.
+     *
+     * Another keyboard app than before is left alone, as is one that connects at any other time, after
+     * a crash for example. The user has just chosen it from Android's list, or was typing with it, and
+     * GeckoView is the only one to bring it up.
      */
     internal val keepsKeyboardDown: Boolean
         get() = isConnecting && !isRestartingInput &&
+            SystemClock.uptimeMillis() - focusBackAt < FOCUS_BACK_MS && chosenKeyboardApp == keyboardAppLeft &&
             resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY &&
             rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
+
+    private fun noteFocus(isHere: Boolean) {
+        if (isHere) focusBackAt = SystemClock.uptimeMillis() else keyboardAppLeft = chosenKeyboardApp
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        noteFocus(hasWindowFocus)
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        noteFocus(gainFocus)
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+    }
 
     override fun setSession(session: GeckoSession) {
         super.setSession(session)

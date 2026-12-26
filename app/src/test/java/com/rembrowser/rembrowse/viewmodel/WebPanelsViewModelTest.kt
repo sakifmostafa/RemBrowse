@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.data.ClosedTabStore
+import com.rembrowser.rembrowse.engine.ClickedLink
 import com.rembrowser.rembrowse.engine.SessionEventListener
 import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
@@ -373,6 +374,80 @@ class WebPanelsViewModelTest {
         assertNull("Nobody can have clicked it", browser.pageMenu.value)
     }
 
+    private fun openLinkBeside(url: String) {
+        session("chat").simulateContextMenu(linkUrl = url)
+        browser.onPageMenuAction(PageMenuAction.OPEN_LINK_BESIDE)
+    }
+
+    @Test
+    fun openLinkBeside_opensItAmongThePanes_andLeavesTheFocusInThePanel() {
+        browser.createTabGroup("one", "Mine", "teal")
+        open(chat)
+        openLinkBeside("https://a.example/")
+        val beside = state.page(state.paneTabIds.last())!!
+        assertEquals("Beside the page in front", listOf("one", beside.id), state.paneTabIds)
+        assertEquals("https://a.example/", beside.url)
+        assertNull("The panel is in no group", beside.groupId)
+        assertTrue("A tab asks for what Settings say", beside.desktopMode)
+        assertEquals("one", state.activeTabId)
+        assertEquals("chat", state.panels.shownId)
+        assertTrue(state.panels.isActive)
+
+        openLinkBeside("https://b.example/")
+        assertEquals("In the same pane again", listOf("one", beside.id), state.paneTabIds)
+        assertEquals("https://b.example/", state.page(beside.id)?.url)
+
+        session(beside.id).simulatePageLoad("https://b.example/", "B", canGoBack = false)
+        browser.goBack(1)
+        assertEquals("Back on its first page closes it with its pane", listOf("one"), state.paneTabIds)
+        assertEquals("chat", state.panels.shownId)
+    }
+
+    @Test
+    fun openLinkBeside_keepsAPrivatePageAndThePanelApart() {
+        val secret = browser.openNewTab("https://secret.example/", isPrivate = true)
+        browser.createWorkspace("Second", "star")
+        val here = state.workspaceId
+        browser.openNewTab("https://hidden.example/", isPrivate = true)
+        val hidden = state.activeTabId!!
+        browser.splitCurrentTab(currentOnLeft = false)
+        browser.focusPane(0)
+        val inFront = state.activeTabId!!
+        open(chat)
+        openLinkBeside("https://a.example/")
+        val opened = state.page(state.paneTabIds.last())!!
+        assertEquals("https://a.example/", opened.url)
+        assertFalse("The panel isn't private", opened.isPrivate)
+        assertEquals("In the workspace in front", here, opened.workspaceId)
+        assertEquals(inFront, state.activeTabId)
+        for (id in listOf(secret, hidden)) assertNotNull("Still open", state.page(id))
+        assertEquals("https://hidden.example/", state.page(hidden)?.url)
+    }
+
+    /** As on a phone: it would open where nobody sees it. */
+    @Test
+    fun whereThePanelLiesOverThePages_itGivesWay_toWhatOpensBesideIt() {
+        for (action in listOf(PageMenuAction.OPEN_LINK_BESIDE, PageMenuAction.OPEN_LINK_IN_SPLIT)) {
+            open(chat)
+            panels.isOverPages = true
+            session("chat").simulateContextMenu(linkUrl = "https://$action.example/")
+            browser.onPageMenuAction(action)
+            assertNull("$action", state.panels.shownId)
+            assertEquals("$action", "https://$action.example/", state.page(state.paneTabIds[1])?.url)
+            browser.closePane(1)
+        }
+    }
+
+    /** "Open links beside" is the tab's in front, whoever has the keys. */
+    @Test
+    fun openLinksBeside_isNeverOnInAPanel() {
+        open(chat)
+        browser.toggleLinksBeside()
+        assertTrue(state.page("one")!!.opensLinksBeside)
+        assertFalse(state.panels.shownPage!!.opensLinksBeside)
+        assertEquals(setOf("one"), engine.tabsWithLinksBeside)
+    }
+
     @Test
     fun theFindBar_searchesThePanel_andGoesWithIt() {
         open(chat)
@@ -633,6 +708,9 @@ class WebPanelsViewModelTest {
         session("chat").simulateFullScreen(false)
         tell("onCloseRequested") { onCloseRequested("chat") }
         assertEquals("chat", state.panels.shownId)
+        var window: String? = "not answered"
+        tell("onLinkClicked") { onLinkClicked("chat", ClickedLink("https://a.example/") { window = it }) }
+        assertNull("The page has its click back", window)
 
         // Told in full by a test of its own above, or not about a page
         told += setOf("onNewTabRequested", "onOpenLinkRequested", "leavesByLink", "onContextMenuRequested")

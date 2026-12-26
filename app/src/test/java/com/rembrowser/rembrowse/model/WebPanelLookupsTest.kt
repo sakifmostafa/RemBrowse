@@ -33,16 +33,18 @@ class WebPanelLookupsTest {
         "viewmodel/WebPanelCommands.kt" to setOf("addPageOf", "with"),
         "viewmodel/BrowserViewModel.kt" to setOf(
             // Opening, closing and choosing tabs, and what shows in the panes
-            "restoreInitialState", "applyLayout", "navigatePane", "selectTab", "selectAdjacentTab", "closeTab", "closeOtherTabs",
+            "restoreInitialState", "applyLayout", "sendPane", "selectTab", "selectAdjacentTab", "closeTab", "closeOtherTabs",
             "createTabGroup", "createWorkspace", "onScreenBeside", "showStartPage", "showInternalPage", "ensurePaneSlotsFilled",
             // A page opens or closes a tab. For a panel's page, WebPanelCommands.open; nothing closes a panel but its user
-            "onNewTabRequested", "openTabInBackground", "onCloseRequested", "closeTabLeftBehindByDownload",
+            "onNewTabRequested", "openTabInBackground", "onCloseRequested", "emptyTabOf",
             // Panels are always ordinary
             "isPrivateTab",
             // Left out of panels on purpose: the history, the developer tools, terminals
             "recordHistory", "onDevToolsAttention", "showTerminalTarget", "setTerminalTitle",
             // From the toolbar's menu, which is about the tab in front. A panel has a version of its own
-            "clearSiteData", "toggleDesktopMode", "pageForHomeScreen"
+            "clearSiteData", "toggleDesktopMode", "pageForHomeScreen",
+            // Its links can't be made to open beside it
+            "onLinkClicked", "toggleLinksBeside", "syncSessions"
         )
     )
 

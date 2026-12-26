@@ -1,19 +1,19 @@
 package com.rembrowser.rembrowse.engine
 
-import com.rembrowser.rembrowse.engine.ClickedLinks.Load
+import com.rembrowser.rembrowse.engine.PanelLinkClicks.Load
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A link the user clicked, told from a site that goes somewhere by itself, in whichever order the two are heard of. */
-class ClickedLinksTest {
+class PanelLinkClicksTest {
 
     private val news = "https://news.example/story?id=1"
     private val signIn = "https://login.example/authorize?state=1"
 
     private var now = 10_000L
     private val timers = mutableListOf<Pair<Long, () -> Unit>>()
-    private val links = ClickedLinks(
+    private val links = PanelLinkClicks(
         after = { millis, block ->
             val timer = now + millis to block
             timers += timer
@@ -53,7 +53,7 @@ class ClickedLinksTest {
     @Test
     fun aButtonsSignIn_goesOn_afterTheShortWait() {
         ask(signIn)
-        pass(ClickedLinks.MAX_WAIT_MS - 1)
+        pass(PanelLinkClicks.MAX_WAIT_MS - 1)
         assertTrue(answers.isEmpty())
         pass(1)
         assertEquals(listOf(Load.OWN), answers)
@@ -75,7 +75,7 @@ class ClickedLinksTest {
         links.forget()
         ask("https://third.example/callback", gesture = false)
         ask("https://third.example/next")
-        pass(ClickedLinks.MAX_WAIT_MS)
+        pass(PanelLinkClicks.MAX_WAIT_MS)
         assertEquals(listOf(Load.OWN, Load.OWN), answers)
     }
 
@@ -90,9 +90,9 @@ class ClickedLinksTest {
     fun aButtonAfterALinkThePageKept_isNotTheLink() {
         // The picture it leads to opened within the page; then the user signs in
         links.clicked("https://files.example/picture.png")
-        pass(ClickedLinks.ANY_ADDRESS_MS)
+        pass(PanelLinkClicks.ANY_ADDRESS_MS)
         ask(signIn)
-        pass(ClickedLinks.MAX_WAIT_MS)
+        pass(PanelLinkClicks.MAX_WAIT_MS)
         assertEquals(listOf(Load.OWN), answers)
     }
 
@@ -102,9 +102,9 @@ class ClickedLinksTest {
         pass(8_000)
         ask("http://news.example/story")
         assertEquals("Without the scheme and what tracking was taken off", listOf(Load.LINK), answers)
-        pass(ClickedLinks.REMEMBERED_MS)
+        pass(PanelLinkClicks.REMEMBERED_MS)
         ask(news)
-        pass(ClickedLinks.MAX_WAIT_MS)
+        pass(PanelLinkClicks.MAX_WAIT_MS)
         assertEquals(listOf(Load.LINK, Load.OWN), answers)
     }
 
@@ -117,7 +117,7 @@ class ClickedLinksTest {
         ask(news)
         ask(news, gesture = false)
         assertEquals(listOf(Load.LINK, Load.OVER, Load.OVER), answers)
-        pass(ClickedLinks.AGAIN_MS)
+        pass(PanelLinkClicks.AGAIN_MS)
         links.clicked(news)
         ask(news)
         assertEquals("Clicked again", Load.LINK, answers.last())
@@ -136,9 +136,9 @@ class ClickedLinksTest {
     @Test
     fun whatIsNoAddress_isNeverTheSameAsAnother() {
         links.clicked("nonsense")
-        pass(ClickedLinks.ANY_ADDRESS_MS)
+        pass(PanelLinkClicks.ANY_ADDRESS_MS)
         ask("also nonsense")
-        pass(ClickedLinks.MAX_WAIT_MS)
+        pass(PanelLinkClicks.MAX_WAIT_MS)
         assertEquals(listOf(Load.OWN), answers)
     }
 }

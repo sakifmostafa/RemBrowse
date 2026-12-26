@@ -145,6 +145,9 @@ class SharedPrefsBrowserStateRepository(
         private const val KEY_WORKSPACES = "workspaces"
         private const val KEY_WORKSPACE_ID = "workspaceId"
 
+        /** [BrowserTab.opensLinksBeside], only for a tab that has it on. An older version follows its links as ever. */
+        private const val KEY_LINKS_BESIDE = "linksBeside"
+
         /** [PersistedBrowserState.desktopSiteSetForDevice], in the saved settings. */
         private const val KEY_DESKTOP_SITE_SET_FOR_DEVICE = "desktopSiteSetForDevice"
 
@@ -174,6 +177,7 @@ class SharedPrefsBrowserStateRepository(
                         put("desktopMode", tab.desktopMode)
                         tab.groupId?.let { put(KEY_TAB_GROUP_ID, it) }
                         if (tab.workspaceId != Workspace.FIRST_ID) put(KEY_WORKSPACE_ID, tab.workspaceId)
+                        if (tab.opensLinksBeside) put(KEY_LINKS_BESIDE, true)
                     }
                 )
             }
@@ -316,7 +320,8 @@ class SharedPrefsBrowserStateRepository(
                             title = obj.optString("title", ""),
                             desktopMode = obj.optBoolean("desktopMode", true),
                             groupId = obj.optString(KEY_TAB_GROUP_ID, "").takeIf { it.isNotBlank() },
-                            workspaceId = obj.optString(KEY_WORKSPACE_ID, "").ifBlank { Workspace.FIRST_ID }
+                            workspaceId = obj.optString(KEY_WORKSPACE_ID, "").ifBlank { Workspace.FIRST_ID },
+                            opensLinksBeside = obj.optBoolean(KEY_LINKS_BESIDE, false)
                         )
                     )
                 }
