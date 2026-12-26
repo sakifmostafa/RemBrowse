@@ -2,20 +2,20 @@
   <img src="docs/assets/rembrowse-logo.jpg" alt="RemBrowse" width="520">
 </p>
 
-# RemBrowse (`v0.17.0`)
+# RemBrowse (`v0.18.0`)
 
 **RemBrowse** (`com.rembrowser.rembrowse`) is a private, native browser made for Googlebook, where SSH is just another tab. It runs on Android laptops (Googlebook OS) and any Android device. It is written in Kotlin and Jetpack Compose on top of **Mozilla GeckoView**, and runs real Firefox **WebExtensions (`.xpi`)**.
 
 ## Download latest
 
-**Version 0.17.0** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release. Nightly builds of the newest changes are on the [nightly pre-release](https://github.com/sakifmostafa/RemBrowse/releases/tag/nightly); the app switches to them under Settings → About → Update channel, and Stable is the default.
+**Version 0.18.0** — pick the file that matches your device's processor, open it on the device and confirm the install. Download it from [rembrowse.com](https://rembrowse.com/) or [GitHub Releases](https://github.com/sakifmostafa/RemBrowse/releases), where installed copies also get their updates. Every release is scanned by [VirusTotal](https://www.virustotal.com/); the reports are linked under each download and in each release. Nightly builds of the newest changes are on the [nightly pre-release](https://github.com/sakifmostafa/RemBrowse/releases/tag/nightly); the app switches to them under Settings → About → Update channel, and Stable is the default.
 
 > **Updating from 0.08 or earlier:** from 0.09 on, RemBrowse is signed with a different key, so Android will not install it over 0.08 or older. Uninstall RemBrowse first; this removes its tabs, bookmarks and extensions. Updating from 0.09 works normally.
 
 | Your device | Download |
 | :--- | :--- |
-| Intel or AMD processor (most Android laptops) | **[RemBrowse-x86_64.apk](https://rembrowse.com/RemBrowse-x86_64.apk)** · 104 MB |
-| ARM processor (phones, tablets, ARM laptops) | **[RemBrowse-arm64-v8a.apk](https://rembrowse.com/RemBrowse-arm64-v8a.apk)** · 99 MB |
+| Intel or AMD processor (most Android laptops) | **[RemBrowse-x86_64.apk](https://rembrowse.com/RemBrowse-x86_64.apk)** · 109 MB |
+| ARM processor (phones, tablets, ARM laptops) | **[RemBrowse-arm64-v8a.apk](https://rembrowse.com/RemBrowse-arm64-v8a.apk)** · 104 MB |
 
 Requires Android 13 or newer (on Android 8 to 12, keep 0.15.0). If Android refuses to install over an existing copy, uninstall the old one first: builds signed with different keys cannot update each other (see the [Build & Test Guide](docs/BUILD_AND_TEST_GUIDE.md#5-signing--versioning-rules)).
 
@@ -24,10 +24,11 @@ Requires Android 13 or newer (on Android 8 to 12, keep 0.15.0). If Android refus
 ## What it does
 
 * **Quiet, single-row chrome**: a tab rail on the left (pinned sites, open tabs, new tab) and one toolbar (back, reload, an optional home button, address, bookmark, menu, split view). Light or dark as the device is set (or always one of them), with six accent colours.
-* **Split view, your way**: up to four pages in any arrangement. Drag a tab from the rail onto the edge of a page to split it (left, right, above or below), or onto its middle to show it there. Every split has its own draggable divider, and side by side, stacked, grid, one left and two right, swap, sizes and closing a pane are in the **Split** menu. Pages are laid out at their pane's own width, so text keeps its normal size in a narrow pane. The one address bar at the top always acts on the focused pane.
+* **Split view, your way**: up to four pages in any arrangement. Drag a tab from the rail onto the edge of a page to split it (left, right, above or below), or onto its middle to show it there. Every split has its own draggable divider, and side by side, stacked, grid, one left and two right, swap, sizes and closing a pane are in the **Split** menu. Pages are laid out at their pane's own width, so text keeps its normal size in a narrow pane. With **Open links beside**, each link you click on a page opens in the pane next to it. The one address bar at the top always acts on the focused pane.
 * **Fullscreen video**: a page's fullscreen button fills the whole screen, even from a split, and Back or Esc returns to the same layout.
 * **Tab switcher**: a searchable grid of every open tab.
 * **Tab groups and workspaces**: tabs that belong together go under a heading with a name and a colour, which collapses them. A workspace is a set of tabs of its own, for work or for home, with its own groups and split view, and comes back as you left it.
+* **Web panels**: a chat, a music player or your notes at the side of the window, one click on the tab rail away, whatever tab you are in. On a phone the panel comes up from below.
 * **Private tabs** (`Ctrl+Shift+N`): no history, no sync, and their cookies and site data are forgotten when the last one closes. `Alt+Shift+T` brings back an ordinary tab you closed.
 * **Right-click menus**: right-click a link, picture or the page itself, with a mouse or the touchpad, to open a link in a new tab or beside the page, copy a picture or an address, go back, reload, bookmark or find. Sites with their own menus keep them. Ctrl+click or middle-click a link to open it in a background tab (add Shift to open it in front).
 * **SSH terminal tabs**: open a terminal like a tab (`Ctrl+Shift+T` or **More → New terminal**), connect to a saved host or any `user@host`, and keep it beside your pages in a split. Hosts, keys (generate or import) and trusted servers live in Settings → Terminal, with passwords and private keys encrypted by the device's keystore. Seven themes (including a green-on-navy Midnight Green), two bundled coding fonts, cursor styles, and fish-style suggestions from your own commands and common ones, taken with Tab. Copy and paste work as in other apps, in tmux and vim too: select with the mouse, a touchpad or a finger, `Ctrl+C` copies what you selected and `Ctrl+V` pastes.
@@ -54,7 +55,7 @@ Requires Android 13 or newer (on Android 8 to 12, keep 0.15.0). If Android refus
 * **Works on a phone, too**: the address bar shows which site you are on, pulling a page down reloads it, and pages, links and pictures can be shared with other apps. On Android 17 the page in front can go on on your laptop, and back (Continue On).
 * **Sync through your own server**: bookmarks, folders, open tabs and, if you like, the reading list, history and saved passwords on all your devices, and pages sent from one to another, encrypted so that the server can't read them. Off by default; [run the server yourself](deploy/sync-server/README.md).
 * **Its own size**: Settings → Appearance makes the toolbar, tabs, menus and Settings larger or smaller, from 80% to 150%, while web pages keep theirs.
-* **Built for a laptop**: freeform window resizing, hardware keyboard shortcuts, pointer hover states and resize cursors, touchpad right-clicks and two-finger scrolling that behave as on a desktop, with a compact layout for phone-sized windows.
+* **Built for a laptop**: freeform window resizing, keyboard shortcuts that you can change (Settings → Shortcuts), pointer hover states and resize cursors, touchpad right-clicks and two-finger scrolling that behave as on a desktop, with a compact layout for phone-sized windows.
 * **Private by default**: tracking protection that does not break sites, an optional enhanced level, links shared without their tracking parts, secure connections only if you want that, each site's pages in a process of their own, no cloud backup of the browser profile, and only ordinary web links are accepted from other apps.
 
 ---
