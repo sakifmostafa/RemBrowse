@@ -147,7 +147,7 @@ private fun RailPanelItem(
             selectable = true,
             onClick = { actions.onToggle(panel.id) },
             onOpenMenu = { showMenu = true },
-            stateDescription = listOfNotNull(news?.let(::newsLabel), sound?.label).joinToString().ifEmpty { null },
+            stateDescription = stateOf(isShown, news, sound),
             title = panel.name,
             showTitle = showTitle,
             titleTag = "rail_panel_title_${panel.id}",
@@ -182,17 +182,19 @@ private fun RailPanelsMenu(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val label = if (rest.size == panels.all.size) "Web panels" else "More web panels"
+    val isShown = rest.any { it.id == panels.shownId }
+    val news = rest.sumOf { panels.newsOf(it.id) ?: 0 }.takeIf { it > 0 }
     val sound = rest.firstNotNullOfOrNull { sounds[it.id] }
     Box {
         RailTile(
             label = label,
-            selected = rest.any { it.id == panels.shownId },
+            selected = isShown,
             highlighted = showMenu,
             role = Role.Button,
             selectable = true,
             onClick = { showMenu = true },
             onOpenMenu = { showMenu = true },
-            stateDescription = sound?.label,
+            stateDescription = stateOf(isShown, news, sound),
             title = label,
             showTitle = showTitle,
             titleTag = "rail_panels_more_title",
@@ -200,6 +202,7 @@ private fun RailPanelsMenu(
         ) {
             RailIcon(WebPanelsIcon)
             if (sound != null) TabSoundBadge(sound, Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 2.dp))
+            if (news != null) NewsBadge(news, Modifier.align(Alignment.BottomEnd).padding(end = 1.dp, bottom = 2.dp))
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             WebPanelMenuItems(
@@ -230,6 +233,16 @@ internal val WebPanels.buttons: Int
 internal fun WebPanels.newsOf(id: String): Int? = pages[id]?.let { WebPanels.newIn(it.title) }
 
 internal fun newsLabel(news: Int): String = "$news new"
+
+/**
+ * What a screen reader says of an icon after its name, or null for what it says by itself. That is
+ * whether the panel is shown, which it leaves out of a button with a state of its own.
+ */
+private fun stateOf(isShown: Boolean, news: Int?, sound: TabSound?): String? {
+    val signs = listOfNotNull(news?.let(::newsLabel), sound?.label)
+    if (signs.isEmpty()) return null
+    return (if (isShown) listOf("Selected") + signs else signs).joinToString()
+}
 
 @Composable
 internal fun NewsBadge(news: Int, modifier: Modifier = Modifier) =

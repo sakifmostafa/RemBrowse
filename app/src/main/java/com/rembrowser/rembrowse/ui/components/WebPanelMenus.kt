@@ -159,7 +159,7 @@ internal fun WebPanelOptionItems(
     page: BrowserTab?,
     sound: TabSound?,
     options: WebPanelOptions,
-    /** Not in the bar, which has a button for it. */
+    /** Not where the bar has a button for it. */
     offersTab: Boolean,
     onDismiss: () -> Unit
 ) {

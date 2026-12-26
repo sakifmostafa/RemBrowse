@@ -1278,9 +1278,14 @@ fun RemBrowseScreen(
         LaunchedEffect(chrome.showTabSwitcher) {
             if (chrome.showTabSwitcher && panelPlace?.isOverPages == true) browserViewModel.webPanels.hide()
         }
-        // Also when the window became too narrow for the two beside each other
+        // Also when the window became too narrow for the two beside each other. An address or a search
+        // for a tab that is being typed then goes on: it would be under the panel, the keys with it.
         LaunchedEffect(panelCovers) {
-            if (panelCovers && !browserViewModel.uiState.value.panels.isActive) {
+            val now = browserViewModel.uiState.value
+            if (!panelCovers || now.panels.isActive) return@LaunchedEffect
+            if (!panelFillsWindow && (now.isAddressBarFocused || chrome.showTabSwitcher)) {
+                browserViewModel.webPanels.hide()
+            } else {
                 browserViewModel.webPanels.setActive(true)
                 chrome.focusContent()
             }
@@ -2019,8 +2024,8 @@ fun RemBrowseScreen(
                     action = toggle
                 )
             },
-            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, BrowserShortcut.FIND_IN_PAGE, action = openFindInPage),
-            PaletteCommand("print", "Print…", Icons.Outlined.Print, BrowserShortcut.PRINT, keywords = listOf("pdf"), action = printPage),
+            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, BrowserShortcut.FIND_IN_PAGE, action = panels::findInPage),
+            PaletteCommand("print", "Print…", Icons.Outlined.Print, BrowserShortcut.PRINT, keywords = listOf("pdf"), action = panels::printPage),
             translatePage?.takeIf { translateUnavailable == null }?.let { translate ->
                 PaletteCommand("translate", "Translate page…", Icons.Outlined.Translate, keywords = listOf("language"), promotable = false, action = translate)
             },

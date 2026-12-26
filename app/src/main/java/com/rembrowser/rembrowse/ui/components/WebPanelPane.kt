@@ -114,6 +114,14 @@ internal class WebPanelActions(
     val onKeepWidth: () -> Unit
 )
 
+/**
+ * The least room the bar gives the name of the site, which says whose page a sign-in is. Where all of
+ * its buttons would leave less, as on a small phone, some are in its menu instead: Reload and Open as a
+ * tab, and in the narrowest windows Back, for which such a window has the system's.
+ */
+private val TitleRoom = 120.dp
+private val TitlePadding = 8.dp
+
 /** The rounded top of a panel that comes from below. */
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
@@ -300,47 +308,59 @@ private fun WebPanelBar(
                     .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
             )
         }
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (covers) RemDimens.CompactToolbarHeight else RemDimens.ToolbarHeight)
-                .padding(start = 4.dp, end = if (covers) 4.dp else RemDimens.PaneGap),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 4.dp, end = if (covers) 4.dp else RemDimens.PaneGap)
         ) {
-            RemIconButton(
-                icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                label = "Back",
-                onClick = actions.onBack,
-                enabled = page.canGoBack,
-                size = size,
-                modifier = Modifier.testTag("web_panel_back")
-            )
-            RemIconButton(
-                icon = if (page.isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
-                label = if (page.isLoading) "Stop loading" else "Reload",
-                onClick = actions.onReloadOrStop,
-                size = size,
-                modifier = Modifier.testTag("web_panel_reload")
-            )
-            WebPanelTitle(panel, page, Modifier.weight(1f).padding(horizontal = 8.dp))
-            RemIconButton(
-                icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                label = "Open as a tab",
-                onClick = { actions.options.onOpenAsTab(panel.id) },
-                size = size,
-                modifier = Modifier.testTag("web_panel_as_tab")
-            )
-            WebPanelMenu(panel, page, sound, size, actions)
-            RemIconButton(
-                icon = if (covers) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                label = "Hide panel",
-                onClick = actions.onHide,
-                size = size,
-                modifier = Modifier.testTag("web_panel_hide")
-            )
+            val buttons = ((maxWidth - TitleRoom - TitlePadding * 2) / size).toInt()
+            val hasAll = buttons >= 5
+            val hasBack = buttons >= 3
+            Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                if (hasBack) {
+                    RemIconButton(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        label = "Back",
+                        onClick = actions.onBack,
+                        enabled = page.canGoBack,
+                        size = size,
+                        modifier = Modifier.testTag("web_panel_back")
+                    )
+                }
+                if (hasAll) {
+                    RemIconButton(
+                        icon = if (page.isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
+                        label = reloadLabel(page),
+                        onClick = actions.onReloadOrStop,
+                        size = size,
+                        modifier = Modifier.testTag("web_panel_reload")
+                    )
+                }
+                WebPanelTitle(panel, page, Modifier.weight(1f).padding(horizontal = TitlePadding))
+                if (hasAll) {
+                    RemIconButton(
+                        icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        label = "Open as a tab",
+                        onClick = { actions.options.onOpenAsTab(panel.id) },
+                        size = size,
+                        modifier = Modifier.testTag("web_panel_as_tab")
+                    )
+                }
+                WebPanelMenu(panel, page, sound, size, hasBack, hasAll, actions)
+                RemIconButton(
+                    icon = if (covers) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                    label = "Hide panel",
+                    onClick = actions.onHide,
+                    size = size,
+                    modifier = Modifier.testTag("web_panel_hide")
+                )
+            }
         }
     }
 }
+
+private fun reloadLabel(page: BrowserTab): String = if (page.isLoading) "Stop loading" else "Reload"
 
 /** The panel's name. On another site, as for a sign-in, that one's: a page there must not pass for the panel's own. */
 @Composable
@@ -369,8 +389,17 @@ private fun WebPanelTitle(panel: WebPanel, page: BrowserTab, modifier: Modifier 
     }
 }
 
+/** The bar's menu, with what the bar itself has no room for on top. */
 @Composable
-private fun WebPanelMenu(panel: WebPanel, page: BrowserTab, sound: TabSound?, size: Dp, actions: WebPanelActions) {
+private fun WebPanelMenu(
+    panel: WebPanel,
+    page: BrowserTab,
+    sound: TabSound?,
+    size: Dp,
+    barHasBack: Boolean,
+    barHasAll: Boolean,
+    actions: WebPanelActions
+) {
     var showMenu by remember { mutableStateOf(false) }
     Box {
         RemIconButton(
@@ -381,7 +410,28 @@ private fun WebPanelMenu(panel: WebPanel, page: BrowserTab, sound: TabSound?, si
             modifier = Modifier.testTag("web_panel_menu")
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            WebPanelOptionItems(panel, page, sound, actions.options, offersTab = false, onDismiss = { showMenu = false })
+            if (!barHasBack) {
+                RemMenuItem(
+                    text = { Text("Back") },
+                    onClick = {
+                        showMenu = false
+                        actions.onBack()
+                    },
+                    enabled = page.canGoBack,
+                    modifier = Modifier.testTag("web_panel_menu_back")
+                )
+            }
+            if (!barHasAll) {
+                RemMenuItem(
+                    text = { Text(reloadLabel(page)) },
+                    onClick = {
+                        showMenu = false
+                        actions.onReloadOrStop()
+                    },
+                    modifier = Modifier.testTag("web_panel_menu_reload")
+                )
+            }
+            WebPanelOptionItems(panel, page, sound, actions.options, offersTab = !barHasAll, onDismiss = { showMenu = false })
         }
     }
 }

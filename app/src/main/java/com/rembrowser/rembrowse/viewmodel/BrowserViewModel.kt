@@ -734,6 +734,7 @@ class BrowserViewModel(
 
     /** Rearranges the panes into one of the fixed layouts, keeping the tabs already on screen. */
     fun setLayoutMode(mode: LayoutMode) {
+        webPanels.letSeePanes()
         val current = _uiState.value
         val tabs = current.tabsOf().toMutableList()
         val paneIds = current.paneTabIds.toMutableList()
@@ -883,6 +884,8 @@ class BrowserViewModel(
     }
 
     fun onAddressBarFocusChange(focused: Boolean) {
+        // Half of the bar is under a web panel that lies over the pages: nobody would see what they type
+        if (focused) webPanels.giveWay()
         _uiState.update { state ->
             val input = if (!focused) addressTextFor(state.activeTab) else state.addressBarInput
             state.copy(
@@ -1203,6 +1206,7 @@ class BrowserViewModel(
      */
     fun splitCurrentTab(currentOnLeft: Boolean = true) {
         val currentId = _uiState.value.activeTabId ?: return
+        webPanels.letSeePanes()
         if (_uiState.value.layoutMode != LayoutMode.SPLIT_1X2) {
             setLayoutMode(LayoutMode.SPLIT_1X2)
         }
@@ -1249,6 +1253,8 @@ class BrowserViewModel(
     fun openFindInPage(pageId: String? = _uiState.value.activeTabId) {
         val tab = _uiState.value.page(pageId) ?: return
         if (!tab.isWebPage || engine.getSession(tab.id) == null) return
+        // Most of a tab's find bar would be under a web panel that lies over the pages
+        if (tab.id != _uiState.value.panels.shownId) webPanels.giveWay()
         val current = _findInPage.value
         _findInPage.value = if (current?.tabId == tab.id) {
             current.copy(focusRequests = current.focusRequests + 1)

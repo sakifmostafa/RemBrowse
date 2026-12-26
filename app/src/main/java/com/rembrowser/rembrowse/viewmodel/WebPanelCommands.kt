@@ -255,18 +255,22 @@ class WebPanelCommands internal constructor(
     /**
      * The tab that had taken the place of panel [id] has closed itself, or Back closed it, while it was
      * in front: the panel is there again. A sign-in in a window of its own ends where it began. Not
-     * where the user has gone to another panel since: that one stays.
+     * where the user has gone to another panel since, or is typing an address: it would lie over that.
      */
     internal fun comeBack(id: String) {
-        val panels = state.value.panels
-        if (panels[id] == null || panels.shown != null) return
-        // An address being typed meanwhile goes on
-        change { it.showing(id).copy(isActive = !state.value.isAddressBarFocused) }
+        val now = state.value
+        if (now.panels[id] == null || now.panels.shown != null || now.isAddressBarFocused) return
+        change { it.showing(id) }
     }
 
     /** The user goes to a page: the panel is out of its way then, or only leaves it the keys. */
     internal fun giveWay() {
         if (isOverPages) hide() else setActive(false)
+    }
+
+    /** The panes are arranged anew. Nobody would see that under a panel that lies over them, nor what they type there. */
+    internal fun letSeePanes() {
+        if (isOverPages) hide()
     }
 
     /** A link on the page [pageId] opens beside it. Nobody would see that under a panel that lies over the pages. */

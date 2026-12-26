@@ -190,6 +190,35 @@ class WebPanelsSnapshotTest {
     fun onAnotherSiteOnAPhone() = elsewhere("phone-light", dark = false, hasRail = false)
 
     @Test
+    @Config(qualifiers = PHONE)
+    fun onAnotherSiteOnAPhoneInTheDarkTheme() = elsewhere("phone-dark", dark = true, hasRail = false)
+
+    @Test
+    @Config(qualifiers = SMALL_PHONE)
+    fun onAnotherSiteOnASmallPhone() = elsewhere("small-phone-light", dark = false, hasRail = false)
+
+    @Test
+    @Config(qualifiers = SMALL_PHONE)
+    fun onAnotherSiteOnASmallPhoneInTheDarkTheme() = elsewhere("small-phone-dark", dark = true, hasRail = false)
+
+    /** Narrower than RemBrowse's own Interface size makes it: Android's Display size can, and half of a phone's screen. */
+    @Test
+    @Config(qualifiers = "w240dp-h427dp-port-xxhdpi")
+    fun onAnotherSiteWithAPhoneAtAHundredAndFifty() = elsewhere("phone-150-light", dark = false, hasRail = false)
+
+    @Test
+    @Config(qualifiers = "w240dp-h427dp-port-xxhdpi")
+    fun onAnotherSiteWithAPhoneAtAHundredAndFiftyInTheDarkTheme() = elsewhere("phone-150-dark", dark = true, hasRail = false)
+
+    @Test
+    @Config(qualifiers = "w213dp-h379dp-port-xxhdpi")
+    fun onAnotherSiteWithASmallPhoneAtAHundredAndFifty() = elsewhere("small-phone-150-light", dark = false, hasRail = false)
+
+    @Test
+    @Config(qualifiers = "w213dp-h379dp-port-xxhdpi")
+    fun onAnotherSiteWithASmallPhoneAtAHundredAndFiftyInTheDarkTheme() = elsewhere("small-phone-150-dark", dark = true, hasRail = false)
+
+    @Test
     @Config(qualifiers = "w853dp-h533dp-land-hdpi-keysexposed-qwerty")
     fun onAnotherSiteWithALargeInterface() = elsewhere("large-dark", dark = true)
 
@@ -247,6 +276,12 @@ class WebPanelsSnapshotTest {
     @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
     fun inALowWindow() {
         launch(dark = false)
+        show("notes")
+        composeRule.runOnIdle {
+            engine.sessions.getValue("notes").simulateMedia(TabMedia(playing = true))
+            engine.sessions.getValue("notes").simulatePageLoad("https://notes.example/", "(3) Notes", canGoBack = false)
+        }
+        save("panel-rail-low-signs")
         click("rail_panels_more")
         save("panel-rail-low")
     }
@@ -280,3 +315,4 @@ class WebPanelsSnapshotTest {
 
 private const val LAPTOP = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty"
 private const val PHONE = "w360dp-h640dp-port-xhdpi"
+private const val SMALL_PHONE = "w320dp-h568dp-port-xhdpi"

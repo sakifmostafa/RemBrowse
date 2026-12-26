@@ -10,6 +10,7 @@ import com.rembrowser.rembrowse.fakes.FakeWebPanelStore
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PagePrompt
@@ -262,12 +263,45 @@ class WebPanelsViewModelTest {
         assertEquals(other, state.activeTabId)
 
         // And done in front of them, while an address is being typed
+        val before = state.activeTabId
         panels.show("chat")
         session("chat").simulateNewTab("https://login.example/")
         browser.onAddressBarFocusChange(true)
         session(state.activeTabId!!).simulateCloseRequest()
+        assertNull("It would lie over that", state.panels.shown)
+        assertEquals(before, state.activePageId)
+    }
+
+    /** What is under it then would be typed or looked at unseen. */
+    @Test
+    fun whereItLiesOverThePages_itGivesWayToWhatIsDoneThere() {
+        val done = mapOf(
+            "an address" to { browser.onAddressBarFocusChange(true) },
+            "Find in page" to { browser.openFindInPage("one") },
+            "a split" to { browser.splitCurrentTab() },
+            "the same split" to { browser.splitCurrentTab() },
+            "another layout" to { browser.setLayoutMode(LayoutMode.SPLIT_2X1) }
+        )
+        for (isOver in listOf(true, false)) {
+            for ((what, act) in done) {
+                browser.onAddressBarFocusChange(false)
+                panels.isOverPages = isOver
+                open(chat)
+                act()
+                assertEquals("$what, over $isOver", "chat".takeUnless { isOver }, state.panels.shownId)
+            }
+        }
+
+        // Nothing is done there: its own page is searched, and a start page has nothing to find
+        panels.isOverPages = true
+        open(chat)
+        browser.openFindInPage("chat")
         assertEquals("chat", state.panels.shownId)
-        assertFalse("What is typed isn't for the panel", state.panels.isActive)
+        val start = browser.openTabInBackground("", null)
+        browser.openFindInPage(start)
+        assertEquals("chat", state.panels.shownId)
+        browser.onAddressBarFocusChange(false)
+        assertEquals("chat", state.panels.shownId)
     }
 
     @Test

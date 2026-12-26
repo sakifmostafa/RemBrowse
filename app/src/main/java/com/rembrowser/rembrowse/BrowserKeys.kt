@@ -463,14 +463,8 @@ internal class BrowserKeys(
             BrowserShortcut.LAYOUT_STACKED -> browser.setLayoutMode(LayoutMode.SPLIT_2X1)
             BrowserShortcut.LAYOUT_GRID -> browser.setLayoutMode(LayoutMode.GRID_2X2)
             BrowserShortcut.LAYOUT_ONE_AND_TWO -> browser.setLayoutMode(LayoutMode.SPLIT_1_2)
-            BrowserShortcut.FIND_IN_PAGE -> {
-                chrome.showTabSwitcher = false
-                openFindInPage()
-            }
-            BrowserShortcut.PRINT -> {
-                chrome.showTabSwitcher = false
-                browser.printPage(pane)
-            }
+            BrowserShortcut.FIND_IN_PAGE -> panels.findInPage()
+            BrowserShortcut.PRINT -> panels.printPage()
             // Over whatever is showing, the tab switcher included
             BrowserShortcut.SCREENSHOT -> {
                 if (chrome.screenCapture.start()) {

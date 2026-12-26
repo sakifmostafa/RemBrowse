@@ -42,6 +42,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -668,6 +669,106 @@ class WebPanelsUiTest {
         composeRule.runOnIdle { assertEquals(tab, app.browser.uiState.value.activeTabId) }
     }
 
+    /** The end of the address bar is in sight beside it, but not the beginning. */
+    @Test
+    @Config(qualifiers = "w700dp-h800dp-mdpi-keysexposed-qwerty")
+    fun overThePages_itGivesWayToAnAddressBeingTyped() {
+        launch()
+        open()
+        node("bookmark_button").performMouseInput { click() }
+        composeRule.runOnIdle { assertEquals("The rest of the toolbar works beside it", "chat", panels.shownId) }
+        node("omnibox_input").performMouseInput { click(Offset(right - 6f, centerY)) }
+        node("omnibox_input").performTextInput("weather")
+        composeRule.runOnIdle {
+            assertNull("Nobody would see what they type", panels.shownId)
+            assertEquals("weather", app.browser.uiState.value.addressBarInput)
+        }
+    }
+
+    /** The window of a sign-in closes itself while the user is typing an address in it. */
+    @Test
+    @Config(qualifiers = "$PHONE-keysexposed-qwerty")
+    fun onAPhone_itDoesntComeBackOverAnAddressBeingTyped() {
+        launch(isPhone = true)
+        open()
+        val sessions = app.engine.sessions
+        composeRule.runOnIdle { sessions.getValue("chat").simulateNewTab("https://login.example/") }
+        val window = app.browser.uiState.value.activeTabId!!
+        press(KeyEvent.KEYCODE_L, KeyEvent.META_CTRL_ON)
+        node("omnibox_input").performTextInput("wea")
+        composeRule.runOnIdle { sessions.getValue(window).simulateCloseRequest() }
+        panel.assertDoesNotExist()
+        node("omnibox_input").assertIsFocused().performTextInput("ther")
+        composeRule.runOnIdle { assertEquals("weather", app.browser.uiState.value.addressBarInput) }
+    }
+
+    @Test
+    @Config(qualifiers = "w700dp-h800dp-mdpi-keysexposed-qwerty")
+    fun overThePages_itGivesWayToTheirFindBar_butHasItsOwn() {
+        launch()
+        open()
+        press(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+        node("find_input").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals("chat", app.browser.findInPage.value?.tabId)
+            assertEquals("Its own page is searched", "chat", panels.shownId)
+        }
+        press(KeyEvent.KEYCODE_ESCAPE)
+
+        node("browser_pane_0").performMouseInput { click(Offset(right - 20f, bottom - 60f)) }
+        press(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+        node("find_input").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals(tab, app.browser.findInPage.value?.tabId)
+            assertNull("Most of the field would be under it", panels.shownId)
+        }
+    }
+
+    /** The page or the terminal in front has the keyboard after a split, and is under it. */
+    @Test
+    @Config(qualifiers = "$PHONE-keysexposed-qwerty")
+    fun onAPhone_itGivesWay_whenThePanesAreArrangedAnew() {
+        launch(isPhone = true)
+        val layouts = listOf(
+            KeyEvent.KEYCODE_BACKSLASH, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_1
+        )
+        for (key in layouts) {
+            open()
+            press(key, KeyEvent.META_CTRL_ON)
+            composeRule.runOnIdle { assertNull(KeyEvent.keyCodeToString(key), panels.shownId) }
+            assertHasTheKeyboard(tab, KeyEvent.keyCodeToString(key))
+        }
+        openATerminal()
+        for (key in layouts) {
+            open()
+            press(key, KeyEvent.META_CTRL_ON)
+            composeRule.runOnIdle {
+                assertNull(KeyEvent.keyCodeToString(key), panels.shownId)
+                assertTrue("${KeyEvent.keyCodeToString(key)}: ${focused()}", focused() is TerminalScreenView)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "$LAPTOP-keysexposed-qwerty")
+    fun besideThePages_itStays_whateverIsDoneThere() {
+        launch()
+        open()
+        node("omnibox_input").performMouseInput { click() }
+        composeRule.runOnIdle { assertEquals("An address", "chat", panels.shownId) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertHasTheKeyboard(tab)
+        press(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+        node("find_input").assertIsFocused()
+        composeRule.runOnIdle { assertEquals("Find in page", "chat", panels.shownId) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+        press(KeyEvent.KEYCODE_2, KeyEvent.META_CTRL_ON)
+        composeRule.runOnIdle {
+            assertTrue(app.browser.uiState.value.isSplit)
+            assertEquals("A split", "chat", panels.shownId)
+        }
+    }
+
     private fun resize(width: Int, height: Int) {
         RuntimeEnvironment.setQualifiers("w${width}dp-h${height}dp")
         composeRule.runOnUiThread {
@@ -698,6 +799,29 @@ class WebPanelsUiTest {
             assertEquals("Neither page's view was made anew", 1, viewsMadeFor(tab))
             assertEquals(1, viewsMadeFor("chat"))
         }
+    }
+
+    /** They would lie under it, and the keys would go to the page there. */
+    @Test
+    @Config(qualifiers = "$LAPTOP-keysexposed-qwerty")
+    fun aWindowThatBecomesNarrow_letsAnAddressOrASearchForATabGoOn() {
+        launch()
+        open()
+        press(KeyEvent.KEYCODE_L, KeyEvent.META_CTRL_ON)
+        node("omnibox_input").performTextInput("wea")
+        resize(500, 800)
+        panel.assertDoesNotExist()
+        node("omnibox_input").assertIsFocused().performTextInput("ther")
+        composeRule.runOnIdle { assertEquals("weather", app.browser.uiState.value.addressBarInput) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+
+        resize(1280, 800)
+        open()
+        composeRule.runOnIdle { app.chrome.showTabSwitcher = true }
+        node("switcher_search").performTextInput("exa")
+        resize(500, 800)
+        panel.assertDoesNotExist()
+        node("switcher_search").assertIsFocused().assertTextContains("exa")
     }
 
     // --- the icons on the tab rail ---
@@ -816,6 +940,9 @@ class WebPanelsUiTest {
             chat.simulateMedia(TabMedia(playing = true))
         }
         assertState("rail_panel_chat", "3 new, Playing sound")
+        composeRule.runOnIdle { controls.show("chat") }
+        assertState("rail_panel_chat", "Selected, 3 new, Playing sound")
+        composeRule.runOnIdle { controls.hide() }
         composeRule.runOnIdle { chat.simulateMedia(TabMedia(playing = true, muted = true)) }
         assertState("rail_panel_chat", "3 new, Muted")
         composeRule.runOnIdle {
@@ -918,9 +1045,17 @@ class WebPanelsUiTest {
         node("web_panel_item_add").assertIsDisplayed()
         node("web_panel_item_music").assertIsNotSelected().performClick()
         composeRule.runOnIdle { assertEquals("music", panels.shownId) }
+        val music = app.engine.sessions.getValue("music")
+        composeRule.runOnIdle {
+            music.simulatePageLoad("https://music.example/", "(3) Music", canGoBack = false)
+            music.simulateMedia(TabMedia(playing = true))
+        }
+        assertState("rail_panels_more", "Selected, 3 new, Playing sound")
+        composeRule.onNode(hasText("3") and hasAnyAncestor(hasTestTag("rail_panels_more")), useUnmergedTree = true).assertExists()
         node("rail_panels_more").assertIsSelected().performClick()
         node("web_panel_item_music").assertIsSelected().performClick()
         composeRule.runOnIdle { assertNull(panels.shownId) }
+        assertState("rail_panels_more", "3 new, Playing sound")
     }
 
     @Test
@@ -1032,25 +1167,54 @@ class WebPanelsUiTest {
         node("switcher_web_panels").assertDoesNotExist()
     }
 
+    /** Runs the command that the palette puts first for [typed]. */
+    private fun runFromThePalette(typed: String) {
+        composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+        node("command_palette_input").performTextInput(typed)
+        press(KeyEvent.KEYCODE_ENTER)
+        composeRule.runOnIdle { assertFalse(typed, app.chrome.showCommandPalette) }
+    }
+
+    /** As their keys are, which the palette names beside them. */
+    @Test
+    fun findAndPrint_inThePalette_areAboutThePageTheUserIsIn() {
+        launch()
+        open()
+        val sessions = app.engine.sessions
+        fun prints() = composeRule.runOnIdle { listOf("chat", tab).map { sessions.getValue(it).printCount } }
+        runFromThePalette("print")
+        assertEquals("The panel's page", listOf(1, 0), prints())
+        runFromThePalette("find in page")
+        composeRule.runOnIdle { assertEquals("chat", app.browser.findInPage.value?.tabId) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+
+        composeRule.runOnIdle { view(tab).requestFocus() }
+        runFromThePalette("print")
+        assertEquals("The tab's", listOf(1, 1), prints())
+        runFromThePalette("find in page")
+        composeRule.runOnIdle { assertEquals(tab, app.browser.findInPage.value?.tabId) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+
+        // The toolbar is the tab's, wherever the user is
+        composeRule.runOnIdle { view("chat").requestFocus() }
+        node("more_button").performClick()
+        node("menu_find_in_page").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(tab, app.browser.findInPage.value?.tabId) }
+    }
+
     @Test
     fun thePalette_showsAPanelByItsName_andHidesIt() {
         launch()
-        fun run(typed: String) {
-            composeRule.runOnIdle { app.chrome.showCommandPalette = true }
-            node("command_palette_input").performTextInput(typed)
-            press(KeyEvent.KEYCODE_ENTER)
-            composeRule.runOnIdle { assertFalse(typed, app.chrome.showCommandPalette) }
-        }
-        run("music")
+        runFromThePalette("music")
         assertHasTheKeyboard("music", "Its name is enough")
-        run("show chat")
+        runFromThePalette("show chat")
         assertHasTheKeyboard("chat")
         composeRule.runOnIdle { app.chrome.showCommandPalette = true }
         node("command_palette_input").performTextInput("show")
         node("palette_web_panel_music").assertIsNotSelected()
         node("palette_web_panel_chat").assertDoesNotExist()
         press(KeyEvent.KEYCODE_ESCAPE)
-        run("hide panel")
+        runFromThePalette("hide panel")
         panel.assertDoesNotExist()
         assertHasTheKeyboard(tab)
 
@@ -1118,25 +1282,30 @@ class WebPanelsUiTest {
         }
     }
 
-    /** Where most commands have other keys, as the shell has the usual ones. */
-    @Test
-    fun besideATerminal_thePanelHasThePagesKeys_andTheTerminalHasItsOwnAgainAfterIt() {
-        launch()
+    /** In a tab in front, with the keyboard in it. */
+    private fun openATerminal() {
         val host = app.terminal.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password = "secret")
         composeRule.runOnIdle {
             val target = TerminalTarget.SavedHost(host.id)
             app.terminal.connect(app.browser.openTerminal(target), target)
         }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            focused() is TerminalScreenView
+        }
+    }
+
+    /** Where most commands have other keys, as the shell has the usual ones. */
+    @Test
+    fun besideATerminal_thePanelHasThePagesKeys_andTheTerminalHasItsOwnAgainAfterIt() {
+        launch()
         fun assertSettingsHas(keys: String) {
             node("more_button").performClick()
             composeRule.onNode(hasText(keys) and hasAnyAncestor(hasTestTag("menu_settings")), useUnmergedTree = true).assertExists()
             composeRule.runOnIdle { app.chrome.focusContent() }
             press(KeyEvent.KEYCODE_ESCAPE)
         }
-        composeRule.waitUntil(5_000) {
-            ShadowLooper.idleMainLooper()
-            focused() is TerminalScreenView
-        }
+        openATerminal()
         assertSettingsHas("Ctrl+Shift+,")
 
         open()
@@ -1164,16 +1333,80 @@ class WebPanelsUiTest {
     private fun DpRect.isWithin(other: DpRect) =
         left >= other.left - 1.dp && right <= other.right + 1.dp && top >= other.top - 1.dp && bottom <= other.bottom + 1.dp
 
-    /** Every button of its bar in sight, and room for the name, at every size of the interface. */
+    /** In sight and 48 dp wide, each of [buttons] of the bar, none of the others, and at least [room] between them for the site. */
+    private fun assertTheBarHas(buttons: List<String>, room: Dp, why: String) {
+        val bar = node("web_panel_bar").place
+        var start = bar.left + 4.dp
+        var end = bar.right
+        for (button in listOf("back", "reload", "as_tab", "menu", "hide")) {
+            if (button !in buttons) {
+                node("web_panel_$button").assertDoesNotExist()
+                continue
+            }
+            val place = node("web_panel_$button").place
+            assertTrue("$why: $button at $place", place.isWithin(panel.place) && place.width >= 47.5.dp)
+            if (button == "back" || button == "reload") start = maxOf(start, place.right) else end = minOf(end, place.left)
+        }
+        // Without the space around it, and the open lock in front
+        val left = end - start - 16.dp - 24.dp
+        assertTrue("$why: $left for the site", left >= room)
+        assertTrue(why, node("web_panel_title").place.isWithin(panel.place))
+    }
+
+    private fun showASignIn() = composeRule.runOnIdle {
+        app.engine.sessions.getValue("chat").simulatePageLoad("http://sign-in.accounts.of-another-site.example.org/", "Sign in", canGoBack = true)
+    }
+
+    /** A page there must not pass for the panel's own, and nobody can tell from a name of three letters. */
+    @Test
+    @Config(qualifiers = "w411dp-h640dp-port-xhdpi")
+    fun howeverNarrowTheWindow_theBarNamesTheSite() {
+        launch(isPhone = true)
+        open()
+        showASignIn()
+        assertTheBarHas(listOf("back", "reload", "as_tab", "menu", "hide"), 120.dp, "411 dp")
+        for (width in listOf(360, 320)) {
+            resize(width, 640)
+            assertTheBarHas(listOf("back", "menu", "hide"), 120.dp, "$width dp")
+        }
+        // Not a phone's any more, but half of one's screen can be
+        for ((width, room) in listOf(240 to 90.dp, 213 to 60.dp)) {
+            resize(width, 640)
+            assertTheBarHas(listOf("menu", "hide"), room, "$width dp")
+        }
+    }
+
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
-    fun onASmallPhoneWithALargeInterface_theBarIsAllThere() {
+    fun onASmallPhoneWithALargeInterface_theBarNamesTheSite() {
         launch(isPhone = true, interfaceSize = 150)
         open()
-        for (tag in listOf("web_panel_back", "web_panel_reload", "web_panel_as_tab", "web_panel_menu", "web_panel_hide")) {
-            assertTrue(tag, node(tag).place.isWithin(panel.place))
-        }
-        node("web_panel_title").assertIsDisplayed()
+        showASignIn()
+        assertTheBarHas(listOf("back", "menu", "hide"), 120.dp, "The largest interface there is room for")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    fun whatTheBarHasNoRoomFor_isInItsMenu() {
+        launch(isPhone = true)
+        open()
+        showASignIn()
+        val chat = app.engine.sessions.getValue("chat")
+        node("web_panel_menu").performClick()
+        node("web_panel_menu_back").assertDoesNotExist()
+        node("web_panel_menu_reload").assertTextContains("Reload").performClick()
+        composeRule.runOnIdle { assertEquals(1, chat.reloadCount) }
+
+        resize(240, 640)
+        node("web_panel_menu").performClick()
+        node("web_panel_menu_back").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, chat.goBackCount) }
+        composeRule.runOnIdle { chat.simulatePageLoad("https://chat.example/", "Chat", canGoBack = false) }
+        node("web_panel_menu").performClick()
+        node("web_panel_menu_back").assertIsNotEnabled()
+        node("web_panel_open_as_tab").performClick()
+        composeRule.runOnIdle { assertEquals("https://chat.example/", app.browser.uiState.value.activeTab?.url) }
+        panel.assertDoesNotExist()
     }
 }
 
