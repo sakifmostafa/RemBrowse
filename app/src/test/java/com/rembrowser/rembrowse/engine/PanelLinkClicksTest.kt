@@ -124,6 +124,39 @@ class PanelLinkClicksTest {
     }
 
     @Test
+    fun oneClick_opensOneTab_whateverThePageDoesAfterIt() {
+        // Its word first, or the engine's question, or a double click
+        val clicks = listOf(
+            { links.clicked(news); ask(news) },
+            { ask(news); links.clicked(news) },
+            { links.clicked(news); ask(news); links.clicked(news); ask(news) }
+        )
+        for (click in clicks) {
+            answers.clear()
+            click()
+            repeat(40) {
+                pass(PanelLinkClicks.AGAIN_MS)
+                ask("https://news.example/story?again=$it", gesture = it % 2 == 0)
+            }
+            pass(PanelLinkClicks.REMEMBERED_MS)
+            assertEquals(answers.toString(), 1, answers.count { it == Load.LINK })
+        }
+    }
+
+    /** A button's handler that goes somewhere, on a link that is followed as well. */
+    @Test
+    fun whatElseThatClickStarts_doesntTakeThePanelThere() {
+        links.clicked(news)
+        ask("https://count.example/?to=news")
+        ask(news)
+        pass(PanelLinkClicks.MAX_WAIT_MS)
+        assertEquals(listOf(Load.LINK, Load.OVER), answers)
+        ask(signIn)
+        links.clicked(signIn)
+        assertEquals("Another link, however soon", Load.LINK, answers.last())
+    }
+
+    @Test
     fun aLoadThatAnotherOneOvertakes_isOver() {
         ask(signIn)
         ask(news)

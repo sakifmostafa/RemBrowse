@@ -7,6 +7,7 @@ import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.PanelLinks
 import com.rembrowser.rembrowse.model.WebPanel
 import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.model.activePageId
 import com.rembrowser.rembrowse.model.withPage
 import com.rembrowser.rembrowse.util.UrlResolver
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -196,17 +197,21 @@ class WebPanelCommands internal constructor(
 
     /**
      * Opens [url], to which a page in panel [panelId] leads, in an ordinary tab: in front, or behind.
-     * It knows that a page opened it, so it may close itself and Back closes it, but its opener is the
-     * tab it is put in front of: that is what is there again then.
+     * In front only while the user is in the panel. A page can do this seconds after it was clicked,
+     * and what is typed elsewhere by then would go on in the new tab.
+     *
+     * The tab knows that a page opened it, so it may close itself and Back closes it, but its opener is
+     * the tab it is put in front of: that is what is there again then.
      */
     internal fun open(url: String, panelId: String, inForeground: Boolean, isPrivate: Boolean = false) {
         val before = state.value
-        val tabId = if (inForeground) {
+        val comesInFront = inForeground && before.activePageId == panelId
+        val tabId = if (comesInFront) {
             browser.openNewTab(url, openedByPage = true, isPrivate = isPrivate)
         } else {
             browser.openTabInBackground(url, panelId, isPrivate)
         }
-        val opener = before.activeTabId.takeIf { inForeground }
+        val opener = before.activeTabId.takeIf { comesInFront }
         state.update { current -> current.withPage(tabId) { it.copy(openedByPage = true, openerTabId = opener) } }
         if (before.panels.shownId == panelId && state.value.panels.shownId == null) openedInPlaceOf[tabId] = panelId
     }
@@ -221,13 +226,14 @@ class WebPanelCommands internal constructor(
     /**
      * The panels as they are once the window shows [next]. A panel over the pages gives way to the
      * tab the user goes to, and one beside them leaves the keys to it. It isn't so when the tab in
-     * front has only closed: what comes to the front by itself takes nothing from the user.
+     * front has only closed, or is [closingTabId], which is about to: what comes to the front by
+     * itself takes nothing from the user.
      */
-    internal fun with(next: BrowserUiState): WebPanels {
+    internal fun with(next: BrowserUiState, closingTabId: String? = null): WebPanels {
         val panels = next.panels
         val before = state.value.activeTabId
         return when {
-            next.activeTabId == before || next.tabs.none { it.id == before } -> panels
+            next.activeTabId == before || before == closingTabId || next.tabs.none { it.id == before } -> panels
             isOverPages -> panels.hiding()
             else -> panels.copy(isActive = false)
         }

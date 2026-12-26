@@ -615,6 +615,47 @@ class WebPanelsUiTest {
         assertHasTheKeyboard("chat")
     }
 
+    /** A site can open one seconds after it was clicked. What is being typed by then isn't for the new page. */
+    @Test
+    fun aWindowThatAPageOpens_takesTheKeyboardFromNobody() {
+        launch()
+        open()
+        val sessions = app.engine.sessions
+        composeRule.runOnIdle { sessions.getValue(tab).simulateNewTab("https://pay.example/") }
+        assertHasTheKeyboard("chat", "Typing in the panel")
+        composeRule.runOnIdle { view(tab).requestFocus() }
+        composeRule.runOnIdle { sessions.getValue("chat").simulateNewTab("https://login.example/") }
+        assertHasTheKeyboard(tab, "Typing in the page")
+        composeRule.runOnIdle { assertEquals("Both are there", 3, app.browser.uiState.value.tabs.size) }
+
+        // One that is in front, and closes itself
+        composeRule.runOnIdle { sessions.getValue(tab).simulateNewTab("https://pay.example/") }
+        val window = app.browser.uiState.value.activeTabId!!
+        assertHasTheKeyboard(window, "The user was there")
+        composeRule.runOnIdle { view("chat").requestFocus() }
+        composeRule.runOnIdle { sessions.getValue(window).simulateCloseRequest() }
+        assertHasTheKeyboard("chat", "Typing in the panel again")
+        press(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)
+        panel.assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals("The keys were still about the panel", tab, app.browser.uiState.value.activeTabId) }
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun onAPhone_aWindowThatAPageOpensOrCloses_leavesThePanelThere() {
+        launch(isPhone = true)
+        composeRule.runOnIdle { app.engine.sessions.getValue(tab).simulateNewTab("https://pay.example/") }
+        val window = app.browser.uiState.value.activeTabId!!
+        open()
+        composeRule.runOnIdle { app.engine.sessions.getValue(window).simulateNewTab("https://bank.example/") }
+        panel.assertIsDisplayed()
+        assertHasTheKeyboard("chat")
+        composeRule.runOnIdle { app.engine.sessions.getValue(window).simulateCloseRequest() }
+        panel.assertIsDisplayed()
+        assertHasTheKeyboard("chat")
+        composeRule.runOnIdle { assertEquals(tab, app.browser.uiState.value.activeTabId) }
+    }
+
     private fun resize(width: Int, height: Int) {
         RuntimeEnvironment.setQualifiers("w${width}dp-h${height}dp")
         composeRule.runOnUiThread {

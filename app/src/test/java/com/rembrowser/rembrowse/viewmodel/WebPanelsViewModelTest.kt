@@ -303,6 +303,65 @@ class WebPanelsViewModelTest {
         assertEquals(listOf("one"), state.tabs.map { it.id })
     }
 
+    /** Seconds after it was clicked, say: a password may be half typed in the page or the terminal by then. */
+    @Test
+    fun aWindowThatAPageOpens_leavesTheUserWhereTheyAre() {
+        fun assertStays(where: String, url: String) {
+            assertEquals("The tab in front of $where", "one", state.activeTabId)
+            assertEquals("Behind it", url, state.tabs.last().url)
+        }
+        open(chat)
+        browser.focusPane(0)
+        session("chat").simulateNewTab("https://login.example/")
+        assertStays("a user in the page", "https://login.example/")
+        session("chat").simulateOpenLink("https://news.example/", inForeground = true)
+        assertStays("a user in the page", "https://news.example/")
+        assertEquals("one", state.activePageId)
+
+        browser.focusPane(WebPanels.PANE)
+        session("one").simulateNewTab("https://pay.example/")
+        assertStays("a user in the panel", "https://pay.example/")
+        assertEquals("chat", state.activePageId)
+        val window = state.tabs.last()
+        assertTrue("The page has the window it asked for", window.id in engine.sessions)
+        assertEquals("And Back leads there from it", "one", window.openerTabId)
+
+        panels.isOverPages = true
+        session("one").simulateNewTab("https://pay.example/again")
+        assertStays("a user in a panel over the page", "https://pay.example/again")
+        assertEquals("chat", state.activePageId)
+
+        // The user has gone nowhere: it comes in front as always
+        session("chat").simulateNewTab("https://login.example/now")
+        assertEquals("https://login.example/now", state.activeTab?.url)
+    }
+
+    /** As a payment's does, once it has gone through. */
+    @Test
+    fun aWindowThatClosesItself_leavesTheUserWhereTheyAre() {
+        for (isOver in listOf(false, true)) {
+            panels.isOverPages = isOver
+            session("one").simulateNewTab("https://pay.example/")
+            val window = state.activeTabId!!
+            open(chat)
+            session(window).simulateCloseRequest()
+            assertEquals("one", state.activeTabId)
+            assertEquals("In the panel, over the pages: $isOver", "chat", state.activePageId)
+            panels.hide()
+        }
+        // Or gives its pane back, as what it opened for is a file
+        panels.isOverPages = false
+        open(chat)
+        engine.holdLoadsOfNewSessions = true
+        browser.openLinkBeside("https://files.example/a.zip", "one")
+        browser.focusPane(1)
+        val beside = state.activeTabId!!
+        browser.focusPane(WebPanels.PANE)
+        session(beside).simulateDownload("https://files.example/a.zip", "a.zip")
+        assertEquals("one", state.activeTabId)
+        assertEquals("chat", state.activePageId)
+    }
+
     @Test
     fun itsLinksOpenBesideTheTabInFront_butTakeNothingFromIt() {
         browser.setOpenNewTabsNextToCurrent(true)
