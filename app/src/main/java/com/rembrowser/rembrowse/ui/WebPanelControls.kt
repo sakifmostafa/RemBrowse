@@ -38,7 +38,15 @@ class WebPanelControls(private val browser: BrowserViewModel, private val chrome
         return true
     }
 
-    fun openAsTab() = placingKeyboard { panels.openAsTab() }
+    /** The user goes on in the tab, wherever this was chosen. */
+    fun openAsTab(id: String) {
+        panels.openAsTab(id)
+        chrome.showTabSwitcher = false
+        chrome.closeTabRailOverlay(giveFocusBack = false)
+        chrome.focusContent()
+    }
+
+    fun goToStart(id: String) = placingKeyboard { panels.goToStart(id) }
 
     /** The user goes on in the panel that [change] shows, or in the page if they were in the one it takes away. */
     private fun placingKeyboard(change: () -> Unit) {

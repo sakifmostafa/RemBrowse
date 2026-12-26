@@ -107,11 +107,8 @@ internal class WebPanelActions(
     val onEnter: () -> Unit,
     val onBack: () -> Unit,
     val onReloadOrStop: () -> Unit,
-    val onOpenAsTab: () -> Unit,
     val onHide: () -> Unit,
-    val onSetMuted: (panelId: String, muted: Boolean) -> Unit,
-    val onSetDesktopMode: (panelId: String, enabled: Boolean) -> Unit,
-    val onRemove: (panelId: String) -> Unit,
+    val options: WebPanelOptions,
     /** Its edge is moving. [onKeepWidth] when that is done. */
     val onResize: (panelId: String, width: Int) -> Unit,
     val onKeepWidth: () -> Unit
@@ -329,11 +326,11 @@ private fun WebPanelBar(
             RemIconButton(
                 icon = Icons.AutoMirrored.Outlined.OpenInNew,
                 label = "Open as a tab",
-                onClick = actions.onOpenAsTab,
+                onClick = { actions.options.onOpenAsTab(panel.id) },
                 size = size,
                 modifier = Modifier.testTag("web_panel_as_tab")
             )
-            WebPanelMenu(panel, sound, size, actions)
+            WebPanelMenu(panel, page, sound, size, actions)
             RemIconButton(
                 icon = if (covers) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                 label = "Hide panel",
@@ -373,7 +370,7 @@ private fun WebPanelTitle(panel: WebPanel, page: BrowserTab, modifier: Modifier 
 }
 
 @Composable
-private fun WebPanelMenu(panel: WebPanel, sound: TabSound?, size: Dp, actions: WebPanelActions) {
+private fun WebPanelMenu(panel: WebPanel, page: BrowserTab, sound: TabSound?, size: Dp, actions: WebPanelActions) {
     var showMenu by remember { mutableStateOf(false) }
     Box {
         RemIconButton(
@@ -384,34 +381,7 @@ private fun WebPanelMenu(panel: WebPanel, sound: TabSound?, size: Dp, actions: W
             modifier = Modifier.testTag("web_panel_menu")
         )
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            if (sound != null) {
-                val muted = sound == TabSound.MUTED
-                RemMenuItem(
-                    text = { Text(if (muted) "Unmute" else "Mute") },
-                    onClick = {
-                        showMenu = false
-                        actions.onSetMuted(panel.id, !muted)
-                    },
-                    modifier = Modifier.testTag("web_panel_mute")
-                )
-            }
-            RemCheckableMenuItem(
-                text = { Text("Desktop site") },
-                checked = panel.desktopMode,
-                onCheckedChange = {
-                    showMenu = false
-                    actions.onSetDesktopMode(panel.id, it)
-                },
-                modifier = Modifier.testTag("web_panel_desktop")
-            )
-            RemMenuItem(
-                text = { Text("Remove panel") },
-                onClick = {
-                    showMenu = false
-                    actions.onRemove(panel.id)
-                },
-                modifier = Modifier.testTag("web_panel_remove")
-            )
+            WebPanelOptionItems(panel, page, sound, actions.options, offersTab = false, onDismiss = { showMenu = false })
         }
     }
 }

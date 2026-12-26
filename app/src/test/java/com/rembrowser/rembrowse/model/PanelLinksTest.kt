@@ -70,6 +70,9 @@ class PanelLinksTest {
         stays("https://login.example/authorize?client_id=1&response_type=code&redirect_uri=https%3A%2F%2Fauth.third.example%2F")
         stays("https://login.example/oauth?client_id=1&response_type=code")
         stays("https://login.example/saml?SAMLRequest=fZJNT")
+        // Or all of it, with only the path to say what it is
+        stays("https://code.example/login/oauth/authorize?client_id=1&scope=user")
+        stays("https://login.example/v2/Authorise?client-id=1")
     }
 
     @Test
@@ -80,6 +83,7 @@ class PanelLinksTest {
         assertTrue("Comes back to its own site", leaves("https://shop.example.org/?return=https%3A%2F%2Fshop.example.org%2Fcart"))
         assertTrue("Comes back to a page of its own", leaves("https://shop.example.org/?next=%2Fhome"))
         assertTrue("An id is no sign-in", leaves("https://shop.example.org/?client_id=1"))
+        assertTrue("Nor is a page about them", leaves("https://help.example.org/oauth/authorize"))
     }
 
     @Test

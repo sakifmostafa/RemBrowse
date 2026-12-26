@@ -146,6 +146,7 @@ import com.rembrowser.rembrowse.ui.components.RailPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelEdge
 import com.rembrowser.rembrowse.ui.components.WebPanelNoticeBar
+import com.rembrowser.rembrowse.ui.components.WebPanelOptions
 import com.rembrowser.rembrowse.ui.components.WebPanelPane
 import com.rembrowser.rembrowse.ui.components.WebPanelScrim
 import com.rembrowser.rembrowse.ui.components.WebPanelsMenu
@@ -1053,21 +1054,27 @@ fun RemBrowseScreen(
             onCheckForAddonUpdates = extensionsViewModel::checkForAddonUpdates
         )
     }
-    val panelActions = remember(browserViewModel, panels) {
+    val panelOptions = remember(browserViewModel, panels) {
+        WebPanelOptions(
+            onGoToStart = panels::goToStart,
+            onOpenAsTab = panels::openAsTab,
+            onSetMuted = browserViewModel::setTabMuted,
+            onSetDesktopMode = browserViewModel.webPanels::setDesktopMode,
+            onRemove = panels::remove
+        )
+    }
+    val panelActions = remember(browserViewModel, panelOptions) {
         WebPanelActions(
             onEnter = { browserViewModel.webPanels.setActive(true) },
             onBack = { browserViewModel.goBack(WebPanels.PANE) },
             onReloadOrStop = { browserViewModel.reloadOrStop(WebPanels.PANE) },
-            onOpenAsTab = panels::openAsTab,
             onHide = panels::hide,
-            onSetMuted = browserViewModel::setTabMuted,
-            onSetDesktopMode = browserViewModel.webPanels::setDesktopMode,
-            onRemove = panels::remove,
+            options = panelOptions,
             onResize = browserViewModel.webPanels::setWidth,
             onKeepWidth = browserViewModel.webPanels::saveWidth
         )
     }
-    val railPanelActions = remember(panels, chrome) {
+    val railPanelActions = remember(panels, chrome, panelOptions) {
         RailPanelActions(
             onToggle = { id ->
                 panels.toggle(id)
@@ -1077,7 +1084,9 @@ fun RemBrowseScreen(
                 chrome.closeTabRailOverlay()
                 chrome.showAddPanel = true
             },
-            onDropTab = panels::addPageOf
+            onDropTab = panels::addPageOf,
+            options = panelOptions,
+            pageOf = { id -> browserViewModel.uiState.value.panels.pages[id] }
         )
     }
     // What the page's address is changes with every page, whether it can be a panel hardly ever
@@ -1815,7 +1824,7 @@ fun RemBrowseScreen(
                     onUndo = browserViewModel.webPanels::undoRemoval,
                     onOpenAsTab = {
                         browserViewModel.webPanels.dismissNotice()
-                        panels.openAsTab()
+                        browserViewModel.uiState.value.panels.shownId?.let(panels::openAsTab)
                     },
                     onDismiss = browserViewModel.webPanels::dismissNotice
                 )

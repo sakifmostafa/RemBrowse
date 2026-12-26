@@ -11,8 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -158,17 +160,38 @@ class WebPanelsSnapshotTest {
     @Config(qualifiers = "w760dp-h700dp-land-mdpi-keysexposed-qwerty")
     fun overThePagesInANarrowWindowInTheLightTheme() = everyState("narrow", dark = false)
 
-    @Test
-    fun onAnotherSite() {
-        launch(dark = false)
+    /** Where the menu has a way back to the panel's own page, from the bar and, where there is a rail, from the icon. */
+    private fun elsewhere(look: String, dark: Boolean, hasRail: Boolean = true) {
+        launch(dark)
         show("notes")
-        save("panel-long-name-laptop-light")
+        save("panel-long-name-$look")
         composeRule.runOnIdle {
             engine.sessions.getValue("notes").simulatePageLoad("http://sign-in.accounts.of-another-site.example.org/", "Sign in", canGoBack = true)
         }
-        composeRule.onNodeWithTag("web_panel_edge").requestFocus()
-        save("panel-elsewhere-laptop-light")
+        if (hasRail) composeRule.onNodeWithTag("web_panel_edge").requestFocus()
+        save("panel-elsewhere-$look")
+        composeRule.runOnIdle { engine.sessions.getValue("notes").simulateMedia(TabMedia(playing = true)) }
+        click("web_panel_menu")
+        save("panel-elsewhere-menu-$look")
+        if (!hasRail) return
+        click("web_panel_desktop")
+        composeRule.onNodeWithTag("rail_panel_notes").performMouseInput { rightClick() }
+        save("panel-icon-menu-$look")
     }
+
+    @Test
+    fun onAnotherSite() = elsewhere("laptop-light", dark = false)
+
+    @Test
+    fun onAnotherSiteInTheDarkTheme() = elsewhere("laptop-dark", dark = true)
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun onAnotherSiteOnAPhone() = elsewhere("phone-light", dark = false, hasRail = false)
+
+    @Test
+    @Config(qualifiers = "w853dp-h533dp-land-hdpi-keysexposed-qwerty")
+    fun onAnotherSiteWithALargeInterface() = elsewhere("large-dark", dark = true)
 
     private fun click(tag: String) = composeRule.onNodeWithTag(tag).performClick()
 

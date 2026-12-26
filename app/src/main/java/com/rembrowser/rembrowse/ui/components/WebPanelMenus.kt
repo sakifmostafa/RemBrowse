@@ -45,7 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HomeScreenPage
+import com.rembrowser.rembrowse.model.PanelLinks
 import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.WebPanel
 import com.rembrowser.rembrowse.model.WebPanels
@@ -136,6 +138,80 @@ internal fun WebPanelMenuItems(
             modifier = Modifier.testTag("web_panel_item_add")
         )
     }
+}
+
+/** What the menu of one web panel does. */
+@Immutable
+class WebPanelOptions(
+    /** Shows it at its own address again. */
+    val onGoToStart: (panelId: String) -> Unit,
+    val onOpenAsTab: (panelId: String) -> Unit,
+    val onSetMuted: (panelId: String, muted: Boolean) -> Unit,
+    val onSetDesktopMode: (panelId: String, enabled: Boolean) -> Unit,
+    val onRemove: (panelId: String) -> Unit
+)
+
+/** The menu of one [panel], from its bar or its icon, which [onDismiss] closes. */
+@Composable
+internal fun WebPanelOptionItems(
+    panel: WebPanel,
+    /** Its page as it is now; null as long as it hasn't been shown. */
+    page: BrowserTab?,
+    sound: TabSound?,
+    options: WebPanelOptions,
+    /** Not in the bar, which has a button for it. */
+    offersTab: Boolean,
+    onDismiss: () -> Unit
+) {
+    // Its site may have left the user there without a way back, as after signing out
+    if (page != null && PanelLinks.isElsewhere(page.url, panel.address)) {
+        RemMenuItem(
+            text = { Text("Go to ${panel.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            onClick = {
+                onDismiss()
+                options.onGoToStart(panel.id)
+            },
+            modifier = Modifier.testTag("web_panel_go_to_start")
+        )
+    }
+    if (offersTab) {
+        RemMenuItem(
+            text = { Text("Open as a tab") },
+            onClick = {
+                onDismiss()
+                options.onOpenAsTab(panel.id)
+            },
+            modifier = Modifier.testTag("web_panel_open_as_tab")
+        )
+    }
+    if (sound != null) {
+        val muted = sound == TabSound.MUTED
+        RemMenuItem(
+            text = { Text(if (muted) "Unmute" else "Mute") },
+            onClick = {
+                onDismiss()
+                options.onSetMuted(panel.id, !muted)
+            },
+            modifier = Modifier.testTag("web_panel_mute")
+        )
+    }
+    RemCheckableMenuItem(
+        text = { Text("Desktop site") },
+        checked = panel.desktopMode,
+        onCheckedChange = {
+            onDismiss()
+            options.onSetDesktopMode(panel.id, it)
+        },
+        modifier = Modifier.testTag("web_panel_desktop")
+    )
+    RemMenuItem(
+        text = { Text("Remove panel") },
+        onClick = {
+            onDismiss()
+            options.onRemove(panel.id)
+        },
+        modifier = Modifier.testTag("web_panel_remove")
+    )
 }
 
 /**

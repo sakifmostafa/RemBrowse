@@ -30,6 +30,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -132,14 +134,17 @@ class WebPanelsUiTest {
     /** Not a tooltip's window. */
     private fun View.takesKeys() = (layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
 
-    /** A key as Android hands it on: the browser's window lets [BrowserKeys] have it first. */
-    private fun press(keyCode: Int, vararg held: Int) {
+    /**
+     * A key as Android hands it on: the browser's window lets [BrowserKeys] have it first. It is held down
+     * until it has come [repeats] times more, one every 50 ms after the first 400.
+     */
+    private fun press(keyCode: Int, vararg held: Int, repeats: Int = 0) {
         composeRule.waitForIdle()
-        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+        fun send(action: Int, repeat: Int = 0) {
             composeRule.runOnUiThread {
                 val now = SystemClock.uptimeMillis()
                 val meta = held.fold(0, Int::or)
-                val event = KeyEvent(now, now, action, keyCode, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+                val event = KeyEvent(now, now, action, keyCode, repeat, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
                 val inFront: View = WindowInspector.getGlobalWindowViews().last { it.takesKeys() }
                 val focus = inFront.findFocus()
                 val isBrowser = inFront === app.window.activity.window.decorView
@@ -150,6 +155,13 @@ class WebPanelsUiTest {
             }
             composeRule.waitForIdle()
         }
+        send(KeyEvent.ACTION_DOWN)
+        if (repeats > 0) composeRule.mainClock.advanceTimeBy(350)
+        for (repeat in 1..repeats) {
+            composeRule.mainClock.advanceTimeBy(50)
+            send(KeyEvent.ACTION_DOWN, repeat)
+        }
+        send(KeyEvent.ACTION_UP)
     }
 
     private fun goBack() {
@@ -728,6 +740,71 @@ class WebPanelsUiTest {
         assertTrue("As tall as a finger needs", node("rail_panel_chat").fetchSemanticsNode().touchBoundsInRoot.height >= 48f)
     }
 
+    /** As a tab or a pinned site there has one: by a right-click, a long press, or Enter held down. */
+    @Test
+    fun anIcon_hasThePanelsMenu() {
+        launch()
+        node("rail_panel_music").performMouseInput { rightClick() }
+        node("web_panel_mute").assertDoesNotExist()
+        node("web_panel_go_to_start").assertDoesNotExist()
+        node("web_panel_desktop").assertIsNotSelected().performClick()
+        composeRule.runOnIdle {
+            assertTrue(store.saved.last().desktopMode)
+            assertNull("That shows no panel", panels.shownId)
+            assertNull("And loads none", app.engine.sessions["music"])
+        }
+        node("rail_panel_music").performTouchInput { longClick() }
+        node("web_panel_open_as_tab").performClick()
+        composeRule.runOnIdle {
+            assertEquals("https://music.example/", app.browser.uiState.value.activeTab?.url)
+            assertNull(panels.shownId)
+        }
+        assertHasTheKeyboard(app.browser.uiState.value.activeTabId!!, "The user goes on there")
+
+        open()
+        val chat = app.engine.sessions.getValue("chat")
+        composeRule.runOnIdle { chat.simulateMedia(TabMedia(playing = true)) }
+        composeRule.runOnIdle { controls.hide() }
+        node("rail_panel_chat").requestFocus()
+        press(KeyEvent.KEYCODE_ENTER, repeats = 12)
+        composeRule.runOnIdle { assertNull("Held down, it doesn't show the panel", panels.shownId) }
+        // Nor does it choose the row that has the focus in the menu by then: that is still open
+        node("web_panel_mute").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(MediaCommand.Mute(true)), chat.mediaCommands) }
+
+        node("rail_panel_chat").performMouseInput { rightClick() }
+        node("web_panel_remove").performClick()
+        node("rail_panel_chat").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(listOf("music"), store.saved.map { it.id }) }
+    }
+
+    /** As after signing out: its site has ended on another one, with nothing to go back to. */
+    @Test
+    fun aPanelThatEndedElsewhere_goesToItsOwnPageAgain() {
+        launch()
+        open()
+        val chat = app.engine.sessions.getValue("chat")
+        fun signedOut() = composeRule.runOnIdle { chat.simulatePageLoad("https://bye.example.org/", "Goodbye", canGoBack = false) }
+        node("web_panel_menu").performClick()
+        node("web_panel_go_to_start").assertDoesNotExist()
+        node("web_panel_open_as_tab").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_ESCAPE)
+
+        signedOut()
+        node("web_panel_menu").performClick()
+        node("web_panel_go_to_start").assertTextContains("Go to Chat").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("https://chat.example/", "https://chat.example/"), chat.loadedUrls) }
+        assertHasTheKeyboard("chat")
+
+        signedOut()
+        composeRule.runOnIdle { controls.hide() }
+        node("rail_panel_chat").performMouseInput { rightClick() }
+        node("web_panel_go_to_start").performClick()
+        panel.assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(3, chat.loadedUrls.size) }
+        assertHasTheKeyboard("chat", "From its icon, it comes")
+    }
+
     @Test
     fun theIcons_sayWhatGoesOnInTheirPanels() {
         launch()
@@ -859,6 +936,15 @@ class WebPanelsUiTest {
         node("rail_panel_chat").performClick()
         composeRule.runOnIdle { assertFalse(app.chrome.tabRailOverlayOpen) }
         assertHasTheKeyboard(tab)
+
+        composeRule.runOnIdle { app.chrome.tabRailOverlayOpen = true }
+        node("rail_panel_chat").performTouchInput { longClick() }
+        node("web_panel_desktop").performClick()
+        composeRule.runOnIdle { assertTrue("Nothing that is seen elsewhere", app.chrome.tabRailOverlayOpen) }
+        node("rail_panel_chat").performTouchInput { longClick() }
+        node("web_panel_open_as_tab").performClick()
+        composeRule.runOnIdle { assertFalse(app.chrome.tabRailOverlayOpen) }
+        assertHasTheKeyboard(app.browser.uiState.value.activeTabId!!)
     }
 
     /** The open rail holds the keyboard: its last place is one of these now. */

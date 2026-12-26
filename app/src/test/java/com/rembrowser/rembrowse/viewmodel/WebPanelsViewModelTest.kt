@@ -271,6 +271,19 @@ class WebPanelsViewModelTest {
     }
 
     @Test
+    fun whereItLiesOverThePages_itDoesntComeBack_whileAnotherIsShown() {
+        panels.isOverPages = true
+        open(chat)
+        session("chat").simulateNewTab("https://login.example/")
+        val popup = state.activeTabId!!
+        open(music)
+        session(popup).simulateCloseRequest()
+        assertEquals("one", state.activeTabId)
+        assertEquals("The user is in this one now", "music", state.activePageId)
+        assertNull(state.page(popup))
+    }
+
+    @Test
     fun whereItLiesOverThePages_goingToATabPutsItAway_butOneThatClosesDoesnt() {
         val two = browser.openNewTab("https://two.example/")
         panels.isOverPages = true
@@ -837,7 +850,7 @@ class WebPanelsViewModelTest {
                     19 -> browser.goToWorkspace(state.workspaces.any()!!.id)
                     20 -> browser.createTabGroup(tab, "G", "teal")
                     21 -> browser.reopenClosedTab()
-                    22 -> browser.webPanels.openAsTab()
+                    22 -> panel?.let { if (random.nextBoolean()) browser.webPanels.openAsTab(it) else browser.webPanels.goToStart(it) }
                     23 -> panel?.let { browser.closeTab(it); browser.selectTab(it); browser.showTab(it) }
                     24 -> browser.showTabForSite("https://${panel ?: tab}.example/")
                     25 -> browser.openNewTab("https://secret.example/", isPrivate = true)

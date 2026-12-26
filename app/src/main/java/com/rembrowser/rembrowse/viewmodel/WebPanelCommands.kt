@@ -188,11 +188,21 @@ class WebPanelCommands internal constructor(
         save()
     }
 
-    /** Opens the page the panel is at in a tab, in front. The panel stays, unless it is in the way. */
-    fun openAsTab() {
+    /** Opens the page the panel [id] is at in a tab, in front. The panel stays, unless it is in the way. */
+    fun openAsTab(id: String) {
         val panels = state.value.panels
-        val panel = panels.shown ?: return
-        browser.openNewTab(url = panels.shownPage?.url?.takeIf(UrlResolver::isWebUrl) ?: panel.address)
+        val panel = panels[id] ?: return
+        browser.openNewTab(url = panels.pages[id]?.url?.takeIf(UrlResolver::isWebUrl) ?: panel.address)
+    }
+
+    /**
+     * Shows the panel [id] at its own address again. Its site may have ended elsewhere without a way
+     * back, as after signing out, and loading that page again leads nowhere.
+     */
+    fun goToStart(id: String) {
+        val panel = state.value.panels[id] ?: return
+        engine.getSession(id)?.loadUrl(panel.address)
+        show(id)
     }
 
     /**
@@ -244,10 +254,12 @@ class WebPanelCommands internal constructor(
 
     /**
      * The tab that had taken the place of panel [id] has closed itself, or Back closed it, while it was
-     * in front: the panel is there again. A sign-in in a window of its own ends where it began.
+     * in front: the panel is there again. A sign-in in a window of its own ends where it began. Not
+     * where the user has gone to another panel since: that one stays.
      */
     internal fun comeBack(id: String) {
-        if (state.value.panels[id] == null) return
+        val panels = state.value.panels
+        if (panels[id] == null || panels.shown != null) return
         // An address being typed meanwhile goes on
         change { it.showing(id).copy(isActive = !state.value.isAddressBarFocused) }
     }
