@@ -72,7 +72,7 @@ All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented
 * **A release with a method too large for R8 isn't published.** Above 256 registers R8 can compile one wrongly without a word. `publishApk` now stops and names it.
 
 ### Testing
-Automated: 4185 unit tests, 0 failed (247 skipped: the render snapshots, and one that needs a sync server). On two Android emulators, at laptop and at phone size: the update from 0.17.0 and from the last nightly, after which tabs, bookmarks and history were as before; every dialog opened and closed; two devices paired through a local sync server, where the second one got the reading list, the history and a saved password, and nothing on the server could be read; web panels, links that open beside, changed shortcuts, and typing at full speed from one field of a form to the next; a password manager's list of logins; and twelve checks of the developer tools.
+Automated: 4185 unit tests, 0 failed (247 skipped: the render snapshots, and one that needs a sync server). On two Android emulators, at laptop and at phone size: the update from 0.17.0 and from the last nightly, after which tabs, bookmarks and history were as before; ten kinds of dialogs opened and closed; two devices paired through a local sync server, where the second one got the reading list, the history and a saved password, and nothing on the server could be read; web panels, links that open beside, changed shortcuts, and typing at full speed from one field of a form to the next; the list of logins from a test password manager; and, in a debug build, twelve checks of the developer tools.
 
 ## v0.17.0 (2026-12-24) — Sync between your devices, bookmark folders, and a better fit for phones
 
