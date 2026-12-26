@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import com.rembrowser.rembrowse.ui.components.ExtensionsPanelActions
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,12 +72,15 @@ class QuickTypingTest {
     private val toldByBar = mutableListOf<String>()
     private val barFocus = FocusRequester()
 
-    private fun showBar() = rule.setContent {
+    /** Gives the bar the keyboard in the frame that first shows this tab, as Android does when a page's view goes. */
+    private var fallsToTheBarWith: String? = null
+
+    private fun showBar(compact: Boolean = false) = rule.setContent {
         CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
             RemBrowseTheme {
                 BrowserTopBar(
                     uiState = bar,
-                    compact = false,
+                    compact = compact,
                     installedExtensions = emptyList(),
                     addressBarFocusRequester = barFocus,
                     onAddressBarChange = { toldByBar += it },
@@ -106,6 +111,13 @@ class QuickTypingTest {
                 )
             }
         }
+        val shownTab = bar.activeTabId
+        SideEffect {
+            if (shownTab == fallsToTheBarWith) {
+                fallsToTheBarWith = null
+                barFocus.requestFocus()
+            }
+        }
     }
 
     @Test
@@ -131,6 +143,58 @@ class QuickTypingTest {
         rule.onNodeWithTag("omnibox_input").performTextReplacement("a")
         rule.waitForIdle()
         assertEquals("Enter would go to it", "a", toldByBar.last())
+    }
+
+    /** Asked for by a key, it was selected two frames later: what was typed by then stood before the old address. */
+    @Test
+    fun theAddressBar_askedForByAKey_isReplacedByWhatIsTypedRightBehindIt() {
+        showBar()
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { barFocus.requestFocus() }
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag("omnibox_input").performTextInput("m")
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag("omnibox_input").performTextInput("o")
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals("mo", textOf("omnibox_input"))
+    }
+
+    /** In a narrow window the keyboard falls to the bar as a page's view goes, in the frame that shows the new tab. */
+    @Test
+    fun theAddressBar_ofAnotherTab_hasNothingLeftOfTheOneBefore() {
+        showBar(compact = true)
+        rule.waitForIdle()
+        assertEquals("example.com", textOf("omnibox_input"))
+        rule.mainClock.autoAdvance = false
+        fallsToTheBarWith = "tab-2"
+        rule.runOnUiThread {
+            bar = bar.copy(layout = PaneNode.Leaf("tab-2"), tabs = bar.tabs + BrowserTab(id = "tab-2", url = ""), addressBarInput = "")
+        }
+        rule.waitForIdle() // tells the composition of the change; the clock stands still
+        repeat(5) { if (fallsToTheBarWith != null) rule.mainClock.advanceTimeByFrame() }
+        assertNull("The new tab is shown", fallsToTheBarWith)
+        rule.onNodeWithTag("omnibox_input").performTextInput("k")
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals("k", textOf("omnibox_input"))
+    }
+
+    /** A page's button can open a tab seconds after it was clicked. */
+    @Test
+    fun anAddressBeingTyped_goesOnWhereItWas_whenAPageOpensATabInFront() {
+        showBar()
+        rule.onNodeWithTag("omnibox_input").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("omnibox_input").performTextInput("moz")
+        bar = bar.copy(addressBarInput = "moz")
+        rule.waitForIdle()
+        bar = bar.copy(layout = PaneNode.Leaf("tab-2"), tabs = bar.tabs + BrowserTab(id = "tab-2", url = "https://popup.example/"))
+        rule.waitForIdle()
+        rule.onNodeWithTag("omnibox_input").performTextInput("i")
+        rule.waitForIdle()
+        assertEquals("mozi", textOf("omnibox_input"))
     }
 
     @Test

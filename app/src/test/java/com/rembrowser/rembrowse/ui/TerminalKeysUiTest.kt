@@ -57,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.CountDownLatch
 
 /**
  * A connected terminal with the keyboard, its keys going through the window as MainActivity's
@@ -183,6 +184,12 @@ class TerminalKeysUiTest {
                 if (!decor.dispatchKeyEventPreIme(event)) decor.dispatchKeyEvent(event)
             }
         }
+        composeRule.waitForIdle()
+    }
+
+    /** As Ctrl+L does; told to the composition, whose clock stands still. */
+    private fun askForTheAddressBar() {
+        composeRule.runOnUiThread { chrome.focusAddressBar() }
         composeRule.waitForIdle()
     }
 
@@ -443,6 +450,68 @@ class TerminalKeysUiTest {
 
         press(KeyEvent.KEYCODE_ESCAPE)
         waitFor { focus() is TerminalScreenView }
+    }
+
+    /**
+     * The address bar gets the keyboard a frame after it is asked for. A server that answered right
+     * then gave it to the shell, or to the password's field, and the whole address went there.
+     */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun theAddressBar_hasTheKeyboard_wheneverTheServerAnswers() {
+        launch()
+        for (password in listOf("secret", null)) {
+            val host = terminalVm.saveHost(SshHost(id = "", label = "Home", hostname = "home.example", username = "maria"), password)
+            for (frames in 0..3) {
+                val answers = CountDownLatch(1)
+                connector.answers = answers
+                val target = TerminalTarget.SavedHost(host.id)
+                var tab = ""
+                onScreen {
+                    tab = browserVm.openTerminal(target)
+                    terminalVm.connect(tab, target)
+                }
+                val terminal = terminalVm.session(tab)
+
+                composeRule.mainClock.autoAdvance = false
+                askForTheAddressBar()
+                repeat(frames) { composeRule.mainClock.advanceTimeByFrame() }
+                answers.countDown()
+                waitFor { terminal.status.value.let { if (password != null) it is TerminalStatus.Connected else it is TerminalStatus.NeedsPassword } }
+                repeat(4) { composeRule.mainClock.advanceTimeByFrame() }
+                composeRule.mainClock.autoAdvance = true
+                composeRule.waitForIdle()
+
+                val case = "${terminal.status.value}, $frames frames after it was asked for"
+                assertTrue(case, browserVm.uiState.value.isAddressBarFocused)
+                composeRule.onNodeWithTag("omnibox_input").assertIsFocused()
+                press(KeyEvent.KEYCODE_ESCAPE)
+                assertFalse(case, browserVm.uiState.value.isAddressBarFocused)
+            }
+        }
+    }
+
+    /** From the tab switcher, too, where the terminal has the keyboard again as that closes. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun theAddressBar_askedForInTheTabSwitcher_doesNotLeaveALetterToTheShellBehindIt() {
+        launch()
+        val shell = connectedTerminal()
+        for (frames in 0..3) {
+            onScreen { chrome.showTabSwitcher = true }
+            composeRule.mainClock.autoAdvance = false
+            askForTheAddressBar()
+            repeat(frames) { composeRule.mainClock.advanceTimeByFrame() }
+            press(KeyEvent.KEYCODE_A)
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            assertEquals("$frames frames later", "", shell.typed())
+            assertTrue(browserVm.uiState.value.isAddressBarFocused)
+            press(KeyEvent.KEYCODE_ESCAPE)
+            // The letter that reached the bar opened its suggestions: those close first
+            if (browserVm.uiState.value.isAddressBarFocused) press(KeyEvent.KEYCODE_ESCAPE)
+            waitFor { focus() is TerminalScreenView }
+        }
     }
 
     /** Side by side shows a tab that was out of sight: the page in front keeps the keyboard. */

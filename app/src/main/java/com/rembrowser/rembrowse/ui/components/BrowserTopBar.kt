@@ -559,9 +559,13 @@ private fun AddressPill(
     // A bar that begins anew lets go of the old text here and not in the effect below, a frame later:
     // the first letter typed in a new tab would be added to it. It stays the same state, which the
     // presses hold on to.
+    // So does the bar of another tab, unless it is in use: then a page changed the tab, and what is
+    // being typed stays as it is, its caret too.
     var begun by remember { mutableIntStateOf(starts) }
-    if (begun != starts) {
+    var ofTab by remember { mutableStateOf(activeTab?.id) }
+    if (begun != starts || !isFocused && ofTab != activeTab?.id) {
         begun = starts
+        ofTab = activeTab?.id
         value = unfocused(shown)
     }
     // To the end only in the frame after the site has come: a field that gets the focus looks for its
@@ -622,7 +626,7 @@ private fun AddressPill(
             withFrameNanos { }
             if (presses.selectAllPending && !presses.pressed) {
                 presses.selectAllPending = false
-                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                if (value.selection.collapsed && !edited) value = value.copy(selection = TextRange(0, value.text.length))
             }
         }
     }
@@ -759,7 +763,12 @@ private fun AddressPill(
                     .onFocusChanged { state ->
                         if (state.isFocused && !presses.focused) {
                             presses.selectAllPending = true
-                            if (!presses.pressed) selectAllIfPending()
+                            if (!presses.pressed) {
+                                // By a key: at once as well, for letters typed right behind it. After a
+                                // click the field still places its caret, so a frame later once more.
+                                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                                selectAllIfPending()
+                            }
                         } else if (!state.isFocused) {
                             presses.selectAllPending = false
                         }

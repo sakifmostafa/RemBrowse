@@ -328,6 +328,20 @@ class BrowserChromeState {
     internal var addressFocusRequests by mutableIntStateOf(0)
         private set
 
+    /** The request answered last: the address bar has the keyboard, or couldn't take it. */
+    private var addressFocusAnswered by mutableIntStateOf(0)
+
+    /**
+     * True from the asking until the address bar has the keyboard, a frame later. A terminal that
+     * connects in between must not take it: the address would go to its shell.
+     */
+    internal val isAddressBarAwaitingFocus: Boolean
+        get() = addressFocusAnswered != addressFocusRequests
+
+    internal fun onAddressFocusAnswered() {
+        addressFocusAnswered = addressFocusRequests
+    }
+
     /** The keyboard's way to the page in the focused pane. */
     internal val contentFocus = ContentFocus()
 
@@ -488,6 +502,7 @@ fun RemBrowseScreen(
         if (chrome.addressFocusRequests > 0) {
             withFrameNanos { }
             runCatching { chrome.addressBarFocusRequester.requestFocus() }
+            chrome.onAddressFocusAnswered()
         }
     }
 
@@ -1248,7 +1263,8 @@ fun RemBrowseScreen(
                                         tab = tab,
                                         terminal = terminalViewModel,
                                         isInFront = browserState.activeTabId == tab.id && !chrome.isOverPanes,
-                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused && !chrome.isOverPanes,
+                                        isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused &&
+                                            !chrome.isAddressBarAwaitingFocus && !chrome.isOverPanes,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
                                         modifier = pageModifier,
