@@ -69,6 +69,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -466,6 +467,38 @@ class BackNavigationUiTest {
         composeRule.waitForIdle()
         assertTrue(browserVm.uiState.value.isAddressBarFocused)
         assertEquals("An address", before, hideRequests)
+    }
+
+    /** The tab in front is closed on its card, say, while another one is looked for. */
+    @Test
+    fun theOnScreenKeyboard_staysForTheTabSearch() {
+        val page = launchOnAPageWithHistory()
+        composeRule.runOnUiThread {
+            browserVm.openNewTab("https://example.org/")
+            chrome.showTabSwitcher = true
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { chrome.focusTabSearch() }
+        composeRule.waitForIdle()
+        assertTrue(chrome.isTabSearchFocused)
+        keyboardUpForThePage()
+        val before = hideRequests
+        val inFront = browserVm.uiState.value.activeTabId!!
+        composeRule.runOnUiThread { browserVm.closeTab(inFront) }
+        composeRule.waitForIdle()
+        assertNotEquals(inFront, browserVm.uiState.value.activeTabId)
+        assertTrue(chrome.isTabSearchFocused)
+        assertEquals(before, hideRequests)
+
+        // The one that was looked for has no use for it
+        composeRule.runOnUiThread { browserVm.openNewTab("https://example.net/") }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread {
+            browserVm.selectTab(page)
+            chrome.showTabSwitcher = false
+        }
+        composeRule.waitForIdle()
+        assertTrue(hideRequests > before)
     }
 
     /** The page would move while the finger that taps its field is still down. */

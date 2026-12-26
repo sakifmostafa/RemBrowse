@@ -1027,14 +1027,16 @@ fun RemBrowseScreen(
 
     // The on-screen keyboard was for a page that is out of sight now. It would cover half of the one
     // that came in its place, with nothing to type into; a field there that wants it brings it back.
-    // An address being typed keeps it, and a terminal has a use for it. From one pane of a split to
-    // the other it stays as well: the page would move under the finger that taps its field.
+    // An address being typed keeps it, or what is looked for in the tab switcher, and a terminal has a
+    // use for it. From one pane of a split to the other it stays as well: the page would move under
+    // the finger that taps its field.
     val tabsInSight = browserState.layout.tabIds
     val tabsLastInSight = remember { arrayOf(tabsInSight) }
     LaunchedEffect(browserState.activeTabId, tabsInSight) {
         val cameIntoSight = browserState.activeTabId !in tabsLastInSight[0]
         tabsLastInSight[0] = tabsInSight
-        val isForWhatWasThere = !browserState.isAddressBarFocused && browserState.activeTab?.isTerminal != true
+        val isBeingTypedElsewhere = browserState.isAddressBarFocused || chrome.showTabSwitcher && chrome.isTabSearchFocused
+        val isForWhatWasThere = !isBeingTypedElsewhere && browserState.activeTab?.isTerminal != true
         if (cameIntoSight && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
     }
 
