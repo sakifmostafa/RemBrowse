@@ -214,6 +214,7 @@ import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.LinkCleaner
+import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
@@ -309,6 +310,12 @@ class BrowserChromeState {
      * in the browser's window, where it must not reach the page.
      */
     var swallowNextEnterUp = false
+
+    /**
+     * The presses that BrowserKeys took in the browser's window, and one that closed a popup as it
+     * went down: the rest of them must not reach the page either.
+     */
+    internal val takenKeys = TakenKeys()
 
     /** Opens the Go to address popup, or closes it if it is open. */
     fun toggleGoToAddress() {
@@ -1867,7 +1874,7 @@ fun RemBrowseScreen(
                 browserViewModel.selectTab(tabId)
                 closeTabSwitcher()
             },
-            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onKeyTaken = chrome.takenKeys::take,
             onDismiss = chrome::closeGoToAddress
         )
     }

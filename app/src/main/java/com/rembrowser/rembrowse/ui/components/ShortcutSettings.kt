@@ -244,11 +244,15 @@ private fun inWords(keys: List<ShortcutKeys>): String? = when (keys.size) {
     else -> keys.dropLast(1).joinToString(", ") { it.text } + " and " + keys.last().text
 }
 
-/** What [keys] won't do for [shortcut] in a terminal, or null when they work there as well. */
-internal fun ShortcutTable.inTerminalWith(keys: ShortcutKeys, shortcut: BrowserShortcut): String? {
+/**
+ * What there is to say about terminals once [shortcut] has [keys]: that they don't work there, or
+ * that they do and programs, which [wouldMiss] them, had them until now. Null for nothing.
+ */
+internal fun ShortcutTable.inTerminalWith(keys: ShortcutKeys, shortcut: BrowserShortcut, wouldMiss: Boolean): String? {
     val there = with(shortcut, keys).allKeysOf(shortcut, inTerminal = true)
     return when {
-        keys in there -> null
+        keys in there -> "Programs in a terminal will no longer get ${keys.text}."
+            .takeIf { wouldMiss && commandFor(keys, inTerminal = true) == null }
         there.isEmpty() -> "In a terminal the shell gets ${keys.text}."
         else -> "In a terminal it's ${there.first().text}."
     }
@@ -310,7 +314,9 @@ internal fun ChooseKeysDialog(shortcut: BrowserShortcut, shortcuts: Shortcuts, o
                             "Hold Ctrl or Alt with another key, or use F1 to F12. Keys that Android keeps for itself never get here."
                         } else {
                             listOfNotNull(
-                                whoHas, table.whatStops(usable, shortcut), table.inTerminalWith(usable, shortcut)
+                                whoHas,
+                                table.whatStops(usable, shortcut),
+                                table.inTerminalWith(usable, shortcut, recorder.pressed?.wouldMiss == true)
                             ).joinToString(" ")
                         },
                         modifier = Modifier.comesInSight(recorder.pressed)

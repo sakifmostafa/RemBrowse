@@ -307,8 +307,9 @@ class ShortcutTable(val chosen: Map<BrowserShortcut, ShortcutKeys?> = emptyMap()
 
         /**
          * Whether chosen [keys] are RemBrowse's in a terminal, too, where the shell comes first:
-         * only if no shell program can use them, which takes two of Ctrl, Alt and Shift, or if the
-         * browser has them there anyway (Ctrl+T, Ctrl+Tab).
+         * only with two of Ctrl, Alt and Shift, or if the browser has them there anyway (Ctrl+T,
+         * Ctrl+Tab). Some programs have a use for the former as well, as Bash has for
+         * Ctrl+Shift+Minus, which undoes: the dialog says so before they are chosen.
          */
         fun reachesBrowserInTerminal(keys: ShortcutKeys): Boolean =
             listOf(keys.ctrl, keys.alt, keys.shift).count { it } >= 2 || keys in STANDARD_IN_TERMINAL

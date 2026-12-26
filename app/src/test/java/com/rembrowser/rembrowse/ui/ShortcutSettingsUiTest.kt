@@ -296,6 +296,7 @@ class ShortcutSettingsUiTest {
             "Ctrl+Shift+M" to "Ctrl+R and F5 will stop working.",
             "Ctrl+M" to "Ctrl+R and F5 will stop working. In a terminal the shell gets Ctrl+M.",
             "F5" to "Ctrl+R will stop working. In a terminal the shell gets F5.",
+            "Ctrl+Alt+F" to "Ctrl+R and F5 will stop working. Programs in a terminal will no longer get Ctrl+Alt+F.",
             "Ctrl+H" to "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
                 "In a terminal the shell gets Ctrl+H."
         )) {
@@ -309,7 +310,9 @@ class ShortcutSettingsUiTest {
 
         choose(BrowserShortcut.FOCUS_ADDRESS_BAR)
         press("Ctrl+Alt+M")
-        assertNote("Ctrl+L and Alt+D will stop working, and Ctrl+Shift+L in a terminal.")
+        assertNote(
+            "Ctrl+L and Alt+D will stop working, and Ctrl+Shift+L in a terminal. Programs in a terminal will no longer get Ctrl+Alt+M."
+        )
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.rembrowser.rembrowse.ui
 
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
@@ -11,7 +13,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
@@ -19,14 +21,19 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rembrowser.rembrowse.BrowserKeys
 import com.rembrowser.rembrowse.fakes.FakeAmoApiClient
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.fakes.PhysicalKeyboard
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.keys
+import com.rembrowser.rembrowse.util.text
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
@@ -50,7 +57,7 @@ import org.robolectric.annotation.Config
 class GoToAddressUiTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val engine = FakeBrowserEngine()
@@ -69,9 +76,11 @@ class GoToAddressUiTest {
         uiScope.cancel()
     }
 
+    private val shortcuts = Shortcuts()
+
     private fun launch() {
         composeRule.setContent {
-            CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
+            CompositionLocalProvider(LocalSiteIconsEnabled provides false, LocalShortcuts provides shortcuts) {
                 RemBrowseTheme {
                     RemBrowseScreen(
                         browserViewModel = browserVm,
@@ -162,6 +171,52 @@ class GoToAddressUiTest {
         open()
         composeRule.onNodeWithTag("go_to_address").assertDoesNotExist()
         assertFalse(chrome.showGoToAddress)
+    }
+
+    /**
+     * It closes as the key goes down, so the key's repeats and its release come to the window with
+     * the page in it. There Ctrl+Enter sends a mail, Ctrl+Backspace deletes words, and Esc closes
+     * what the page has open.
+     */
+    @Test
+    fun theKeyThatClosesIt_isNotThePages_heldOrNot() {
+        val keyboard = PhysicalKeyboard(composeRule, BrowserKeys(browserVm, chrome, shortcuts = shortcuts))
+        launchOnAWebPage()
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        fun pressToClose(name: String, code: Int, meta: Int, repeats: Int) {
+            val own = shortcuts.table.keysOf(BrowserShortcut.GO_TO_ADDRESS)!!
+            keyboard.passedOn.clear()
+            keyboard.press(own.keyCode, ctrl)
+            composeRule.onNodeWithTag("go_to_address").assertIsDisplayed()
+            keyboard.hold(code, repeats, meta)
+            composeRule.onNodeWithTag("go_to_address").assertDoesNotExist()
+            assertEquals("$name, $repeats repeats", emptyList<String>(), keyboard.passedOn)
+            keyboard.press(code)
+            assertEquals("$name once more is the page's", listOf("down", "up"), keyboard.passedOn)
+        }
+        for (repeats in listOf(0, 12)) {
+            for (chosen in listOf("Ctrl+G", "Ctrl+Enter", "Ctrl+Numpad Enter", "Ctrl+Backspace", "Ctrl+Space")) {
+                composeRule.runOnUiThread { shortcuts.choose(BrowserShortcut.GO_TO_ADDRESS, keys(chosen)) }
+                pressToClose(chosen, keys(chosen).keyCode, ctrl, repeats)
+                pressToClose("$chosen, then Esc", KeyEvent.KEYCODE_ESCAPE, 0, repeats)
+                pressToClose("$chosen, then Enter", KeyEvent.KEYCODE_ENTER, 0, repeats)
+            }
+        }
+    }
+
+    /** The palette closes as Esc is let go, like every dialog, so there is nothing left of the press. */
+    @Test
+    @Config(sdk = [33, 34, 35, 36])
+    fun thePalette_closedWithEsc_leavesThePageNothingEither() {
+        val keyboard = PhysicalKeyboard(composeRule, BrowserKeys(browserVm, chrome, shortcuts = shortcuts))
+        launchOnAWebPage()
+        for (repeats in listOf(0, 12)) {
+            composeRule.runOnUiThread { chrome.showCommandPalette = true }
+            composeRule.onNodeWithTag("command_palette").assertIsDisplayed()
+            keyboard.hold(KeyEvent.KEYCODE_ESCAPE, repeats)
+            composeRule.onNodeWithTag("command_palette").assertDoesNotExist()
+            assertEquals("$repeats repeats", emptyList<String>(), keyboard.passedOn)
+        }
     }
 
     @Test

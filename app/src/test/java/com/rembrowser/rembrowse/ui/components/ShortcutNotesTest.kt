@@ -33,6 +33,37 @@ class ShortcutNotesTest {
         )
     }
 
+    private fun inTerminal(keys: String, shortcut: BrowserShortcut, wouldMiss: Boolean, table: ShortcutTable = ShortcutTable.STANDARD) =
+        table.inTerminalWith(keys(keys), shortcut, wouldMiss)
+
+    @Test
+    fun programsInATerminal_loseWhatTheyHaveAUseFor() {
+        assertEquals(
+            "Programs in a terminal will no longer get Ctrl+Alt+F.", inTerminal("Ctrl+Alt+F", BrowserShortcut.PRINT, wouldMiss = true)
+        )
+        assertNull("They have it as Ctrl+F", inTerminal("Ctrl+Shift+F", BrowserShortcut.PRINT, wouldMiss = false))
+        assertEquals(
+            "The keys of Reader view, which it has only in a page",
+            "Programs in a terminal will no longer get Ctrl+Alt+R.", inTerminal("Ctrl+Alt+R", BrowserShortcut.PRINT, wouldMiss = true)
+        )
+    }
+
+    @Test
+    fun programsInATerminal_loseNothingTheyDidNotGet() {
+        assertNull("New tab has it there", inTerminal("Ctrl+T", BrowserShortcut.PRINT, wouldMiss = true))
+        assertNull("Take screenshot has it there", inTerminal("Ctrl+Alt+S", BrowserShortcut.PRINT, wouldMiss = true))
+        val printHasIt = ShortcutTable(mapOf(BrowserShortcut.PRINT to keys("Ctrl+Alt+F")))
+        assertNull("So had Print", inTerminal("Ctrl+Alt+F", BrowserShortcut.RELOAD, wouldMiss = true, printHasIt))
+        assertNull("It has them", inTerminal("Ctrl+Alt+F", BrowserShortcut.PRINT, wouldMiss = true, printHasIt))
+        assertEquals(
+            "Until now it was the shell's: New tab went without",
+            "Programs in a terminal will no longer get Ctrl+T.",
+            inTerminal("Ctrl+T", BrowserShortcut.PRINT, wouldMiss = true, ShortcutTable(mapOf(BrowserShortcut.NEW_TAB to null)))
+        )
+        assertEquals("In a terminal the shell gets Ctrl+M.", inTerminal("Ctrl+M", BrowserShortcut.PRINT, wouldMiss = true))
+        assertEquals("In a terminal it's Ctrl+Shift+L.", inTerminal("Ctrl+L", BrowserShortcut.FOCUS_ADDRESS_BAR, wouldMiss = true))
+    }
+
     /** New keys come for the old ones, which nobody needs to be told. */
     @Test
     fun theOnlyKeys_areNotNamed() {

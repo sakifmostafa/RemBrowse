@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.typesWithRightAlt
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.PhysicalTyping
@@ -13,8 +14,11 @@ import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.util.modifierWords
 import com.rembrowser.rembrowse.util.whyNotChosen
 
-/** Keys that were pressed to be chosen, and the [problem] with them, if any. The same keys once more are news again. */
-internal class PressedKeys(val keys: ShortcutKeys, val problem: String?)
+/**
+ * Keys that were pressed to be chosen, the [problem] with them, if any, and whether programs in a
+ * terminal have a use for them that they [wouldMiss]. The same keys once more are news again.
+ */
+internal class PressedKeys(val keys: ShortcutKeys, val problem: String?, val wouldMiss: Boolean)
 
 /**
  * The keys pressed while the dialog for [shortcut] asks for new ones. It is given every key before
@@ -46,10 +50,14 @@ internal class KeyRecorder(
     val usable: ShortcutKeys?
         get() = pressed?.takeIf { it.problem == null }?.keys
 
-    /** As if [keys] had been pressed. */
-    fun show(keys: ShortcutKeys, meta: Boolean = false, typesCharacter: Boolean = false) {
+    /** As if [keys] had been pressed, or as they were with [press]. */
+    fun show(keys: ShortcutKeys, press: KeyEvent? = null) {
         held = emptyList()
-        pressed = PressedKeys(keys, whyNotChosen(keys, shortcut, meta, typesCharacter))
+        pressed = PressedKeys(
+            keys,
+            problem = whyNotChosen(keys, shortcut, press?.isMetaPressed == true, press?.typesWithRightAlt == true),
+            wouldMiss = press != null && TerminalScreenView.programsWouldMiss(press)
+        )
     }
 
     /**
@@ -85,7 +93,7 @@ internal class KeyRecorder(
             alone && code == KeyEvent.KEYCODE_TAB -> return false
             alone && !fieldHasFocus && code !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> return false
             alone && PhysicalTyping.isEnter(code) && !keys.shift && usable != null -> Unit
-            else -> show(keys, event.isMetaPressed, event.typesWithRightAlt)
+            else -> show(keys, event)
         }
         answer = code.takeIf { alone && !keys.shift && (it == KeyEvent.KEYCODE_ESCAPE || PhysicalTyping.isEnter(it) && usable != null) }
         taken.take(code)

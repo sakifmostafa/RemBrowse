@@ -676,6 +676,6 @@ These work anywhere in the window, also while you are typing in a web page's tex
 
 New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more. Where a command has several, RemBrowse names those that will stop working before you confirm.
 
-In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
+In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. Programs in the terminal then no longer get them, and some have a use for such keys: Bash undoes with `Ctrl + Shift + Minus`, and `Ctrl + Alt + F` is Emacs's. RemBrowse says so before you confirm. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
 
 Your choices are kept on this device. Sync doesn't carry them to the others.
