@@ -1499,11 +1499,11 @@ fun RemBrowseScreen(
                 VideoNoticeBar(notice = videoNotice, onDismiss = browserViewModel::dismissVideoNotice)
                 // That a script has stopped is said until its tools are seen, or gone
                 val isSeen = devToolsNotice?.tabId?.let { it !in devToolsOpen || (!fullscreen && it in browserState.paneTabIds) } == true
-                LaunchedEffect(isSeen) { if (isSeen) devToolsViewModel?.dismissNotice() }
+                LaunchedEffect(devToolsNotice, isSeen) { if (isSeen) devToolsNotice?.let { devToolsViewModel?.dismiss(it) } }
                 DevToolsNoticeBar(
                     notice = devToolsNotice?.takeUnless { isSeen },
                     onShow = { tabId -> devTools?.goTo(tabId) },
-                    onDismiss = { devToolsViewModel?.dismissNotice() }
+                    onDismiss = { devToolsNotice?.let { devToolsViewModel?.dismiss(it) } }
                 )
                 // Leaves by itself after a few seconds, as the download notice does
                 SiteDataNoticeBar(notice = siteDataNotice, onDismiss = browserViewModel::dismissSiteDataNotice)

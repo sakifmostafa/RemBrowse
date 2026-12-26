@@ -5,6 +5,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
@@ -48,6 +49,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -113,13 +115,17 @@ class DevToolsUiTest {
     private fun assertToolsHaveTheKeyboard(why: String = "") = composeRule.runOnIdle { assertSame(why, tools(), focused()) }
 
     /** A key as Android hands it on: the browser's window lets [BrowserKeys] have it first. */
+    /** Not a tooltip's window. */
+    private fun View.takesKeys() = (layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+
     private fun press(keyCode: Int, vararg held: Int) {
+        composeRule.waitForIdle()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             composeRule.runOnUiThread {
                 val now = SystemClock.uptimeMillis()
                 val meta = held.fold(0, Int::or)
                 val event = KeyEvent(now, now, action, keyCode, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
-                val inFront: View = WindowInspector.getGlobalWindowViews().last()
+                val inFront: View = WindowInspector.getGlobalWindowViews().last { it.takesKeys() }
                 val focus = inFront.findFocus()
                 val isBrowser = inFront === app.window.activity.window.decorView
                 if (isBrowser && (keys.beforeIme(event, focus) || keys.dispatch(event, focus))) return@runOnUiThread
@@ -176,6 +182,50 @@ class DevToolsUiTest {
         assertTrue(isOpen)
         press(KeyEvent.KEYCODE_I, KeyEvent.META_CTRL_ON, KeyEvent.META_SHIFT_ON)
         assertFalse(isOpen)
+    }
+
+    /** To close them there would change nothing that one sees. */
+    @Test
+    fun openToolsThatAreOutOfSight_areShownByTheirKey() {
+        launch()
+        openByKey()
+        composeRule.runOnIdle { app.engine.sessions.getValue(tab).simulateFullScreen(true) }
+        openByKey()
+        assertTrue(isOpen)
+        assertNull(app.browser.uiState.value.fullscreenTabId)
+        node("dev_tools").assertIsDisplayed()
+        assertToolsHaveTheKeyboard("Under a fullscreen page")
+
+        composeRule.runOnIdle { app.chrome.showTabSwitcher = true }
+        openByKey()
+        assertTrue(isOpen)
+        assertFalse(app.chrome.showTabSwitcher)
+        assertToolsHaveTheKeyboard("Under the tab switcher")
+
+        openByKey()
+        assertFalse(isOpen)
+    }
+
+    @Test
+    @Config(qualifiers = "w700dp-h800dp-mdpi")
+    fun withTheTabRailOverThePage_theKeyboardIsForTheTools_orGoesBackWhereItWas() {
+        launch()
+        fun openByKeyFromTheRail() {
+            composeRule.runOnIdle { app.chrome.tabRailOverlayOpen = true }
+            composeRule.runOnIdle { assertNotSame("The rail has it", page(), focused()) }
+            openByKey()
+            assertFalse(app.chrome.tabRailOverlayOpen)
+        }
+        openByKeyFromTheRail()
+        assertToolsHaveTheKeyboard("Opened")
+        openByKeyFromTheRail()
+        assertPageHasTheKeyboard("Closed")
+
+        composeRule.runOnIdle { app.browser.goHome() }
+        node("omnibox_input").requestFocus()
+        openByKeyFromTheRail()
+        node("dev_tools_notice").assertIsDisplayed()
+        node("omnibox_input").assertIsFocused()
     }
 
     @Test
@@ -679,6 +729,16 @@ class DevToolsUiTest {
         composeRule.runOnIdle { app.devTools.show(tab) }
         composeRule.runOnIdle { app.engine.devTools.unanswered.first()() }
         assertTrue("A late answer closes nothing", isOpen)
+
+        back()
+        composeRule.runOnIdle { app.devTools.close(tab) }
+        composeRule.runOnIdle { app.devTools.show(tab) }
+        back()
+        assertTrue("The first for these tools, whatever the ones before still owed", isOpen)
+        composeRule.runOnIdle { app.engine.devTools.unanswered[1]() }
+        assertTrue("An answer from the ones before", isOpen)
+        composeRule.runOnIdle { app.engine.devTools.unanswered[2]() }
+        assertFalse(isOpen)
     }
 
     @Test

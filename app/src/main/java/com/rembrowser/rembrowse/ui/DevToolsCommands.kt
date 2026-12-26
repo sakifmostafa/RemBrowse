@@ -22,21 +22,25 @@ class DevToolsCommands(
     private val chrome: BrowserChromeState
 ) : PaneDevToolsActions {
 
+    /** False under the tab switcher and a fullscreen page: tools open there are shown, not closed unseen. */
+    private val arePanesInSight: Boolean
+        get() = !chrome.showTabSwitcher && browser.uiState.value.fullscreenTabId == null
+
     /** Opens the tools of the page in front, or closes them. */
     fun toggle() {
         val tabId = browser.uiState.value.activeTabId ?: return
-        if (tools.isOpen(tabId)) close(tabId) else show(tabId)
+        if (tools.isOpen(tabId) && arePanesInSight) close(tabId) else show(tabId)
     }
 
     /** Has an element of the page in front chosen for the tools, or no more. */
     fun pickElement() {
         val tabId = browser.uiState.value.activeTabId ?: return
-        if (tools.isPicking(tabId)) stopPicking(tabId) else show(tabId, DevToolsTask.PickElement)
+        if (tools.isPicking(tabId) && arePanesInSight) stopPicking(tabId) else show(tabId, DevToolsTask.PickElement)
     }
 
-    /** Ends that in whichever pane it goes on. False when it is in none. */
+    /** Ends that in whichever pane it goes on. False when it is in none that is in sight: Esc is for what lies over them then. */
     fun stopPicking(): Boolean =
-        browser.uiState.value.paneTabIds.filter(tools::isPicking).onEach(::stopPicking).isNotEmpty()
+        arePanesInSight && browser.uiState.value.paneTabIds.filter(tools::isPicking).onEach(::stopPicking).isNotEmpty()
 
     override fun stopPicking(tabId: String) = tools.stopPicking(tabId)
 
@@ -49,7 +53,6 @@ class DevToolsCommands(
 
     /** The tab of a notice, with its tools. */
     fun goTo(tabId: String) {
-        tools.dismissNotice()
         chrome.showTabSwitcher = false
         browser.exitFullscreen()
         browser.selectTab(tabId)
@@ -94,7 +97,10 @@ class DevToolsCommands(
     /** To the tools of [tabId], or to its page. In a pane behind, that is for when it comes to the front. */
     private fun giveKeyboardTo(tabId: String, devTools: Boolean) {
         chrome.contentFocus.prefer(tabId, devTools)
-        if (browser.uiState.value.activeTabId == tabId) chrome.contentFocus.request(forDevTools = devTools)
+        if (browser.uiState.value.activeTabId != tabId) return
+        // The tab rail over the page would give it back to what had it before
+        chrome.closeTabRailOverlay(giveFocusBack = false)
+        chrome.contentFocus.request(forDevTools = devTools)
     }
 
     override fun isOpen(tabId: String) = tools.isOpen(tabId)
@@ -105,7 +111,8 @@ class DevToolsCommands(
 
 /**
  * The developer tools in the command palette. They are there on every page, so that whoever looks
- * for them finds them, and say so where they don't work.
+ * for them finds them, and say so where they don't work. Only their own names put them above the web
+ * search: "css", "java" and "error" are words that people search for.
  */
 internal fun devToolsCommands(devTools: DevToolsCommands): List<PaletteCommand> = listOf(
     PaletteCommand(
@@ -115,17 +122,14 @@ internal fun devToolsCommands(devTools: DevToolsCommands): List<PaletteCommand> 
     ),
     PaletteCommand(
         "pick_element", "Pick an element to inspect", Icons.Outlined.AdsClick, "Ctrl+Shift+C",
-        keywords = listOf("inspect element", "html", "css"),
         promotedBy = listOf("pick an element", "inspect element"), action = devTools::pickElement
     ),
     PaletteCommand(
         "page_console", "Page console", Icons.AutoMirrored.Outlined.Notes, "Ctrl+Shift+J",
-        keywords = listOf("javascript", "log", "errors"),
         promotedBy = listOf("page console"), action = devTools::showConsole
     ),
     PaletteCommand(
         "network_requests", "Network requests", Icons.Outlined.NetworkCheck,
-        keywords = listOf("har", "traffic"),
         promotedBy = listOf("network requests"), action = devTools::showNetworkRequests
     )
 )

@@ -226,9 +226,12 @@ class ToolsWindow {
         await this.#pick(toolbox);
         break;
       case "stop-picking":
-        await toolbox.nodePicker.stop({ canceled: true });
-        await toolbox.getPanel("inspector")?.hideEyeDropper();
-        await toolbox.getPanel("accessibility")?.cancelPicker();
+        // Not one after the other: each waits for the page to let go, and one that hangs doesn't
+        await Promise.all([
+          toolbox.nodePicker.stop({ canceled: true }),
+          toolbox.getPanel("inspector")?.hideEyeDropper(),
+          toolbox.getPanel("accessibility")?.cancelPicker(),
+        ]);
         break;
       case "tool":
         await toolbox.selectTool(tool);

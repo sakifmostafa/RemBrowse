@@ -27,6 +27,18 @@ diff --git a/chrome/devtools/modules/devtools/client/accessibility/picker.js b/c
    }
  
    release() {
+@@ -147,9 +148,10 @@ class Picker {
+     this.isPicking = false;
+     this.pickerButton.isChecked = false;
+ 
+-    await this.accessibilityProxy.cancelPick();
+     this._telemetry.toolClosed("accessibility_picker", this);
+     this.emit("picker-stopped");
++    // RemBrowse: waited for last, as a page that hangs doesn't answer
++    await this.accessibilityProxy.cancelPick();
+   }
+ 
+   /**
 diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
 --- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
 +++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
@@ -80,6 +92,28 @@ diff --git a/chrome/devtools/modules/devtools/client/fronts/inspector.js b/chrom
    /**
     * Given a node grip, return a NodeFront on the right context.
     *
+diff --git a/chrome/devtools/modules/devtools/client/inspector/node-picker.js b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
+--- a/chrome/devtools/modules/devtools/client/inspector/node-picker.js
++++ b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
+@@ -181,8 +181,6 @@ class NodePicker extends EventEmitter {
+         })
+       );
+     }
+-    await Promise.all(promises);
+-
+     this.#currentInspectorFronts.clear();
+ 
+     this.emit("picker-stopped");
+@@ -190,6 +188,9 @@ class NodePicker extends EventEmitter {
+     if (canceled) {
+       this.emit("picker-node-canceled");
+     }
++
++    // RemBrowse: waited for last. A page that hangs doesn't answer, and picking never seemed to end
++    await Promise.all(promises);
+   };
+ 
+   destroy() {
 diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js
 --- a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js
 +++ b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js

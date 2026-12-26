@@ -29,7 +29,7 @@ from urllib.parse import unquote
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from emulator import APP, HERE, Emulator, Engine, Failed, Site  # noqa: E402
+from emulator import APP, HERE, Emulator, Engine, Failed, Keyboard, Site  # noqa: E402
 
 CHECKS = {}
 
@@ -154,20 +154,20 @@ class Bench:
     def memory(self):
         """
         What the main process and the others, those of the pages and extensions, keep after giving
-        back what they can, in megabytes, and the tools' windows still there.
+        back what they can, in megabytes, and the windows of closed tools and tabs still there.
         """
         return self.engine.chrome("""
             const manager = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
-            // Not what the collector has free, nor the outer window that GeckoView keeps of every session it
-            // has closed, a tab's as well: some 0.4 MB
-            const notCounted = /unused|decommitted|nursery|\\/free|detached.window.chrome:..geckoview/;
+            // Not what the collector has free
+            const notCounted = /unused|decommitted|nursery|\\/free/;
             Services.obs.notifyObservers(null, "child-mmu-request");
             await new Promise(resolve => manager.minimizeMemoryUsage(resolve));
             const kept = { main: 0, others: 0 };
             const windows = new Set();
             await new Promise(resolve => manager.getReports((process, path, kind, units, amount) => {
               if (path.startsWith("explicit/") && !notCounted.test(path)) kept[process ? "others" : "main"] += amount / 1e6;
-              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*)/)?.[1];
+              // Each has two: its own, and the one GeckoView has around a session
+              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*|detached.window.chrome:..geckoview)/)?.[1];
               if (window) windows.add(window);
             }, null, resolve, null, false));
             return { main: Math.round(kept.main), others: Math.round(kept.others), unique: Math.round(manager.residentUnique / 1e6),
@@ -926,7 +926,7 @@ def opening_from_the_menus(bench):
 
 @check
 def picking_with_keys(bench):
-    """Ctrl+Shift+C opens the tools to pick, a click chooses, and Escape ends it from the page and from the tools."""
+    """Ctrl+Shift+C opens the tools to pick, a click chooses, and Escape ends it at once, even on a page that hangs."""
     bench.begin()
     bench.open()
     pick = "CTRL_LEFT", "SHIFT_LEFT", "C"
@@ -944,6 +944,26 @@ def picking_with_keys(bench):
         ending()
         bench.until("the picker to end", lambda: not bench.is_picking())
     expect(bench.is_open(), "The tools closed with it")
+
+    # After 10 s the engine would ask what to do with such a page
+    limit = "dom.max_script_run_time"
+    bench.engine.chrome("Services.prefs.setIntPref(args[0], 60);", limit)
+    try:
+        bench.page("setTimeout(() => { const end = Date.now() + 20000; while (Date.now() < end); }, 500);")
+        time.sleep(1)
+        for _ in range(2):
+            bench.key(*pick)
+            bench.until("the picker", bench.is_picking, 4)
+            bench.key("ESCAPE")
+            bench.until("the picker to end", lambda: not bench.is_picking(), 4)
+        begun = time.time()
+        bench.page("return 1")
+        expect(time.time() - begun > 1, "The page didn't hang meanwhile")
+    finally:
+        bench.engine.chrome("Services.prefs.clearUserPref(args[0]);", limit)
+    # Neither the tools nor the page are still at it
+    bench.emulator.click(*bench.page_spot("return document.getElementById('run')"))
+    bench.until("the page to get the click", lambda: bench.page("return document.getElementById('sum').textContent") == "2 + 3 = 5")
 
 
 @check
@@ -1018,6 +1038,35 @@ def typing_with_the_on_screen_keyboard(bench):
     finally:
         bench.emulator.screen()
         bench.end()
+
+
+@check
+def typing_beside_a_mouse(bench):
+    """The mouse moves over the other of the two, and nothing of what is typed in the tools or in the page is lost."""
+    bench.begin()
+    bench.open()
+    bench.page("document.getElementById('box').innerHTML = '<input id=words>'")
+    bench.show("console")
+
+    def point_at(spot):
+        x, y = spot
+        bench.emulator.bench("hover", x=x, y=y)
+
+    with Keyboard(bench.emulator) as keyboard:
+        bench.tap(".jsterm-input-container")
+        bench.until("the keyboard to be with the tools", lambda: bench.state()["keyboard"] == "tools")
+        keyboard.type("5")
+        point_at(bench.page_spot("return document.getElementById('title')"))
+        keyboard.type("0-8\n")
+        bench.see(".message.result", "42")
+
+        bench.emulator.tap(*bench.page_spot("return document.getElementById('words')"))
+        bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
+        keyboard.type("some")
+        point_at(bench.spot(".message.result"))
+        keyboard.type("thing")
+        typed = bench.page("return document.getElementById('words').value")
+        expect(typed == "something", "The page got", typed)
 
 
 @check
@@ -1353,18 +1402,41 @@ def pages_that_are_not_from_the_web(bench):
         go(address, page)
         bench.until("the tools to go on", lambda: says("isPageOutOfReach=false"))
         bench.see(".tag-line", "Words to inspect")
+    # Picking waits for a page that one can pick in
+    bench.emulator.bench("show", "pick")
+    bench.until("the bar over the page", lambda: bench.emulator.find("Cancel"))
+    go(page, "about:support")
+    bench.until("the bar to go", lambda: not bench.emulator.find("Cancel"))
+    go("about:support", page)
+    bench.until("the bar again", lambda: bench.emulator.find("Cancel"))
+    bench.emulator.tap(*bench.page_spot("return document.getElementById('run')", address="index.html"))
+    selected(bench, "Add")
+    bench.until("the picker to end", lambda: not bench.is_picking())
     bench.close()
 
-    # Opened there they wait, for as long as it takes, and can be closed again at once
+    # They don't open there
     go(page, "about:support")
     time.sleep(1)
+    try:
+        bench.emulator.bench("show", "inspector", tab=tab)
+        raise Failed("The tools opened for about:support")
+    except Failed as refused:
+        expect("no page from the web" in str(refused), refused)
+    expect(not bench.is_open(), "They opened all the same:", bench.state()["tools"])
+    go("about:support", page)
+    time.sleep(1)
+    # When the page goes there while they open they wait, for as long as it takes, and can be closed again at once
     for closed in (True, False):
         bench.emulator.bench("show", "inspector", tab=tab)
+        go(page, "about:support")
         bench.until("the tools to notice where they are", lambda: says("isPageOutOfReach=true"))
         time.sleep(1)
-        expect(says("isReady=false"), "The tools opened for about:support:", bench.state()["tools"])
+        shown = bench.tools("return toolsWindow() ? findAll('.tag-line').map(e => e.textContent) : [];")
+        expect(not shown, "The tools show about:support:", shown)
         if closed:
             bench.close()
+            go("about:support", page)
+            time.sleep(1)
     go("about:support", page)
     bench.until("the tools to open", lambda: says("isReady=true"), 30)
     bench.see(".tag-line", "Words to inspect")

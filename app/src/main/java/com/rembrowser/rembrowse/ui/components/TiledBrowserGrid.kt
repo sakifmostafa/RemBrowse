@@ -477,6 +477,7 @@ private fun BrowserPane(
 
     val toolsState = devTools?.open?.get(tab.id)
     val toolsContent = toolsState?.let(DevToolsContent::of)
+    val isPicking = toolsState?.picksInPage == true
     val toolsKeyboard = remember { PaneKeyboard() }
     val takenByKeyboard = if (toolsState == null) 0 else keyboardTakes(keyboardShare)
     val bounds = if (devTools == null || toolsState == null) {
@@ -484,7 +485,7 @@ private fun BrowserPane(
     } else {
         devToolsBounds(
             size = size,
-            shares = devTools.shares.whilePicking(toolsState.isPicking, compact),
+            shares = devTools.shares.whilePicking(isPicking, compact),
             keyboard = takenByKeyboard,
             typing = if (takenByKeyboard == 0) PaneTyping.NEITHER else focusNow.typing
         )
@@ -493,6 +494,8 @@ private fun BrowserPane(
     val latestDevTools by rememberUpdatedState(devTools)
     val toolsDrag = remember { DevToolsDrag({ latestBounds?.place }, { latestDevTools?.actions }) }
     var isDraggedByFinger by remember { mutableStateOf(false) }
+    // Where the tools are smaller for the while, a drag would make that the size they keep
+    val isDividerFree = !(isPicking && compact)
     // The page loses less to the keyboard than its pane where its tools are the ones to make room
     val latestKeyboardShare by rememberUpdatedState(
         if (bounds == null || takenByKeyboard == 0) keyboardShare else keyboardShare * bounds.takenFromPage / takenByKeyboard
@@ -523,13 +526,14 @@ private fun BrowserPane(
     }
 
     // What was chosen in the page shows in its tools, and the next key is for them
-    val isPicking = toolsState?.isPicking == true
     val wasPicking = remember { booleanArrayOf(false) }
     val view = LocalView.current
     LaunchedEffect(isPicking) {
         // To see as much of the page as there is
         if (isPicking && focusNow.within && takenByKeyboard > 0) view.hideSoftKeyboard()
-        if (wasPicking[0] && !isPicking && latestDevTools?.actions?.isOpen(tab.id) == true && focusNow.within) {
+        // Nothing was when the page went where they can't look into it
+        val hasEnded = wasPicking[0] && !isPicking && toolsState?.isPageOutOfReach == false
+        if (hasEnded && latestDevTools?.actions?.isOpen(tab.id) == true && focusNow.within) {
             contentFocus.prefer(tab.id, devTools = true)
             contentFocus.request(forDevTools = true)
         }
@@ -563,7 +567,7 @@ private fun BrowserPane(
             )
             .tellsOfPresses(presses)
             .then(
-                if (bounds == null) {
+                if (bounds == null || !isDividerFree) {
                     Modifier
                 } else {
                     Modifier.fingersTakeDivider(
@@ -652,6 +656,7 @@ private fun BrowserPane(
                 bounds = bounds,
                 actions = devTools.actions,
                 drag = toolsDrag,
+                isFree = isDividerFree,
                 isHeldByFinger = isDraggedByFinger,
                 onHeldChange = onHoldCursor,
                 onLeave = contentFocus::request

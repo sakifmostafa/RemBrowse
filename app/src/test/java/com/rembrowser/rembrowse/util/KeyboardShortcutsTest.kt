@@ -232,7 +232,9 @@ class KeyboardShortcutsTest {
         // These don't: the keyboard goes back to where it was before the rail opened
         listOf(
             BrowserShortcut.NEXT_TAB, BrowserShortcut.PREVIOUS_TAB, BrowserShortcut.BACK, BrowserShortcut.FORWARD,
-            BrowserShortcut.RELOAD, BrowserShortcut.TOGGLE_SPLIT_VIEW, BrowserShortcut.LAYOUT_GRID, BrowserShortcut.OPEN_SETTINGS
+            BrowserShortcut.RELOAD, BrowserShortcut.TOGGLE_SPLIT_VIEW, BrowserShortcut.LAYOUT_GRID, BrowserShortcut.OPEN_SETTINGS,
+            // Nor these on a start page, where there is nothing for them. On others they take it themselves
+            BrowserShortcut.DEV_TOOLS, BrowserShortcut.PICK_ELEMENT, BrowserShortcut.PAGE_CONSOLE
         ).forEach { assertFalse(it.name, KeyboardShortcuts.placesFocus(it)) }
     }
 

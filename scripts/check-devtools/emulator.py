@@ -53,6 +53,11 @@ class Emulator:
     def shell(self, command):
         return self.adb("shell", command)
 
+    def feed(self, command):
+        """Starts a command that hears from us as long as it runs."""
+        return subprocess.Popen([self.adb_path, "-s", self.serial, "shell", command], stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def shows_keyboard(self):
         return "mInputShown=true" in self.shell("dumpsys input_method")
 
@@ -176,6 +181,42 @@ class Emulator:
         self.adb("forward", "--remove", "tcp:%d" % self.PORT)
         self.adb("reverse", "--remove", "tcp:%d" % Site.PORT)
         self.screen()
+
+
+class Keyboard:
+    """
+    A keyboard that Android takes for a real one, as long as it is there. What `input` types comes
+    from none, and a keyboard app may keep such keys and type them itself.
+    """
+
+    # Linux's numbers for the keys of a US keyboard
+    KEYS = {"\n": 28, " ": 57, **{letter: first + place for first, row in (
+        (2, "1234567890-"), (16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")) for place, letter in enumerate(row)}}
+
+    def __init__(self, emulator):
+        self.process = emulator.feed("uinput -")
+        self.tell("register", name="Keyboard of check-devtools", vid=1, pid=1, bus="usb", configuration=[
+            {"type": 100, "data": [1]}, {"type": 101, "data": sorted(self.KEYS.values())}])
+        # Android and its keyboard app take a while to get used to it
+        time.sleep(6)
+
+    def tell(self, command, **what):
+        self.process.stdin.write(json.dumps({"id": 1, "command": command, **what}).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def type(self, text):
+        for letter in text:
+            for is_down in (1, 0):
+                self.tell("inject", events=[1, self.KEYS[letter], is_down, 0, 0, 0])
+                self.tell("delay", duration=30 if is_down else 90)
+        time.sleep(len(text) * 0.13 + 0.5)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.process.stdin.close()
+        self.process.wait(20)
 
 
 class Engine:

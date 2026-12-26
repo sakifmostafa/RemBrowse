@@ -194,8 +194,11 @@ class GeckoDevTools internal constructor(
             window.setAwake(awake)
         }
 
+        /** Over at once, for who presses Esc: the tools may be busy, and say so later. */
         fun stopPicking() {
-            if (state.isPicking) window.stopPicking()
+            if (!state.isPicking) return
+            window.stopPicking()
+            onPicking(false)
         }
 
         fun closePopup(onAnswer: (hadOne: Boolean) -> Unit) {

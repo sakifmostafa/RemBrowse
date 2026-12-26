@@ -36,15 +36,24 @@ class DevToolsViewModel(
 
     private val _notice = MutableStateFlow<DevToolsNotice?>(null)
     val notice: StateFlow<DevToolsNotice?> = _notice.asStateFlow()
+
+    /** What is still to be said, the newest last: that one is shown, and the one before it once it has gone. */
+    private var unsaid = emptyList<DevToolsNotice>()
+        set(value) {
+            field = value
+            _notice.value = value.lastOrNull()
+        }
     private var notices = 0
 
-    /** The tab whose tools haven't answered a Back yet. */
-    private var backAskedOf: String? = null
+    /** A Back that [tabId]'s tools haven't answered yet. */
+    private class AskedBack(val tabId: String)
+
+    private var askedBack: AskedBack? = null
 
     fun isOpen(tabId: String): Boolean = tabId in tools.open.value
 
     /** Whether the next click or tap on [tabId]'s page chooses something for the tools. */
-    fun isPicking(tabId: String): Boolean = tools.open.value[tabId]?.isPicking == true
+    fun isPicking(tabId: String): Boolean = tools.open.value[tabId]?.picksInPage == true
 
     fun stopPicking(tabId: String) = tools.stopPicking(tabId)
 
@@ -61,19 +70,31 @@ class DevToolsViewModel(
     fun show(tabId: String, task: DevToolsTask = DevToolsTask.Show()): Boolean {
         // The open tools stay with a page they can't look into, but there is nothing to choose in it
         val shown = (task != DevToolsTask.PickElement || tools.canInspect(tabId)) && tools.show(tabId, task)
-        _notice.value = if (shown) null else DevToolsNotice("The developer tools work on web pages.", ++notices)
+        // That a script has stopped in another tab is still to be said
+        unsaid = unsaid.filterNot { it.tabId == null || (shown && it.tabId == tabId) }
+        if (!shown) unsaid += DevToolsNotice("The developer tools work on web pages.", ++notices)
         return shown
     }
 
-    /** A script has stopped in [tabId], called [title], whose tools nobody sees: the page would only seem to hang. */
-    fun onStoppedUnseen(tabId: String, title: String) {
-        if (isOpen(tabId)) _notice.value = DevToolsNotice("The debugger has stopped a script in “$title”.", ++notices, tabId)
+    /**
+     * A script has stopped in [tabId], whose tools nobody sees: the page would only seem to hang.
+     * [title] is what the tab is called, null for a private one.
+     */
+    fun onStoppedUnseen(tabId: String, title: String?) {
+        if (!isOpen(tabId)) return
+        val place = if (title == null) "a private tab" else "“$title”"
+        unsaid = unsaid.filterNot { it.tabId == tabId } +
+            DevToolsNotice("The debugger has stopped a script in $place.", ++notices, tabId)
     }
 
-    fun close(tabId: String) = tools.close(tabId)
+    fun close(tabId: String) {
+        // The next Back is for tools opened after these
+        if (askedBack?.tabId == tabId) askedBack = null
+        tools.close(tabId)
+    }
 
-    fun dismissNotice() {
-        _notice.value = null
+    fun dismiss(notice: DevToolsNotice) {
+        unsaid -= notice
     }
 
     fun setDark(dark: Boolean) = tools.setDark(dark)
@@ -83,15 +104,16 @@ class DevToolsViewModel(
      * is for when there is none, and for a second Back before they have answered the first.
      */
     fun goBack(tabId: String, onNothingOpen: () -> Unit) {
-        if (backAskedOf == tabId) {
-            backAskedOf = null
+        if (askedBack?.tabId == tabId) {
+            askedBack = null
             onNothingOpen()
             return
         }
-        backAskedOf = tabId
+        val asked = AskedBack(tabId)
+        askedBack = asked
         tools.closePopup(tabId) { hadOne ->
-            if (backAskedOf != tabId) return@closePopup
-            backAskedOf = null
+            if (askedBack !== asked) return@closePopup
+            askedBack = null
             if (!hadOne) onNothingOpen()
         }
     }

@@ -5,15 +5,19 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -23,7 +27,10 @@ import com.rembrowser.rembrowse.engine.DevTool
 import com.rembrowser.rembrowse.engine.DevToolsTask
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.fakes.InterfaceBrowser
+import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.ui.components.CaptureRegions
+import com.rembrowser.rembrowse.ui.components.GO_ROW_ID
+import com.rembrowser.rembrowse.ui.components.buildPaletteResults
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,14 +79,18 @@ class DevToolsPickingUiTest {
     private val isPicking get() = app.devTools.isPicking(tab)
     private val tasks get() = app.engine.devTools.tasks.map { it.second }
 
+    /** Not a tooltip's window. */
+    private fun View.takesKeys() = (layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+
     private fun press(keyCode: Int, vararg held: Int) {
+        composeRule.waitForIdle()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             composeRule.runOnUiThread {
                 val now = SystemClock.uptimeMillis()
                 val event = KeyEvent(
                     now, now, action, keyCode, 0, held.fold(0, Int::or), KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD
                 )
-                val inFront: View = WindowInspector.getGlobalWindowViews().last()
+                val inFront: View = WindowInspector.getGlobalWindowViews().last { it.takesKeys() }
                 val focus = inFront.findFocus()
                 val isBrowser = inFront === app.window.activity.window.decorView
                 if (isBrowser && (keys.beforeIme(event, focus) || keys.dispatch(event, focus))) return@runOnUiThread
@@ -176,6 +187,54 @@ class DevToolsPickingUiTest {
         composeRule.runOnIdle { assertSame("The pane in use keeps the keyboard", page(other), focused()) }
     }
 
+    /** It is for what one sees: a video that fills the window, or the tab switcher. */
+    @Test
+    fun underAFullscreenPageOrTheTabSwitcher_escapeEndsNoPicking_andItsKeyShowsIt() {
+        launch()
+        composeRule.runOnIdle { app.browser.splitCurrentTab(currentOnLeft = true) }
+        composeRule.runOnIdle { app.browser.focusPane(1) }
+        composeRule.runOnIdle { load("https://second.example/") }
+        val other = app.browser.uiState.value.activeTabId!!
+        composeRule.runOnIdle { app.browser.focusPane(0) }
+        pickByKey()
+        composeRule.runOnIdle { app.browser.focusPane(1) }
+        composeRule.runOnIdle { app.engine.sessions.getValue(other).simulateFullScreen(true) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertTrue(isPicking)
+        composeRule.runOnIdle { app.engine.sessions.getValue(other).simulateFullScreen(false) }
+
+        composeRule.runOnIdle { app.browser.focusPane(0) }
+        composeRule.runOnIdle { app.chrome.showTabSwitcher = true }
+        node("switcher_search").requestFocus()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertFalse(app.chrome.showTabSwitcher)
+        assertTrue(isPicking)
+
+        composeRule.runOnIdle { app.chrome.showTabSwitcher = true }
+        pickByKey()
+        assertFalse(app.chrome.showTabSwitcher)
+        assertTrue(isPicking)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertFalse(isPicking)
+    }
+
+    @Test
+    fun onAPageOutOfReach_nothingIsPicked_andTheKeyboardStaysWhereItIs() {
+        launch()
+        pickByKey()
+        composeRule.runOnIdle { page().requestFocus() }
+        composeRule.runOnIdle { app.engine.devTools.report(tab) { copy(isPageOutOfReach = true) } }
+        node("dev_tools_picking").assertDoesNotExist()
+        composeRule.runOnIdle { assertSame(page(), focused()) }
+        assertFalse(isPicking)
+        composeRule.runOnIdle { app.engine.devTools.report(tab) { copy(isPageOutOfReach = false) } }
+        node("dev_tools_picking").assertIsDisplayed()
+        composeRule.runOnIdle { assertSame(page(), focused()) }
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertFalse(isPicking)
+        composeRule.runOnIdle { assertSame(tools(), focused()) }
+    }
+
     @Test
     fun whereThereIsNothingToPick_aNoticeSaysSo_alsoWithTheToolsOpen() {
         launch()
@@ -243,6 +302,37 @@ class DevToolsPickingUiTest {
         assertFalse(app.devTools.isOpen(tab))
     }
 
+    /** People search for them, and most of those people never open the tools. */
+    @Test
+    fun everydayWords_areSearchedFor_andOnlyTheToolsOwnNamesComeFirst() {
+        launch()
+        val commands = devToolsCommands(DevToolsCommands(app.browser, app.devTools, app.chrome))
+        fun first(typed: String) = buildPaletteResults(typed, commands, emptyList(), {}, {}).first().id
+        val everyday = listOf(
+            "java", "css", "html", "error", "log", "traffic", "javascript", "errors", "har",
+            "element", "page", "network", "requests", "console", "developer", "tools"
+        )
+        assertEquals(everyday.associateWith { GO_ROW_ID }, everyday.associateWith(::first))
+        val names = mapOf(
+            "devtools" to "dev_tools", "developer tools" to "dev_tools", "inspector" to "dev_tools", "inspect element" to "pick_element",
+            "pick an element" to "pick_element", "page console" to "page_console", "network requests" to "network_requests"
+        )
+        assertEquals(names, names.mapValues { first(it.key) })
+
+        val opened = mapOf<String, () -> Unit>(
+            "command_palette_input" to { app.chrome.showCommandPalette = true }, "go_to_address_input" to { app.chrome.toggleGoToAddress() }
+        )
+        for ((field, open) in opened) {
+            composeRule.runOnUiThread { open() }
+            composeRule.waitForIdle()
+            node(field).performTextInput("css")
+            press(KeyEvent.KEYCODE_ENTER)
+            assertEquals(field, "https://www.google.com/search?q=css", app.engine.sessions.getValue(tab).loadedUrls.last())
+            assertEquals(field, emptyList<DevToolsTask>(), tasks)
+            composeRule.runOnIdle { load("https://example.com/") }
+        }
+    }
+
     @Test
     @Config(qualifiers = PHONE)
     fun onAPhone_thePageGetsMoreRoomWhilePicking_andBackEndsOnlyThat() {
@@ -254,10 +344,28 @@ class DevToolsPickingUiTest {
         assertTrue(node("dev_tools").getUnclippedBoundsInRoot().height < pane * 0.32f)
         assertTrue(node("dev_tools_picking_cancel").getUnclippedBoundsInRoot().height >= 40.dp)
 
+        // The size they have for the while isn't one to drag, and keep
+        node("dev_tools_divider").assertDoesNotExist()
+        val gap = node("dev_tools").getUnclippedBoundsInRoot().top.value * app.window.realDensity
+        for (from in listOf(gap - 20, gap - 60)) {
+            composeRule.onNode(isRoot()).performTouchInput {
+                down(Offset(centerX, from))
+                repeat(10) { moveBy(Offset(0f, -20f)) }
+                up()
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(DevToolsShares(), app.devTools.shares.value)
+
+        composeRule.runOnIdle { app.engine.devTools.report(tab) { copy(isPageOutOfReach = true) } }
+        assertEquals("Nothing to pick in", before, node("dev_tools").getUnclippedBoundsInRoot().height)
+        composeRule.runOnIdle { app.engine.devTools.report(tab) { copy(isPageOutOfReach = false) } }
+
         composeRule.runOnIdle { app.window.activity.onBackPressedDispatcher.onBackPressed() }
         assertFalse(isPicking)
         assertTrue(app.devTools.isOpen(tab))
         assertEquals(before, node("dev_tools").getUnclippedBoundsInRoot().height)
+        node("dev_tools_divider").assertExists()
     }
 
     @Test
@@ -296,6 +404,47 @@ class DevToolsPickingUiTest {
         stop()
         composeRule.runOnIdle { app.browser.closeTab(tab) }
         node("dev_tools_notice").assertDoesNotExist()
+    }
+
+    /** The page still hangs, whatever is done in other tabs. */
+    @Test
+    fun theNoticeOfAStoppedScript_staysWhenToolsOpenInAnotherTab_andComesBackAfterAnotherNotice() {
+        launch()
+        composeRule.runOnIdle { app.devTools.show(tab) }
+        composeRule.runOnIdle { app.browser.openNewTab("https://second.example/") }
+        composeRule.runOnIdle { load("https://second.example/") }
+        composeRule.runOnIdle { app.engine.sessions.getValue(tab).simulateDevToolsAttention() }
+        val stopped = composeRule.onNodeWithText("The debugger has stopped a script in “Example”.")
+        press(KeyEvent.KEYCODE_F12)
+        assertTrue(app.devTools.isOpen(app.browser.uiState.value.activeTabId!!))
+        stopped.assertIsDisplayed()
+
+        composeRule.runOnIdle { app.browser.openNewTab() }
+        press(KeyEvent.KEYCODE_F12)
+        composeRule.onNodeWithText("The developer tools work on web pages.").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(5_000)
+        stopped.assertIsDisplayed()
+
+        composeRule.runOnIdle { app.browser.selectTab(tab) }
+        node("dev_tools_notice").assertDoesNotExist()
+        composeRule.runOnIdle { app.browser.selectAdjacentTab(1) }
+        node("dev_tools_notice").assertDoesNotExist()
+    }
+
+    /** Whoever looks at the window now isn't to read what a private tab shows. */
+    @Test
+    fun aScriptThatStopsInAPrivateTabOutOfSight_isSaidWithoutThePagesName() {
+        launch()
+        composeRule.runOnIdle { app.browser.openNewTab(isPrivate = true) }
+        composeRule.runOnIdle { load("https://private.example/") }
+        val private = app.browser.uiState.value.activeTabId!!
+        composeRule.runOnIdle { app.devTools.show(private) }
+        composeRule.runOnIdle { app.browser.selectTab(tab) }
+        composeRule.runOnIdle { app.engine.sessions.getValue(private).simulateDevToolsAttention() }
+        assertEquals("The debugger has stopped a script in a private tab.", app.devTools.notice.value?.message)
+        composeRule.onNodeWithText("The debugger has stopped a script in a private tab.").assertIsDisplayed()
+        node("dev_tools_notice_show").performClick()
+        assertEquals(private, app.browser.uiState.value.activeTabId)
     }
 
     @Test

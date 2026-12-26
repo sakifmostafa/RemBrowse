@@ -50,7 +50,13 @@ data class DevToolsState(
     val isPageOutOfReach: Boolean = false,
     /** The tools didn't open. [DevTools.show] tries again. */
     val hasFailed: Boolean = false
-)
+) {
+    /**
+     * Whether the next click or tap on the page chooses something. Not on one the tools can't look
+     * into, though they go on picking once the tab is on a page from the web again.
+     */
+    val picksInPage: Boolean get() = isPicking && !isPageOutOfReach
+}
 
 /** What to open the tools for. */
 sealed interface DevToolsTask {

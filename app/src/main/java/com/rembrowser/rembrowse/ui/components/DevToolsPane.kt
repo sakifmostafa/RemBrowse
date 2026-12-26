@@ -420,6 +420,8 @@ internal fun DevToolsDivider(
     bounds: DevToolsBounds,
     actions: PaneDevToolsActions,
     drag: DevToolsDrag,
+    /** False while it stays where it is: there is only the gap then. */
+    isFree: Boolean,
     /** Whether a finger that took it beside itself has it now. */
     isHeldByFinger: Boolean,
     onHeldChange: (PointerIcon?) -> Unit,
@@ -456,6 +458,7 @@ internal fun DevToolsDivider(
     }
     // The gap itself, in the colour around the panes: the page goes on under it when there is no room for it
     Box(modifier = bounds.gapBetween.background(MaterialTheme.colorScheme.background))
+    if (!isFree) return
     SplitDivider(
         vertical = isBeside,
         onDragStart = drag::start,

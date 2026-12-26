@@ -409,9 +409,24 @@ class GeckoDevToolsTest {
         window.says.onPicking(true)
         assertTrue(tools.open.value.getValue("a").isPicking)
         tools.stopPicking("a")
+        assertFalse("A page that hangs never answers", tools.open.value.getValue("a").isPicking)
+        window.says.onPicking(false)
+        tools.stopPicking("a")
+        assertEquals("asked for only while it goes on", listOf<Any>("stop picking"), window.told)
+        window.says.onPicking(true)
         window.says.onPicking(false)
         assertFalse(tools.open.value.getValue("a").isPicking)
-        assertEquals("asked for only while it goes on", listOf<Any>("stop picking"), window.told)
+    }
+
+    @Test
+    fun onAPageOutOfReach_nothingIsPicked_untilTheTabIsOnAnother() {
+        val window = ready()
+        window.says.onPicking(true)
+        assertTrue(tools.open.value.getValue("a").picksInPage)
+        window.says.onPageChanged(isFromTheWeb = false)
+        assertFalse(tools.open.value.getValue("a").picksInPage)
+        window.says.onPageChanged(isFromTheWeb = true)
+        assertTrue(tools.open.value.getValue("a").picksInPage)
     }
 
     @Test
