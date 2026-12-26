@@ -52,12 +52,17 @@ class HistorySync(
     override val gapMillis = 20 * 60_000L
     override val meteredGapMillis = 60 * 60_000L
 
-    /** What was taken out according to each of the documents, this device's own among them, when they were last read. */
+    /** What was taken out according to each of the documents when they were last read, and according to this device's own. */
     private var said = emptyList<HistoryMarks>()
+    private var saidHere: HistoryMarks? = null
 
     /** What is taken out here is to be gone from the other devices soon. Of what one of them took out they know. */
-    override fun isUrgent(sent: Any?): Boolean {
-        val said = said + listOfNotNull((sent as? Content)?.marks)
+    override fun isUrgent(sent: Any?) = isNewTo(said + listOfNotNull((sent as? Content)?.marks))
+
+    override fun keepsWhatIsGone(sent: Any?) = isNewTo(listOfNotNull(saidHere, (sent as? Content)?.marks))
+
+    /** Whether something was taken out of which none of these knows. */
+    private fun isNewTo(said: List<HistoryMarks>): Boolean {
         val marks = removals.marks.value
         return said.none { it.clearedAt >= marks.clearedAt } ||
             marks.removed.any { (mark, at) -> said.none { (it.removed[mark] ?: 0) >= at } }
@@ -71,8 +76,10 @@ class HistorySync(
     override suspend fun bringTogether(documents: List<KindDocument>, round: SyncRound) {
         val marker = marker ?: return
         bringTogether(worker, { here }, { apply(it, marker) }) { here ->
+            saidHere = null
             val others = documents.countingIn(round, here.marks.syncRound).mapNotNull { document ->
                 document.json()?.let { Content((it.optJSONArray("entries") ?: JSONArray()).historyEntries(), it.historyMarks()) }
+                    ?.also { if (document.isOwn) saidHere = it.marks }
             }
             said = others.map { it.marks }
             together(here, others, marker).let { it.copy(marks = it.marks.copy(syncRound = round.id)) }

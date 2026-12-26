@@ -2,15 +2,19 @@ package com.rembrowser.rembrowse.viewmodel
 
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.fakes.FakeSyncServer
+import com.rembrowser.rembrowse.fakes.SyncedDevices
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.HttpSyncServer
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
+import com.rembrowser.rembrowse.sync.KindDocument
 import com.rembrowser.rembrowse.sync.SyncMemory
+import com.rembrowser.rembrowse.sync.SyncRound
 import com.rembrowser.rembrowse.sync.SyncServer
 import com.rembrowser.rembrowse.sync.SyncStore
+import com.rembrowser.rembrowse.sync.SyncedKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -455,6 +459,34 @@ class SyncViewModelTest {
         val logged = ShadowLog.getLogs().map { "${it.msg} ${it.throwable}" }
         assertTrue("$logged", logged.any { "Sync failed" in it && "IllegalStateException" in it })
         assertTrue("$logged", logged.none { "sync.example.com" in it })
+    }
+
+    /** Of any size. */
+    private class Note : SyncedKind {
+        val text = MutableStateFlow(byteArrayOf(1))
+        override val name = "note"
+        override val changes = text
+        override val revision get() = text.value
+        override suspend fun bringTogether(documents: List<KindDocument>, round: SyncRound) = Unit
+        override suspend fun document(round: SyncRound) = text.value.copyOf()
+        override suspend fun hasAllItSent() = true
+    }
+
+    @Test
+    fun whatIsTooLargeIsNoProblemAnyMoreOnceItSaysAgainWhatTheServerHas() = runTest {
+        val note = Note()
+        val room = SyncedDevices(this)
+        val device = room.Device("Laptop") { listOf(note) }
+        room.join(device)
+        device.turn(note.name)
+        val puts = room.server.puts
+        note.text.value = ByteArray(3 * 1024 * 1024)
+        room.settle(10 * 60_000)
+        assertEquals(mapOf(note.name to "There is more to sync than the server takes."), device.state.problems)
+        note.text.value = byteArrayOf(1)
+        room.settle()
+        assertTrue(device.state.problems.isEmpty())
+        assertEquals("None of it went", puts, room.server.puts)
     }
 
     /** Against the real server: SYNC_TEST_SERVER=http://127.0.0.1:8475 SYNC_TEST_KEY=…, skipped without. */
