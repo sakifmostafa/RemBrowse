@@ -45,8 +45,23 @@ class HistorySync(
     override val changes = merge(browser.history, removals.marks)
     override val revision: Any? get() = here
 
-    /** Every page opened changes it. */
-    override val gapMillis = 2 * 60_000L
+    /**
+     * Every page opened changes it, and each time the whole list goes: some 50 KB for a thousand
+     * pages, a third more for every device that gets it, and the server sends it back to this one, too.
+     */
+    override val gapMillis = 20 * 60_000L
+    override val meteredGapMillis = 60 * 60_000L
+
+    /** What was taken out according to each of the documents, this device's own among them, when they were last read. */
+    private var said = emptyList<HistoryMarks>()
+
+    /** What is taken out here is to be gone from the other devices soon. Of what one of them took out they know. */
+    override fun isUrgent(sent: Any?): Boolean {
+        val said = said + listOfNotNull((sent as? Content)?.marks)
+        val marks = removals.marks.value
+        return said.none { it.clearedAt >= marks.clearedAt } ||
+            marks.removed.any { (mark, at) -> said.none { (it.removed[mark] ?: 0) >= at } }
+    }
 
     override fun syncedWith(marker: Marker?) {
         this.marker = marker
@@ -59,6 +74,7 @@ class HistorySync(
             val others = documents.countingIn(round, here.marks.syncRound).mapNotNull { document ->
                 document.json()?.let { Content((it.optJSONArray("entries") ?: JSONArray()).historyEntries(), it.historyMarks()) }
             }
+            said = others.map { it.marks }
             together(here, others, marker).let { it.copy(marks = it.marks.copy(syncRound = round.id)) }
         }
     }
@@ -113,8 +129,8 @@ class HistorySync(
     override suspend fun hasAllItSent() = removals.marks.value.syncRound != null
 
     private companion object {
-        /** One visit can have two titles: it was sent before the page's title had arrived. */
-        val laterVisit = compareBy<HistoryEntry>({ it.visitedAtMillis }, { it.title })
+        /** One visit can have two titles: it was sent before the page's title had arrived, or changed. */
+        val laterVisit = compareBy<HistoryEntry>({ it.visitedAtMillis }, { it.titleChanges }, { it.title })
         val newestFirst = compareByDescending<HistoryEntry> { it.visitedAtMillis }.thenBy { it.url }
 
         /** A longer one, of a sign-in mostly, stays on its device: a thousand of those are more than the server takes. */

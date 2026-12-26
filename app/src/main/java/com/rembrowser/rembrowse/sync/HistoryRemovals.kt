@@ -24,13 +24,15 @@ class HistoryRemovals(private val saved: HistoryMarks, private val save: (Histor
     private val isSynced get() = marker != null || early != null
 
     /**
-     * The time a visit to [url] gets that is made [now]. While the history is synced it is later than
-     * the last visit there, its removal and the clearing, whatever this device's clock says: they may
-     * come from a device whose clock is ahead, and would count instead of this one.
+     * The time a visit to [url] gets that is made [now]: later than the last visit there, its removal
+     * and the clearing, whatever this device's clock says. They may come from a device whose clock is
+     * ahead, and would count instead of this one. That goes for a history that isn't synced just now,
+     * too: once it is again, what was visited meanwhile would be gone.
      */
     fun timeOfVisit(url: String, history: List<HistoryEntry>, now: Long): Long {
-        if (!isSynced) return now
         val marks = marks.value
+        // It never was: there is no other device's clock to get past
+        if (!isSynced && marks == HistoryMarks()) return now
         val visitedAt = history.firstOrNull { it.url == url }?.visitedAtMillis ?: 0
         val removedAt = if (marks.removed.isEmpty()) 0 else marker?.let { marks.removed[it.markOf(url)] } ?: 0
         // Until this device's clock has got past the clearing, its visits still come one after the other
@@ -41,41 +43,53 @@ class HistoryRemovals(private val saved: HistoryMarks, private val save: (Histor
     /** The user removes the page [url] from the [history]. To be told before the list changes. */
     fun removing(url: String, history: List<HistoryEntry>, now: Long) {
         val visitedAt = history.firstOrNull { it.url == url }?.visitedAtMillis ?: return
-        val at = maxOf(now, visitedAt)
-        early?.put(url, at)
-        marker?.let { note(url, at, it) }
+        note(mapOf(url to maxOf(now, visitedAt)))
     }
 
-    private fun note(url: String, at: Long, marker: Marker) {
-        val removed = marks.value.removed
-        val mark = marker.markOf(url)
-        set(marks.value.copy(removed = removed + (mark to maxOf(at, removed[mark] ?: 0))))
+    /** Notes that these pages were taken out, each with the time up to which no visit counts. */
+    private fun note(pages: Map<String, Long>) {
+        early?.putAll(pages)
+        val marker = marker ?: return
+        val removed = marks.value.removed.toMutableMap()
+        for ((url, at) in pages) removed.merge(marker.markOf(url), at, ::maxOf)
+        set(marks.value.copy(removed = removed))
     }
 
-    /** The user clears the [history]. To be told before the list changes. */
+    /**
+     * The user clears the [history]. To be told before the list changes. A visit more than a day
+     * ahead was dated by a clock that was wrong. It is taken out by a mark of its own: cleared up to
+     * that time, the history would lose all that is visited until then, on any device.
+     */
     fun clearing(history: List<HistoryEntry>, now: Long) {
         if (!isSynced) return
-        val at = maxOf(now, marks.value.clearedAt, history.maxOfOrNull { it.visitedAtMillis } ?: 0)
-        // Leaves no use for the marks of single pages
-        set(marks.value.copy(clearedAt = at, removed = emptyMap()))
+        val visits = history.map { it.visitedAtMillis }.filter { it <= now + DAY_MILLIS }
+        val at = maxOf(now, marks.value.clearedAt, visits.maxOrNull() ?: 0)
+        // Of the marks of single pages, only those from later are still of use
+        set(marks.value.copy(clearedAt = at, removed = marks.value.removed.filterValues { it > at }))
+        note(history.filter { it.visitedAtMillis > at }.associate { it.url to it.visitedAtMillis })
     }
 
     /** Told a moment after each start whether the history is synced, and whenever that changes. */
     internal fun syncedWith(marker: Marker?, now: Long) {
         this.marker = marker
+        val before = early
+        early = null
         if (marker == null) {
             // If it was cleared before this was known, it was cleared here alone
-            val noted = if (early != null) saved else marks.value
+            val noted = if (before != null) saved else marks.value
             set(noted.copy(removed = noted.removed.filterValues { it >= now - KEEP_REMOVALS_MILLIS }))
-        } else {
-            early?.forEach { (url, at) -> note(url, at, marker) }
+        } else if (before != null) {
+            note(before)
         }
-        early = null
     }
 
     internal fun set(marks: HistoryMarks) {
         if (marks == _marks.value) return
         _marks.value = marks
         save(marks)
+    }
+
+    private companion object {
+        const val DAY_MILLIS = 24 * 60 * 60_000L
     }
 }

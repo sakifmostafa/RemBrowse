@@ -64,6 +64,9 @@ class SyncedDevices(private val test: TestScope) {
         val secrets = InMemorySecretStore()
         val worker: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler)
 
+        /** It is on mobile data. */
+        var isMetered = false
+
         /** For how long the device was asleep, which no delay notices. */
         var slept = 0L
         private fun elapsed() = test.testScheduler.currentTime + slept
@@ -76,7 +79,7 @@ class SyncedDevices(private val test: TestScope) {
 
         private fun start() = SyncViewModel(
             browser, store, secrets, { _, key -> server.at(key) }, test.backgroundScope, isPhone = false, defaultDeviceName = name,
-            clock = ::now, worker = worker, kinds = kinds(), lock = lock, elapsedMillis = ::elapsed
+            clock = ::now, worker = worker, kinds = kinds(), lock = lock, elapsedMillis = ::elapsed, isMetered = { isMetered }
         )
 
         /** Another window, or another start of RemBrowse. */

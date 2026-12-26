@@ -259,6 +259,19 @@ class SyncUiTest {
         settle(1)
         assertTrue(browser.history.value.isEmpty())
         assertTrue(browser.historyRemovals.marks.value.clearedAt > 0)
+
+        // Nothing is listed here now, but the other devices' pages go all the same
+        composeRule.runOnUiThread {
+            browser.closeTab("t")
+            browser.openSettings(SettingsSection.HISTORY)
+        }
+        settle(1)
+        composeRule.onNodeWithTag("history_clear").performClick()
+        composeRule.onNodeWithText(
+            "The list of recently closed tabs will be removed, here and on the devices you sync your history with. " +
+                "So will all the pages in their history. This can't be undone."
+        ).assertExists()
+        picture("clear-history-empty")
     }
 
     @Test

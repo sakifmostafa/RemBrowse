@@ -7,7 +7,12 @@ package com.rembrowser.rembrowse.model
 data class HistoryEntry(
     val url: String,
     val title: String,
-    val visitedAtMillis: Long
+    val visitedAtMillis: Long,
+    /**
+     * How often the title has changed since that visit. Another device may have the visit with a
+     * title from before that, and this tells which of the two is the newer one.
+     */
+    val titleChanges: Int = 0
 ) {
     /** What a list shows: the page's title, or its address when it had none. */
     val displayTitle: String

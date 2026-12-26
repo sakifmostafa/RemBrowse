@@ -2452,7 +2452,9 @@ class BrowserViewModel(
             val current = _history.value
             val index = current.indexOfFirst { it.url == tab.url }
             if (index >= 0 && current[index].title != title) {
-                updateHistory { entries -> entries.map { if (it.url == tab.url) it.copy(title = title) else it } }
+                updateHistory { entries ->
+                    entries.map { if (it.url == tab.url) it.copy(title = title, titleChanges = it.titleChanges + 1) else it }
+                }
             }
         }
     }

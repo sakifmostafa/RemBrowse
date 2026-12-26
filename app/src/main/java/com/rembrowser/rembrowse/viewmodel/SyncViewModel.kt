@@ -137,7 +137,9 @@ class SyncViewModel(
     private val kinds: List<SyncedKind> = emptyList(),
     /** What a [SyncedKind.isSecret] asks for. */
     private val lock: ScreenLock? = null,
-    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    /** Whether the connection is a metered one, as mobile data is. */
+    isMetered: () -> Boolean = { false }
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -168,7 +170,7 @@ class SyncViewModel(
     private val sentTexts = mutableMapOf<String, String>()
     private val sending = Mutex()
     private val changed = Channel<Unit>(Channel.CONFLATED)
-    private val kindDocs = SyncedKinds(kinds, clock, worker, ::sendIn)
+    private val kindDocs = SyncedKinds(kinds, clock, worker, isMetered, ::sendIn)
     private val secretKinds = kinds.filter { it.isSecret }.mapTo(HashSet()) { it.name }
 
     /** This device's document without its tabs as last sent, and when tabs last were. */
@@ -208,6 +210,7 @@ class SyncViewModel(
         if (session != null || isOver) return@launch
         // Not kept up while bookmarks aren't synced
         memory = if (config.syncBookmarks) loaded.first else loaded.first.copy(records = null)
+        kindDocs.sentAt = memory.sentAt
         // Without any bookmarks though the records have some, the browser's saved state was lost:
         // they weren't deleted, and are put back
         memory.records?.takeIf { it.hasBookmarks && here().bookmarks.isEmpty() }?.let { records ->
@@ -493,7 +496,12 @@ class SyncViewModel(
                 }
             }
         }
-        if (session === current) kindDocs.send(current.place, serverDocs, isShown)
+        if (session !== current) return@withLock
+        try {
+            kindDocs.send(current.place, serverDocs, isShown)
+        } finally {
+            if (session === current && kindDocs.sentAt != memory.sentAt) remember(memory.copy(sentAt = kindDocs.sentAt))
+        }
     }
 
     /**
@@ -769,6 +777,8 @@ class SyncViewModel(
 
     fun syncNow() {
         if (session == null) return
+        // Nor is the user to wait for what is only sent so often
+        kindDocs.sentAt = emptyMap()
         running?.cancel()
         running = null
         runWhileShown()

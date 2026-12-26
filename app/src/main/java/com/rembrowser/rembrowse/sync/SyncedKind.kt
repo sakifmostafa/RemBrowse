@@ -26,6 +26,15 @@ interface SyncedKind {
     /** The least time between two documents while the window is shown: each one wakes the other devices. */
     val gapMillis: Long get() = 0
 
+    /** The same on a metered connection, such as mobile data. There it counts when the window goes, too. */
+    val meteredGapMillis: Long get() = 0
+
+    /**
+     * Whether something was done here that the other devices are to hear of soon, whatever [gapMillis]
+     * says. [sent] is the [revision] this device's document was last made of, null if that isn't known.
+     */
+    fun isUrgent(sent: Any?): Boolean = false
+
     /**
      * Whether it takes the screen lock to turn this on, and to add a device while any has it on:
      * whoever adds one gets all that is synced.

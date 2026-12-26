@@ -89,6 +89,7 @@ internal fun List<HistoryEntry>.toJson(): JSONArray {
                 put("url", entry.url)
                 put("title", entry.title)
                 put("visitedAt", entry.visitedAtMillis)
+                if (entry.titleChanges > 0) put("titleChanges", entry.titleChanges)
             }
         )
     }
@@ -100,7 +101,12 @@ internal fun JSONArray.historyEntries(): List<HistoryEntry> = (0 until length())
 private fun parse(obj: JSONObject?): HistoryEntry? {
     obj ?: return null
     val url = obj.optString("url").takeIf { it.isNotBlank() } ?: return null
-    return HistoryEntry(url = url, title = obj.optString("title"), visitedAtMillis = obj.optLong("visitedAt", 0L))
+    return HistoryEntry(
+        url = url,
+        title = obj.optString("title"),
+        visitedAtMillis = obj.optLong("visitedAt", 0L),
+        titleChanges = obj.optInt("titleChanges")
+    )
 }
 
 internal fun HistoryMarks.toJson(): JSONObject = JSONObject()

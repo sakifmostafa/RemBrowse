@@ -398,7 +398,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             defaultDeviceName = Build.MODEL,
             kinds = listOf(ReadingListSync(readingList), HistorySync(browser), PasswordSync(app.passwordStore)),
-            lock = screenLock
+            lock = screenLock,
+            isMetered = { networkKind(application) == NetworkKind.METERED }
         )
         app.openSync = sync
         translation = TranslationViewModel(

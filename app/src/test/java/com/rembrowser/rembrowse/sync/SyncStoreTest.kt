@@ -35,6 +35,15 @@ class SyncStoreTest {
     }
 
     @Test
+    fun whenDocumentsWereSentIsKept_andAnEarlierVersionsMemoryLoadsWithoutIt() {
+        val memory = SyncMemory(opened = listOf("page"), sentAt = mapOf("aaaa" to 5L))
+        store().saveMemory(memory)
+        assertEquals(memory, store().loadMemory())
+        prefs.edit().putString("memory", """{"sent":[],"opened":["page"]}""").commit()
+        assertEquals(memory.copy(sentAt = emptyMap()), store().loadMemory())
+    }
+
+    @Test
     fun whatAnEarlierVersionSavedHasNothingNewTurnedOn() {
         prefs.edit().putString("address", config.address).putString("deviceId", config.deviceId)
             .putString("deviceName", config.deviceName).putBoolean("syncBookmarks", false).putBoolean("shareTabs", true).commit()

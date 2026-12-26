@@ -144,8 +144,13 @@ fun HistoryPanel(
                     entries.isEmpty() -> ", here and on the devices you sync your history with"
                     else -> ", here and on the devices you sync it with"
                 }
-                val closedToo = if (entries.isNotEmpty() && closedTabs.isNotEmpty()) " So will the list of recently closed tabs." else ""
-                Text("$what will be removed$where.$closedToo This can't be undone.")
+                val also = when {
+                    entries.isNotEmpty() && closedTabs.isNotEmpty() -> " So will the list of recently closed tabs."
+                    // Empty here says nothing of the others: their pages may not have arrived yet
+                    entries.isEmpty() && isSynced -> " So will all the pages in their history."
+                    else -> ""
+                }
+                Text("$what will be removed$where.$also This can't be undone.")
             },
             confirmButton = {
                 PrimaryDialogButton(label = "Clear", onClick = {

@@ -31,12 +31,19 @@ class BrowsingHistoryStoreTest {
     @Test
     fun savedHistory_loadsBackInOrder() {
         val entries = listOf(
-            HistoryEntry("https://two.example/", "Two", 2_000L),
+            HistoryEntry("https://two.example/", "Two", 2_000L, titleChanges = 3),
             HistoryEntry("https://one.example/", "", 1_000L)
         )
         store().save(entries)
 
         assertEquals(entries, store().load())
+    }
+
+    @Test
+    fun aHistoryAnEarlierVersionSaved_loads() {
+        context.getSharedPreferences("rembrowse_history", Context.MODE_PRIVATE).edit()
+            .putString("entries", """[{"url":"https://one.example/","title":"One","visitedAt":1000}]""").commit()
+        assertEquals(listOf(HistoryEntry("https://one.example/", "One", 1_000L)), store().load())
     }
 
     @Test

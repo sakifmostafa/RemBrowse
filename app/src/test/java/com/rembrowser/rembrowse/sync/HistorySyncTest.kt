@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.sync
 import com.rembrowser.rembrowse.data.BrowsingHistoryStore
 import com.rembrowser.rembrowse.data.ClosedTabStore
 import com.rembrowser.rembrowse.data.SiteIconCache
+import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.fakes.FakeBrowserEngine
 import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.SyncedDevices
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -31,7 +33,8 @@ class HistorySyncTest {
     private companion object {
         const val KIND = SyncDocs.HISTORY
         const val MINUTE = 60_000L
-        const val YEAR = 365L * 24 * 60 * MINUTE
+        const val DAY = 24 * 60 * MINUTE
+        const val YEAR = 365 * DAY
         val ROUND = SyncRound("r")
         fun address(name: String) = "https://$name.example/"
     }
@@ -70,6 +73,10 @@ class HistorySyncTest {
         fun visit(name: String, title: String = name) =
             engine.sessions.getValue(browser.uiState.value.activeTabId!!).simulatePageLoad(address(name), title)
 
+        /** The page in front gives itself another title. */
+        fun nowTitled(title: String) =
+            engine.sessions.getValue(browser.uiState.value.activeTabId!!).run { listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title)) }
+
         /** Visits in a tab of its own, which is closed again. */
         fun visitAndClose(name: String) {
             val tab = browser.openNewTab(address(name))
@@ -100,7 +107,19 @@ class HistorySyncTest {
     }
 
     /** Long enough for a change to have reached all devices, and what they make of it. */
-    private fun SyncedDevices.settleAll() = settle(6 * MINUTE)
+    private fun SyncedDevices.settleAll() = settle(45 * MINUTE)
+
+    /** How often this device's document was sent in so many [minutes], with [work] done every ten seconds. */
+    private fun SyncedDevices.timesSent(visitor: Visitor, minutes: Int, work: (step: Int) -> Unit): Int {
+        var sent = visitor.device.sealed(KIND)
+        return (0 until 6 * minutes).count { step ->
+            work(step)
+            settle(10_000)
+            val before = sent
+            sent = visitor.device.sealed(KIND)
+            !before.contentEquals(sent)
+        }
+    }
 
     @Test
     fun visitsAreListedOnEveryDeviceThatHasItTurnedOn_newestFirst() = runTest {
@@ -149,31 +168,145 @@ class HistorySyncTest {
     }
 
     @Test
-    fun theDocumentGoesEveryTwoMinutesAtMost_andWhenTheWindowIsHidden() = runTest {
+    fun theDocumentGoesEveryTwentyMinutesAtMost_andWhenTheWindowIsHiddenOrTheUserAsks() = runTest {
         val (room, visitors) = devices("Laptop")
         val a = visitors.single()
         room.join(a.device)
         a.device.turn(KIND)
-        var sent = a.device.sealed(KIND)
-        var times = 0
-        fun look() {
-            if (!sent.contentEquals(a.device.sealed(KIND))) times++
-            sent = a.device.sealed(KIND)
-        }
-        repeat(60) {
-            a.visit("page$it")
-            room.settle(10_000)
-            look()
-        }
-        assertTrue("$times times in ten minutes", times in 4..5)
+        val times = room.timesSent(a, minutes = 120) { a.visit("page$it") }
+        assertTrue("$times times in two hours", times in 5..6)
 
         a.visit("last")
-        val before = times
+        room.settle(10_000)
+        assertFalse("last.example" in a.document())
+        a.device.sync.syncNow()
+        room.settle(1_000)
+        assertTrue("last.example" in a.document())
+
+        a.visit("left")
         a.device.sync.setWindowShown(false)
         room.settle(1_000)
-        look()
-        assertEquals(before + 1, times)
-        assertTrue("last.example" in a.document())
+        assertTrue("left.example" in a.document())
+    }
+
+    @Test
+    fun onMobileDataItGoesOnceAnHour_evenIfTheWindowIsHiddenOrRemBrowseIsEndedInBetween() = runTest {
+        val (room, visitors) = devices("Phone")
+        val a = visitors.single()
+        room.join(a.device)
+        a.device.turn(KIND)
+        a.device.isMetered = true
+        // Looked at for two minutes in every ten, and each second time started anew
+        val times = room.timesSent(a, minutes = 300) { step ->
+            when {
+                step % 120 == 0 -> a.device.restart()
+                step % 60 == 0 -> a.device.sync.setWindowShown(true)
+                step % 60 == 12 -> a.device.sync.setWindowShown(false)
+            }
+            if (step % 60 < 12) a.visit("page$step")
+        }
+        assertTrue("$times times in five hours", times in 4..5)
+
+        a.device.sync.setWindowShown(true)
+        a.visit("last")
+        room.settle(1_000)
+        a.device.isMetered = false
+        a.device.sync.setWindowShown(false)
+        room.settle(1_000)
+        assertTrue("On Wi-Fi it goes as ever", "last.example" in a.document())
+    }
+
+    @Test
+    fun whatIsTakenOutIsGoneFromTheOthersSoon_onMobileDataToo() = runTest {
+        val (room, visitors) = devices("Phone", "Laptop")
+        val (a, b) = visitors
+        room.join(a.device, b.device)
+        visitors.forEach { it.device.turn(KIND) }
+        a.device.isMetered = true
+        repeat(20) {
+            a.visitAndClose("page$it")
+            room.settle(1_000)
+        }
+        a.device.sync.syncNow()
+        room.settle(2 * MINUTE)
+        assertEquals(20, b.pages.size)
+        a.visit("later")
+        room.settle(2 * MINUTE)
+        assertEquals("A visit waits", 20, b.pages.size)
+
+        val sentByB = b.device.sealed(KIND)
+        a.remove("page0")
+        room.settle(5_000)
+        assertFalse("page0" in b.pages)
+        assertTrue("later" in b.pages)
+        room.settle(5 * MINUTE)
+        assertArrayEquals("All know of it already", sentByB, b.device.sealed(KIND))
+
+        val times = room.timesSent(a, minutes = 3) { if (it < 12) a.remove("page${it + 1}") }
+        assertTrue("$times times for twelve in a row", times in 2..3)
+        assertEquals(a.pages, b.pages)
+
+        // Also when RemBrowse is left right after it, or ended before the server had heard of it
+        a.remove("page13")
+        a.device.sync.setWindowShown(false)
+        room.settle(5_000)
+        assertFalse("page13" in b.pages)
+        a.device.sync.setWindowShown(true)
+        room.server.isDown = true
+        a.remove("page14")
+        a.device.sync.setWindowShown(false)
+        room.settle(1_000)
+        room.server.isDown = false
+        a.device.restart()
+        room.settle(6 * MINUTE)
+        assertFalse("page14" in b.pages)
+
+        a.browser.clearHistory()
+        room.settle(MINUTE + 5_000)
+        assertTrue(b.pages.isEmpty())
+    }
+
+    @Test
+    fun aStartAloneSendsNothing() = runTest {
+        val (room, visitors) = devices("Laptop")
+        val a = visitors.single()
+        room.join(a.device)
+        a.device.turn(KIND)
+        a.visit("one")
+        a.visit("two")
+        a.remove("one")
+        room.settleAll()
+        val sent = a.device.sealed(KIND)
+        repeat(2) {
+            a.device.restart()
+            room.settleAll()
+            assertArrayEquals(sent, a.device.sealed(KIND))
+        }
+        a.visit("three")
+        room.settle(5_000)
+        assertTrue("three.example" in a.document())
+    }
+
+    @Test
+    fun nothingIsSentBeforeTheServerHasSaidWhatThereIs() = runTest {
+        val (room, visitors) = devices("Laptop")
+        val a = visitors.single()
+        room.join(a.device)
+        a.device.turn(KIND)
+        a.visit("one")
+        room.settle(1_000)
+        a.visit("two")
+        room.settleAll()
+        // The list is lost, though not that it was synced: only the server has it now
+        a.saved.entries = emptyList()
+        room.server.changesDelay = 10_000
+        a.device.restart()
+        a.visit("three")
+        room.settle(9_000)
+        assertTrue("two.example" in a.document())
+        room.settleAll()
+        assertEquals(listOf("three", "two", "one"), a.pages)
+        assertTrue("three.example" in a.document())
     }
 
     @Test
@@ -236,6 +369,115 @@ class HistorySyncTest {
             listOf(a, b).forEach { assertEquals(listOf("Three", "four"), it.pages) }
             listOf(a, b).forEach { it.device.sync.setWindowShown(false) }
         }
+    }
+
+    @Test
+    fun aClearingTakesOutAVisitDatedFarAhead_butNotWhatIsVisitedUntilThen() = runTest {
+        for (isEarly in listOf(false, true)) {
+            val room = SyncedDevices(this)
+            val (a, b) = listOf("Laptop", "Phone").map { Visitor(room, it) }
+            val wrong = Visitor(room, "Tablet", clockAhead = 30 * DAY)
+            val all = listOf(a, b, wrong)
+            room.join(a.device, b.device, wrong.device)
+            all.forEach { it.device.turn(KIND) }
+            wrong.visit("ahead")
+            a.visit("one")
+            room.settleAll()
+            assertEquals(listOf("ahead", "one"), b.pages)
+            listOf(b, wrong).forEach { it.device.sync.setWindowShown(false) }
+
+            // Not known yet, right after a start, that it is synced
+            if (isEarly) a.device.restart()
+            a.browser.clearHistory()
+            assertTrue(a.pages.isEmpty())
+            room.settle(MINUTE)
+            a.visit("two")
+            room.settle(MINUTE)
+            b.visit("three")
+            listOf(b, wrong).forEach { it.device.sync.setWindowShown(true) }
+            room.settleAll()
+            all.forEach { assertEquals(listOf("three", "two"), it.pages) }
+            assertTrue(a.saved.marks.clearedAt < a.device.now())
+            assertEquals("The page dated ahead has a mark of its own", 1, a.saved.marks.removed.size)
+            all.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun aPageTakenOutThatWasVisitedByAClockAheadIsNotBackOnceTheHistoryIsCleared() = runTest {
+        val room = SyncedDevices(this)
+        val a = Visitor(room, "Laptop")
+        val b = Visitor(room, "Phone", clockAhead = 10 * MINUTE)
+        val both = listOf(a, b)
+        room.join(a.device, b.device)
+        both.forEach { it.device.turn(KIND) }
+        b.visit("private")
+        b.device.sync.syncNow()
+        room.settle(5_000)
+        assertEquals(listOf("private"), a.pages)
+        a.device.sync.syncNow()
+        room.settle(2 * MINUTE)
+        assertTrue("private.example" in a.document())
+        b.device.sync.setWindowShown(false)
+        a.remove("private")
+        room.settle(5_000)
+        assertFalse("Its mark is dated ahead, and goes at once all the same", "private.example" in a.document())
+        a.browser.clearHistory()
+        room.settleAll()
+        b.device.sync.setWindowShown(true)
+        room.settleAll()
+        both.forEach { assertTrue(it.pages.isEmpty()) }
+    }
+
+    @Test
+    fun whatIsVisitedWhileItIsTurnedOffIsStillThereAfterAClearingDatedAhead() = runTest {
+        val room = SyncedDevices(this)
+        val a = Visitor(room, "Laptop")
+        val b = Visitor(room, "Phone", clockAhead = 10 * MINUTE)
+        room.join(a.device, b.device)
+        listOf(a, b).forEach { it.device.turn(KIND) }
+        b.visit("old")
+        b.browser.clearHistory()
+        b.device.sync.syncNow()
+        room.settle(5_000)
+        assertTrue(a.saved.marks.clearedAt > a.device.now())
+
+        a.device.turn(KIND, false)
+        a.visit("one")
+        a.visit("two")
+        a.device.turn(KIND)
+        room.settleAll()
+        listOf(a, b).forEach { assertEquals(listOf("two", "one"), it.pages) }
+    }
+
+    @Test
+    fun aDeviceThatNeverSyncedItsHistoryGoesByItsOwnClock() {
+        val visits = listOf(entry("a", 900))
+        assertEquals(500, HistoryRemovals(HistoryMarks()) {}.also { it.syncedWith(null, 0) }.timeOfVisit(address("a"), visits, 500))
+        val synced = HistoryRemovals(HistoryMarks(clearedAt = 700, syncRound = "r")) {}.also { it.syncedWith(null, 0) }
+        assertEquals(901, synced.timeOfVisit(address("a"), visits, 500))
+        assertEquals(800, synced.timeOfVisit(address("b"), emptyList(), 800))
+        assertEquals(701, synced.timeOfVisit(address("b"), emptyList(), 500))
+    }
+
+    @Test
+    fun ofTwoTitlesOfAVisitTheNewerOneCounts() = runTest {
+        val (room, visitors) = devices("Laptop", "Phone")
+        val (a, b) = visitors
+        room.join(a.device, b.device)
+        visitors.forEach { it.device.turn(KIND) }
+        a.visit("site", "Videos")
+        room.settleAll()
+        assertEquals(listOf("Videos"), b.pages)
+        // As on a site that changes the page without loading one: the same visit, another title
+        for (title in listOf("A song", "Videos", "Another one")) {
+            a.nowTitled(title)
+            room.settleAll()
+            visitors.forEach { assertEquals(listOf(title), it.pages) }
+        }
+        a.device.restart()
+        room.settleAll()
+        visitors.forEach { assertEquals(listOf("Another one"), it.pages) }
     }
 
     @Test
@@ -442,6 +684,11 @@ class HistorySyncTest {
         val here = synced(entry("a", 10, "Title"))
         assertEquals(listOf(entry("a", 10, "Title")), here.with(synced(entry("a", 10, ""))).history.value)
         assertEquals(listOf(entry("a", 10, "Title")), synced(entry("a", 10, "")).with(here).history.value)
+        // Nor does one sent before the title changed, whichever of the two comes first in the alphabet
+        val changed = entry("a", 10, "Later").copy(titleChanges = 1)
+        assertEquals(listOf(changed), here.with(synced(changed)).history.value)
+        assertEquals(listOf(changed), synced(changed).with(synced(entry("a", 10, "Title"))).history.value)
+        assertEquals(listOf(entry("a", 11, "Next")), synced(changed).with(synced(entry("a", 11, "Next"))).history.value)
     }
 
     @Test

@@ -32,7 +32,9 @@ data class SyncMemory(
     /** Pages sent from here that the other devices may not have fetched yet. */
     val sent: List<SentPage> = emptyList(),
     /** The ids of pages sent here that were opened already. */
-    val opened: List<String> = emptyList()
+    val opened: List<String> = emptyList(),
+    /** When documents were last sent that aren't to be sent often ([SyncedKinds.sentAt]). */
+    val sentAt: Map<String, Long> = emptyMap()
 )
 
 interface SyncStore {
@@ -62,6 +64,7 @@ class SharedPrefsSyncStore(
         val json = JSONObject()
             .put("sent", JSONArray(memory.sent.map(::sentJson)))
             .put("opened", JSONArray(memory.opened))
+            .put("sentAt", JSONObject(memory.sentAt))
         memory.records?.let { json.put("records", it.toJson()) }
         prefs.edit { putString("memory", json.toString()) }
     }
@@ -115,7 +118,8 @@ class SharedPrefsSyncStore(
         return SyncMemory(
             records = json.optJSONObject("records")?.let(BookmarkRecords::fromJson),
             sent = json.objects("sent").mapNotNull(::sentOf),
-            opened = json.strings("opened")
+            opened = json.strings("opened"),
+            sentAt = json.optJSONObject("sentAt")?.let { times -> times.keys().asSequence().associateWith(times::optLong) }.orEmpty()
         )
     }
 
