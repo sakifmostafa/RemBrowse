@@ -413,6 +413,14 @@ class BackNavigationUiTest {
         assertTrue(imeVisible)
     }
 
+    /** Up for a field of the page's own, which no field of RemBrowse's takes along as it goes. */
+    private fun keyboardUpForThePage() {
+        val imm = ApplicationProvider.getApplicationContext<Application>().getSystemService(InputMethodManager::class.java)
+        composeRule.runOnUiThread { imm.showSoftInput(composeView!!, 0) }
+        setKeyboard(up = true)
+        assertTrue(imeVisible)
+    }
+
     /** It would cover half of the tabs, and what is typed would go to the page behind them. */
     @Test
     fun theTabSwitcher_putsTheOnScreenKeyboardAway() {
@@ -426,6 +434,54 @@ class BackNavigationUiTest {
         composeRule.waitForIdle()
         assertTrue(chrome.isTabSearchFocused)
         assertEquals("It stays for the search", 1, hideRequests)
+    }
+
+    /** Tapped while a field of the page had the keyboard: a link to a new tab, or one in another app. */
+    @Test
+    fun aTabThatComesInFront_putsTheOnScreenKeyboardAway() {
+        val tab = launchOnAPageWithHistory()
+        keyboardUpForThePage()
+        composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateNewTab("https://example.com/new") }
+        composeRule.waitForIdle()
+        assertEquals("https://example.com/new", browserVm.uiState.value.activeTab?.url)
+        assertEquals(1, hideRequests)
+
+        setKeyboard(up = false)
+        keyboardUpForThePage()
+        composeRule.runOnUiThread { browserVm.openNewTab("https://example.org/") }
+        composeRule.waitForIdle()
+        assertEquals("https://example.org/", browserVm.uiState.value.activeTab?.url)
+        assertEquals(2, hideRequests)
+    }
+
+    @Test
+    fun theOnScreenKeyboard_staysForWhatIsBeingTyped() {
+        val tab = launchOnAPageWithHistory()
+        composeRule.runOnUiThread { chrome.focusAddressBar() }
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.isAddressBarFocused)
+        keyboardUpForThePage()
+        val before = hideRequests
+        composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateNewTab("https://example.com/new") }
+        composeRule.waitForIdle()
+        assertTrue(browserVm.uiState.value.isAddressBarFocused)
+        assertEquals("An address", before, hideRequests)
+    }
+
+    /** The page would move while the finger that taps its field is still down. */
+    @Test
+    fun theOnScreenKeyboard_staysFromPaneToPane() {
+        launchOnAPageWithHistory()
+        composeRule.runOnUiThread { browserVm.splitCurrentTab() }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { browserVm.focusPane(0) }
+        composeRule.waitForIdle()
+        keyboardUpForThePage()
+        val before = hideRequests
+        composeRule.runOnUiThread { browserVm.focusPane(1) }
+        composeRule.waitForIdle()
+        assertEquals(1, browserVm.uiState.value.activePaneIndex)
+        assertEquals(before, hideRequests)
     }
 
     /**

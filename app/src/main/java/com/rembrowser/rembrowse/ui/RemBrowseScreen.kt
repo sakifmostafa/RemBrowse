@@ -1025,6 +1025,19 @@ fun RemBrowseScreen(
         if (!chrome.isOverPanes && browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
+    // The on-screen keyboard was for a page that is out of sight now. It would cover half of the one
+    // that came in its place, with nothing to type into; a field there that wants it brings it back.
+    // An address being typed keeps it, and a terminal has a use for it. From one pane of a split to
+    // the other it stays as well: the page would move under the finger that taps its field.
+    val tabsInSight = browserState.layout.tabIds
+    val tabsLastInSight = remember { arrayOf(tabsInSight) }
+    LaunchedEffect(browserState.activeTabId, tabsInSight) {
+        val cameIntoSight = browserState.activeTabId !in tabsLastInSight[0]
+        tabsLastInSight[0] = tabsInSight
+        val isForWhatWasThere = !browserState.isAddressBarFocused && browserState.activeTab?.isTerminal != true
+        if (cameIntoSight && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
+    }
+
     // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
     // well. With a start page in a narrow window that is the address bar, the window's first control.
     fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isNewTabPage == false)
