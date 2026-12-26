@@ -36,6 +36,7 @@ import org.junit.runner.RunWith
 import org.mozilla.gecko.GeckoAppShell
 import org.mozilla.gecko.IGeckoEditableChild
 import org.mozilla.gecko.IGeckoEditableParent
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -130,11 +131,15 @@ class KeysBetweenBoxesTest {
     private fun speak(language: String) = shadowOf(context.getSystemService(InputMethodManager::class.java))
         .setCurrentInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder().setLanguageTag(language).build())
 
+    /** Whether an add-on's popup shows the page. That is a window of its own, where only the page view sees the keys. */
+    private var isInPopup = false
+
     /** A key of the physical keyboard, on its way through the window as in the app. */
     private fun key(action: Int, code: Int, meta: Int = 0, repeat: Int = 0, device: Int = KeyCharacterMap.BUILT_IN_KEYBOARD) {
         val now = SystemClock.uptimeMillis()
         val event = KeyEvent(now, now, action, code, repeat, meta, device, 0, 0, InputDevice.SOURCE_KEYBOARD)
-        if (keys.beforeIme(event, view) || keyboardApp.uses(event) || keys.dispatch(event, view)) return
+        val window = keys.takeUnless { isInPopup }
+        if (window?.beforeIme(event, view) == true || keyboardApp.uses(event) || window?.dispatch(event, view) == true) return
         if (action == KeyEvent.ACTION_DOWN) view.onKeyDown(code, event) else view.onKeyUp(code, event)
     }
 
@@ -171,6 +176,35 @@ class KeysBetweenBoxesTest {
         view.releaseSession()
         view.setSession(session)
     }
+
+    private fun openAnotherWindowAndCloseIt() {
+        view.onWindowFocusChanged(false)
+        view.onWindowFocusChanged(true)
+    }
+
+    /** The tab that shows the page. Its runtime is never started, and can't be made any other way. */
+    private val tab by lazy {
+        val unsafe = Class.forName("sun.misc.Unsafe")
+        val instance = unsafe.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        GeckoSessionHandle(
+            tabId = "tab",
+            runtime = unsafe.getMethod("allocateInstance", Class::class.java).invoke(instance, GeckoRuntime::class.java) as GeckoRuntime,
+            session = session,
+            mainHandler = clock,
+            listener = object : SessionEventListener {
+                override fun onSessionUpdated(tabId: String, update: SessionNavigationUpdate) = Unit
+                override fun onNewTabRequested(url: String, openerTabId: String?, isPrivate: Boolean) = Unit
+                override fun onPromptDismissed(promptId: String) = Unit
+                override fun onCloseRequested(tabId: String) = Unit
+            },
+            onFocused = {},
+            shownIn = { view }
+        )
+    }
+
+    private fun beginToLeaveThePage() = tab.leavingPage()
+
+    private fun arriveAtAnotherPage() = tab.atNewPage()
 
     /** The caret in the first box, the keyboard app there, and a name typed at leisure, before the page gets [busy]. */
     private fun begin(vararg places: Place, busy: Long = 1) {
@@ -374,13 +408,45 @@ class KeysBetweenBoxesTest {
     fun anEditorThatKeepsTab_getsTheLettersInTheirOrder_andSoon() {
         val editor = Place(keepsTab = true)
         begin(editor, Place())
-        type("\tif", every = 60)
+        type("\tif", every = 20)
         after(60)
         assertEquals("anna\tif", editor.text)
         assertEquals("They did without the keyboard app", "", keyboardApp.typed.toString())
         type("x", every = 60)
         assertEquals("anna\tifx", editor.text)
         assertEquals("And it has the keys again", "x", keyboardApp.typed.toString())
+    }
+
+    /**
+     * It tells of the tab it has written, with the page's next frame, and only a box that has kept the caret can do
+     * so. That shortens the wait: where nothing is told, the letter is there only after 0.16 s.
+     */
+    @Test
+    fun anEditorThatTellsOfTheTabItWrote_hasTheNextLetterSooner() {
+        for (busy in listOf(1L, 30)) {
+            val editor = Place(keepsTab = true)
+            begin(editor, Place(), busy = busy)
+            type("\ti", every = 20)
+            after(80 + 2 * busy)
+            assertEquals("Each key keeps the page for $busy ms", "anna\ti", editor.text)
+        }
+    }
+
+    /** First come the letters that waited, and then what the keyboard app types, which has the keys again by then. */
+    @Test
+    fun whatIsTypedOn_inAnEditorThatKeepsTab_staysInOrder() {
+        for (every in listOf(30L, 45, 60, 90, 140)) for (busy in listOf(1L, 10, 20, 40, 60)) {
+            val editor = Place(keepsTab = true)
+            begin(editor, Place(), busy = busy)
+            // The keyboard app has the keys again after a pause
+            after(600)
+            type("\tabcdefghij", every)
+            // The page may still be busy with some of them
+            after(520)
+            type("klm", every)
+            after(5_000)
+            assertEquals("A key every $every ms, each keeps the page for $busy", "anna\tabcdefghijklm", editor.text)
+        }
     }
 
     /**
@@ -629,6 +695,38 @@ class KeysBetweenBoxesTest {
         }
     }
 
+    /**
+     * GeckoView notes that Shift is held in a text box, but not that it is let go where there is none, and brings the
+     * note back with each box that gets the caret.
+     */
+    @Test
+    fun aHeldTab_goesForward_afterShiftAndTab() {
+        for (popup in listOf(false, true)) {
+            isInPopup = popup
+            val places = List(6) { Place(isBox = it != 1) }
+            begin(*places.toTypedArray())
+            type("\t\t", every = 500)
+            val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, meta = shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, meta = shift)
+            after(60)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, meta = shift)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+            after(500)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+            after(400)
+            for (repeat in 1..3) {
+                key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, repeat = repeat)
+                after(50)
+            }
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB)
+            after(500)
+            type("x", every = 100)
+            val where = "From the button, four on" + if (popup) " in an add-on's popup" else ""
+            assertEquals(where, listOf("anna", "", "", "", "", "x"), places.map { it.text })
+        }
+    }
+
     /** In a game it shows the score for as long as it is held, and the game goes on. */
     @Test
     fun aHeldTab_holdsUpNoOtherKey_whereThereIsNoTextBox() {
@@ -757,7 +855,7 @@ class KeysBetweenBoxesTest {
             speak(language)
             val box = Place(keepsTab = true)
             begin(box)
-            type("\tif", every = 40)
+            type("\tif", every = 20)
             after(200)
             assertEquals(language, "if", keyboardApp.typed.toString())
         }
@@ -767,13 +865,13 @@ class KeysBetweenBoxesTest {
     fun aKeyboardAppThatMadeSomethingElseOfALetter_hasEveryKeyFromThenOn() {
         val box = Place(keepsTab = true)
         begin(box)
-        type("\tif", every = 40)
+        type("\tif", every = 20)
         after(200)
         assertEquals("", keyboardApp.typed.toString())
         keyboardApp.builds = true
         type("a", every = 200)
         keyboardApp.typed.clear()
-        type("\tif", every = 40)
+        type("\tif", every = 20)
         after(200)
         assertEquals("字字", keyboardApp.typed.toString())
     }
@@ -790,19 +888,42 @@ class KeysBetweenBoxesTest {
         assertEquals("anna\tx", editor.text)
     }
 
+    // ---- When the keyboard is gone for a moment, without Tab
+
+    /**
+     * A page beside this one opens a tab, and for a moment the engine has that one in front: the text box loses the
+     * keyboard, and has it back shortly after. One letter could still be lost here, if the page is given it just as
+     * that happens.
+     */
+    @Test
+    fun aBoxThatLosesTheKeyboardForAMoment_getsAllThatIsTypedMeanwhile() {
+        for (every in listOf(60L, 90, 150)) for (goneMs in listOf(20L, 100)) {
+            val box = Place()
+            begin(box, Place())
+            clock.postDelayed({ page.itself.leave() }, 2 * every - 10)
+            clock.postDelayed({ page.itself.enter(box, isBack = true) }, 2 * every - 10 + goneMs)
+            type("sdfgqwer", every)
+            after(500)
+            assertEquals("A letter every $every ms, the keyboard gone for $goneMs", "annasdfgqwer", box.text)
+        }
+    }
+
     // ---- When the caret goes somewhere else altogether
 
     @Test
-    fun aClick_andLosingTheKeyboard_leaveNothingBehind() {
-        for (goes in listOf(::click, ::loseFocus, ::goToAnotherTabAndBack)) {
+    fun aClick_anotherPage_andLosingTheKeyboard_leaveNothingBehind() {
+        val ways = listOf(
+            ::click, ::loseFocus, ::goToAnotherTabAndBack, ::openAnotherWindowAndCloseIt, ::beginToLeaveThePage, ::arriveAtAnotherPage
+        )
+        for (goes in ways) {
             val box = Place()
             val name = tabbed(box, soon = 5)
             type("b", every = 2)
             goes()
             after(500)
-            assertEquals(listOf("anna", ""), listOf(name.text, box.text))
+            assertEquals(goes.name, listOf("anna", ""), listOf(name.text, box.text))
             type("c", every = 100)
-            assertEquals("c", box.text)
+            assertEquals(goes.name, "c", box.text)
         }
     }
 
@@ -997,7 +1118,7 @@ class KeysBetweenBoxesTest {
         }
 
         /** NotifyIME, FOCUS */
-        fun enter(place: Place) {
+        fun enter(place: Place, isBack: Boolean = false) {
             if (focused === place) return
             leave()
             focused = place
@@ -1018,7 +1139,8 @@ class KeysBetweenBoxesTest {
                     answersKept = 0
                     told = now.text
                     input.onTextChange(token, told, 0, Int.MAX_VALUE / 2, false)
-                    input.onSelectionChange(token, 0, told.length, false)
+                    // Tab selects what is in the box. In one that is back the caret is where it was
+                    input.onSelectionChange(token, if (isBack) told.length else 0, told.length, false)
                     input.notifyIME(child, FOCUS)
                 }
             }
