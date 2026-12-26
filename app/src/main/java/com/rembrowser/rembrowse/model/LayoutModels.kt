@@ -341,6 +341,12 @@ data class BrowserTab(
      */
     val openedFromTabId: String? = null,
     /**
+     * For a tab made for a link that opened beside its page, where it was put. That pane is its own
+     * until it leaves the screen ([withoutPlacesLeft]): when it closes, the pane goes again, or the tab
+     * that was there is back ([Workspaces.returnToOpener]). Not saved.
+     */
+    val besidePlace: BesidePlace? = null,
+    /**
      * A private tab: its engine session keeps what the page stores apart, in memory, and nothing
      * about the tab is saved, listed or sent anywhere (see [withoutPrivateTabs]). Set when the tab
      * is made and never changed: a session can't turn private, or back, later.

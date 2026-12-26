@@ -369,14 +369,16 @@ On a phone-sized window there is no rail to drag from, but any layout is shown, 
 
 ### Links that open beside
 
-Going through a list of results, a feed or a table of contents? Turn on **Split → Open links beside** (on a phone **More → Split view → Open links beside**, or type `links beside` in the command palette). Each link you click on that page then opens in the pane beside it, one after the other, and the list stays as it is.
+Going through a list of results, a feed or a news page? Turn on **Split → Open links beside** (on a phone **More → Split view → Open links beside**, or type `links beside` in the command palette). Each link you click on that page then opens in the pane beside it, one after the other, and the list stays as it is.
 
 * **To see that it is on, and to turn it off**: while the pane is the focused one, the address bar has an icon at its end, an arrow going into a window. Select it, or choose the menu's row again.
-* **Where a link opens**: in the next pane, and from the last pane in the first. **Back** there returns to the link before. Without a split, the first link makes one: on the right, or below your page on a phone held upright.
-* **A terminal or Settings** in the next pane is passed over for the next page on screen. If there is none, a new tab takes its place there, and the terminal stays open among your tabs.
+* **Where a link opens**: in the next pane, and from the last pane in the first. Without a split, the first link makes one: on the right, or below your page on a phone held upright.
+* **Back** there returns to the link before. From the first link in a new tab it closes that tab: the pane made for it goes again, or shows what was there before.
+* **A terminal or Settings** in the next pane is passed over for the next page on screen. If there is none, a new tab takes its place there, and the terminal stays open among your tabs. The one you are using keeps its pane, and the link gets a new one.
 * **A private page's links** open beside it in a private tab, and an ordinary page's in an ordinary one. If the pane beside shows the other kind, a new tab takes its place there and the old one stays open.
 * **It belongs to the tab.** It stays on when the tab goes to another page, another pane or another workspace, and after a restart, until you turn it off.
-* **What works as always**: `Ctrl+click` and middle click, links to another place on the same page, links that download a file, forms, and buttons inside a link.
+* **A link that turns out to be a file** is saved as always. If a pane was made for it, that goes again.
+* **What works as always**: `Ctrl+click` and middle click, links to another place on the same page, links the page itself marks as a download, forms, and buttons inside a link.
 
 To open just one link this way, choose **Open link beside** in its [right-click menu](#3-right-click-menus). Nothing needs to be turned on for that.
 

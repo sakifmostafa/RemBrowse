@@ -254,6 +254,27 @@ class LinksBesideUiTest {
         picture("phone-menu")
     }
 
+    /** The system's own Back, which leaves RemBrowse where there is nothing to go back to. */
+    private fun back() = run { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE)
+    fun onAPhone_backOnTheLinksPage_closesItsPane_andStaysInRemBrowse() {
+        launch(feed.copy(opensLinksBeside = true))
+        click("https://one.example/")
+        run {
+            engine.sessions.getValue(browser.uiState.value.paneTabIds[1]).simulatePageLoad("https://one.example/", "One", canGoBack = false)
+            browser.focusPane(1)
+        }
+        back()
+        assertFalse(composeRule.activity.isFinishing)
+        node("browser_pane_0").assertIsDisplayed()
+        node("browser_pane_1").assertDoesNotExist()
+        assertEquals(listOf(feed.id), browser.uiState.value.tabs.map { it.id })
+        back()
+        assertTrue("On the list, which has nothing before it", composeRule.activity.isFinishing)
+    }
+
     @Test
     @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
     fun onAPhoneHeldSideways_itShowsOnTheRight() {

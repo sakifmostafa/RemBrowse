@@ -6,6 +6,7 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ClosedTab
+import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PageMenuAction
@@ -231,7 +232,8 @@ class LinksBesideViewModelTest {
 
         launch(">a! b!")
         viewModel.openNewTab(page("secret"), assignToPane = 1, isPrivate = true)
-        viewModel.toggleLinksBeside(paneIndex = 0)
+        viewModel.focusPane(0)
+        viewModel.toggleLinksBeside()
         click("one")
         assertLine(">a! b *secret one!", "And the other way round")
         assertFalse(session(idOf("one")).isPrivate)
@@ -365,33 +367,363 @@ class LinksBesideViewModelTest {
         assertEquals(listOf("a", "one"), panes())
     }
 
-    // --- a link that turns out to be a file ---
+    // --- a click that comes late, as the page was busy ---
 
-    /** In a new tab, where no page comes of it. */
-    private fun clickOnAFile() {
-        val before = state.tabs.map { it.id }
-        engine.holdLoadsOfNewSessions = true
-        click("file")
-        val made = state.tabs.single { it.id !in before }.id
-        viewModel.closeTabLeftBehindByDownload(session(made).simulateDownload(page("file"), "file.zip"))
+    @Test
+    fun aTerminalOrSettingsWithTheFocus_keepsItsPane_andTheLinkGetsOneOfItsOwn() {
+        for (inUse in listOf("terminal", "settings")) {
+            launch(">a! $inUse! c")
+            viewModel.toggleLinksBeside()
+            viewModel.focusPane(1)
+            val address = state.addressBarInput
+            click("one")
+            assertEquals(listOf("a", "one", inUse), panes())
+            assertEquals("It keeps the focus, and what the address bar says", listOf(inUse, address), listOf(state.activeTabId, state.addressBarInput))
+            click("two")
+            assertEquals("The next one goes there", listOf("a", "two", inUse), panes())
+            assertEquals(inUse, state.activeTabId)
+            assertLine(">a! $inUse! c two!")
+        }
     }
 
     @Test
-    fun thePaneMadeForAFile_goesAgain() {
-        launch(">a! b c")
+    fun ofTwoOfRemBrowsesOwnPages_theOneInUseStays() {
+        for ((inUse, other) in listOf("terminal" to "settings", "settings" to "terminal")) {
+            launch(">a! terminal! settings!")
+            viewModel.toggleLinksBeside()
+            viewModel.selectTab(inUse)
+            click("one")
+            assertTrue("$inUse in ${panes()}", inUse in panes() && other !in panes() && panes().size == 3)
+            assertEquals(inUse, state.activeTabId)
+        }
+    }
+
+    @Test
+    fun aPageOfTheOtherKindWithTheFocus_staysToo() {
+        launch(">a! b!")
+        val secret = viewModel.openNewTab(page("secret"), assignToPane = 1, isPrivate = true)
+        viewModel.toggleLinksBeside(paneIndex = 0)
+        click("one")
+        assertEquals("What is typed in a private tab goes on there", listOf("a", "one", "secret"), panes())
+        assertEquals(secret, state.activeTabId)
+        assertFalse(session(idOf("one")).isPrivate)
+    }
+
+    // --- Back in a tab made for a link ---
+
+    /** The page of the link [name] has come, the first of its tab. */
+    private fun arrived(name: String) = session(idOf(name)).simulatePageLoad(page(name), name, canGoBack = false)
+
+    /** Back in the tab of [name], as the system gives it. */
+    private fun back(name: String) {
+        viewModel.focusPane(state.paneIndexOf(idOf(name)))
+        assertTrue("Back has something to do, so it doesn't leave RemBrowse", state.canNavigateBack(state.activeTab))
+        viewModel.goBack(pageFirst = true)
+    }
+
+    @Test
+    fun backOnItsFirstPage_closesIt_andThePaneMadeForItGoes() {
+        launch(">a! b")
         viewModel.toggleLinksBeside()
-        clickOnAFile()
-        assertLine(">a! b c", "And no other tab comes up in it")
+        click("one")
+        back("one")
+        assertLine(">a! b", "Before its page came")
+        click("one")
+        arrived("one")
+        back("one")
+        assertLine(">a! b", "And after")
+        assertEquals("The page with the link is in front", listOf("a", page("a")), listOf(state.activeTabId, state.addressBarInput))
+        assertEquals("Its list isn't loaded again", listOf(page("a")), session("a").loadedUrls)
+        assertEquals("Closed by the user, so it can be had back", listOf(page("one")), closed.saved.map { it.url }.distinct())
+    }
+
+    @Test
+    fun backGoesThroughItsPagesFirst() {
+        launch(">a!")
+        viewModel.toggleLinksBeside()
+        click("one")
+        arrived("one")
+        click("two")
+        session(idOf("two")).simulatePageLoad(page("two"), "two", canGoBack = true)
+        back("two")
+        assertEquals(1, session(idOf("two")).goBackCount)
+        assertEquals(listOf("a", "two"), panes())
+        session(idOf("two")).simulateHistoryMove(page("one"), canGoBack = false, canGoForward = true)
+        back("one")
+        assertLine(">a!")
+    }
+
+    @Test
+    fun back_givesThePaneToTheTabThatWasThere() {
+        launch(">a! terminal! c")
+        viewModel.toggleLinksBeside()
+        click("one")
+        assertEquals(listOf("a", "one"), panes())
+        back("one")
+        assertLine(">a! terminal! c")
+        assertEquals("The focus is on the list, not in the terminal", "a", state.activeTabId)
+
+        launch(">a! b!")
+        viewModel.openNewTab(page("secret"), assignToPane = 0, isPrivate = true)
+        viewModel.toggleLinksBeside()
+        click("one", from = idOf("secret"))
+        assertEquals(listOf("secret", "one"), panes())
+        back("one")
+        assertLine(">a b! *secret!")
+        assertEquals(idOf("secret"), state.activeTabId)
+    }
+
+    @Test
+    fun aListOutOfSight_comesBackInThatPane() {
+        launch(">a! b")
+        viewModel.toggleLinksBeside()
+        click("one")
+        viewModel.selectTab("b")
+        assertEquals(listOf("b", "one"), panes())
+        back("one")
+        assertLine(">a! b!")
         assertEquals("a", state.activeTabId)
     }
 
     @Test
-    fun whereATabTookAnothersPane_theOtherIsBackAfterAFile() {
+    fun aWindowThatItsPageOpens_takesItsPaneOnlyForAWhile() {
+        launch(">a! b")
+        viewModel.toggleLinksBeside()
+        click("one")
+        arrived("one")
+        viewModel.focusPane(1)
+        session(idOf("one")).simulateNewTab(page("popup"))
+        session(idOf("popup")).simulateNewTab(page("another"))
+        assertEquals(listOf("a", "another"), panes())
+        session(idOf("another")).simulateCloseRequest()
+        back("popup")
+        assertEquals(listOf("a", "one"), panes())
+        back("one")
+        assertLine(">a! b", "The pane is still that of the link")
+    }
+
+    /** The pane is the user's from then on, whatever comes into it. */
+    @Test
+    fun aPaneTheUserHasPutAnotherTabInSince_stays() {
+        for (line in listOf(">a! b", ">a! terminal! b")) {
+            launch(line)
+            viewModel.toggleLinksBeside()
+            click("one")
+            viewModel.assignTabToPane(1, "b")
+            assertEquals(listOf("a", "b"), panes())
+            viewModel.assignTabToPane(1, idOf("one"))
+            back("one")
+            assertEquals(line, listOf("a", "b"), panes())
+            assertEquals("a", state.activeTabId)
+        }
+    }
+
+    @Test
+    fun withTheListClosed_backHasNothingToReturnTo_andItsPageStillClosesWithItsPane() {
+        launch(">a! b")
+        viewModel.toggleLinksBeside()
+        click("one")
+        arrived("one")
+        viewModel.closeTab("a")
+        assertFalse(state.canNavigateBack(tab(idOf("one"))))
+        session(idOf("one")).simulateCloseRequest()
+        assertLine(">b!")
+    }
+
+    @Test
+    fun homeMakesItAnOrdinaryTab() {
+        launch(">a! terminal!")
+        viewModel.toggleLinksBeside()
+        click("one")
+        val made = idOf("one")
+        arrived("one")
+        viewModel.goHome(paneIndex = 1)
+        session(made).simulateHistoryMove(BrowserTab.NEW_TAB_URL, canGoBack = false, canGoForward = false)
+        assertFalse(state.canNavigateBack(tab(made)))
+        assertEquals(listOf("a", "new"), panes())
+    }
+
+    @Test
+    fun aPageThatClosesItself_givesThePaneBackToo_alsoInAWorkspaceBehind() {
+        launch(">a! terminal! c | x!")
+        viewModel.toggleLinksBeside()
+        click("one")
+        val made = idOf("one")
+        arrived("one")
+        viewModel.goToWorkspace("2")
+        session(made).simulateCloseRequest()
+        assertLine("a! terminal! c | >x!")
+        assertEquals("x", state.activeTabId)
+        assertEquals("Nothing the user closed", emptyList<ClosedTab>(), closed.saved)
+    }
+
+    // --- a link that turns out to be a file ---
+
+    /** A click on a link to the file [name], which gets a new tab where no page comes of it. */
+    private fun clickOnAFile(name: String = "file"): DownloadRequest {
+        val before = state.tabs.map { it.id }
+        engine.holdLoadsOfNewSessions = true
+        click(name)
+        return fileComes(state.tabs.single { it.id !in before }.id, name)
+    }
+
+    private fun fileComes(tabId: String, name: String) = session(tabId).simulateDownload(page(name), "$name.zip")
+
+    /** The file is saved, couldn't be, or wasn't wanted. */
+    private fun settled(file: DownloadRequest) = viewModel.closeTabLeftBehindByDownload(file)
+
+    @Test
+    fun thePaneMadeForAFile_goesAtOnce_andItsTabOnceTheFileIsSaved() {
+        launch(">a! b c")
+        viewModel.toggleLinksBeside()
+        val file = clickOnAFile()
+        assertLine(">a! b c file", "And no other tab comes up in it")
+        assertEquals("a", state.activeTabId)
+        assertFalse("What is being saved goes on", session(file.tabId!!).isClosed)
+        settled(file)
+        assertLine(">a! b c")
+        assertEquals("Nothing the user closed", emptyList<ClosedTab>(), closed.saved)
+    }
+
+    @Test
+    fun whereATabTookAnothersPane_theOtherIsBackAtOnceAfterAFile() {
         launch(">a! terminal! c")
         viewModel.toggleLinksBeside()
-        clickOnAFile()
+        val file = clickOnAFile()
         assertEquals(listOf("a", "terminal"), panes())
+        settled(file)
         assertLine(">a! terminal! c")
+    }
+
+    @Test
+    fun oneFileAfterAnother_eachHasATabOfItsOwn() {
+        for (line in listOf(">a!", ">a! terminal!")) {
+            launch(line)
+            viewModel.toggleLinksBeside()
+            val (first, second) = clickOnAFile("first") to clickOnAFile("second")
+            assertLine("$line first second")
+            val saving = session(second.tabId!!)
+            settled(first)
+            assertLine("$line second", "The other one is still being saved")
+            assertFalse(saving.isClosed)
+            settled(second)
+            assertLine(line)
+        }
+    }
+
+    @Test
+    fun aPageClickedWhileAFileIsSaved_staysWhenThatIsDone() {
+        launch(">a!")
+        viewModel.toggleLinksBeside()
+        val file = clickOnAFile()
+        click("one")
+        assertEquals(listOf("a", "one"), panes())
+        settled(file)
+        assertLine(">a! one!", "Though nothing of it has shown yet")
+    }
+
+    @Test
+    fun aTabWithAFile_calledUpAgainAndSentElsewhere_stays() {
+        fun calledUp(): DownloadRequest {
+            launch(">a!")
+            viewModel.toggleLinksBeside()
+            return clickOnAFile().also { viewModel.dropTabOnPane(it.tabId!!, targetPaneIndex = 0, DropZone.RIGHT) }
+        }
+        var file = calledUp()
+        click("one")
+        assertEquals("It is the pane beside now", listOf("a", "one"), panes())
+        settled(file)
+        assertEquals("The page on its way isn't lost", listOf("a", "one"), panes())
+
+        file = calledUp()
+        viewModel.navigatePane(1, page("typed"))
+        settled(file)
+        assertEquals(listOf("a", "typed"), panes())
+
+        file = calledUp()
+        click("another")
+        val another = fileComes(file.tabId!!, "another")
+        listOf(another, file).forEach {
+            settled(it)
+            assertEquals("The user has put it there and used it", listOf("a", "another"), panes())
+        }
+    }
+
+    /** As after reloading it: the same file is asked for once more. */
+    @Test
+    fun aTabWithTwoFiles_closesOnceBothAreSaved_whicheverIsFirst() {
+        for (order in listOf(listOf(0, 1), listOf(1, 0))) {
+            launch(">a!")
+            viewModel.toggleLinksBeside()
+            val first = clickOnAFile()
+            val files = listOf(first, fileComes(first.tabId!!, "file"))
+            settled(files[order[0]])
+            assertLine(">a! file", "$order: the other is still being saved")
+            settled(files[order[1]])
+            assertLine(">a!")
+        }
+    }
+
+    @Test
+    fun aFileThatComesLate_putsThePanesBackWhereverTheyAre() {
+        fun afterTheClick(line: String, change: (String) -> Unit): DownloadRequest {
+            launch(line)
+            viewModel.toggleLinksBeside()
+            engine.holdLoadsOfNewSessions = true
+            click("file")
+            val made = idOf("file")
+            change(made)
+            return fileComes(made, "file")
+        }
+        var file = afterTheClick(">a! terminal! | x!") { viewModel.goToWorkspace("2") }
+        assertLine("a! terminal! file | >x!", "In a workspace left meanwhile")
+        assertEquals("x", state.activeTabId)
+        settled(file)
+        assertLine("a! terminal! | >x!")
+
+        file = afterTheClick(">a! b") { viewModel.closeTab("a") }
+        assertLine(">b! file", "With the list closed")
+        settled(file)
+        assertLine(">b!")
+
+        file = afterTheClick(">a! b") { viewModel.maximizePane(1) }
+        assertLine(">a! b file", "Shown alone: the list is what there was to see")
+        settled(file)
+        assertLine(">a! b")
+
+        file = afterTheClick(">a! b") { viewModel.focusPane(1) }
+        assertLine(">a! b file")
+        assertEquals("The focus was in its empty pane", "a", state.activeTabId)
+        settled(file)
+
+        file = afterTheClick(">a! b") {
+            viewModel.splitCurrentTab()
+            viewModel.dropTabOnPane("b", targetPaneIndex = 1, DropZone.RIGHT)
+        }
+        assertEquals("Another pane made since stays, with its focus", listOf("a", "b"), panes())
+        assertEquals("b", state.activeTabId)
+        settled(file)
+        assertLine(">a! b!")
+    }
+
+    @Test
+    fun aFile_leavesWhatIsBeingTyped() {
+        for (pane in 0..1) {
+            launch(">a! terminal!")
+            viewModel.toggleLinksBeside()
+            engine.holdLoadsOfNewSessions = true
+            click("file")
+            viewModel.focusPane(pane)
+            viewModel.onAddressBarFocusChange(true)
+            viewModel.onAddressBarChange("half typ")
+            val file = fileComes(idOf("file"), "file")
+            assertEquals(listOf("a", "terminal"), panes())
+            assertEquals("a", state.activeTabId)
+            assertFalse("From pane $pane it goes on for the page in front", state.isAddressForTabBefore)
+            settled(file)
+            assertFalse(state.isAddressForTabBefore)
+            assertEquals("half typ", state.addressBarInput)
+        }
     }
 
     @Test
@@ -399,9 +731,12 @@ class LinksBesideViewModelTest {
         launch(">a!")
         viewModel.toggleLinksBeside()
         click("one")
-        val made = state.paneTabIds[1]
-        viewModel.closeTabLeftBehindByDownload(session(made).simulateDownload(page("file"), "file.zip"))
-        assertEquals(listOf("a", "one"), panes())
+        arrived("one")
+        click("file")
+        val file = fileComes(state.paneTabIds[1], "file")
+        assertEquals("The tab beside is in use", 2, state.paneCount)
+        settled(file)
+        assertEquals(2, state.paneCount)
     }
 
     // --- from the menu of a link ---
@@ -427,6 +762,8 @@ class LinksBesideViewModelTest {
         assertEquals(listOf("a", "one"), panes())
         openFromMenu("a", "two")
         assertEquals("One pane for all of them", listOf("a", "two"), panes())
+        back("two")
+        assertLine(">a! b", "Back is as after a click")
     }
 
     @Test

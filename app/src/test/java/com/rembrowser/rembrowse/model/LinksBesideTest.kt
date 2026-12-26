@@ -2,6 +2,8 @@ package com.rembrowser.rembrowse.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** Which pane is the one beside. See [asLine] for how a state is written here. */
@@ -21,7 +23,10 @@ class LinksBesideTest {
         )
     }
 
-    private fun besideOf(tabId: String, line: String) = state(line).besidePlaceOf(tabId)
+    /** With the focus on the tab [focusOn], or on that of the first pane. */
+    private fun besideOf(tabId: String, line: String, focusOn: String? = null) = state(line).let {
+        it.copy(activePaneIndex = it.paneTabIds.indexOf(focusOn).coerceAtLeast(0)).besidePlaceOf(tabId)
+    }
 
     @Test
     fun itIsTheNextPane_goingRoundAtTheEnd() {
@@ -53,6 +58,51 @@ class LinksBesideTest {
     fun withNothingElseBeside_aNewTabTakesThePlaceOfTheNext() {
         assertEquals(BesidePlace.InsteadOf("terminal"), besideOf("a", ">a! terminal!"))
         assertEquals(BesidePlace.InsteadOf("settings"), besideOf("a", ">terminal! a! settings!"))
+    }
+
+    /** What is typed goes on in it: the click came late. */
+    @Test
+    fun theTabWithTheFocus_isNeverReplaced() {
+        for (inUse in listOf("terminal", "settings", "*b")) {
+            val id = inUse.removePrefix("*")
+            assertEquals("$inUse gets a new pane beside it", BesidePlace.NewPane, besideOf("a", ">a! $inUse!", focusOn = id))
+            assertEquals("Without the focus it is replaced", BesidePlace.InsteadOf(id), besideOf("a", ">a! $inUse!", focusOn = "a"))
+        }
+        assertEquals("The next one is, however full it is", BesidePlace.InsteadOf("terminal"), besideOf("a", ">a! terminal! settings! *b!", focusOn = "b"))
+        assertEquals(BesidePlace.InsteadOf("terminal"), besideOf("a", ">a! terminal! settings!", focusOn = "settings"))
+        assertEquals("An ordinary one, from a private page", BesidePlace.NewPane, besideOf("a", ">*a! b!", focusOn = "b"))
+        assertEquals("A page the link can go to is where it goes", BesidePlace.InTab("c"), besideOf("a", ">a! terminal! c!", focusOn = "terminal"))
+        assertEquals("Past one of the other kind too", BesidePlace.InTab("c"), besideOf("a", ">a! *b! c!", focusOn = "b"))
+        assertEquals("That one goes to the link also with the focus", BesidePlace.InTab("b"), besideOf("a", ">a! b!", focusOn = "b"))
+    }
+
+    /** Four panes are the most there can be, so nothing may ask for a fifth. */
+    @Test
+    fun aNewPane_isOnlyAskedForWhereThereIsRoom() {
+        val kinds = listOf("terminal", "settings", "b", "*b")
+        fun lines(count: Int): List<List<String>> =
+            if (count == 0) listOf(emptyList()) else lines(count - 1).flatMap { line -> kinds.map { line + it } }
+        for (count in 0..3) for (others in lines(count)) for (own in listOf("a", "*a")) for (focus in 0..count) {
+            val tabs = listOf(own) + others
+            val written = workspacesFrom(tabs.indices.joinToString(" ", ">") { (if ('*' in tabs[it]) "*" else "") + "t$it!" })
+            val state = written.copy(
+                activePaneIndex = focus,
+                tabs = written.tabs.mapIndexed { index, tab ->
+                    when (tabs[index]) {
+                        "terminal" -> tab.copy(url = TerminalUrls.BASE)
+                        "settings" -> tab.copy(url = SettingsSection.TABS.url)
+                        else -> tab.copy(url = "https://${tab.id}.example/")
+                    }
+                }
+            )
+            val where = "$tabs with the focus on $focus"
+            when (val place = state.besidePlaceOf("t0")) {
+                BesidePlace.NewPane -> assertTrue(where, count <= 1)
+                is BesidePlace.InTab -> assertTrue(where, state.tabs.first { it.id == place.tabId }.run { !isInternalPage && isPrivate == ('*' in own) })
+                is BesidePlace.InsteadOf -> assertTrue(where, place.tabId != state.activeTabId && place.tabId != "t0")
+                null -> fail(where)
+            }
+        }
     }
 
     @Test
