@@ -73,10 +73,16 @@ internal fun sentOf(json: JSONObject): SentPage? {
     return SentPage(json.optString("id"), json.optString("to"), page, json.optLong("at")).takeIf { it.id.isNotEmpty() }
 }
 
-/** A device's documents on the server, by name: `<device id>-device` and `<device id>-bookmarks`. */
+/**
+ * A device's documents on the server, by name: `<device id>-device`, `<device id>-bookmarks`, and
+ * one for each [SyncedKind] that is on.
+ */
 internal object SyncDocs {
     const val DEVICE = "device"
     const val BOOKMARKS = "bookmarks"
+    const val READING_LIST = "readinglist"
+    const val HISTORY = "history"
+    const val PASSWORDS = "passwords"
     fun name(deviceId: String, kind: String) = "$deviceId-$kind"
     fun deviceOf(docId: String) = docId.substringBefore('-')
     fun kindOf(docId: String) = docId.substringAfter('-')

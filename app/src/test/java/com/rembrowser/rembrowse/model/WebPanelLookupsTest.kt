@@ -31,6 +31,8 @@ class WebPanelLookupsTest {
         "model/WebPanels.kt" to setOf("page", "withPage"),
         // Whether the tab the user came from is still there
         "viewmodel/WebPanelCommands.kt" to setOf("addPageOf", "with"),
+        // Whether the settings are on screen, which no panel shows
+        "viewmodel/SyncViewModel.kt" to setOf("showsSyncSettings"),
         "viewmodel/BrowserViewModel.kt" to setOf(
             // Opening, closing and choosing tabs, and what shows in the panes
             "restoreInitialState", "applyLayout", "sendPane", "selectTab", "selectAdjacentTab", "closeTab", "closeOtherTabs",

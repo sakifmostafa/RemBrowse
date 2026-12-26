@@ -1,12 +1,16 @@
 package com.rembrowser.rembrowse.viewmodel
 
+import android.os.SystemClock
 import android.util.Log
 import com.rembrowser.rembrowse.data.SecretStore
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.BookmarkRecords
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.DeviceDocument
+import com.rembrowser.rembrowse.sync.KindsPlace
 import com.rembrowser.rembrowse.sync.PairingCode
+import com.rembrowser.rembrowse.sync.SentDocuments
 import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncAddress
 import com.rembrowser.rembrowse.sync.SyncConfig
@@ -16,8 +20,11 @@ import com.rembrowser.rembrowse.sync.SyncException
 import com.rembrowser.rembrowse.sync.SyncKeys
 import com.rembrowser.rembrowse.sync.SyncMemory
 import com.rembrowser.rembrowse.sync.SyncRoom
+import com.rembrowser.rembrowse.sync.SyncRound
 import com.rembrowser.rembrowse.sync.SyncServer
 import com.rembrowser.rembrowse.sync.SyncStore
+import com.rembrowser.rembrowse.sync.SyncedKind
+import com.rembrowser.rembrowse.sync.SyncedKinds
 import com.rembrowser.rembrowse.sync.SyncedPage
 import com.rembrowser.rembrowse.sync.asSyncedPages
 import com.rembrowser.rembrowse.sync.syncedPage
@@ -26,6 +33,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val TAG = "Sync"
@@ -57,16 +67,36 @@ data class SyncUiState(
     val deviceName: String = "",
     val syncBookmarks: Boolean = true,
     val shareTabs: Boolean = true,
+    /** The names of the [SyncedKind]s that are on, and what keeps some of them from being synced. */
+    val kinds: Set<String> = emptySet(),
+    val problems: Map<String, String> = emptyMap(),
     val devices: List<SyncedDevice> = emptyList(),
     val lastSyncedMillis: Long? = null,
     /** Something the user asked for is being done: turning sync on, making a code. */
     val isBusy: Boolean = false,
     /** What went wrong with that, or with syncing. */
     val error: String? = null,
-    /** The code to type on a new device, while it can be used. */
-    val pairingCode: String? = null
+    /** The code to type on a new device, while it can be used and seen. */
+    val pairingCode: String? = null,
+    /** There is a code that can be used, but it takes the screen lock to see it. */
+    val isCodeHidden: Boolean = false,
+    /** The user wanted something that needs a screen lock, and this device has none. */
+    val needsScreenLock: Boolean = false,
+    val question: SyncQuestion? = null
 ) {
     val isOn: Boolean get() = address != null
+}
+
+/**
+ * What the user is asked before a device's documents are deleted. Of [kinds] this device doesn't
+ * have all that they say: they may be the only copy, as of what was on a phone that broke.
+ */
+sealed interface SyncQuestion {
+    val kinds: Set<String>
+
+    /** With [isUnsure] there may be more: the server couldn't be asked what it has. */
+    data class TurnOff(override val kinds: Set<String>, val isUnsure: Boolean = false) : SyncQuestion
+    data class Remove(val device: SyncedDevice, override val kinds: Set<String>) : SyncQuestion
 }
 
 /** A few words on a page sent or arrived. [tabId] is the tab a page that arrived was opened in. */
@@ -103,7 +133,14 @@ class SyncViewModel(
     private val defaultDeviceName: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = SyncCrypto::newId,
-    private val worker: CoroutineDispatcher = Dispatchers.IO
+    private val worker: CoroutineDispatcher = Dispatchers.IO,
+    /** What else can be kept the same, each when the user turns it on. */
+    private val kinds: List<SyncedKind> = emptyList(),
+    /** What a [SyncedKind.isSecret] asks for. */
+    private val lock: ScreenLock? = null,
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    /** Whether the connection is a metered one, as mobile data is. */
+    isMetered: () -> Boolean = { false }
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -113,7 +150,12 @@ class SyncViewModel(
     private var noticeSerial = 0L
 
     /** While sync is on: where and as whom. */
-    private class Session(val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys)
+    private class Session(
+        val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys,
+        val documents: SentDocuments = SentDocuments(server, room.name)
+    ) {
+        val place = KindsPlace(server, room, config.deviceId, documents)
+    }
 
     private var session: Session? = null
     private var memory = SyncMemory()
@@ -132,6 +174,8 @@ class SyncViewModel(
     private val sentTexts = mutableMapOf<String, String>()
     private val sending = Mutex()
     private val changed = Channel<Unit>(Channel.CONFLATED)
+    private val kindDocs = SyncedKinds(kinds, clock, worker, isMetered, ::sendIn)
+    private val secretKinds = kinds.filter { it.isSecret }.mapTo(HashSet()) { it.name }
 
     /** This device's document without its tabs as last sent, and when tabs last were. */
     private var sentWithoutTabs: String? = null
@@ -141,15 +185,36 @@ class SyncViewModel(
 
     /** A newer window has taken over: this one syncs and saves no more. */
     private var isOver = false
+
+    /** Of what syncs, so that nothing under way changes what the newer window has loaded. */
+    private val untilOver = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+
+    /** A code the server has for a new device. With [isLocked] it took the screen lock to see it. */
+    private class Offer(val code: String, val isLocked: Boolean, val madeAt: Long, val withdraw: suspend () -> Unit)
+
+    private var offer: Offer? = null
     private var pairingJob: Job? = null
-    private var withdrawPairing: (suspend () -> Unit)? = null
+
+    /**
+     * When the screen lock was opened to see a code. Null again as soon as the window or the page
+     * with the code is gone, as somebody else may be the one who comes back to it.
+     */
+    private var unlockedAt: Long? = null
+
+    /** In the window is only a video, and the user is in another app. */
+    private var isWindowSmall = false
 
     private val loading: Job = scope.launch {
-        val config = withContext(worker) { store.loadConfig() } ?: return@launch
+        val config = withContext(worker) { store.loadConfig() }
+        if (config == null) {
+            if (!isOver) kindDocs.turnTo(emptyMap(), room = null)
+            return@launch
+        }
         val loaded = withContext(worker) { store.loadMemory() to secrets.get(SECRET)?.let(SyncKeys::decode) }
         if (session != null || isOver) return@launch
         // Not kept up while bookmarks aren't synced
         memory = if (config.syncBookmarks) loaded.first else loaded.first.copy(records = null)
+        kindDocs.sentAt = memory.sentAt
         // Without any bookmarks though the records have some, the browser's saved state was lost:
         // they weren't deleted, and are put back
         memory.records?.takeIf { it.hasBookmarks && here().bookmarks.isEmpty() }?.let { records ->
@@ -159,9 +224,15 @@ class SyncViewModel(
         show(config)
         val keys = loaded.second
         if (keys == null) {
-            _uiState.update { it.copy(error = "This device's sync key couldn't be read. Turn sync off, then add the device again.") }
+            // Nothing is synced. Settings would say that what is deleted goes from the other devices too, and
+            // that passwords that are lost come back
+            kindDocs.turnTo(emptyMap(), room = null)
+            _uiState.update {
+                it.copy(kinds = emptySet(), error = "This device's sync key couldn't be read. Turn sync off, then add the device again.")
+            }
         } else {
             session = sessionOf(config, keys)
+            kindDocs.turnTo(config.rounds, session?.room)
             noteBookmarks()
             runWhileShown()
         }
@@ -177,19 +248,25 @@ class SyncViewModel(
         scope.launch {
             browser.uiState.map { it.tabs.asSyncedPages() }.distinctUntilChanged().collect { changed.trySend(Unit) }
         }
+        for (kind in kinds) scope.launch { kind.changes.collect { changed.trySend(Unit) } }
+        scope.launch {
+            browser.uiState.map { it.showsSyncSettings() }.distinctUntilChanged().collect { if (!it) hideCode() }
+        }
     }
 
     fun setWindowShown(shown: Boolean) {
         if (isShown == shown) return
         isShown = shown
         if (shown) {
+            backToCode()
             runWhileShown()
         } else {
+            hideCode()
             running?.cancel()
             running = null
             // The last changes, while Android still lets the app run
             val current = session ?: return
-            scope.launch { trying { send(current) } }
+            untilOver.launch { trying { send(current) } }
         }
     }
 
@@ -202,13 +279,14 @@ class SyncViewModel(
         session = null
         running?.cancel()
         running = null
+        untilOver.cancel()
         store.flush()
     }
 
     private fun runWhileShown() {
         val current = session ?: return
         if (!isShown || running?.isActive == true) return
-        running = scope.launch {
+        running = untilOver.launch {
             launch { receiveForGood(current) }
             launch {
                 for (change in changed) {
@@ -243,23 +321,36 @@ class SyncViewModel(
     /** Runs [work] and shows how it went. Returns whether it did. */
     private suspend fun trying(work: suspend () -> Unit): Boolean = try {
         work()
-        _uiState.update { it.copy(lastSyncedMillis = clock(), error = if (it.isBusy) it.error else null) }
+        _uiState.update { it.copy(lastSyncedMillis = clock(), error = if (it.isBusy) it.error else null, problems = kindDocs.problems) }
         true
     } catch (e: SyncException) {
-        _uiState.update { if (it.isOn) it.copy(error = e.message) else it }
+        _uiState.update { if (it.isOn) it.copy(error = e.message, problems = kindDocs.problems) else it }
         false
+    }
+
+    /** Has all that the server has by now brought together with what is here. Throws if it can't be asked. */
+    private suspend fun hearNews(current: Session) {
+        // The answer to a request that is waiting could come after this one's, and be older
+        running?.cancel()
+        running = null
+        try {
+            receive(current, waitSeconds = 0)
+        } finally {
+            runWhileShown()
+        }
     }
 
     private class News(val devices: Map<String, DeviceDocument>, val bookmarks: Map<String, BookmarkRecords>)
 
     private suspend fun receive(current: Session, waitSeconds: Int) {
-        val changes = current.server.changes(current.room.name, since, serverDocs.size, waitSeconds)
+        val from = since
+        val changes = current.server.changes(current.room.name, from, serverDocs.size, waitSeconds)
         val own = current.config.deviceId
         val news = withContext(worker) {
             val devices = mutableMapOf<String, DeviceDocument>()
             val bookmarks = mutableMapOf<String, BookmarkRecords>()
             for ((id, sealed) in changes.docs) {
-                if (SyncDocs.deviceOf(id) == own) continue
+                if (SyncDocs.deviceOf(id) == own || SyncDocs.kindOf(id) !in OPENED_HERE) continue
                 // Not the server's own making, or it wouldn't open
                 val json = current.room.open(id, sealed)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (json == null || json.optInt("v") > DeviceDocument.VERSION) {
@@ -283,10 +374,13 @@ class SyncViewModel(
         bookmarkDocs.keys.retainAll(changes.ids)
         // Gone from the server (set up anew, say): they are sent again
         sentTexts.keys.retainAll(changes.ids)
+        current.documents.take(changes)
+        kindDocs.take(changes, isAll = from == 0L, own)
         if (current.config.syncBookmarks) bringTogether()
         forgetFetchedPages()
         openSentPages(own)
         showDevices()
+        kindDocs.bringTogether(current.place)
     }
 
     private fun here() = browser.uiState.value.let { BookmarkShelfContent(it.bookmarks, it.bookmarkFolders) }
@@ -384,7 +478,9 @@ class SyncViewModel(
             sentTexts -= bookmarksDoc
             serverDocs -= bookmarksDoc
         }
+        var refused: SyncException? = null
         for ((id, text) in texts) {
+            if (current.documents.isReplaced(id)) sentTexts -= id
             // Compared without the time, which alone is no news
             if (sentTexts[id] == text) continue
             val withoutTabs = if (id == bookmarksDoc) null else device.copy(tabs = emptyList()).toJson().toString()
@@ -397,7 +493,14 @@ class SyncViewModel(
             }
             // Until it is known to have arrived, what the server has is not known
             sentTexts -= id
-            current.server.put(current.room.name, id, sealed)
+            try {
+                current.documents.put(id, sealed)
+            } catch (e: SyncException) {
+                if (e.isTransient) throw e
+                // What the server has against this one keeps none of the others here
+                refused = e
+                continue
+            }
             if (session === current) {
                 sentTexts[id] = text
                 serverDocs += id
@@ -407,6 +510,13 @@ class SyncViewModel(
                 }
             }
         }
+        if (session !== current) return@withLock
+        try {
+            kindDocs.send(current.place, serverDocs, isShown)
+        } finally {
+            if (session === current && kindDocs.sentAt != memory.sentAt) remember(memory.copy(sentAt = kindDocs.sentAt))
+        }
+        refused?.let { throw it }
     }
 
     /**
@@ -416,13 +526,13 @@ class SyncViewModel(
     private fun waitWithTabs(): Boolean {
         val left = tabsSentAt + TABS_GAP_MS - clock()
         if (!isShown || left !in 1..TABS_GAP_MS) return false
-        if (tabsLater?.isActive != true) {
-            tabsLater = scope.launch {
-                delay(left)
-                changed.trySend(Unit)
-            }
-        }
+        if (tabsLater?.isActive != true) tabsLater = sendIn(left)
         return true
+    }
+
+    private fun sendIn(millis: Long): Job = untilOver.launch {
+        delay(millis)
+        changed.trySend(Unit)
     }
 
     private fun remember(new: SyncMemory) {
@@ -450,7 +560,9 @@ class SyncViewModel(
             address = config.address,
             deviceName = config.deviceName,
             syncBookmarks = config.syncBookmarks,
-            shareTabs = config.shareTabs
+            shareTabs = config.shareTabs,
+            kinds = config.rounds.keys,
+            problems = kindDocs.problems
         )
     }
 
@@ -471,7 +583,8 @@ class SyncViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Sync failed", e)
+                // Its text may quote the server's address, or what was in a code
+                Log.w(TAG, "Sync failed: ${e.javaClass.name}")
                 _uiState.update { it.copy(isBusy = false, error = "That didn't work on this device.") }
             }
         }
@@ -531,12 +644,71 @@ class SyncViewModel(
         since = 0
         serverDocs.clear()
         sentWithoutTabs = null
+        kindDocs.turnTo(emptyMap(), room = null)
     }
 
-    /** Turns sync off here and takes this device's documents off the server. Its bookmarks stay. */
+    /**
+     * The documents a device may have on the server, in the order they are to be deleted: it is
+     * listed on the others, to be removed there, until all the rest is gone.
+     */
+    private fun docsOf(deviceId: String): Collection<String> {
+        val kinds = listOf(SyncDocs.BOOKMARKS) + kinds.map { it.name } + SyncDocs.DEVICE
+        // And those of a later version
+        val others = serverDocs.filter { SyncDocs.deviceOf(it) == deviceId && SyncDocs.kindOf(it) !in kinds }
+        return others + kinds.map { SyncDocs.name(deviceId, it) }
+    }
+
+    private suspend fun deleteAll(docs: Collection<String>, from: Session) =
+        docs.forEach { from.server.delete(from.room.name, it) }
+
+    /** Asks whether to turn sync off. */
+    fun askToTurnOff() = doing {
+        val current = session
+        // Right after a start it isn't known yet what the server has of this device
+        val isUnsure = current != null && since == 0L && !canHearNews(current)
+        val lost = current?.let {
+            val own = it.config.deviceId
+            val mayBeThere = if (isUnsure) it.config.rounds.keys.map { kind -> SyncDocs.name(own, kind) } else emptyList()
+            kindDocs.notAllHere(own, isOwn = true, serverDocs + mayBeThere)
+        }
+        _uiState.update { if (it.isOn) it.copy(question = SyncQuestion.TurnOff(lost.orEmpty(), isUnsure)) else it }
+    }
+
+    private suspend fun canHearNews(current: Session): Boolean = try {
+        withTimeoutOrNull(ASK_MS) { hearNews(current) } != null
+    } catch (_: SyncException) {
+        false
+    }
+
+    /** Removes a device that is no longer used, but asks first if this one doesn't have all that it synced. */
+    fun askToRemove(deviceId: String) = doing {
+        val current = session ?: return@doing
+        // What it sent last may not have been heard here yet
+        hearNews(current)
+        val device = _uiState.value.devices.firstOrNull { it.id == deviceId }
+        if (device == null || session !== current) return@doing
+        val bookmarks = SyncDocs.name(deviceId, SyncDocs.BOOKMARKS)
+        val hasBookmarks = current.config.syncBookmarks && memory.records != null && bookmarks in bookmarkDocs
+        val lost = kindDocs.notAllHere(deviceId, isOwn = false, serverDocs.toSet()) +
+            if (bookmarks in serverDocs && !hasBookmarks) setOf(SyncDocs.BOOKMARKS) else emptySet()
+        if (lost.isEmpty()) remove(deviceId, current)
+        else _uiState.update { it.copy(question = SyncQuestion.Remove(device, lost)) }
+    }
+
+    fun answer(isYes: Boolean) {
+        val question = _uiState.value.question ?: return
+        _uiState.update { it.copy(question = null) }
+        if (isYes) when (question) {
+            is SyncQuestion.TurnOff -> turnOff()
+            is SyncQuestion.Remove -> removeDevice(question.device.id)
+        }
+    }
+
+    /** Turns sync off here and takes this device's documents off the server. What it has stays. */
     fun turnOff() = doing {
         val old = session
         val config = old?.config
+        val docs = old?.let { docsOf(it.config.deviceId) }.orEmpty()
         closePairing()
         session = null
         startOver()
@@ -550,11 +722,7 @@ class SyncViewModel(
         if (old != null) {
             try {
                 // After a send under way, which would put them back
-                sending.withLock {
-                    for (kind in listOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)) {
-                        old.server.delete(old.room.name, SyncDocs.name(old.config.deviceId, kind))
-                    }
-                }
+                sending.withLock { deleteAll(docs, old) }
             } catch (_: SyncException) {
                 throw SyncException("Sync is off. The server couldn't be reached, so your other devices still list this one: remove it there.")
             }
@@ -562,11 +730,10 @@ class SyncViewModel(
     }
 
     /** Takes a device that is no longer used off the server. One that still syncs comes back. */
-    fun removeDevice(deviceId: String) = doing {
-        val current = session ?: return@doing
-        for (kind in listOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)) {
-            current.server.delete(current.room.name, SyncDocs.name(deviceId, kind))
-        }
+    fun removeDevice(deviceId: String) = doing { session?.let { remove(deviceId, it) } }
+
+    private suspend fun remove(deviceId: String, current: Session) {
+        deleteAll(docsOf(deviceId), current)
         deviceDocs.keys.removeAll { SyncDocs.deviceOf(it) == deviceId }
         showDevices()
     }
@@ -574,6 +741,39 @@ class SyncViewModel(
     fun setSyncBookmarks(on: Boolean) = change { it.copy(syncBookmarks = on) }
 
     fun setShareTabs(on: Boolean) = change { it.copy(shareTabs = on) }
+
+    /** Turns the [SyncedKind] of that [name] on or off on this device. */
+    fun setSynced(name: String, on: Boolean) {
+        if (!on || name !in secretKinds) return turn(name, on)
+        // Without one, whoever holds the device could do it
+        if (lock?.isSet != true) return _uiState.update { it.copy(needsScreenLock = true) }
+        unlocked("Sync your passwords") {
+            // It may have been shown while there was no screen lock, and whoever has it would get them now
+            closePairing()
+            turn(name, true)
+        }
+    }
+
+    /**
+     * Does [action] once the screen lock is open. Android's question names the server: whoever holds
+     * the device can turn sync off and join it to devices of their own without the lock, and the
+     * user should see where their passwords would go.
+     */
+    private fun unlocked(title: String, action: () -> Unit) {
+        val asked = session ?: return
+        lock?.ask(title, detail = "Sync server: ${asked.config.address.substringAfter("://")}") { isOpen ->
+            // Not for another room than the one that was named
+            if (isOpen && session?.room === asked.room) action()
+        }
+    }
+
+    private fun turn(name: String, on: Boolean) = change { config ->
+        when {
+            on == name in config.rounds -> config
+            on -> config.copy(rounds = config.rounds + (name to SyncRound(newId())))
+            else -> config.copy(rounds = config.rounds - name)
+        }
+    }
 
     private fun change(edit: (SyncConfig) -> SyncConfig) {
         val old = session ?: return
@@ -583,7 +783,8 @@ class SyncViewModel(
         running?.cancel()
         running = null
         sentWithoutTabs = null
-        session = Session(config, old.server, old.room, old.keys)
+        session = Session(config, old.server, old.room, old.keys, old.documents)
+        if (kindDocs.turnTo(config.rounds, old.room)) since = 0
         store.saveConfig(config)
         show(config)
         runWhileShown()
@@ -591,6 +792,8 @@ class SyncViewModel(
 
     fun syncNow() {
         if (session == null) return
+        // Nor is the user to wait for what is only sent so often
+        kindDocs.sentAt = emptyMap()
         running?.cancel()
         running = null
         runWhileShown()
@@ -608,23 +811,54 @@ class SyncViewModel(
             return
         }
         remember(memory.copy(sent = kept + SentPage(newId(), deviceId, page, now)))
-        scope.launch {
+        untilOver.launch {
             val works = trying { send(current) }
             if (works) say("Sent to ${device.name}")
             else say("Not sent yet. It goes to ${device.name} once the sync server answers.", isError = true)
         }
     }
 
-    /** Shows a code for a new device, for as long as the server keeps it. */
-    fun showPairingCode() = doing {
-        val current = session ?: return@doing
+    fun dismissScreenLockNote() = _uiState.update { it.copy(needsScreenLock = false) }
+
+    /**
+     * Shows a code for a new device, which gets all that is synced. So it takes the screen lock, and
+     * not only while there are passwords in it: whoever has this device in hand could remove the ones
+     * that sync them, add their own, and get the passwords as soon as one of those is back.
+     */
+    fun showPairingCode() {
+        if (lock?.isSet == true) return unlockedForCode { doing { offerPairing(isLocked = true) } }
+        doing {
+            val current = session ?: return@doing
+            // Any device's will do, and one may have turned them on just now
+            val docs = current.server.changes(current.room.name, since, serverDocs.size, 0).ids
+            val isSecret = secretKinds.any { it in current.config.rounds } || docs.any { SyncDocs.kindOf(it) in secretKinds }
+            if (isSecret) _uiState.update { it.copy(needsScreenLock = true) } else offerPairing(isLocked = false)
+        }
+    }
+
+    /** Shows the code that is hidden ([SyncUiState.isCodeHidden]). */
+    fun showHiddenCode() {
+        // Taken off since the code was made
+        if (lock?.isSet != true) return _uiState.update { it.copy(needsScreenLock = true) }
+        unlockedForCode(::showOffer)
+    }
+
+    private fun unlockedForCode(show: () -> Unit) = unlocked("Add a device") {
+        // Another page may be in its place by now, one from another app say
+        unlockedAt = elapsedMillis().takeIf { !isWindowSmall && browser.uiState.value.showsSyncSettings() }
+        show()
+    }
+
+    /** Has the server keep a code for a new device, and shows it for as long. */
+    private suspend fun offerPairing(isLocked: Boolean) {
+        val current = session ?: return
         closePairing()
         val code = PairingCode.make()
         val pairing = withContext(worker) { PairingCode.of(code)!! }
         current.server.offerPairing(pairing.slot, pairing.seal(current.keys.encode()))
-        if (session !== current) return@doing
-        _uiState.update { it.copy(pairingCode = code) }
-        withdrawPairing = { current.server.withdrawPairing(pairing.slot) }
+        if (session !== current) return
+        offer = Offer(code, isLocked, elapsedMillis()) { current.server.withdrawPairing(pairing.slot) }
+        showOffer()
         pairingJob = scope.launch {
             delay(PAIRING_MS)
             closePairing()
@@ -633,13 +867,13 @@ class SyncViewModel(
 
     /** The code is no longer needed. */
     fun closePairing() {
-        val withdraw = withdrawPairing ?: return
-        withdrawPairing = null
-        _uiState.update { it.copy(pairingCode = null) }
+        val old = offer ?: return
+        offer = null
+        showOffer()
         // Should it not reach the server, that forgets the code by itself after ten minutes
         scope.launch {
             try {
-                withdraw()
+                old.withdraw()
             } catch (_: SyncException) {
             }
         }
@@ -647,7 +881,46 @@ class SyncViewModel(
         pairingJob = null
     }
 
+    /** Shows whether there is a code, and the code itself to whoever may see it. */
+    private fun showOffer() {
+        val offer = offer
+        val isSeen = offer != null && (!offer.isLocked || isShown && unlockedAt != null)
+        _uiState.update {
+            it.copy(pairingCode = offer?.code?.takeIf { isSeen }, isCodeHidden = offer != null && !isSeen && !isWindowSmall)
+        }
+    }
+
+    /**
+     * Whoever comes back has to open the screen lock again to see the code. It can be used as before:
+     * a screen may go dark while the user types it on the other device.
+     */
+    private fun hideCode() {
+        unlockedAt = null
+        showOffer()
+    }
+
+    /** The window is back on the screen. */
+    private fun backToCode() {
+        val now = elapsedMillis()
+        // Where Android's lock covered the window, it was opened a moment ago; otherwise the user has been somewhere else since
+        if (unlockedAt?.let { now - it > BACK_FROM_LOCK_MS } == true) unlockedAt = null
+        // [pairingJob] doesn't get on while the device sleeps
+        if (offer?.let { now - it.madeAt >= PAIRING_MS } == true) closePairing() else showOffer()
+    }
+
+    /** The window shrinks to a video, or is back from that. */
+    fun setWindowSmall(small: Boolean) {
+        isWindowSmall = small
+        if (small) hideCode() else showOffer()
+    }
+
+    /** Whether a pane has Settings → Sync, where the code is. */
+    private fun BrowserUiState.showsSyncSettings(): Boolean =
+        paneTabIds.any { id -> tabs.any { it.id == id && it.isSettingsPage && SettingsSection.fromUrl(it.url) == SettingsSection.SYNC } }
+
     private companion object {
+        /** The kinds of documents read in here; the others are the [SyncedKind]s'. */
+        val OPENED_HERE = setOf(SyncDocs.DEVICE, SyncDocs.BOOKMARKS)
         const val SECRET = "sync"
         const val SEND_DELAY_MS = 3_000L
         const val TABS_GAP_MS = 15_000L
@@ -655,7 +928,11 @@ class SyncViewModel(
         const val MIN_ROUND_MS = 1_000L
         const val FIRST_PAUSE_MS = 5_000L
         const val MAX_PAUSE_MS = 5 * 60_000L
+
+        /** How long a question to the user waits for the server. */
+        const val ASK_MS = 5_000L
         const val PAIRING_MS = 10 * 60_000L
+        const val BACK_FROM_LOCK_MS = 3_000L
         const val MAX_SENT = 50
         const val MAX_OPENED = 500
         const val MAX_OPENED_AT_ONCE = 10

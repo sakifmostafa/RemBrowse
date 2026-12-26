@@ -104,7 +104,7 @@ The address stays the article's own, so bookmarks, history and sharing work as u
 
 The list is beside the bookmarks: open **More → Bookmarks** and choose **Reading list**. Unread pages come first, the newest at the top, then the ones you have read. Click a page to open it, which also marks it as read (not from a private tab); the round button beside it marks it as read or unread yourself, and the bin removes it. **Undo** brings a removed page back for ten seconds. Saving a page you have read makes it unread again.
 
-The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device and is not synced. When you remove a page, its title and address are gone; only a number that stood for it and the time are kept, for a year, for a later version that syncs the list.
+The list holds addresses and titles only, not copies of the pages, so you need a connection to read them. It stays on this device unless you turn it on in **Settings → Sync** (see [What is synced](#what-is-synced)). When you remove a page, its title and address are gone. While the list is synced, a number that stood for it and the time are kept for a year, so that the page is removed from your other devices too.
 
 ### A page on the Home screen
 
@@ -146,7 +146,7 @@ A password field on a web page has an eye button at its end: select it to show w
 
 ### Saved passwords
 
-RemBrowse can keep your passwords and put one into a page when you choose it. They stay on the device, encrypted with a key that Android's keystore holds. They are never synced or backed up, so export them before you move to another device, remove RemBrowse or clear its data.
+RemBrowse can keep your passwords and put one into a page when you choose it. They stay on the device, encrypted with a key that Android's keystore holds, unless you turn them on in **Settings → Sync** (see [What is synced](#what-is-synced)). They are never backed up: if you don't sync them, export them before you move to another device, remove RemBrowse or clear its data.
 
 * **Saving one.** After you sign in to a site, a card at the top of the page asks whether to save the password, or to update the one you have. **Not now** leaves it for another time, and **Never for this site** stops it asking there. The question stays while you go on browsing in that tab, and leaves by itself after five minutes. When a page gives no username and you have several accounts on the site, the card asks which one the password is for.
 * **Using one.** Select the username or password field of a site while it is empty. What you have saved for the site is listed at the bottom of the page: tap one, or mark it with the arrow keys and press `Enter`. `Esc` closes the list. RemBrowse never fills in anything by itself, and a page can't tell that there is something to choose from.
@@ -161,7 +161,7 @@ RemBrowse can keep your passwords and put one into a page when you choose it. Th
 
 **Import and export.** The menu beside **Saved passwords** reads and writes the CSV file that Chrome, Firefox and other browsers use. **Anyone who can open such a file can read every password in it**, so delete it as soon as you have used it. An import first tells you how many passwords are new, how many would replace one you have, and how many are left out: those for apps, those that aren't for a web page, and those older than the one you have. Files from Firefox and RemBrowse say when each password was last changed, as far as they know. Those from Chrome and most others don't, so an old one can replace a newer password; the import tells you when that may happen. Nothing is saved until you select **Import**.
 
-If Android loses the key, for example after a fault, the passwords can't be opened any more by anyone. Settings → Passwords then says so and offers to start again. It never does that by itself, and when Android is only busy it says that you can try again.
+If Android loses the key, for example after a fault, the passwords can't be opened any more by anyone. Settings → Passwords then says so and offers to start again. It never does that by itself, and when Android is only busy it says that you can try again. If you sync your passwords, they come back once you have started again.
 
 ### Clearing a site's cookies and data
 
@@ -448,11 +448,36 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
 * **Shortcuts** — every command that has a keyboard shortcut, with its keys, which you can change. See [Your own shortcuts](#your-own-shortcuts).
-* **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
+* **Sync** — keeps your bookmarks and their folders the same on all your devices, and your reading list, history and passwords if you like, and shows the tabs open on the others. See [What is synced](#what-is-synced). It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. **Turn off sync** takes what this device sent off the server; what you have on the device stays. It asks first, and says so if something would be lost.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
 Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/shortcuts`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+
+### What is synced
+
+**Settings → Sync** has a switch for each of these, and each device has its own:
+
+* **Bookmarks** and **Open tabs** are on from the start. Your other devices see the open tabs of all your [workspaces](#workspaces), but never the private ones.
+* **Reading list** is off until you turn it on. Every device then has the same pages, read or unread as you last left them. A page saved on two devices is there once. If one you removed comes back from a device that was offline for a while, remove it again.
+* **History** is off until you turn it on. Every device then lists the pages you visited on any of them, the newest 1,000. New ones arrive within 20 minutes, or when you leave RemBrowse on the other device. A device on mobile data sends its own once an hour at most, and only while RemBrowse is open. What you remove goes at once, and **Sync now** doesn't wait either. This is what uses the most data: with a full list, a phone you pick up 40 times a day while a laptop is in use needs about 5 MB a day on mobile data, and 7 to 8 MB on Wi-Fi. Addresses longer than 2,000 characters, or with a password in them, stay on the device they were opened on.
+* **Passwords** is off until you turn it on. Every device then has the same saved passwords, and what you save, change or delete on one changes on the others. Of two passwords for the same site and username, the one saved last counts, and one imported from a file that didn't say how old it is counts as the older one. The other one isn't shown, and is deleted with it. You may see it again, perhaps with an outdated password, if you change or delete the login on a device that hasn't synced for a while, or if you take its username away: without one nobody can tell whose the passwords are, so both are shown. The sites never asked for stay each device's own.
+
+**Turning something on** removes nothing but the oldest pages of a long history (see below): all your devices get what any of them has, even if you removed it on one of them while it was off, or before the device got through to the server. From then on, what you change or remove on one device changes on the others. If two devices changed the same thing before they heard from each other, the later change counts.
+
+The history is stricter. It keeps the newest 1,000 pages of all your devices together, so turning it on can take the oldest ones off a device. And a page you remove from it, or everything up to the time you clear it, goes from all devices that sync it, and from one where you turn it on later, too. Clear it on a device whose clock is right: one that is ahead also takes pages you have opened on the others since.
+
+**Turning something off** takes what this device sent of it off the server. What you have on the device stays, and your other devices go on without it. What you remove while it is off is removed on this device alone, and something you removed just before may stay on the others until you turn it on again. If this device has lost what it sent, for example because Android lost the key to your passwords, that stays on the server: there may be no other copy.
+
+**Passwords need a screen lock.** Whoever adds a device to yours gets everything that is synced. So RemBrowse asks for the screen lock before it turns passwords on, and each time before it shows the code for a new device. If you leave that page or RemBrowse, the code is hidden, but you can still use it: **Show code** asks for the screen lock again. Android's question names your sync server. If it names another one, go back and choose **Turn off sync**, as somebody has connected your device to theirs. A device without a screen lock can't sync passwords, and shows no code while another of your devices syncs them. Keep a screen lock on every device you sync: on one without it, anybody who picks it up can set one of their own.
+
+Before you turn passwords on, update RemBrowse on all your devices, as version 0.17 shows the code without asking. If one of them was lost or given away since you set sync up, [set it up anew](../deploy/sync-server/README.md#a-lost-device) first. A device that was only removed from the list can still read what the others send.
+
+**Remove** (the bin beside a device) and **Turn off sync** delete what that device sent. If this device doesn't have all of it, RemBrowse says so and asks: when a phone breaks, what it sent may be the only copy of its passwords. To keep them, turn **Passwords** on here first, and remove the phone once they have arrived. Both look on the server first. If it can't be reached, **Remove** does nothing, and **Turn off sync** says that it can't tell.
+
+If something can't be synced, for example because the server is full, the page says why, at its switch or at the top, and the rest goes on.
+
+A device that still has RemBrowse 0.17 goes on syncing bookmarks and tabs only. Terminal hosts and keys are never synced.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 
@@ -465,7 +490,9 @@ Back, reload and bookmark do nothing on the settings page. Typing a web address 
 * **Remove one page**: its **×** button. **Clear history** removes everything, after asking, together with the recently closed tabs, the site icons kept on this device and which icons sites named for themselves.
 * **Stop recording**: turn off **Keep browsing history**. What is already listed stays until you clear it. While it is off, the site icons kept from the last time are deleted each time RemBrowse starts.
 
-Private tabs, the start page, RemBrowse's own pages and extension pages are never recorded. History is kept only on this device.
+Private tabs, the start page, RemBrowse's own pages and extension pages are never recorded.
+
+History is kept only on this device, unless you turn it on in **Settings → Sync** (see [What is synced](#what-is-synced)). Then removing a page or clearing the history does the same on the other devices that sync it, and **Clear history** says so before it goes ahead. Of a page you remove, only a number that stands for it and the time are kept, for a year, so that it can be removed there. With **Keep browsing history** off, what you open on this device is listed nowhere, but the pages from your other devices still arrive.
 
 ### Updates
 

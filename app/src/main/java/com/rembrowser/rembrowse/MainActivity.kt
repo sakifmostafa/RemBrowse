@@ -130,7 +130,10 @@ import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
+import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.HttpSyncServer
+import com.rembrowser.rembrowse.sync.PasswordSync
+import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -266,7 +269,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      */
     val androidPermissions = ActivityPermissionBridge(application)
 
-    /** Asks for the device's screen lock, before Settings shows a saved password. */
+    /** Asks for the device's screen lock, before Settings shows a saved password or syncs them. */
     val screenLock = AndroidScreenLock(application)
 
     /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
@@ -399,7 +402,10 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             serverAt = { address, key -> HttpSyncServer(address, key, syncClient) },
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
-            defaultDeviceName = Build.MODEL
+            defaultDeviceName = Build.MODEL,
+            kinds = listOf(ReadingListSync(readingList), HistorySync(browser), PasswordSync(app.passwordStore)),
+            lock = screenLock,
+            isMetered = { networkKind(application) == NetworkKind.METERED }
         )
         app.openSync = sync
         translation = TranslationViewModel(
@@ -595,6 +601,7 @@ class MainActivity : ComponentActivity() {
         pictureInPicture.onModeChanged(isInPictureInPictureMode)
         // Only the video is left on screen, and the user is in another app
         if (isInPictureInPictureMode) holder.savedPasswords.onWindowGone() else holder.savedPasswords.onWindowShown()
+        holder.sync.setWindowSmall(isInPictureInPictureMode)
     }
 
     // The window was made fullscreen for a page and should be given back when the page leaves it

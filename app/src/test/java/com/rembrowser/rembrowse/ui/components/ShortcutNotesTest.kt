@@ -60,7 +60,7 @@ class ShortcutNotesTest {
             "Programs in a terminal will no longer get Ctrl+T.",
             inTerminal("Ctrl+T", BrowserShortcut.PRINT, wouldMiss = true, ShortcutTable(mapOf(BrowserShortcut.NEW_TAB to null)))
         )
-        assertEquals("In a terminal the shell gets Ctrl+M.", inTerminal("Ctrl+M", BrowserShortcut.PRINT, wouldMiss = true))
+        assertEquals("Ctrl+M won't work in a terminal.", inTerminal("Ctrl+M", BrowserShortcut.PRINT, wouldMiss = true))
         assertEquals("In a terminal it's Ctrl+Shift+L.", inTerminal("Ctrl+L", BrowserShortcut.FOCUS_ADDRESS_BAR, wouldMiss = true))
     }
 

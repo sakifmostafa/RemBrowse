@@ -12,10 +12,15 @@ import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HistoryMarks
 import com.rembrowser.rembrowse.model.ReadingListContent
 import com.rembrowser.rembrowse.model.ReadingListEntry
+import com.rembrowser.rembrowse.model.ReadingListRemoval
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
+import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
+import com.rembrowser.rembrowse.sync.SyncConfig
+import com.rembrowser.rembrowse.sync.SyncRound
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,6 +73,15 @@ class UnreadableStoresTest {
             { SharedPrefsBrowsingHistoryStore(context) { it.run() }.load() }
         )
         check(
+            "what was removed from the history",
+            {
+                val store = SharedPrefsBrowsingHistoryStore(context) { it.run() }
+                store.save(emptyList())
+                store.saveMarks(HistoryMarks(removed = mapOf("secret" to 1L)))
+            },
+            { SharedPrefsBrowsingHistoryStore(context) { it.run() }.loadMarks().removed }
+        )
+        check(
             "closed tabs",
             { SharedPrefsClosedTabStore(context, WriteQueue { it.run() }).save(listOf(ClosedTab("a", address, "A secret", 0, desktopMode = false))) },
             { SharedPrefsClosedTabStore(context, WriteQueue { it.run() }).load() }
@@ -77,6 +91,11 @@ class UnreadableStoresTest {
             "reading list",
             { SharedPrefsReadingListStore(context) { it.run() }.save(ReadingListContent(listOf(entry))) },
             { SharedPrefsReadingListStore(context) { it.run() }.load().entries }
+        )
+        check(
+            "what was removed from the reading list",
+            { SharedPrefsReadingListStore(context) { it.run() }.save(ReadingListContent(removals = listOf(ReadingListRemoval("secret", 1)))) },
+            { SharedPrefsReadingListStore(context) { it.run() }.load().removals }
         )
         check(
             "downloads",
@@ -97,6 +116,12 @@ class UnreadableStoresTest {
             "a terminal's commands",
             { SharedPrefsTerminalStore(context).saveCommandHistory(listOf("open secret")) },
             { SharedPrefsTerminalStore(context).loadCommandHistory() }
+        )
+        val config = SyncConfig("https://sync.example", "a", "Phone", rounds = mapOf("secret" to SyncRound("1")))
+        check(
+            "what is synced",
+            { SharedPrefsSyncStore(context) { it.run() }.saveConfig(config) },
+            { SharedPrefsSyncStore(context) { it.run() }.loadConfig()!!.rounds }
         )
     }
 }
