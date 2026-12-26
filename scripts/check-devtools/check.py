@@ -938,6 +938,10 @@ def opening_and_closing_with_keys(bench):
         page_fits(bench)
         bench.key("SPACE")
         bench.until("the page to scroll", lambda: bench.page("return scrollY") > 0)
+        # Back only once it has come to rest: on its way, the engine just takes off what it has done so far
+        before = None
+        while before != (before := bench.page("return scrollY")):
+            time.sleep(0.3)
         bench.page("scrollTo(0, 0)")
     # What the keys do in the tools is theirs
     bench.key("F12")
