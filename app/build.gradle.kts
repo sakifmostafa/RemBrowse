@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.rembrowser.rembrowse.build.DevToolsClient
+import com.rembrowser.rembrowse.build.DexRegisters
 import com.rembrowser.rembrowse.build.MozillaArchives
 import com.rembrowser.rembrowse.build.ReleaseVersions
 import com.rembrowser.rembrowse.build.TextChanges
@@ -330,6 +331,13 @@ tasks.register<Copy>("publishApk") {
         rename { it.replace("-v$versionName", "").replace("-release", "") }
     }
     into(target)
+    doFirst {
+        // R8 can compile a method that large wrongly, and only the release has it: see DexRegisters
+        source.files.forEach { apk ->
+            val tooLarge = DexRegisters.above(apk, DexRegisters.MOST)
+            check(tooLarge.isEmpty()) { "${apk.name} isn't fit for release, split up what makes this so large: $tooLarge" }
+        }
+    }
     doLast {
         val dir = target.asFile
         dir.resolve("VERSION.txt").writeText("RemBrowse $versionName (versionCode $versionCode)\n")

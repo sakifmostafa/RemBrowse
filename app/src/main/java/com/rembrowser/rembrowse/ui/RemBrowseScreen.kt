@@ -1921,8 +1921,7 @@ fun RemBrowseScreen(
     )
 
     // The dialogs below have windows of their own, which would cover the small one
-    if (pictureInPicture) return
-
+    if (!pictureInPicture) OwnScope {
     val narrowerSide = windowNarrowerSideDp()
     // The commands of the palette (Ctrl+K) and Go to address (Ctrl+G), and the saved SSH hosts
     // both connect to: built here only, when one of them is open
@@ -2345,6 +2344,17 @@ fun RemBrowseScreen(
             }
         )
     }
+    }
+}
+
+/**
+ * Draws [content] in a scope of its own: when something only it reads changes, it alone is drawn
+ * again, and to the compiler it is a method of its own. The screen's is one of the largest there are,
+ * and the release build can't go on growing it (buildSrc's DexRegisters).
+ */
+@Composable
+private fun OwnScope(content: @Composable () -> Unit) {
+    content()
 }
 
 /** A screenshot that hasn't come back by then (the engine never answered) is given up. */
