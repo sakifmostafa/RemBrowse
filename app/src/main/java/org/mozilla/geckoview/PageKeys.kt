@@ -88,6 +88,16 @@ fun GeckoSession.whenTextBoxIsDone(then: () -> Unit) {
     editable.requestCursorUpdates(SessionTextInput.EditableClient.ONE_SHOT)
 }
 
+/**
+ * Calls [then] when the page's text box next tells of a change in it, of its text or its caret, but not once it has
+ * lost the keyboard; null to hear no more of it. The engine tells of one with the page's next frame, and only while
+ * the box still has the caret then. GeckoView passes it on once all is answered that the box was sent ([unanswered]).
+ */
+@UiThread
+fun GeckoSession.whenTextBoxChanges(then: (() -> Unit)?) {
+    editable?.answers?.whenChanged = then
+}
+
 private val GeckoEditable.answers: PageAnswers?
     get() = mListener?.let { own -> own as? PageAnswers ?: PageAnswers(own).also { mListener = it } }
 
@@ -97,6 +107,24 @@ private class PageAnswers(private val own: SessionTextInput.EditableListener) : 
     var whenCaretIsTold: (() -> Unit)? = null
 
     var whenKeyIsDone: ((KeyEvent) -> Unit)? = null
+
+    var whenChanged: (() -> Unit)? = null
+
+    override fun onTextChange() {
+        own.onTextChange()
+        hasChanged()
+    }
+
+    override fun onSelectionChange() {
+        own.onSelectionChange()
+        hasChanged()
+    }
+
+    private fun hasChanged() {
+        val then = whenChanged
+        whenChanged = null
+        then?.invoke()
+    }
 
     /** GeckoView has no use for it but while a word is being composed. */
     override fun updateCompositionRects(rects: Array<RectF>, caretRect: RectF) {
@@ -114,6 +142,7 @@ private class PageAnswers(private val own: SessionTextInput.EditableListener) : 
     override fun notifyIME(type: Int) {
         // The text box has lost the keyboard, or another one has it: what wasn't answered by now won't be
         whenCaretIsTold = null
+        whenChanged = null
         own.notifyIME(type)
     }
 }

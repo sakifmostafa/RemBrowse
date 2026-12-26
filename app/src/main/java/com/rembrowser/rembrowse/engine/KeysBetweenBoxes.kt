@@ -30,7 +30,10 @@ private const val SAYS_NOTHING_MS = 750L
 /** How soon a held Tab may go on. It comes every 50 ms, and most often the next place has the caret by then. */
 private const val HELD_TAB_AFTER_MS = 40L
 
-/** The same for any other key, in a box the caret has only just got to: a code's boxes move on by themselves. */
+/**
+ * The same for any other key, in a box the caret has only just got to: a code's boxes move on by themselves. And for
+ * an editor that has kept Tab, whose script might still do so.
+ */
 private const val ROW_TAKES_MS = 50L
 
 /**
@@ -74,6 +77,9 @@ internal class KeysBetweenBoxes(private val page: Page) {
 
         /** Calls [then] once the page is done with all its text box was given, unless that loses the keyboard before. */
         fun whenDone(then: () -> Unit)
+
+        /** Calls [then] once when its text box tells of a change in it, unless that loses the keyboard before; null for no more. */
+        fun whenChanged(then: (() -> Unit)?)
     }
 
     private enum class Caret {
@@ -200,8 +206,20 @@ internal class KeysBetweenBoxes(private val page: Page) {
         takesMs = if (!isTab) ROW_TAKES_MS else if (byWindow && isInBox) SAYS_NOTHING_MS else NEXT_BOX_TAKES_MS
         owed = null
         isDone = true
+        // With an answer still owed, the change could be the work of a letter before Tab
+        page.whenChanged(if (isTab && !byWindow && page.unanswered == null) ::onTabKept else null)
         if (byWindow) goes(Caret.MOVES_NOW, takesMs) else goes(Caret.MAY_MOVE, HANGS_MS)
         lookAgain()
+    }
+
+    /**
+     * The text box tells of a change in it after Tab: it is an editor that has kept Tab, and the caret with it. A box
+     * the caret has left says nothing any more. So what waits needn't do so for as long as another box might take.
+     */
+    private fun onTabKept() {
+        if (caret != Caret.MAY_MOVE && caret != Caret.MOVES_NOW) return
+        takesMs = ROW_TAKES_MS
+        if (caret == Caret.MOVES_NOW) staysAt = minOf(staysAt, SystemClock.uptimeMillis() + ROW_TAKES_MS)
     }
 
     /**
@@ -283,7 +301,7 @@ internal class KeysBetweenBoxes(private val page: Page) {
         if (!main.looper.isCurrentThread) main.post(::onKeyboardAppThere) else if (!isRow) keyboardAppBackAt = 0
     }
 
-    /** Drops what waits: the caret goes somewhere else, by a click or with another page, or the page hangs. */
+    /** Drops what waits: the caret goes somewhere else, by a click, with another page or in another window, or the page hangs. */
     fun forget() {
         main.removeCallbacks(nextLook)
         waiting.clear()

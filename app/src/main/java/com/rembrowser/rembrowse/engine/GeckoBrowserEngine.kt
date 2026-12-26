@@ -383,12 +383,19 @@ class GeckoSessionHandle(
      * nothing of the on-screen keyboard once it returns, and would lay it out for a window too high
      * by the keyboard it was left with (a search sent with its Enter key). So it is left with none,
      * and hears of none until it stays or another page is there ([TabPage.isMovingOn]).
+     *
+     * What was typed for it and still waits for a text box isn't for the page that comes.
      */
-    internal fun leavingPage() = session.tellNoKeyboard()
+    internal fun leavingPage() {
+        (shownIn() as? PaneGeckoView)?.dropWaitingKeys()
+        session.tellNoKeyboard()
+    }
 
     /** A new page is there, and hears of the keyboard as it is before it is laid out. */
     internal fun atNewPage() {
-        (shownIn() as? PaneGeckoView)?.tellPageOfKeyboard()
+        val view = shownIn() as? PaneGeckoView ?: return
+        view.dropWaitingKeys()
+        view.tellPageOfKeyboard()
     }
 
     /** Tells the engine whether the page is active, unless it has been told already. */

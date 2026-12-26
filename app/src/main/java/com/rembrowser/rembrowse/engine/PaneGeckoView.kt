@@ -41,6 +41,7 @@ import org.mozilla.geckoview.sendKeyToWindow
 import org.mozilla.geckoview.tellKeyboardHeight
 import org.mozilla.geckoview.unanswered
 import org.mozilla.geckoview.wantsNoKeyboardApp
+import org.mozilla.geckoview.whenTextBoxChanges
 import org.mozilla.geckoview.whenTextBoxIsDone
 import com.rembrowser.rembrowse.util.KeyboardAppHabits
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -240,6 +241,7 @@ class PaneGeckoView(
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         noteFocus(hasWindowFocus)
+        if (!hasWindowFocus) betweenBoxes.forget()
         super.onWindowFocusChanged(hasWindowFocus)
     }
 
@@ -305,7 +307,14 @@ class PaneGeckoView(
         override fun whenDone(then: () -> Unit) {
             session?.whenTextBoxIsDone(then)
         }
+
+        override fun whenChanged(then: (() -> Unit)?) {
+            session?.whenTextBoxChanges(then)
+        }
     })
+
+    /** The tab is about to leave its page, or has another one: what was typed for the old page goes to no other. */
+    internal fun dropWaitingKeys() = betweenBoxes.forget()
 
     override fun releaseSession(): GeckoSession? {
         betweenBoxes.forget()
