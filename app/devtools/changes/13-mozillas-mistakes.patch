@@ -107,7 +107,20 @@ diff --git a/chrome/devtools/modules/devtools/client/fronts/inspector.js b/chrom
 diff --git a/chrome/devtools/modules/devtools/client/inspector/node-picker.js b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
 --- a/chrome/devtools/modules/devtools/client/inspector/node-picker.js
 +++ b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
-@@ -181,8 +181,6 @@ class NodePicker extends EventEmitter {
+@@ -64,6 +64,12 @@ class NodePicker extends EventEmitter {
+     // watchFront may notify us about inspector fronts that aren't initialized yet,
+     // so ensure waiting for initialization in order to have a defined `walker` attribute.
+     await inspectorFront.initialize();
++    // RemBrowse: called off while the inspector was still loading, the page would begin to pick all
++    // the same, and take a click that is meant for it
++    if (!this.isPicking) {
++      return;
++    }
++
+     const { walker } = inspectorFront;
+     walker.on("picker-node-hovered", this.#onHovered);
+     walker.on("picker-node-picked", this.#onPicked);
+@@ -181,8 +187,6 @@ class NodePicker extends EventEmitter {
          })
        );
      }
@@ -116,7 +129,7 @@ diff --git a/chrome/devtools/modules/devtools/client/inspector/node-picker.js b/
      this.#currentInspectorFronts.clear();
  
      this.emit("picker-stopped");
-@@ -190,6 +188,9 @@ class NodePicker extends EventEmitter {
+@@ -190,6 +194,9 @@ class NodePicker extends EventEmitter {
      if (canceled) {
        this.emit("picker-node-canceled");
      }

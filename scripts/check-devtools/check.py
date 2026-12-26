@@ -892,6 +892,18 @@ def pick_an_element(bench):
         time.sleep(1)
         expect(not bench.is_picking(), "Two clicks leave the picker on:", tool)
         tap_reaches_the_page()
+    # Called off while the inspector is still loading, as with the console open and Escape right after the keys
+    for millis in (0, 100, 300):
+        bench.close()
+        bench.show("console")
+        bench.tools("""
+            const { nodePicker } = toolbox();
+            nodePicker.start(false);
+            await sleep(args[0]);
+            await nodePicker.stop({ canceled: true });""", millis)
+        bench.see(".tag-line", "Words to inspect")
+        time.sleep(1)
+        tap_reaches_the_page()
 
 
 # In RemBrowse's window
