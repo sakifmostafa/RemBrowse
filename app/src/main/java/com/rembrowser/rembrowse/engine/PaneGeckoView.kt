@@ -300,7 +300,6 @@ class PaneGeckoView(
             get() = session?.isTypedInHere == true && keyboardHabits.typesPlainly(keyboardNow())
 
         override fun type(key: KeyEvent, byWindow: Boolean) {
-            if (key.action == KeyEvent.ACTION_DOWN) forgetModifiersLetGo(key)
             giveToPage(key, byWindow)
         }
 
@@ -361,6 +360,8 @@ class PaneGeckoView(
 
     private fun giveToPage(key: KeyEvent, byWindow: Boolean = false): Boolean {
         if (sendKeyPastTextBox(key, byWindow)) return true
+        // Each new box brings the note back, so while a key is held it takes more than the router does as it is pressed
+        if (key.action == KeyEvent.ACTION_DOWN) forgetModifiersLetGo(key)
         betweenBoxes.onGiven(key, byWindow = false)
         val textInput = session?.textInput ?: return false
         return when (key.action) {
@@ -440,8 +441,11 @@ class PaneGeckoView(
 
     // What no keyboard app took, and what an app or a remote control types without being a keyboard
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val isOfKeyboard = PhysicalTyping.isOfKeyboard(event)
+        // The router sees nothing of an add-on's popup, which is a window of its own
+        if (isOfKeyboard) forgetModifiersLetGo(event)
         if (betweenBoxes.takeBehind(event) || sendKeyPastTextBox(event)) return true
-        if (PhysicalTyping.isOfKeyboard(event)) betweenBoxes.onGiven(event, byWindow = false)
+        if (isOfKeyboard) betweenBoxes.onGiven(event, byWindow = false)
         // GeckoView types what the key says for a keyboard app that leaves it to the text box
         val character = event.unicodeChar
         if (character >= ' '.code && session?.hasTextBox == true) {

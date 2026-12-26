@@ -131,11 +131,15 @@ class KeysBetweenBoxesTest {
     private fun speak(language: String) = shadowOf(context.getSystemService(InputMethodManager::class.java))
         .setCurrentInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder().setLanguageTag(language).build())
 
+    /** Whether an add-on's popup shows the page. That is a window of its own, where only the page view sees the keys. */
+    private var isInPopup = false
+
     /** A key of the physical keyboard, on its way through the window as in the app. */
     private fun key(action: Int, code: Int, meta: Int = 0, repeat: Int = 0, device: Int = KeyCharacterMap.BUILT_IN_KEYBOARD) {
         val now = SystemClock.uptimeMillis()
         val event = KeyEvent(now, now, action, code, repeat, meta, device, 0, 0, InputDevice.SOURCE_KEYBOARD)
-        if (keys.beforeIme(event, view) || keyboardApp.uses(event) || keys.dispatch(event, view)) return
+        val window = keys.takeUnless { isInPopup }
+        if (window?.beforeIme(event, view) == true || keyboardApp.uses(event) || window?.dispatch(event, view) == true) return
         if (action == KeyEvent.ACTION_DOWN) view.onKeyDown(code, event) else view.onKeyUp(code, event)
     }
 
@@ -688,6 +692,38 @@ class KeysBetweenBoxesTest {
                 val what = "Before $before, now $now, through ${if (isBox) "text boxes" else "links"}, each keeps the page for $busy"
                 assertTrue(what, now.first >= before.first - 2 && now.second <= before.second)
             }
+        }
+    }
+
+    /**
+     * GeckoView notes that Shift is held in a text box, but not that it is let go where there is none, and brings the
+     * note back with each box that gets the caret.
+     */
+    @Test
+    fun aHeldTab_goesForward_afterShiftAndTab() {
+        for (popup in listOf(false, true)) {
+            isInPopup = popup
+            val places = List(6) { Place(isBox = it != 1) }
+            begin(*places.toTypedArray())
+            type("\t\t", every = 500)
+            val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, meta = shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, meta = shift)
+            after(60)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, meta = shift)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+            after(500)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+            after(400)
+            for (repeat in 1..3) {
+                key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, repeat = repeat)
+                after(50)
+            }
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB)
+            after(500)
+            type("x", every = 100)
+            val where = "From the button, four on" + if (popup) " in an add-on's popup" else ""
+            assertEquals(where, listOf("anna", "", "", "", "", "x"), places.map { it.text })
         }
     }
 
