@@ -678,6 +678,15 @@ class SitePermissionsCoreTest {
         assertEquals(other, viewModel.showTabForSite("$site/app"))
     }
 
+    /** The engine says of a picture or a file a page has made itself that it was loaded from the site's first page. */
+    @Test
+    fun showTabForSiteGoesToThePage_notToWhatItHasMade() {
+        val sender = secondTab("$site/")
+        val picture = secondTab("$site/")
+        engine.sessions.getValue(picture).simulateMoveWithin("blob:$site/0f7a")
+        assertEquals(sender, viewModel.showTabForSite("$site/"))
+    }
+
     @Test
     fun showTabForSiteOpensANewTabWhenNoneIsOnThatOrigin() {
         val before = viewModel.uiState.value.tabs.size
