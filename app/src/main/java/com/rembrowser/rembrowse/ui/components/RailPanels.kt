@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.WebPanel
 import com.rembrowser.rembrowse.model.WebPanels
@@ -46,7 +47,11 @@ class RailPanelActions(
     val onToggle: (panelId: String) -> Unit,
     val onAdd: () -> Unit,
     /** The tab was let go on the icons: its page becomes a panel, too. */
-    val onDropTab: (tabId: String) -> Unit
+    val onDropTab: (tabId: String) -> Unit,
+    /** What an icon's menu does. */
+    val options: WebPanelOptions,
+    /** The page of a panel, read when its menu opens: the rail itself isn't told of every page. */
+    val pageOf: (panelId: String) -> BrowserTab?
 )
 
 /** How many buttons the web panels and the extensions have at the foot of the rail. */
@@ -94,7 +99,7 @@ internal fun RailPanels(
                     news = panels.newsOf(panel.id),
                     sound = sounds[panel.id],
                     showTitle = showTitles,
-                    onClick = { actions.onToggle(panel.id) },
+                    actions = actions,
                     modifier = if (fits && !panels.hasRoom && index == shown.lastIndex) last else Modifier
                 )
             }
@@ -128,34 +133,40 @@ private fun RailPanelItem(
     news: Int?,
     sound: TabSound?,
     showTitle: Boolean,
-    onClick: () -> Unit,
+    actions: RailPanelActions,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    RailTile(
-        label = panel.name,
-        selected = isShown,
-        highlighted = false,
-        role = Role.Button,
-        selectable = true,
-        onClick = onClick,
-        onOpenMenu = null,
-        stateDescription = listOfNotNull(news?.let(::newsLabel), sound?.label).joinToString().ifEmpty { null },
-        title = panel.name,
-        showTitle = showTitle,
-        titleTag = "rail_panel_title_${panel.id}",
-        modifier = modifier.testTag("rail_panel_${panel.id}")
-    ) {
-        if (isLoading) {
-            RemLoadingIndicator(modifier = Modifier.size(24.dp))
-        } else {
-            SiteIcon(url = panel.address, title = panel.name, tint = if (isShown) colors.onSurface else colors.onSurfaceVariant)
+    var showMenu by remember { mutableStateOf(false) }
+    Box {
+        RailTile(
+            label = panel.name,
+            selected = isShown,
+            highlighted = false,
+            role = Role.Button,
+            selectable = true,
+            onClick = { actions.onToggle(panel.id) },
+            onOpenMenu = { showMenu = true },
+            stateDescription = stateOf(isShown, news, sound),
+            title = panel.name,
+            showTitle = showTitle,
+            titleTag = "rail_panel_title_${panel.id}",
+            modifier = modifier.testTag("rail_panel_${panel.id}")
+        ) {
+            if (isLoading) {
+                RemLoadingIndicator(modifier = Modifier.size(24.dp))
+            } else {
+                SiteIcon(url = panel.address, title = panel.name, tint = if (isShown) colors.onSurface else colors.onSurfaceVariant)
+            }
+            if (sound != null) {
+                // Where a tab has it
+                TabSoundBadge(sound, Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 2.dp).testTag("rail_panel_sound_${panel.id}"))
+            }
+            if (news != null) NewsBadge(news, Modifier.align(Alignment.BottomEnd).padding(end = 1.dp, bottom = 2.dp))
         }
-        if (sound != null) {
-            // Where a tab has it
-            TabSoundBadge(sound, Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 2.dp).testTag("rail_panel_sound_${panel.id}"))
+        RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            WebPanelOptionItems(panel, actions.pageOf(panel.id), sound, actions.options, offersTab = true, onDismiss = { showMenu = false })
         }
-        if (news != null) NewsBadge(news, Modifier.align(Alignment.BottomEnd).padding(end = 1.dp, bottom = 2.dp))
     }
 }
 
@@ -171,17 +182,19 @@ private fun RailPanelsMenu(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val label = if (rest.size == panels.all.size) "Web panels" else "More web panels"
+    val isShown = rest.any { it.id == panels.shownId }
+    val news = rest.sumOf { panels.newsOf(it.id) ?: 0 }.takeIf { it > 0 }
     val sound = rest.firstNotNullOfOrNull { sounds[it.id] }
     Box {
         RailTile(
             label = label,
-            selected = rest.any { it.id == panels.shownId },
+            selected = isShown,
             highlighted = showMenu,
             role = Role.Button,
             selectable = true,
             onClick = { showMenu = true },
             onOpenMenu = { showMenu = true },
-            stateDescription = sound?.label,
+            stateDescription = stateOf(isShown, news, sound),
             title = label,
             showTitle = showTitle,
             titleTag = "rail_panels_more_title",
@@ -189,6 +202,7 @@ private fun RailPanelsMenu(
         ) {
             RailIcon(WebPanelsIcon)
             if (sound != null) TabSoundBadge(sound, Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 2.dp))
+            if (news != null) NewsBadge(news, Modifier.align(Alignment.BottomEnd).padding(end = 1.dp, bottom = 2.dp))
         }
         RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             WebPanelMenuItems(
@@ -219,6 +233,16 @@ internal val WebPanels.buttons: Int
 internal fun WebPanels.newsOf(id: String): Int? = pages[id]?.let { WebPanels.newIn(it.title) }
 
 internal fun newsLabel(news: Int): String = "$news new"
+
+/**
+ * What a screen reader says of an icon after its name, or null for what it says by itself. That is
+ * whether the panel is shown, which it leaves out of a button with a state of its own.
+ */
+private fun stateOf(isShown: Boolean, news: Int?, sound: TabSound?): String? {
+    val signs = listOfNotNull(news?.let(::newsLabel), sound?.label)
+    if (signs.isEmpty()) return null
+    return (if (isShown) listOf("Selected") + signs else signs).joinToString()
+}
 
 @Composable
 internal fun NewsBadge(news: Int, modifier: Modifier = Modifier) =

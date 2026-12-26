@@ -10,6 +10,7 @@ import com.rembrowser.rembrowse.fakes.FakeWebPanelStore
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.ClosedTab
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PageMenuAction
 import com.rembrowser.rembrowse.model.PagePrompt
@@ -262,12 +263,58 @@ class WebPanelsViewModelTest {
         assertEquals(other, state.activeTabId)
 
         // And done in front of them, while an address is being typed
+        val before = state.activeTabId
         panels.show("chat")
         session("chat").simulateNewTab("https://login.example/")
         browser.onAddressBarFocusChange(true)
         session(state.activeTabId!!).simulateCloseRequest()
+        assertNull("It would lie over that", state.panels.shown)
+        assertEquals(before, state.activePageId)
+    }
+
+    /** What is under it then would be typed or looked at unseen. */
+    @Test
+    fun whereItLiesOverThePages_itGivesWayToWhatIsDoneThere() {
+        val done = mapOf(
+            "an address" to { browser.onAddressBarFocusChange(true) },
+            "Find in page" to { browser.openFindInPage("one") },
+            "a split" to { browser.splitCurrentTab() },
+            "the same split" to { browser.splitCurrentTab() },
+            "another layout" to { browser.setLayoutMode(LayoutMode.SPLIT_2X1) }
+        )
+        for (isOver in listOf(true, false)) {
+            for ((what, act) in done) {
+                browser.onAddressBarFocusChange(false)
+                panels.isOverPages = isOver
+                open(chat)
+                act()
+                assertEquals("$what, over $isOver", "chat".takeUnless { isOver }, state.panels.shownId)
+            }
+        }
+
+        // Nothing is done there: its own page is searched, and a start page has nothing to find
+        panels.isOverPages = true
+        open(chat)
+        browser.openFindInPage("chat")
         assertEquals("chat", state.panels.shownId)
-        assertFalse("What is typed isn't for the panel", state.panels.isActive)
+        val start = browser.openTabInBackground("", null)
+        browser.openFindInPage(start)
+        assertEquals("chat", state.panels.shownId)
+        browser.onAddressBarFocusChange(false)
+        assertEquals("chat", state.panels.shownId)
+    }
+
+    @Test
+    fun whereItLiesOverThePages_itDoesntComeBack_whileAnotherIsShown() {
+        panels.isOverPages = true
+        open(chat)
+        session("chat").simulateNewTab("https://login.example/")
+        val popup = state.activeTabId!!
+        open(music)
+        session(popup).simulateCloseRequest()
+        assertEquals("one", state.activeTabId)
+        assertEquals("The user is in this one now", "music", state.activePageId)
+        assertNull(state.page(popup))
     }
 
     @Test
@@ -301,6 +348,65 @@ class WebPanelsViewModelTest {
         assertFalse("The page fills it", tab.isNewTabPage)
         session(tab.id).simulateCloseRequest()
         assertEquals(listOf("one"), state.tabs.map { it.id })
+    }
+
+    /** Seconds after it was clicked, say: a password may be half typed in the page or the terminal by then. */
+    @Test
+    fun aWindowThatAPageOpens_leavesTheUserWhereTheyAre() {
+        fun assertStays(where: String, url: String) {
+            assertEquals("The tab in front of $where", "one", state.activeTabId)
+            assertEquals("Behind it", url, state.tabs.last().url)
+        }
+        open(chat)
+        browser.focusPane(0)
+        session("chat").simulateNewTab("https://login.example/")
+        assertStays("a user in the page", "https://login.example/")
+        session("chat").simulateOpenLink("https://news.example/", inForeground = true)
+        assertStays("a user in the page", "https://news.example/")
+        assertEquals("one", state.activePageId)
+
+        browser.focusPane(WebPanels.PANE)
+        session("one").simulateNewTab("https://pay.example/")
+        assertStays("a user in the panel", "https://pay.example/")
+        assertEquals("chat", state.activePageId)
+        val window = state.tabs.last()
+        assertTrue("The page has the window it asked for", window.id in engine.sessions)
+        assertEquals("And Back leads there from it", "one", window.openerTabId)
+
+        panels.isOverPages = true
+        session("one").simulateNewTab("https://pay.example/again")
+        assertStays("a user in a panel over the page", "https://pay.example/again")
+        assertEquals("chat", state.activePageId)
+
+        // The user has gone nowhere: it comes in front as always
+        session("chat").simulateNewTab("https://login.example/now")
+        assertEquals("https://login.example/now", state.activeTab?.url)
+    }
+
+    /** As a payment's does, once it has gone through. */
+    @Test
+    fun aWindowThatClosesItself_leavesTheUserWhereTheyAre() {
+        for (isOver in listOf(false, true)) {
+            panels.isOverPages = isOver
+            session("one").simulateNewTab("https://pay.example/")
+            val window = state.activeTabId!!
+            open(chat)
+            session(window).simulateCloseRequest()
+            assertEquals("one", state.activeTabId)
+            assertEquals("In the panel, over the pages: $isOver", "chat", state.activePageId)
+            panels.hide()
+        }
+        // Or gives its pane back, as what it opened for is a file
+        panels.isOverPages = false
+        open(chat)
+        engine.holdLoadsOfNewSessions = true
+        browser.openLinkBeside("https://files.example/a.zip", "one")
+        browser.focusPane(1)
+        val beside = state.activeTabId!!
+        browser.focusPane(WebPanels.PANE)
+        session(beside).simulateDownload("https://files.example/a.zip", "a.zip")
+        assertEquals("one", state.activeTabId)
+        assertEquals("chat", state.activePageId)
     }
 
     @Test
@@ -778,7 +884,7 @@ class WebPanelsViewModelTest {
                     19 -> browser.goToWorkspace(state.workspaces.any()!!.id)
                     20 -> browser.createTabGroup(tab, "G", "teal")
                     21 -> browser.reopenClosedTab()
-                    22 -> browser.webPanels.openAsTab()
+                    22 -> panel?.let { if (random.nextBoolean()) browser.webPanels.openAsTab(it) else browser.webPanels.goToStart(it) }
                     23 -> panel?.let { browser.closeTab(it); browser.selectTab(it); browser.showTab(it) }
                     24 -> browser.showTabForSite("https://${panel ?: tab}.example/")
                     25 -> browser.openNewTab("https://secret.example/", isPrivate = true)

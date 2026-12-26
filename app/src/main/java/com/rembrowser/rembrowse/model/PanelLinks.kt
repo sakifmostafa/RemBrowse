@@ -18,6 +18,9 @@ object PanelLinks {
      */
     private val WAY_BACK = Regex(".*(return|redirect|callback).*|continue|next|goto|service|wreply|back|backurl")
 
+    /** What the path of a request as OAuth has it says. Some sites want no more than the client's id with it. */
+    private val SIGN_IN_PATH = Regex("oauth|authori[sz]e")
+
     /**
      * Whether a link to [url] leaves the panel that starts at [address], clicked while it shows
      * [pageUrl]. A link stays that leads:
@@ -42,7 +45,10 @@ object PanelLinks {
         val link = url.toHttpUrlOrNull() ?: return false
         val names = link.queryParameterNames.associateWith { name -> name.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() } }
         val known = names.values
-        if ("samlrequest" in known || "clientid" in known && ("responsetype" in known || "redirecturi" in known)) return true
+        if ("samlrequest" in known) return true
+        val isRequest = "responsetype" in known || "redirecturi" in known ||
+            SIGN_IN_PATH.containsMatchIn(link.encodedPath.lowercase(Locale.ROOT))
+        if ("clientid" in known && isRequest) return true
         val home = domainOf(address)
         return names.any { (name, plain) ->
             WAY_BACK.matches(plain) && link.queryParameterValues(name).any { domainOf(it) == home }

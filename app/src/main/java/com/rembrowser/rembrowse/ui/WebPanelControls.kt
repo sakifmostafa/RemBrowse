@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LibraryAdd
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.model.activePageId
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.WebPanelsIcon
 import com.rembrowser.rembrowse.util.BrowserShortcut
@@ -38,7 +39,31 @@ class WebPanelControls(private val browser: BrowserViewModel, private val chrome
         return true
     }
 
-    fun openAsTab() = placingKeyboard { panels.openAsTab() }
+    /** The user goes on in the tab, wherever this was chosen. */
+    fun openAsTab(id: String) {
+        panels.openAsTab(id)
+        chrome.showTabSwitcher = false
+        chrome.closeTabRailOverlay(giveFocusBack = false)
+        chrome.focusContent()
+    }
+
+    fun goToStart(id: String) = placingKeyboard { panels.goToStart(id) }
+
+    /**
+     * Find in page as its keys and the palette have it: for the page the user is in, the panel's or the
+     * tab's. The toolbar's menu means the tab's, wherever the user is.
+     */
+    fun findInPage() {
+        chrome.showTabSwitcher = false
+        browser.openFindInPage(browser.uiState.value.activePageId)
+    }
+
+    /** Print, in the same way. */
+    fun printPage() {
+        chrome.showTabSwitcher = false
+        val state = browser.uiState.value
+        browser.printPage(if (state.panels.isActive) WebPanels.PANE else state.activePaneIndex)
+    }
 
     /** The user goes on in the panel that [change] shows, or in the page if they were in the one it takes away. */
     private fun placingKeyboard(change: () -> Unit) {

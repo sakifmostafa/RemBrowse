@@ -346,16 +346,16 @@ class BrowserViewModel(
             if (isInternalUrl(url)) return
             val state = _uiState.value
             if (openerTabId != null && state.panels[openerTabId] != null) {
-                // Behind the tab in front while nobody is looking at the panel, as below
-                webPanels.open(url, openerTabId, inForeground = openerTabId == state.panels.shownId, isPrivate = isPrivate)
+                webPanels.open(url, openerTabId, inForeground = true, isPrivate = isPrivate)
                 return
             }
             val opener = state.tabs.firstOrNull { it.id == openerTabId }
             val openerPane = opener?.let { state.paneIndexOf(it.id) }
-            if (opener != null && openerPane == -1) {
-                // Nobody is looking at that page, which is in a tab behind or in another workspace: it
-                // can do this seconds after it was clicked. Its tab opens beside it, and what is on
-                // screen stays there, with the keyboard: a terminal's password may be half typed.
+            if (opener != null && (openerPane == -1 || state.panels.isActive)) {
+                // Nobody is looking at that page, which is in a tab behind or in another workspace, or
+                // the user has gone to the web panel: it can do this seconds after it was clicked. Its
+                // tab opens beside it, and what is on screen stays there, with the keyboard: a
+                // terminal's password may be half typed.
                 openTabInBackground(url, opener.id, isPrivate, backToOpener = true)
                 return
             }
@@ -706,9 +706,15 @@ class BrowserViewModel(
 
     /**
      * Shows [current] with [layout]. Focus goes to the pane of [focusTabId]; when that tab is not
-     * on screen (or none is given) it stays on the pane position it was on.
+     * on screen (or none is given) it stays on the pane position it was on. [closingTabId] is a tab
+     * that gives up its place there, as it is about to close.
      */
-    private fun applyLayout(current: BrowserUiState, layout: PaneNode = current.layout, focusTabId: String? = null) {
+    private fun applyLayout(
+        current: BrowserUiState,
+        layout: PaneNode = current.layout,
+        focusTabId: String? = null,
+        closingTabId: String? = null
+    ) {
         val paneTabIds = layout.tabIds
         val activePane = paneTabIds.indexOf(focusTabId).takeIf { it >= 0 }
             ?: current.activePaneIndex.coerceIn(0, paneTabIds.lastIndex)
@@ -721,13 +727,14 @@ class BrowserViewModel(
             activePaneIndex = activePane,
             addressBarInput = if (current.isAddressBarFocused) current.addressBarInput else addressTextFor(activeTab)
         ).withoutPlacesLeft()
-        _uiState.value = next.copy(panels = webPanels.with(next))
+        _uiState.value = next.copy(panels = webPanels.with(next, closingTabId))
         syncSessions()
         persistCurrentState()
     }
 
     /** Rearranges the panes into one of the fixed layouts, keeping the tabs already on screen. */
     fun setLayoutMode(mode: LayoutMode) {
+        webPanels.letSeePanes()
         val current = _uiState.value
         val tabs = current.tabsOf().toMutableList()
         val paneIds = current.paneTabIds.toMutableList()
@@ -877,6 +884,8 @@ class BrowserViewModel(
     }
 
     fun onAddressBarFocusChange(focused: Boolean) {
+        // Half of the bar is under a web panel that lies over the pages: nobody would see what they type
+        if (focused) webPanels.giveWay()
         _uiState.update { state ->
             val input = if (!focused) addressTextFor(state.activeTab) else state.addressBarInput
             state.copy(
@@ -1197,6 +1206,7 @@ class BrowserViewModel(
      */
     fun splitCurrentTab(currentOnLeft: Boolean = true) {
         val currentId = _uiState.value.activeTabId ?: return
+        webPanels.letSeePanes()
         if (_uiState.value.layoutMode != LayoutMode.SPLIT_1X2) {
             setLayoutMode(LayoutMode.SPLIT_1X2)
         }
@@ -1243,6 +1253,8 @@ class BrowserViewModel(
     fun openFindInPage(pageId: String? = _uiState.value.activeTabId) {
         val tab = _uiState.value.page(pageId) ?: return
         if (!tab.isWebPage || engine.getSession(tab.id) == null) return
+        // Most of a tab's find bar would be under a web panel that lies over the pages
+        if (tab.id != _uiState.value.panels.shownId) webPanels.giveWay()
         val current = _findInPage.value
         _findInPage.value = if (current?.tabId == tab.id) {
             current.copy(focusRequests = current.focusRequests + 1)
@@ -1786,7 +1798,7 @@ class BrowserViewModel(
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
         val returned = Workspaces.returnToOpener(state, tabId)
-        if (returned !== state) applyLayout(returned)
+        if (returned !== state) applyLayout(returned, closingTabId = tabId)
         val panelId = webPanels.placeTakenBy(tabId)
         closeTab(tabId, remember)
         if (panelId != null && tabId == state.activeTabId) webPanels.comeBack(panelId)
@@ -2651,7 +2663,7 @@ class BrowserViewModel(
         if (tab.besidePlace == null) return
         val state = _uiState.value
         val returned = Workspaces.returnToOpener(state, tab.id)
-        if (returned !== state) leavingTypingAlone { applyLayout(returned) }
+        if (returned !== state) leavingTypingAlone { applyLayout(returned, closingTabId = tab.id) }
     }
 
     /** The tab of [request], if a page opened it and nothing has ever shown in it. */
