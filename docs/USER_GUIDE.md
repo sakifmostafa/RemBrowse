@@ -199,6 +199,8 @@ Look into a page: what it is built of, what it loads, and what goes wrong in it.
 
 They work on web pages. On the start page, in Settings, in a terminal and on an extension's page there is nothing for them to look into, so the row in the menu is grey, and a note says so when you press the keys. Only in a terminal there is no note: `F12` and the tools' other keys go to the program there, and `Ctrl + Shift + C` copies. When a page with the tools open leads to such a place, they say so there, or close with the page.
 
+**With a screen reader** such as TalkBack the tools can't be used yet. The page beside them can be read as always.
+
 **What is kept.** What the tools note for the next time, such as the console's history or your breakpoints, stays on the device, and of a private tab nothing is kept: only how wide the parts of the tools are, and which one you used last. A link you open from the tools of a private tab opens in a private tab. The tools use nothing until you open them, ask the network for nothing of their own, and no other computer can connect to them.
 
 ## 2. Find in page

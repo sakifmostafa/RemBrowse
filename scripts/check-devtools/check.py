@@ -701,12 +701,9 @@ def menus_of_the_storage_tool(bench):
 
 @check
 def a_narrow_window(bench):
-    """
-    On a small phone, with the divider as high as it goes, each panel has room, and a menu with more
-    rows than fit scrolls, none cut off.
-    """
+    """At the size of a small phone each panel has room, and a menu with more rows than fit scrolls, none cut off."""
     bench.begin(anew=True)
-    bench.emulator.screen("1080x1920", 480)
+    bench.emulator.screen("1080x1500", 480)
     try:
         time.sleep(2)
         bench.open()
@@ -1088,7 +1085,7 @@ def typing_with_the_on_screen_keyboard(bench):
 
 @check
 def typing_beside_a_mouse(bench):
-    """The mouse moves over the other of the two, and nothing of what is typed in the tools or in the page is lost."""
+    """The mouse moves over the other of the two, and what is typed in the tools or in the page arrives there, each letter once."""
     bench.begin()
     bench.open()
     bench.page("document.getElementById('box').innerHTML = '<input id=words>'")
@@ -1105,6 +1102,8 @@ def typing_beside_a_mouse(bench):
         point_at(bench.page_spot("return document.getElementById('title')"))
         keyboard.type("0-8\n")
         bench.see(".message.result", "42")
+        typed = bench.text(".message.command .message-body")
+        expect(typed == ["50-8"], "The console got", typed)
 
         bench.emulator.tap(*bench.page_spot("return document.getElementById('words')"))
         bench.until("the keyboard to be with the page", lambda: bench.state()["keyboard"] == "page")
@@ -2111,7 +2110,9 @@ def main():
                 bench.end()
                 print("FAILED  %s: %s" % (name, str(problem).split("\n")[0]), flush=True)
     finally:
-        if not options.keep:
+        if options.keep:
+            emulator.animations(emulator.animations_before)
+        else:
             emulator.leave()
     print("%d of %d failed; pictures in %s" % (len(failed), len(options.checks or CHECKS), pictures) if failed
           else "All %d passed" % len(options.checks or CHECKS))
