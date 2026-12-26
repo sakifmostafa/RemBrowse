@@ -458,7 +458,7 @@ Before you turn passwords on, update RemBrowse on all your devices, as version 0
 
 **Remove** (the bin beside a device) and **Turn off sync** delete what that device sent. If this device doesn't have all of it, RemBrowse says so and asks: when a phone breaks, what it sent may be the only copy of its passwords. To keep them, turn **Passwords** on here first, and remove the phone once they have arrived. Both look on the server first. If it can't be reached, **Remove** does nothing, and **Turn off sync** says that it can't tell.
 
-If something can't be synced, for example because the server is full, its switch says why, and the rest goes on.
+If something can't be synced, for example because the server is full, the page says why, at its switch or at the top, and the rest goes on.
 
 A device that still has RemBrowse 0.17 goes on syncing bookmarks and tabs only. Terminal hosts and keys are never synced.
 

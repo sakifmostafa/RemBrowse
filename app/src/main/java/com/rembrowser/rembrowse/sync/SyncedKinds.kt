@@ -9,8 +9,8 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "Sync"
 
-/** Where the documents of the [SyncedKind]s are, and whose of them are this device's. */
-internal class KindsPlace(val server: SyncServer, val room: SyncRoom, val deviceId: String)
+/** Where the documents of the [SyncedKind]s are, and whose of them are this device's, which go by [documents]. */
+internal class KindsPlace(val server: SyncServer, val room: SyncRoom, val deviceId: String, val documents: SentDocuments)
 
 /**
  * The documents of the [SyncedKind]s that are on: keeps what the devices said, as sealed as it came,
@@ -162,11 +162,13 @@ internal class SyncedKinds(
     private suspend fun send(kind: SyncedKind, state: State, place: KindsPlace, isShown: Boolean) {
         // Its document on the server may say what is nowhere else any more: nothing takes its place before it has come
         if (!state.isComplete) return
+        val id = SyncDocs.name(place.deviceId, kind.name)
+        if (place.documents.isReplaced(id)) state.sent = null
         val before = state.sentBefore
         state.sentBefore = null
         if (before != null && state.sent == null) {
             state.sent = withContext(worker) {
-                val document = place.room.openKind(SyncDocs.name(place.deviceId, kind.name), before)
+                val document = place.room.openKind(id, before)
                 document?.let { SyncCrypto.digest(it) }.also { document?.fill(0) }
             }
         }
@@ -226,7 +228,7 @@ internal class SyncedKinds(
             if (sealed.size > MAX_SEALED) throw SyncException(TOO_MUCH)
             // Until it is known to have arrived, what the server has is not known
             state.sent = null
-            place.server.put(place.room.name, id, sealed)
+            place.documents.put(id, sealed)
         } catch (e: SyncException) {
             if (!e.isTransient) state.refused = Refused(digest, clock(), e)
             throw e

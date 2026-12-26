@@ -102,6 +102,33 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun aRequestGivenUpThatArrivesAfterTheNextOneCostsNoBookmark() = runTest {
+        val (a, b) = twoDevices()
+        for ((first, second) in listOf("one" to "two", "three" to "four", "five" to "six")) {
+            b.sync.setWindowShown(false)
+            server.holdsUp = { it.endsWith("-bookmarks") }
+            a.browser.add(first)
+            settle(5_000)
+            server.holdsUp = { false }
+            a.browser.add(second)
+            // The first request is given up after a while, or now
+            if (first == "three") a.sync.setWindowShown(false)
+            if (first == "five") a.sync.setShareTabs(false)
+            settle(60_000)
+            server.letIn()
+            a.sync.setWindowShown(true)
+            settle(60_000)
+            b.sync.setWindowShown(true)
+            settle(60_000)
+            assertEquals(a.browser.names, b.browser.names)
+        }
+        assertEquals(setOf("one", "two", "three", "four", "five", "six"), b.browser.names)
+        val puts = server.puts
+        settle(10 * 60_000)
+        assertEquals("Once is enough", puts, server.puts)
+    }
+
+    @Test
     fun twoDevicesShareTheirBookmarksAndEveryLaterChange() = runTest {
         val (a, b) = twoDevices { a, b -> a.browser.add("one"); b.browser.add("two") }
         assertEquals(setOf("one", "two"), a.browser.names)

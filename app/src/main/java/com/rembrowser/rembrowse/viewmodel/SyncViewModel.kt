@@ -10,6 +10,7 @@ import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.DeviceDocument
 import com.rembrowser.rembrowse.sync.KindsPlace
 import com.rembrowser.rembrowse.sync.PairingCode
+import com.rembrowser.rembrowse.sync.SentDocuments
 import com.rembrowser.rembrowse.sync.SentPage
 import com.rembrowser.rembrowse.sync.SyncAddress
 import com.rembrowser.rembrowse.sync.SyncConfig
@@ -149,8 +150,11 @@ class SyncViewModel(
     private var noticeSerial = 0L
 
     /** While sync is on: where and as whom. */
-    private class Session(val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys) {
-        val place = KindsPlace(server, room, config.deviceId)
+    private class Session(
+        val config: SyncConfig, val server: SyncServer, val room: SyncRoom, val keys: SyncKeys,
+        val documents: SentDocuments = SentDocuments(server, room.name)
+    ) {
+        val place = KindsPlace(server, room, config.deviceId, documents)
     }
 
     private var session: Session? = null
@@ -370,6 +374,7 @@ class SyncViewModel(
         bookmarkDocs.keys.retainAll(changes.ids)
         // Gone from the server (set up anew, say): they are sent again
         sentTexts.keys.retainAll(changes.ids)
+        current.documents.take(changes)
         kindDocs.take(changes, isAll = from == 0L, own)
         if (current.config.syncBookmarks) bringTogether()
         forgetFetchedPages()
@@ -473,7 +478,9 @@ class SyncViewModel(
             sentTexts -= bookmarksDoc
             serverDocs -= bookmarksDoc
         }
+        var refused: SyncException? = null
         for ((id, text) in texts) {
+            if (current.documents.isReplaced(id)) sentTexts -= id
             // Compared without the time, which alone is no news
             if (sentTexts[id] == text) continue
             val withoutTabs = if (id == bookmarksDoc) null else device.copy(tabs = emptyList()).toJson().toString()
@@ -486,7 +493,14 @@ class SyncViewModel(
             }
             // Until it is known to have arrived, what the server has is not known
             sentTexts -= id
-            current.server.put(current.room.name, id, sealed)
+            try {
+                current.documents.put(id, sealed)
+            } catch (e: SyncException) {
+                if (e.isTransient) throw e
+                // What the server has against this one keeps none of the others here
+                refused = e
+                continue
+            }
             if (session === current) {
                 sentTexts[id] = text
                 serverDocs += id
@@ -502,6 +516,7 @@ class SyncViewModel(
         } finally {
             if (session === current && kindDocs.sentAt != memory.sentAt) remember(memory.copy(sentAt = kindDocs.sentAt))
         }
+        refused?.let { throw it }
     }
 
     /**
@@ -768,7 +783,7 @@ class SyncViewModel(
         running?.cancel()
         running = null
         sentWithoutTabs = null
-        session = Session(config, old.server, old.room, old.keys)
+        session = Session(config, old.server, old.room, old.keys, old.documents)
         if (kindDocs.turnTo(config.rounds, old.room)) since = 0
         store.saveConfig(config)
         show(config)

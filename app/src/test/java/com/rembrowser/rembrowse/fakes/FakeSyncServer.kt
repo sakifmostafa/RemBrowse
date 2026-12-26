@@ -25,6 +25,15 @@ class FakeSyncServer {
     /** Why a document isn't taken, by its name; null for one that is. */
     var refuses: (docId: String) -> SyncException? = { null }
 
+    /** Whether the request with a document gets stuck, by its name. It is given up after a while, and arrives with [letIn]. */
+    var holdsUp: (docId: String) -> Boolean = { false }
+    private val stuck = mutableListOf<Pair<String, ByteArray>>()
+
+    fun letIn() {
+        stuck.forEach { (name, sealed) -> docs[name] = ++seq to sealed }
+        stuck.clear()
+    }
+
     fun at(key: String?) = object : SyncServer {
         private fun check(open: Boolean = false) {
             if (isDown) throw SyncException("down", isTransient = true)
@@ -48,7 +57,18 @@ class FakeSyncServer {
             }
         }
 
-        override suspend fun put(room: String, docId: String, sealed: ByteArray) { check(); refuses(docId)?.let { throw it }; puts++; docs["$room/$docId"] = ++seq to sealed; delay(putDelay) }
+        override suspend fun put(room: String, docId: String, sealed: ByteArray) {
+            check()
+            refuses(docId)?.let { throw it }
+            if (holdsUp(docId)) {
+                stuck += "$room/$docId" to sealed
+                delay(20_000)
+                throw SyncException("no answer", isTransient = true)
+            }
+            puts++
+            docs["$room/$docId"] = ++seq to sealed
+            delay(putDelay)
+        }
         override suspend fun delete(room: String, docId: String) { check(); docs -= "$room/$docId" }
         override suspend fun offerPairing(slot: String, sealed: ByteArray) { check(); pairs[slot] = sealed; delay(pairingDelay) }
         override suspend fun withdrawPairing(slot: String) { check(); pairs -= slot }

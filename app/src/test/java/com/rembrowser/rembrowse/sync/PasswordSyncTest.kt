@@ -549,6 +549,67 @@ class PasswordSyncTest {
     }
 
     @Test
+    fun aRequestGivenUpThatArrivesAfterTheNextOneCostsNoLogin() = runTest {
+        for (isLeft in listOf(false, true)) {
+            val (room, keepers) = devices("Laptop", "Phone")
+            val (a, b) = keepers
+            room.join(a.device, b.device)
+            keepers.forEach { it.turnOn() }
+            b.device.sync.setWindowShown(false)
+
+            room.server.holdsUp = { it.endsWith("-$KIND") }
+            a.save("alice", "one")
+            room.settle(5 * SECOND)
+            room.server.holdsUp = { false }
+            a.save("bob", "two")
+            // The first request is given up now, or after a while
+            if (isLeft) a.device.sync.setWindowShown(false)
+            room.settle(MINUTE)
+            val newer = a.device.sealed(KIND)
+            room.server.letIn()
+            assertFalse(newer.contentEquals(a.device.sealed(KIND)))
+            a.device.sync.setWindowShown(true)
+            room.settle(MINUTE)
+            b.device.sync.setWindowShown(true)
+            room.settle(MINUTE)
+            keepers.forEach { assertEquals(setOf("shop alice one", "shop bob two"), it.all()) }
+
+            val puts = room.server.puts
+            room.settle(10 * MINUTE)
+            assertEquals("Once is enough", puts, room.server.puts)
+            keepers.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun aDocumentTheServerRefusesKeepsNoneOfTheOthersHere() = runTest {
+        for (refused in listOf(SyncDocs.BOOKMARKS, SyncDocs.DEVICE)) {
+            val (room, keepers) = devices("Laptop", "Phone")
+            val (a, b) = keepers
+            a.device.browser.bookmark("one")
+            room.join(a.device, b.device)
+            keepers.forEach { it.turnOn() }
+            assertNotNull(a.device.sealed(SyncDocs.BOOKMARKS))
+
+            room.server.refuses = { if (it == "${a.device.id}-$refused") SyncException("The sync server is full.") else null }
+            a.device.browser.bookmark("two")
+            a.device.browser.show("https://news.example/")
+            a.save("alice", "one")
+            room.settle(MINUTE)
+            assertEquals(setOf("shop alice one"), b.all())
+            assertEquals("The sync server is full.", a.device.state.error)
+
+            // Nor does it keep there what is turned off
+            a.device.sync.setSyncBookmarks(false)
+            a.device.turn(KIND, false)
+            room.settle(MINUTE)
+            assertNull(a.device.sealed(SyncDocs.BOOKMARKS))
+            assertNull(a.device.sealed(KIND))
+            keepers.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
     fun aBusyKeystoreDeletesNothing_andTheNewsIsKeptUntilItAnswers() = runTest {
         val (room, keepers) = devices("Laptop", "Phone")
         val (a, b) = keepers
