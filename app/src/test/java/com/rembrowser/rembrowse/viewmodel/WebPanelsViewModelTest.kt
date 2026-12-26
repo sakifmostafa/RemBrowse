@@ -445,7 +445,15 @@ class WebPanelsViewModelTest {
         browser.toggleLinksBeside()
         assertTrue(state.page("one")!!.opensLinksBeside)
         assertFalse(state.panels.shownPage!!.opensLinksBeside)
-        assertEquals(setOf("one"), engine.tabsWithLinksBeside)
+        assertEquals("What the engine takes clicks of", setOf("one"), engine.tabsWithLinksBeside)
+
+        // Should one from the panel come all the same, the page has it back, and it goes its usual way
+        assertEquals(listOf(null), session("chat").simulateLinkClick("https://news.example/"))
+        assertEquals(1, state.tabs.size)
+        session("chat").simulateOpenLink("https://news.example/", inForeground = true)
+        assertEquals("Not beside the tab, but in its place", 1, state.paneCount)
+        assertEquals("https://news.example/", state.activeTab?.url)
+        assertEquals("https://one.example/", state.page("one")?.url)
     }
 
     @Test
