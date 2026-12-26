@@ -1,6 +1,5 @@
 package com.rembrowser.rembrowse.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -63,7 +60,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -207,8 +203,6 @@ class DefaultBrowserActions(
  * The page is drawn entirely by the app: its tab has no engine session, and web content
  * cannot open or navigate to a `rem://` address.
  */
-// BringIntoViewRequester is stable from Compose Foundation 1.8; this build is on 1.7.
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPage(
     section: SettingsSection,
@@ -415,17 +409,13 @@ fun SettingsPage(
                 ) {
                     SettingsSection.entries.forEach { item ->
                         val selected = item == section
-                        // The row scrolls, so the open section's chip is brought into view:
-                        // opening Extensions directly must not leave its chip off screen.
-                        val bringIntoView = remember { BringIntoViewRequester() }
-                        LaunchedEffect(selected) {
-                            if (selected) bringIntoView.bringIntoView()
-                        }
                         SectionNavItem(
                             section = item,
                             selected = selected,
                             onClick = { onSelectSection(item) },
-                            modifier = Modifier.bringIntoViewRequester(bringIntoView)
+                            // The row scrolls: Extensions opened from the menu, say, or a start with
+                            // Settings in front must not leave its chip off screen
+                            modifier = Modifier.comesInSight(item.takeIf { selected })
                         )
                     }
                 }
