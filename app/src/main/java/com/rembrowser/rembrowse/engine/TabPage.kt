@@ -116,6 +116,14 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     val originOnScreen: String?
         get() = if (isInDoubt || isGone) null else SiteOrigins.originOf(shown)
 
+    /**
+     * Whether the page on screen, or the first on its way, is one from the web. Unlike
+     * [originOnScreen] this may be a page the tab is about to leave: the developer tools look into
+     * whichever is there.
+     */
+    val isFromTheWeb: Boolean
+        get() = !waitsForUser && !isErrorPage && SiteOrigins.originOf(address) != null
+
     /** Whether the page on screen is known to have come over a connection verified as secure. */
     val isSecure: Boolean
         get() = isSaidSecure && !isInDoubt

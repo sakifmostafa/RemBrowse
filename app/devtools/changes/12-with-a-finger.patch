@@ -1,0 +1,138 @@
+With a finger and an on-screen keyboard: taps open values, highlights go by themselves, and the keyboard comes only for text that can be changed
+
+diff --git a/chrome/devtools/modules/devtools/client/framework/components/ToolboxTabs.js b/chrome/devtools/modules/devtools/client/framework/components/ToolboxTabs.js
+--- a/chrome/devtools/modules/devtools/client/framework/components/ToolboxTabs.js
++++ b/chrome/devtools/modules/devtools/client/framework/components/ToolboxTabs.js
+@@ -37,7 +37,10 @@ loader.lazyGetter(this, "MenuList", function () {
+ });
+ 
+ // 26px is chevron devtools button width.(i.e. tools-chevronmenu)
+-const CHEVRON_BUTTON_WIDTH = 26;
++// RemBrowse: and 44px where a finger presses it, see skin/rembrowse.css
++const CHEVRON_BUTTON_WIDTH = window.matchMedia("(pointer: coarse)").matches
++  ? 44
++  : 26;
+ 
+ class ToolboxTabs extends Component {
+   // See toolbox-toolbar propTypes for details on the props used here.
+diff --git a/chrome/devtools/modules/devtools/client/inspector/markup/markup.js b/chrome/devtools/modules/devtools/client/inspector/markup/markup.js
+--- a/chrome/devtools/modules/devtools/client/inspector/markup/markup.js
++++ b/chrome/devtools/modules/devtools/client/inspector/markup/markup.js
+@@ -593,7 +593,11 @@ class MarkupView extends EventEmitter {
+     }
+ 
+     const container = target.container;
+-    if (this._hoveredContainer !== container) {
++    // A finger never leaves the row, so its next tap there is as good as coming back
++    if (
++      this._hoveredContainer !== container ||
++      event.inputSource == event.MOZ_SOURCE_TOUCH
++    ) {
+       this._showBoxModel(container.node);
+     }
+     this._showContainerAsHovered(container);
+diff --git a/chrome/devtools/modules/devtools/client/inspector/rules/views/text-property-editor.js b/chrome/devtools/modules/devtools/client/inspector/rules/views/text-property-editor.js
+--- a/chrome/devtools/modules/devtools/client/inspector/rules/views/text-property-editor.js
++++ b/chrome/devtools/modules/devtools/client/inspector/rules/views/text-property-editor.js
+@@ -356,7 +356,12 @@ class TextPropertyEditor {
+         "mousedown",
+         event => {
+           const clickedEl = event.target;
+-          if (clickedEl === this.valueSpan) {
++          // A finger is off the screen when its "mousedown" comes: no "pointerup"
++          // follows to forget this click, and handleClickEvent would swallow it.
++          if (
++            clickedEl === this.valueSpan ||
++            event.inputSource == event.MOZ_SOURCE_TOUCH
++          ) {
+             return;
+           }
+           this.#hasPendingClick = true;
+diff --git a/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js b/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
+--- a/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
++++ b/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
+@@ -9,6 +9,7 @@ const {
+ } = require("resource://devtools/shared/async-utils.js");
+ const EventEmitter = require("resource://devtools/shared/event-emitter.js");
+ const WalkerEventListener = require("resource://devtools/client/inspector/shared/walker-event-listener.js");
++const { toolsOf } = require("resource://devtools/client/rembrowse/tools-window.js");
+ const {
+   VIEW_NODE_VALUE_TYPE,
+   VIEW_NODE_SHAPE_POINT_TYPE,
+@@ -595,6 +596,15 @@ class HighlightersOverlay extends EventEmitter {
+    *         Index of the scheduled task returned by setTimeout().
+    */
+   scheduleAutoHideHighlighterType(type, duration) {
++    // The mouse takes the highlighter away with it. A finger doesn't leave what it
++    // has tapped, and the page would stay covered.
++    if (
++      !duration &&
++      type === TYPES.BOXMODEL &&
++      toolsOf(this.inspector.panelWin)?.byFinger
++    ) {
++      duration = 2 * this.inspector.HIGHLIGHTER_AUTOHIDE_TIMER;
++    }
+     if (!duration) {
+       return undefined;
+     }
+diff --git a/chrome/devtools/modules/devtools/client/shared/inplace-editor.js b/chrome/devtools/modules/devtools/client/shared/inplace-editor.js
+--- a/chrome/devtools/modules/devtools/client/shared/inplace-editor.js
++++ b/chrome/devtools/modules/devtools/client/shared/inplace-editor.js
+@@ -1508,7 +1508,12 @@ class InplaceEditor extends EventEmitter {
+   /**
+    * Handle changes to the input text.
+    */
+-  #onInput = () => {
++  #onInput = event => {
++    // An on-screen keyboard deletes without the key event that closes the list
++    if (event.inputType?.startsWith("delete") && this.popup?.isOpen) {
++      this.#hideAutocompletePopup();
++    }
++
+     // Validate the entered value.
+     this.#doValidation();
+ 
+diff --git a/chrome/devtools/modules/devtools/client/shared/sourceeditor/editor.js b/chrome/devtools/modules/devtools/client/shared/sourceeditor/editor.js
+--- a/chrome/devtools/modules/devtools/client/shared/sourceeditor/editor.js
++++ b/chrome/devtools/modules/devtools/client/shared/sourceeditor/editor.js
+@@ -873,7 +873,7 @@ class Editor extends EventEmitter {
+         this.config.lineWrapping ? EditorView.lineWrapping : []
+       ),
+       this.#compartments.readOnlyCompartment.of(
+-        EditorState.readOnly.of(this.config.readOnly)
++        this.#readOnlyExtension(this.config.readOnly)
+       ),
+       this.#compartments.lineNumberCompartment.of(
+         this.config.lineNumbers ? lineNumbers() : []
+@@ -3677,18 +3677,27 @@ class Editor extends EventEmitter {
+     this.config.lineWrapping = value;
+   }
+ 
++  #readOnlyExtension(readOnly) {
++    const {
++      codemirrorView: { EditorView },
++      codemirrorState: { EditorState },
++    } = this.#CodeMirror6;
++    return [
++      EditorState.readOnly.of(readOnly),
++      // A tap on text that can't be changed needs no on-screen keyboard
++      EditorView.contentAttributes.of(readOnly ? { inputmode: "none" } : {}),
++    ];
++  }
++
+   setReadOnly(readOnly) {
+     const cm = editors.get(this);
+     if (!this.config.cm6) {
+       return null;
+     }
+-    const {
+-      codemirrorState: { EditorState },
+-    } = this.#CodeMirror6;
+ 
+     return cm.dispatch({
+       effects: this.#compartments.readOnlyCompartment.reconfigure(
+-        EditorState.readOnly.of(readOnly)
++        this.#readOnlyExtension(readOnly)
+       ),
+     });
+   }

@@ -368,11 +368,27 @@ class GeckoSessionHandle(
 
     override fun setKeepsPlaying(keeps: Boolean) {
         runOnMain {
-            if (keepsPlaying == keeps) return@runOnMain
             keepsPlaying = keeps
-            val priority = if (keeps) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
-            if (session.isOpen) session.setPriorityHint(priority)
+            showWhetherSpared()
         }
+    }
+
+    /** Whether its developer tools are open. They would close with the page's process. */
+    internal var isInspected = false
+        set(value) {
+            field = value
+            showWhetherSpared()
+        }
+
+    private var isSpared = false
+
+    /** Asks Android to end another process first when memory runs short. */
+    private fun showWhetherSpared() {
+        val spared = keepsPlaying || isInspected
+        if (isSpared == spared) return
+        isSpared = spared
+        val priority = if (spared) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+        if (session.isOpen) session.setPriorityHint(priority)
     }
 
     override fun performMedia(command: MediaCommand) {
@@ -539,7 +555,9 @@ class GeckoBrowserEngine(
 
     private val privateDataSweep = PrivateDataSweep(
         after = mainHandler::callLater,
-        isPrivateSessionOpen = { sessions.values.any { it.session.settings.usePrivateMode } },
+        isPrivateSessionOpen = {
+            sessions.values.any { it.session.settings.usePrivateMode } || devTools.isPrivateWindowOpen
+        },
         openBlank = { onOpen ->
             val settings = GeckoSessionSettings.Builder().usePrivateMode(true).build()
             GeckoSession(settings).run {
@@ -559,6 +577,23 @@ class GeckoBrowserEngine(
     override val ownVideoTab: Flow<String?> = videoWindow.player.map { it?.tabId }
 
     override fun closeOwnVideo() = videoWindow.close()
+
+    override val devTools: GeckoDevTools = GeckoDevTools(
+        windows = GeckoDevToolsWindows(runtime) { tabId, listener ->
+            GeckoPagePrompts(tabId, listener, appContext, uploads, TabPage(), loginForms, onStayed = {}, onNotSentAgain = {})
+        },
+        after = mainHandler::callLater,
+        pageOf = { tabId ->
+            sessions[tabId]
+                // Its process has ended, and it would come back only once the tab is seen
+                ?.also { if (it.page.isGone) it.reload() }
+                ?.takeIf { it.session.isOpen }
+                ?.let { GeckoDevTools.InspectedPage(it.session, it.listener) }
+        },
+        isFromTheWeb = { tabId -> sessions[tabId]?.page?.isFromTheWeb == true },
+        onInspected = { tabId, isInspected -> sessions[tabId]?.isInspected = isInspected },
+        onPrivateWindowClosed = { privateDataSweep.sessionClosed() }
+    )
 
     private var currentListener: SessionEventListener? = null
 
@@ -742,13 +777,18 @@ class GeckoBrowserEngine(
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoForward = canGoForward))
             }
 
-            // Asked before every load but those through the history, the app's own included. The
-            // answer is always yes. What counts is that one is about to begin: after an error page
-            // it had kept, the engine reports no start of it.
+            // Asked before every load but those through the history, the app's own included. What
+            // counts is that one is about to begin: after an error page it had kept, the engine
+            // reports no start of it. Turned down are only the engine's own files, the developer
+            // tools among them: they have the system's rights and are no pages to visit.
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny>? {
+                if (GeckoDevTools.isEngineAddress(request.uri)) {
+                    handle.page.stayed()?.let(handle::reportStayed)
+                    return GeckoResult.deny()
+                }
                 if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
                     handle.page.begins(request.uri)
                     handle.reportLoading(request.uri)
@@ -899,6 +939,7 @@ class GeckoBrowserEngine(
                 loginForms.onPageGone(tabId)
                 handle.media.onPageGone()
                 videoWindow.onSourceClosed(geckoSession)
+                devTools.onPageGone(tabId)
                 listener.onRecordingChanged(tabId, false)
                 listener.onCaptureDevicesChanged(tabId, emptySet(), null)
                 if (isFullScreen) {
@@ -1171,6 +1212,7 @@ class GeckoBrowserEngine(
         val handle = sessions.remove(tabId) ?: return
         runOnMain {
             videoWindow.onSourceClosed(handle.session)
+            devTools.onPageGone(tabId)
             val owner = sessionOwners.remove(handle.session)
             if (owner != null && owner.session === handle.session) {
                 owner.releaseSession()

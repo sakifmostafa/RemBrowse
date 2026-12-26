@@ -87,6 +87,9 @@ Test suites included:
 * `KeyboardShortcutsTest` — shortcut mapping, key-repeat suppression, modifier handling.
 * `ErrorPagesTest` — error page content and HTML escaping of the failed address.
 * `EngineConfigTest` — the engine's startup configuration file: which devices get it, its contents as read back by GeckoView's own parser, and starting without it when anything goes wrong.
+* `MozillaArchivesTest` / `TextChangesTest` / `DevToolsClientTest` — packing the developer tools at build time: reading Firefox's archives (and stopping at a damaged one), changes applied only where their text is found exactly once, and the build stopping for another engine's release, a change that no longer fits, a file that is in the way or missing, and an engine file changed by accident.
+* `GeckoDevToolsTest` / `ToolsFileTest` — the developer tools' windows: one for each tab that has a page, closed with it, private with their tab, and given up when they don't open in time; what they report, and nonsense ignored; which links they may open, and the engine's own files known by their address in any spelling; and the files they save, read piece by piece, also when the tools close halfway.
+* `DevToolsPlaceTest` / `DevToolsUiTest` / `DevToolsPickingUiTest` — the developer tools in the window, with fake ones: beside or below their page, and how the two share a pane, also with the on-screen keyboard up; opened and closed by keys, menus, the palette and Back; which of the two has the keyboard after each of these; loading, failing, and a page they can't look into; the divider moved by mouse, finger, keys and a screen reader; choosing an element, and what ends that; splits, workspaces, fullscreen, screenshots, and a script that stops out of sight. `DevToolsSnapshotTest` draws them.
 * `AmoJsonParserTest` — AMO v5 response parsing, locale fallbacks, duplicate and insecure entry filtering.
 * `BrowserViewModelTest` — layouts, lazy session creation, tab closing, new-window requests, split ratios, prompts, bookmarks, settings (startup, new-tab position, desktop sites), handing downloads over, the page menu (only for a page on screen, closed by a new page or leaving the screen, links opened in the background next to their page or beside it in a split, Back, Reload, bookmark and find from it), and the settings page's tab (no engine session, typed `rem://` addresses, refusing them from pages).
 * `ExtensionsViewModelTest` — catalog loading and cancellation, install validation, cancel and failure handling.
@@ -182,6 +185,50 @@ Every build runs `patch<Variant>GeckoOmniJa`, which rewrites five scripts inside
 ```bash
 unzip -p app/build/outputs/apk/debug/RemBrowse-*-x86_64-debug.apk assets/omni.ja > /tmp/omni.ja && unzip -p /tmp/omni.ja chrome/toolkit/content/extensions/parent/ext-proxy.js modules/GeckoViewNavigation.sys.mjs modules/GeckoViewContent.sys.mjs chrome/geckoview/content/geckoview.js chrome/geckoview/content/ext-android.js | grep -n RemBrowse
 ```
+
+The same task packs the developer tools: the part of Firefox's own that GeckoView leaves out, with the changes in `app/devtools` (its README says what is where). The first build downloads the Firefox release they come from, about 90 MB, from archive.mozilla.org, checks its SHA-256 and keeps it with Gradle's other downloads, so later builds need no network. An archive whose SHA-256 isn't the expected one is not used.
+
+### Updating the engine
+
+The tools and GeckoView must come from the same build of Firefox, since each half expects the other's messages. So a new GeckoView needs these changes, the first three in `app/build.gradle.kts`:
+
+1. The GeckoView version, whose last part is its build id.
+2. `firefoxVersion`, the Firefox release with that build id. `https://archive.mozilla.org/pub/firefox/candidates/<version>-candidates/build1/linux-x86_64/en-US/buildhub.json` has it as `build.id` (`build2` and so on, when a release took more than one try).
+3. `firefoxSha256`, from the line `linux-x86_64/en-US/firefox-<version>.tar.xz` of `https://archive.mozilla.org/pub/firefox/releases/<version>/SHA256SUMS`.
+4. The version under "Developer tools" in `app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt`, which is there twice: Mozilla's licence asks for the address of the source of just these files. A unit test compares it with `firefoxVersion`.
+
+Now and then Mozilla releases a GeckoView alone, as for a fix that only Android needs, and no Firefox has its build id. Don't wait for one: a security update comes first. Take the Firefox release nearest to it and put that one's build id into `otherFirefoxBuild`. The build accepts it only when every file of the tools that both have is the same to the last byte, and otherwise names those that differ. With the next pair that fits, it asks for the line to be emptied again.
+
+When the two don't fit, the build stops and names both build ids. When Mozilla changed a place that a patch in `app/devtools/changes` changes, it stops and names the patch and the file. Then let git move the patches:
+
+```bash
+bash scripts/devtools-changes.sh open /tmp/tools        # before app/build.gradle.kts changes
+./gradlew :app:unpackFirefoxTools :app:mergeDebugAssets # after: fetches the new files
+bash scripts/devtools-changes.sh update /tmp/tools      # settle conflicts as in any git rebase
+bash scripts/devtools-changes.sh save /tmp/tools
+```
+
+For `open`, too, the files of its versions must be there; the script says so if they aren't, and what to run.
+
+New libraries in the tools need a notice as well. Look at what Mozilla changed under `devtools/client/shared/vendor`, `devtools/client/shared/sourceeditor` and `devtools/client/debugger/dist`: some of these files are bundles with other people's code inside.
+
+The build also stops when Mozilla changed a file that RemBrowse has its own version of (`replaced.txt`), when a packed file names one that isn't packed (add it, or say in `left-out.txt` why it is never reached), when a patch or file of `app/devtools` is missing or not in `files.txt`, or when a setting of the tools can't be read. Read what changed in the first case: the new SHA-256 alone would hide it.
+
+Then look through the release's changes to `devtools/` for a new way out of the page, a new request to the network, or something new that is kept, as no build check can find these, and run `scripts/check-devtools` (below), which tries many of them.
+
+### Trying the developer tools
+
+`scripts/check-devtools/check.py` uses the tools on an emulator as a person would, with taps, a mouse and keys: every tool's main job, every kind of pop-up, picking an element, their place in RemBrowse's window (its keys and menus, the divider, the on-screen keyboard, a phone's screen, a turned or closed window, fullscreen, a stopped script), each way a page, an extension or another app could try to reach the tools, what a private page leaves on the disk, and memory. It needs Python 3, `adb` and a running emulator with root access (a "Google APIs" image, not "Google Play"):
+
+```bash
+./gradlew :app:assembleDebug
+python3 scripts/check-devtools/check.py                  # everything
+python3 scripts/check-devtools/check.py console debugger # some of it; --help lists them
+```
+
+**It removes RemBrowse and its data from the emulator**, before and after, and only ever runs on an emulator. It reaches the tools through `DevToolsBench`, a content provider that only debug builds have and only `adb` may call, and looks into the engine through its automation port, which it opens for the test in the engine's debugging settings; RemBrowse itself never does. The same settings let the engine draw without the emulator's graphics, which hang once the colour picker shows, so try that one on a device by hand.
+
+`scripts/check-devtools/start-time.py <APK before> <APK after>` says whether the app starts as fast as before: how long two builds take to their first window and to their first request for a page. They take turns in one installation, forty starts of each, because the same build differs more from one installation to the next than two builds do. Use release builds for it: a debug build's times say little.
 
 ### Debug builds
 

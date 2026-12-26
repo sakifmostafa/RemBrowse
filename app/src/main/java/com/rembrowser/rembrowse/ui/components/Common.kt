@@ -1004,7 +1004,9 @@ fun RemCheckableMenuItem(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** The keys that do the same ([ShortcutHint]), before the tick. */
+    hint: (@Composable () -> Unit)? = null
 ) {
     CheckableDropdownMenuItem(
         checked = checked,
@@ -1013,10 +1015,17 @@ fun RemCheckableMenuItem(
         shapes = MenuDefaults.itemShapes(),
         modifier = modifier,
         leadingIcon = leadingIcon,
-        trailingContent = if (checked) {
-            { MenuTick() }
-        } else {
-            null
+        trailingContent = when {
+            checked && hint != null -> {
+                {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        hint()
+                        MenuTick()
+                    }
+                }
+            }
+            checked -> { { MenuTick() } }
+            else -> hint
         },
         enabled = enabled,
         colors = selectableMenuItemColors(),

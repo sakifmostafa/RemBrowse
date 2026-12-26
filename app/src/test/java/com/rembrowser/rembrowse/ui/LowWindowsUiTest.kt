@@ -8,7 +8,9 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
@@ -41,6 +44,7 @@ import com.rembrowser.rembrowse.HomeScreenShortcuts
 import com.rembrowser.rembrowse.data.FakePasswordKey
 import com.rembrowser.rembrowse.data.PasswordFiles
 import com.rembrowser.rembrowse.data.PasswordStore
+import com.rembrowser.rembrowse.engine.DevToolsState
 import com.rembrowser.rembrowse.engine.EngineFetch
 import com.rembrowser.rembrowse.engine.LoginField
 import com.rembrowser.rembrowse.engine.iconImageLoader
@@ -57,6 +61,7 @@ import com.rembrowser.rembrowse.model.DateTimeRequest
 import com.rembrowser.rembrowse.model.DownloadRequest
 import com.rembrowser.rembrowse.model.DownloadedLanguage
 import com.rembrowser.rembrowse.model.ExtensionInstallPrompt
+import com.rembrowser.rembrowse.model.DevToolsShares
 import com.rembrowser.rembrowse.model.ExtensionsUiState
 import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
@@ -80,6 +85,8 @@ import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
+import com.rembrowser.rembrowse.ui.components.DevToolsPane
+import com.rembrowser.rembrowse.ui.components.DevToolsPickingBar
 import com.rembrowser.rembrowse.ui.components.DownloadPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionInstallPromptDialog
 import com.rembrowser.rembrowse.ui.components.ExtensionsPanel
@@ -90,6 +97,9 @@ import com.rembrowser.rembrowse.ui.components.HistoryActions
 import com.rembrowser.rembrowse.ui.components.HistoryPanel
 import com.rembrowser.rembrowse.ui.components.HomeScreenDialog
 import com.rembrowser.rembrowse.ui.components.PagePasswordActions
+import com.rembrowser.rembrowse.ui.components.PaneDevTools
+import com.rembrowser.rembrowse.ui.components.PaneDevToolsActions
+import com.rembrowser.rembrowse.ui.components.PaneKeyboard
 import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.PasswordOfferOverlay
@@ -339,6 +349,23 @@ class LowWindowsUiTest {
         )
     }
 
+    /** What there is to say in the developer tools' place, below a page that has shared its pane with them. */
+    private fun developerTools(state: DevToolsState) = overPage {
+        val actions = object : PaneDevToolsActions {
+            override fun isOpen(tabId: String) = true
+            override fun stopPicking(tabId: String) = Unit
+            override fun tryAgain(tabId: String) = Unit
+            override fun close(tabId: String) = Unit
+            override fun resize(isBeside: Boolean, share: Float) = Unit
+            override fun keepSize() = Unit
+            override fun resetSize(isBeside: Boolean) = Unit
+        }
+        DevToolsPane(
+            "t", state, PaneDevTools(mapOf("t" to state), DevToolsShares(), actions) { _, _ -> }, compact = true,
+            keyboard = PaneKeyboard(), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().fillMaxHeight(0.5f)
+        )
+    }
+
     private val harbour = "https://accounts.members.harbour-office-of-the-northern-islands.example.org"
     private val username = "harbour.master@northern-islands.example.org"
 
@@ -527,6 +554,11 @@ class LowWindowsUiTest {
         Shown("cookies, below the find bar", "Block", "Allow",
             content = permission(SitePermissionKind.STORAGE_ACCESS, onceToo = false, findBarOpen = true)),
         Shown("save password", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save)),
+        Shown("developer tools that didn't open", "Try again", "Close developer tools", content = developerTools(DevToolsState(hasFailed = true))),
+        Shown("choosing an element for the developer tools", "Cancel", content = overPage {
+            DevToolsPickingBar(isColour = false, onCancel = {}, modifier = Modifier.align(Alignment.BottomCenter))
+        }),
+        Shown("developer tools out of reach", "Close developer tools", content = developerTools(DevToolsState(isPageOutOfReach = true))),
         Shown("save password, may be a code", "Never for this site", "Not now", "Save", content = offer(SaveOffer.Save, username = "")),
         Shown("save password, not saved", "Never for this site", "Not now", "Save", news = "It couldn't be saved just now. Try again.",
             again = { failures++ }, content = overPage {

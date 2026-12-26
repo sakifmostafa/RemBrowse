@@ -1,12 +1,17 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.rembrowser.rembrowse.build.DevToolsClient
+import com.rembrowser.rembrowse.build.MozillaArchives
 import com.rembrowser.rembrowse.build.ReleaseVersions
+import com.rembrowser.rembrowse.build.TextChanges
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.TreeMap
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import org.tukaani.xz.XZInputStream
 
 plugins {
     id("com.android.application")
@@ -253,14 +258,42 @@ gradle.taskGraph.whenReady {
     }
 }
 
+/**
+ * The Firefox release that has the same source as GeckoView below, and the SHA-256 of its Linux
+ * archive (from SHA256SUMS in the release's folder on archive.mozilla.org). The build stops when the
+ * two don't fit together: see "Updating the engine" in docs/BUILD_AND_TEST_GUIDE.md.
+ */
+val firefoxVersion = "162.0.2"
+val firefoxSha256 = "3d49013a713e8b3d17782bfc691fc1990f8a29b95c6548b6916b9c7a15106a31"
+
+/**
+ * Empty while the two are the same build. Some versions of GeckoView, such as one with a fix for
+ * Android alone, have no Firefox release of their own. The nearest one can stand in: its build id
+ * goes here, and the build makes sure that the engine's half of the tools is the same in both.
+ */
+val otherFirefoxBuild = ""
+
+val firefoxRelease = configurations.create("firefoxRelease") { isCanBeConsumed = false }
+
+val unpackFirefoxTools = tasks.register<UnpackFirefoxTools>("unpackFirefoxTools") {
+    release.from(firefoxRelease)
+    sha256.set(firefoxSha256)
+    tools.set(layout.buildDirectory.file("intermediates/firefox-tools/firefox-$firefoxVersion.jar"))
+}
+
 androidComponents {
     // Release APKs store the native engine compressed, which halves the download.
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
-    // Every build ships GeckoView with two of its scripts patched (see PatchGeckoOmniJa)
+    // Every build ships GeckoView with two of its scripts patched, and with the window of Firefox's
+    // developer tools (see PatchGeckoOmniJa)
     onVariants { variant ->
-        val patch = tasks.register<PatchGeckoOmniJa>("patch${variant.name.replaceFirstChar(Char::uppercase)}GeckoOmniJa")
+        val patch = tasks.register<PatchGeckoOmniJa>("patch${variant.name.replaceFirstChar(Char::uppercase)}GeckoOmniJa") {
+            firefoxTools.set(unpackFirefoxTools.flatMap { it.tools })
+            otherBuild.set(otherFirefoxBuild)
+            devTools.set(layout.projectDirectory.dir("devtools"))
+        }
         variant.artifacts.use(patch)
             .wiredWithDirectories(PatchGeckoOmniJa::inputAssets, PatchGeckoOmniJa::outputAssets)
             .toTransform(SingleArtifact.ASSETS)
@@ -355,6 +388,9 @@ dependencies {
     // Mozilla GeckoView — real browser engine with native WebExtensions (.xpi)
     implementation("org.mozilla.geckoview:geckoview:162.0.20261218144139")
 
+    // Firefox, for the window of its developer tools: not in the app as a whole (see PatchGeckoOmniJa)
+    firefoxRelease("org.mozilla.firefox:firefox:$firefoxVersion@tar.xz")
+
     // Networking: the update check and download, the add-on catalogue, notification icons
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Site and add-on icons. Coil 3 loads nothing from the network by itself: its network
@@ -384,8 +420,63 @@ dependencies {
 }
 
 /**
- * Changes five of the scripts inside GeckoView's `omni.ja` (see [PATCHES]). Every other entry of
- * the archive is copied unchanged, in the same order and with the same compression method.
+ * Takes the files the developer tools may need out of a Firefox release, once it is certain that it
+ * is the release meant.
+ */
+abstract class UnpackFirefoxTools : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val release: ConfigurableFileCollection
+
+    @get:Input
+    abstract val sha256: Property<String>
+
+    /** The files, under the paths they have in Firefox's own archives. */
+    @get:OutputFile
+    abstract val tools: RegularFileProperty
+
+    @TaskAction
+    fun unpack() {
+        val archive = release.singleFile
+        val found = MessageDigest.getInstance("SHA-256").let { digest ->
+            archive.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                generateSequence { input.read(buffer).takeIf { it >= 0 } }.forEach { digest.update(buffer, 0, it) }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        check(found == sha256.get()) {
+            "${archive.name} has the SHA-256 $found, not firefoxSha256 from app/build.gradle.kts. After a new " +
+                "firefoxVersion, set it to the one in SHA256SUMS of that release on archive.mozilla.org. " +
+                "Otherwise the download is not Mozilla's: delete $archive and find out why."
+        }
+        val files = TreeMap<String, ByteArray>()
+        val take = MozillaArchives.FileReader { jar ->
+            MozillaArchives.readJar(jar, DevToolsClient::mayBeNeeded).forEach(files::putIfAbsent)
+        }
+        XZInputStream(archive.inputStream().buffered(1 shl 20)).use { tar ->
+            MozillaArchives.readTar(tar, mapOf("firefox/omni.ja" to take, "firefox/browser/omni.ja" to take))
+        }
+        ZipOutputStream(tools.get().asFile.outputStream().buffered()).use { out ->
+            for ((name, content) in files) {
+                out.putNextEntry(ZipEntry(name).apply { time = 0 })
+                out.write(content)
+                out.closeEntry()
+            }
+        }
+    }
+}
+
+/**
+ * Makes two kinds of changes to GeckoView's `omni.ja`, the archive with the engine's own scripts and
+ * pages. Every other entry is copied unchanged, in the same order and with the same compression
+ * method; new ones come after them.
+ *
+ * It adds the window of Firefox's developer tools, which GeckoView leaves out: which files, and what
+ * RemBrowse changes in them and in the engine's half of the tools, is in app/devtools (see the
+ * README there, and buildSrc's DevToolsClient, which puts it together).
+ *
+ * And it changes five of the scripts (see [PATCHES]):
  *
  * - [PROXY_SCRIPT] lets extensions use the WebExtensions `proxy.settings` API, which GeckoView
  *   refuses on Android. Firefox's code for it throws "proxy.settings is not supported on
@@ -414,6 +505,20 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val inputAssets: DirectoryProperty
 
+    /** Firefox's files, from [UnpackFirefoxTools]. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val firefoxTools: RegularFileProperty
+
+    /** The build id of the Firefox release, if it isn't the engine's (see `otherFirefoxBuild`). */
+    @get:Input
+    abstract val otherBuild: Property<String>
+
+    /** app/devtools. */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val devTools: DirectoryProperty
+
     @get:OutputDirectory
     abstract val outputAssets: DirectoryProperty
 
@@ -426,28 +531,68 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
         val source = File(input, OMNI_JA)
         check(source.isFile) { "GeckoView's $OMNI_JA is missing from the merged assets" }
         val target = File(output, OMNI_JA)
-        rewriteOmniJa(source, target)
-        verify(source, target)
+        val (changed, added) = ZipFile(source).use(::changesTo)
+        rewriteOmniJa(source, target, changed, added)
+        verify(source, target, changed, added)
     }
 
-    private fun rewriteOmniJa(source: File, target: File) {
-        val patched = mutableSetOf<String>()
+    /** The entries that get another content, and the new ones. */
+    private fun changesTo(engine: ZipFile): Pair<Map<String, ByteArray>, Map<String, ByteArray>> {
+        fun read(name: String): ByteArray {
+            val entry = checkNotNull(engine.getEntry(name)) { "$name was not found in $OMNI_JA" }
+            return engine.getInputStream(entry).use { it.readBytes() }
+        }
+
+        val own = devTools.get().asFile
+        fun text(name: String) = own.resolve(name).readText()
+        DevToolsClient.checkFiles(
+            text("files.txt"),
+            listOf("changes", "own").flatMap { own.resolve(it).walkTopDown() }.filter { it.isFile }
+                .mapTo(HashSet()) { it.relativeTo(own).invariantSeparatorsPath }
+        )
+        val tools = DevToolsClient.build(
+            ZipFile(firefoxTools.get().asFile).use { zip ->
+                zip.entries().asSequence().associate { it.name to zip.getInputStream(it).use { file -> file.readBytes() } }
+            },
+            engine.entries().asSequence().mapTo(HashSet()) { it.name },
+            ::read,
+            DevToolsClient.Recipe(
+                text("also-packed.txt"),
+                text("left-out.txt"),
+                text("replaced.txt"),
+                own.resolve("changes").listFiles().orEmpty().sortedBy { it.name }
+                    .fold(TextChanges()) { changes, patch -> changes.add(patch.name, patch.readText()) },
+                own.resolve("own").let { root ->
+                    root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).invariantSeparatorsPath to it.readBytes() }
+                }
+            ),
+            otherBuild.get()
+        )
+        // app/devtools may change one of these as well: then this is about what it has made of it
+        val scripts = PATCHES.keys.associateWith { name ->
+            patchScript(name, (tools.changed[name] ?: read(name)).toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
+        }
+        return tools.changed + scripts to tools.added
+    }
+
+    private fun rewriteOmniJa(source: File, target: File, changed: Map<String, ByteArray>, added: Map<String, ByteArray>) {
         ZipFile(source).use { zip ->
             ZipOutputStream(target.outputStream().buffered()).use { out ->
                 out.setLevel(Deflater.BEST_COMPRESSION)
-                for (entry in zip.entries()) {
-                    var bytes = zip.getInputStream(entry).use { it.readBytes() }
-                    if (entry.name in PATCHES) {
-                        bytes = patchScript(entry.name, bytes.toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
-                        patched += entry.name
-                    }
+                fun write(entry: ZipEntry, bytes: ByteArray) {
                     out.putNextEntry(copyOf(entry, bytes))
                     out.write(bytes)
                     out.closeEntry()
                 }
+                for (entry in zip.entries()) {
+                    write(entry, changed[entry.name] ?: zip.getInputStream(entry).use { it.readBytes() })
+                }
+                val packed = zip.getEntry(PROXY_SCRIPT)
+                for ((name, bytes) in added) {
+                    write(ZipEntry(name).apply { time = packed.time; method = ZipEntry.DEFLATED }, bytes)
+                }
             }
         }
-        check(patched == PATCHES.keys) { "${PATCHES.keys - patched} not found in $OMNI_JA" }
     }
 
     /**
@@ -477,22 +622,23 @@ abstract class PatchGeckoOmniJa : DefaultTask() {
         }
     }
 
-    /** Reads every entry back (which checks its CRC) and checks that only the scripts in [PATCHES] changed. */
-    private fun verify(source: File, target: File) {
+    /** Reads every entry back (which checks its CRC) and checks that only those meant to changed. */
+    private fun verify(source: File, target: File, changed: Map<String, ByteArray>, added: Map<String, ByteArray>) {
         ZipFile(source).use { before ->
             ZipFile(target).use { after ->
                 val names = before.entries().toList().map { it.name }
-                check(after.entries().toList().map { it.name } == names) { "Patched $OMNI_JA lost or reordered entries" }
-                for (name in names) {
-                    val old = before.getInputStream(before.getEntry(name)).use { it.readBytes() }
+                check(after.entries().toList().map { it.name } == names + added.keys) {
+                    "Patched $OMNI_JA lost or reordered entries"
+                }
+                for (name in names + added.keys) {
+                    val expected = changed[name] ?: added[name]
+                        ?: before.getInputStream(before.getEntry(name)).use { it.readBytes() }
                     val new = after.getInputStream(after.getEntry(name)).use { it.readBytes() }
-                    val patches = PATCHES[name]
-                    if (patches != null) {
-                        val text = new.toString(Charsets.UTF_8)
-                        check(patches.all { (from, to) -> from !in text && to in text }) { "$name was not patched" }
-                    } else {
-                        check(old.contentEquals(new)) { "Patched $OMNI_JA changed $name" }
-                    }
+                    check(expected.contentEquals(new)) { "Patched $OMNI_JA changed $name" }
+                }
+                for ((name, patches) in PATCHES) {
+                    val script = after.getInputStream(after.getEntry(name)).use { it.readBytes() }.toString(Charsets.UTF_8)
+                    check(patches.all { (from, to) -> from !in script && to in script }) { "$name was not patched" }
                 }
             }
         }

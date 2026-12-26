@@ -10,8 +10,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.viewinterop.AndroidView
+import com.rembrowser.rembrowse.data.DevToolsSizeStore
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
+import com.rembrowser.rembrowse.data.NoDevToolsSizes
 import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.data.TerminalStore
 import com.rembrowser.rembrowse.engine.PaneGeckoView
@@ -21,9 +23,11 @@ import com.rembrowser.rembrowse.terminal.SshConnector
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
+import com.rembrowser.rembrowse.ui.components.LocalPaneKeyboard
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
@@ -44,7 +48,9 @@ internal class InterfaceBrowser(
     interfaceSize: Int = 100,
     connector: SshConnector = FakeSshConnector(),
     terminals: TerminalStore = InMemoryTerminalStore(),
-    passwords: PasswordStore? = null
+    passwords: PasswordStore? = null,
+    devToolsSizes: DevToolsSizeStore = NoDevToolsSizes,
+    isPhone: Boolean = false
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -72,8 +78,13 @@ internal class InterfaceBrowser(
         PasswordsViewModel(signIns, store, InMemoryPasswordSettingsStore(), scope, Dispatchers.Unconfined).apply { setAutofillApp(false) }
     }
 
+    val devTools = DevToolsViewModel(engine.devTools, devToolsSizes, isPhone).also { browser.onScriptStoppedUnseen = it::onStoppedUnseen }
+
     /** Every page view made, with its tab: a tab with two has had its view made again. */
     val pages = mutableListOf<Pair<String, PaneGeckoView>>()
+
+    /** The same for the developer tools. */
+    val tools = mutableListOf<Pair<String, PaneGeckoView>>()
     lateinit var window: InterfaceWindow
     lateinit var inputModes: InputModeManager
 
@@ -92,6 +103,20 @@ internal class InterfaceBrowser(
                         downloadsViewModel = downloadsVm,
                         terminalViewModel = terminal,
                         passwordsViewModel = passwordsVm,
+                        devToolsViewModel = devTools,
+                        devToolsViewport = { tabId, modifier ->
+                            val keyboard = LocalPaneKeyboard.current
+                            AndroidView(
+                                modifier = modifier,
+                                factory = { context ->
+                                    PaneGeckoView(context).apply {
+                                        takesCode = true
+                                        tools += tabId to this
+                                        keyboard?.taker = { requestFocus() }
+                                    }
+                                }
+                            )
+                        },
                         chrome = chrome,
                         versionName = "test",
                         onPickLocalXpi = {},

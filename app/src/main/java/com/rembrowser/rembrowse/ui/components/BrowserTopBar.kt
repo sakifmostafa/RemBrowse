@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Devices
@@ -236,6 +237,8 @@ fun BrowserTopBar(
     inReadingList: Boolean = false,
     /** Puts the active page in the reading list, or takes it out; null when there is no page to save. */
     onToggleReadingList: (() -> Unit)? = null,
+    /** The developer tools of the active page, in the menu; null leaves them out. */
+    devTools: DevToolsMenuEntry? = null,
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -387,6 +390,7 @@ fun BrowserTopBar(
                 onToggleReader = onToggleReader,
                 inReadingList = inReadingList,
                 onToggleReadingList = onToggleReadingList,
+                devTools = devTools,
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
@@ -1102,7 +1106,8 @@ private fun MoreMenu(
     clearableSite: ClearableSite? = null,
     onClearSiteData: (ClearableSite) -> Unit = {},
     translateUnavailable: String? = null,
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    devTools: DevToolsMenuEntry? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1230,6 +1235,20 @@ private fun MoreMenu(
             // so it needs no confirming, and the page reloads at once to show it worked
             if (clearableSite != null) {
                 ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
+            }
+            if (devTools != null) {
+                divider()
+                val inspectable = remember { devTools.canInspect() }
+                RemCheckableMenuItem(
+                    text = { Text("Developer tools") },
+                    checked = devTools.isOpen,
+                    onCheckedChange = { run(devTools.onToggle)() },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Code) },
+                    // Those that are open can be closed wherever their tab has gone
+                    enabled = devTools.isOpen || inspectable,
+                    hint = hint("Ctrl+Shift+I"),
+                    modifier = Modifier.testTag("menu_dev_tools")
+                )
             }
             return@RemDropdownMenu
         }

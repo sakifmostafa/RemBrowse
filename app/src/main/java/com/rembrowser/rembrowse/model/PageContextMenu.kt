@@ -95,7 +95,10 @@ enum class PageMenuAction {
     PRINT,
 
     /** Puts the screenshot overlay up, over the whole window (see the screen's ScreenCaptureOverlay). */
-    SCREENSHOT
+    SCREENSHOT,
+
+    /** Shows what is under the pointer in the developer tools. */
+    INSPECT_ELEMENT
 }
 
 /** One row of the menu; [enabled] false shows it greyed out (Back with nowhere to go back to). */
@@ -108,12 +111,14 @@ data class PageMenuEntry(val action: PageMenuAction, val enabled: Boolean = true
  * @param tab the tab the menu belongs to, for Back, Forward and the bookmark.
  * @param canSplit whether another pane can still be opened.
  * @param canShrinkVideo whether the device has picture-in-picture.
+ * @param canInspect whether the developer tools can look into the page; null leaves them out.
  */
 fun pageMenuSections(
     menu: PageContextMenu,
     tab: BrowserTab?,
     canSplit: Boolean,
-    canShrinkVideo: Boolean = false
+    canShrinkVideo: Boolean = false,
+    canInspect: Boolean? = null
 ): List<List<PageMenuEntry>> = buildList {
     val link = buildList {
         if (menu.openableLinkUrl != null) {
@@ -161,6 +166,8 @@ fun pageMenuSections(
             )
         )
     }
+    // Last, whatever the menu is about, where the other browsers have it
+    if (canInspect != null) add(listOf(PageMenuEntry(PageMenuAction.INSPECT_ELEMENT, enabled = canInspect)))
 }
 
 /** What a copy [action] of [menu] puts on the clipboard; null for the other actions. */

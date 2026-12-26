@@ -145,6 +145,9 @@ class FakeSessionHandle(
         listener.onFullScreenChanged(tabId, fullScreen)
     }
 
+    /** The page's developer tools want to be seen: a script has stopped. */
+    fun simulateDevToolsAttention() = listener.onDevToolsAttention(tabId)
+
     /** What the page was told to do with its media, in order. */
     var keepsPlayingState = false
     override fun setKeepsPlaying(keeps: Boolean) { keepsPlayingState = keeps }
@@ -386,6 +389,7 @@ data class SitePermissionChange(
 
 class FakeBrowserEngine : BrowserEngine {
     val sessions = linkedMapOf<String, FakeSessionHandle>()
+    override val devTools = FakeDevTools { tabId -> sessions[tabId] }
     var enhancedPrivacy: Boolean? = null
     var httpsOnly: Boolean? = null
 
@@ -597,6 +601,7 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun closeSession(tabId: String) {
         withdrawPermissionAsks(tabId)
+        devTools.close(tabId)
         sessions.remove(tabId)?.close()
     }
 

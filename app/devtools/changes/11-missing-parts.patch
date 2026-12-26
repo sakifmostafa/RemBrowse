@@ -1,0 +1,98 @@
+Without the parts of desktop Firefox that the engine lacks
+
+diff --git a/chrome/devtools/modules/devtools/client/debugger/src/client/firefox.js b/chrome/devtools/modules/devtools/client/debugger/src/client/firefox.js
+--- a/chrome/devtools/modules/devtools/client/debugger/src/client/firefox.js
++++ b/chrome/devtools/modules/devtools/client/debugger/src/client/firefox.js
+@@ -63,7 +63,8 @@ async function onConnect(_commands, _resourceCommand, _actions, store) {
+   if (descriptorFront.isTabDescriptor || descriptorFront.isWebExtensionDescriptor || descriptorFront.isBrowserProcessDescriptor) {
+     targetCommand.listenForWorkers = true;
+ 
+-    if (descriptorFront.isLocalTab && _prefs.features.windowlessServiceWorkers) {
++    // RemBrowse: no <tab> of Firefox's makes this a "local" one, but it is in this browser all the same
++    if (_prefs.features.windowlessServiceWorkers) {
+       targetCommand.listenForServiceWorkers = true;
+     }
+ 
+diff --git a/chrome/devtools/modules/devtools/client/definitions.js b/chrome/devtools/modules/devtools/client/definitions.js
+--- a/chrome/devtools/modules/devtools/client/definitions.js
++++ b/chrome/devtools/modules/devtools/client/definitions.js
+@@ -137,7 +137,6 @@ const CommandKeys = new Localization(
+   true
+ );
+ 
+-const NEW_SETTINGS_PANEL_URL = "chrome://devtools/content/settings/index.html";
+ 
+ var Tools = {};
+ exports.Tools = Tools;
+@@ -146,14 +145,7 @@ exports.Tools = Tools;
+ Tools.options = {
+   id: "options",
+   ordinal: 0,
+-  get url() {
+-    if (
+-      Services.prefs.getBoolPref("devtools.settings.redesign-enabled", false)
+-    ) {
+-      return NEW_SETTINGS_PANEL_URL;
+-    }
+-    return "chrome://devtools/content/framework/toolbox-options.html";
+-  },
++  url: "chrome://devtools/content/framework/toolbox-options.html",
+   icon: "chrome://devtools/skin/images/settings.svg",
+   bgTheme: "theme-body",
+   label: l10n("options.label"),
+@@ -167,12 +159,7 @@ Tools.options = {
+   },
+ 
+   build(iframeWindow, toolbox, commands) {
+-    if (this.url === NEW_SETTINGS_PANEL_URL) {
+-      const {
+-        SettingsPanel,
+-      } = require("resource://devtools/client/settings/panel.mjs");
+-      return new SettingsPanel(iframeWindow, toolbox);
+-    }
++
+     return new OptionsPanel(iframeWindow, toolbox, commands);
+   },
+ };
+diff --git a/chrome/devtools/modules/devtools/server/actors/utils/capture-screenshot.js b/chrome/devtools/modules/devtools/server/actors/utils/capture-screenshot.js
+--- a/chrome/devtools/modules/devtools/server/actors/utils/capture-screenshot.js
++++ b/chrome/devtools/modules/devtools/server/actors/utils/capture-screenshot.js
+@@ -5,10 +5,19 @@
+ "use strict";
+ 
+ const { LocalizationHelper } = require("resource://devtools/shared/l10n.js");
+-const { clampDimensionsIfNeeded } = ChromeUtils.importESModule(
+-  "moz-src:///browser/components/screenshots/ScreenshotsUtils.sys.mjs",
+-  { global: "shared" }
+-);
++
++// RemBrowse: desktop Firefox has this in its own screenshot tool. The limits are for a tablet's
++// memory: a side as long as a canvas can have, and an area of 256 MB
++const MAX_SIDE = 32766;
++const MAX_AREA = 2 ** 26;
++
++/** The size, in the page's pixels, that can be taken of a page shown at `scale`. */
++function clampDimensionsIfNeeded(width, height, scale) {
++  const side = Math.floor(MAX_SIDE / scale);
++  const w = Math.min(width, side);
++  const h = Math.min(height, side, Math.floor(MAX_AREA / scale ** 2 / w));
++  return { width: w, height: h, cropped: w < width || h < height };
++}
+ 
+ const CONTAINER_FLASHING_DURATION = 500;
+ const STRINGS_URI = "devtools/shared/locales/screenshot.properties";
+@@ -83,9 +92,12 @@ async function captureScreenshot(args, browsingContext) {
+   let { left, top, width, height } = args.rect || {};
+   let _showScreenshotTruncationWarning = false;
+ 
+-  // Crop dimensions if necessary, using shared function from ScreenshotsUtils.
+   if (width && height) {
+-    const result = clampDimensionsIfNeeded(width, height);
++    const result = clampDimensionsIfNeeded(
++      width,
++      height,
++      Math.max(args.snapshotScale, args.fileScale || 0)
++    );
+     width = result.width;
+     height = result.height;
+     _showScreenshotTruncationWarning = result.cropped;

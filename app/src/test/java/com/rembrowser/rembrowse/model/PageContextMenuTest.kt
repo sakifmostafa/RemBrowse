@@ -122,6 +122,17 @@ class PageContextMenuTest {
     }
 
     @Test
+    fun inspectElement_isTheLastRowOfEveryMenu_unlessTheToolsAreLeftOut() {
+        for (menu in listOf(PageContextMenu(tabId = "t", linkUrl = "https://example.com/a"), PageContextMenu(tabId = "t"))) {
+            val sections = pageMenuSections(menu, tab, canSplit = true, canInspect = true)
+            assertEquals(listOf(PageMenuEntry(PageMenuAction.INSPECT_ELEMENT)), sections.last())
+            val greyedOut = pageMenuSections(menu, tab, canSplit = true, canInspect = false)
+            assertEquals(listOf(PageMenuEntry(PageMenuAction.INSPECT_ELEMENT, enabled = false)), greyedOut.last())
+            assertEquals(sections.dropLast(1), pageMenuSections(menu, tab, canSplit = true))
+        }
+    }
+
+    @Test
     fun copyText_isWhatEachCopyActionNames() {
         val menu = PageContextMenu(
             tabId = "t",

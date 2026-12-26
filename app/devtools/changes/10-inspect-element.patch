@@ -1,0 +1,59 @@
+Inspect element: the engine remembers what was pressed
+
+diff --git a/actors/ContentDelegateChild.sys.mjs b/actors/ContentDelegateChild.sys.mjs
+--- a/actors/ContentDelegateChild.sys.mjs
++++ b/actors/ContentDelegateChild.sys.mjs
+@@ -7,6 +7,7 @@ import { GeckoViewActorChild } from "resource://gre/modules/GeckoViewActorChild.
+ const lazy = {};
+ 
+ ChromeUtils.defineESModuleGetters(lazy, {
++  ContentDOMReference: "resource://gre/modules/ContentDOMReference.sys.mjs",
+   ManifestObtainer: "moz-src:///dom/manifest/ManifestObtainer.sys.mjs",
+   SelectionUtils: "resource://gre/modules/SelectionUtils.sys.mjs",
+   SpellCheckHelper: "resource://gre/modules/InlineSpellChecker.sys.mjs",
+@@ -120,12 +121,33 @@ export class ContentDelegateChild extends GeckoViewActorChild {
+     return true;
+   }
+ 
++  /**
++   * RemBrowse: the developer tools ask every frame for the element that was right-clicked or
++   * long-pressed last ("Inspect element"). They get when it was, and what the inspector finds the
++   * element by.
++   */
++  receiveMessage({ name }) {
++    let node = name === "RemBrowse:PressedElement" && this.pressed?.node.get();
++    // The parts of a video's controls or a date field are the engine's, not the page's
++    while (node?.containingShadowRoot?.isUAWidget()) {
++      node = node.containingShadowRoot.host;
++    }
++    return node?.isConnected
++      ? { time: this.pressed.time, reference: lazy.ContentDOMReference.get(node) }
++      : null;
++  }
++
+   // eslint-disable-next-line complexity
+   handleEvent(aEvent) {
+     debug`handleEvent: ${aEvent.type}`;
+ 
+     switch (aEvent.type) {
+       case "contextmenu": {
++        this.pressed = {
++          node: Cu.getWeakReference(aEvent.composedTarget),
++          time: Date.now(),
++        };
++
+         if (aEvent.defaultPrevented) {
+           return;
+         }
+diff --git a/chrome/chrome.manifest b/chrome/chrome.manifest
+--- a/chrome/chrome.manifest
++++ b/chrome/chrome.manifest
+@@ -4,6 +4,8 @@ content mozapps toolkit/content/mozapps/
+ content passwordmgr toolkit/content/passwordmgr/
+ skin global classic/1.0 toolkit/skin/classic/global/
+ content devtools devtools/content/
++skin devtools classic/1.0 devtools/skin/
++locale devtools en-US en-US/locale/en-US/devtools/client/
+ content devtools-jsonview-styles devtools/modules/devtools/client/jsonview/css/ contentaccessible=yes
+ content branding geckoview/content/branding/
+ content branding geckoview/content/branding/ contentaccessible=yes
