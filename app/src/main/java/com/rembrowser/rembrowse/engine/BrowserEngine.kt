@@ -204,6 +204,13 @@ interface BrowserSessionHandle {
     /** Whether the title reported last is that of the page at [url]. It isn't while that page is still to come. */
     fun isTitled(url: String): Boolean = true
 
+    /**
+     * The address the page on screen was loaded from. It can have moved on within itself since, to
+     * another address. Null when none is known.
+     */
+    val loadedFrom: String?
+        get() = null
+
     fun stop()
     fun goBack()
     fun goForward()

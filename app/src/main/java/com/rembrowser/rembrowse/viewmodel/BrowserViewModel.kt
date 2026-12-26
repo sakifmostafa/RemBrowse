@@ -1391,18 +1391,17 @@ class BrowserViewModel(
     }
 
     /**
-     * Shows a tab on [url]'s site, as for a tapped site notification: one at that very page, which
-     * is the one that knows of it, or else any. Of several, one of the workspace in front before
-     * any other, and of those the one focused last (then one already on screen); with none, [url]
+     * Shows a tab on [url]'s site, as for a tapped site notification: one whose page was loaded
+     * from there, as that is what a notification says of its sender (the page can have moved on
+     * within itself since), or else any. Of several, one of the workspace in front before any
+     * other, and of those the one focused last (then one already on screen); with none, [url]
      * opens in a new tab. A page fullscreen in another tab leaves fullscreen, so the tab shown is
      * not hidden behind it. A private tab is never the one: private pages show no notifications.
      * Returns the tab shown, or null when [url] is not a web address.
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
-        // Many pages say what they show after the #, and change it without being loaded again
-        val page = url.substringBefore('#')
-        return showTabOr(url, { it.url.substringBefore('#') == page }, { SiteOrigins.originOf(it.url) == origin })
+        return showTabOr(url, { engine.getSession(it.id)?.loadedFrom == url }, { SiteOrigins.originOf(it.url) == origin })
     }
 
     /**

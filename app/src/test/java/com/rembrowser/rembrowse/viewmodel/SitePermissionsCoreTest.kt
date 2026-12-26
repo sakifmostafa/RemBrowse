@@ -652,18 +652,30 @@ class SitePermissionsCoreTest {
         assertEquals(tab3, viewModel.uiState.value.activeTabId)
     }
 
-    /** It was the page that showed the notification, and it alone does what a click on it asks for. */
+    /**
+     * It alone does what a click on the notification asks for. The notification tells where it was
+     * loaded from, and a page such as a chat moves on from there within itself.
+     */
     @Test
-    fun showTabForSitePrefersTheVeryPage() {
-        val chat = secondTab("$site/other")
-        engine.sessions.getValue(chat).simulatePageLoad("$site/mail#inbox", "Mail")
+    fun showTabForSitePrefersThePageTheNotificationCameFrom() {
+        val sender = secondTab("$site/app")
+        val other = secondTab("$site/sign-in")
+        engine.sessions.getValue(sender).simulateMoveWithin("$site/app/chat/5")
+        engine.sessions.getValue(other).simulateMoveWithin("$site/app")
+        assertEquals(sender, viewModel.showTabForSite("$site/app"))
+        assertEquals(sender, viewModel.uiState.value.activeTabId)
+
+        viewModel.selectTab(other)
+        assertEquals("Not only when it is the one used last", sender, viewModel.showTabForSite("$site/app"))
+
+        // Any of them can be the sender once they were loaded from the same address
+        engine.sessions.getValue(other).simulatePageLoad("$site/app", "App")
+        viewModel.selectTab(sender)
         viewModel.selectTab("tab-1")
-
-        assertEquals(chat, viewModel.showTabForSite("$site/mail"))
-        assertEquals(chat, viewModel.uiState.value.activeTabId)
-
-        assertEquals("tab-1", viewModel.showTabForSite("$site/chat#today"))
-        assertEquals("tab-1", viewModel.uiState.value.activeTabId)
+        assertEquals(sender, viewModel.showTabForSite("$site/app"))
+        viewModel.selectTab(other)
+        viewModel.selectTab("tab-1")
+        assertEquals(other, viewModel.showTabForSite("$site/app"))
     }
 
     @Test

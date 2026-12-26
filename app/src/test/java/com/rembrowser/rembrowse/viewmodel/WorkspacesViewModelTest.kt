@@ -182,7 +182,7 @@ class WorkspacesViewModelTest {
 
         viewModel.selectTab("b")
         viewModel.showTabForSite(page("b") + "inbox")
-        assertEquals("The very page, wherever it is", "c", state.activeTabId)
+        assertEquals("The page it came from, wherever that is", "c", state.activeTabId)
     }
 
     @Test
