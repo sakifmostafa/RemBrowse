@@ -203,13 +203,24 @@ class PaneGeckoViewTest {
         assertTrue(view.onKeyUp(a, key(KeyEvent.ACTION_UP, a)))
         assertEquals(4, sent.size)
 
-        // Cut off without a key pressed meanwhile: the keyboard app starting anew tells of it
-        after(600)
-        view.onCreateInputConnection(EditorInfo())
+        // An accent waits in the keyboard app: the letter it belongs to has to go there
         ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
         assertTrue(view.losesWhatKeyboardAppTypes)
+        view.accentWaitsInKeyboardApp()
+        assertFalse(view.losesWhatKeyboardAppTypes)
+
+        // From one text box to the next, neither has the keyboard for a moment. Nothing pressed in it, nothing lost
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        view.onCreateInputConnection(EditorInfo())
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        view.onCreateInputConnection(EditorInfo())
+        assertFalse(view.losesWhatKeyboardAppTypes)
 
         // One that builds characters gets the letters as soon as the text box is back
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        assertTrue(view.losesWhatKeyboardAppTypes)
+        ReflectionHelpers.setField(input, "mFocusedChild", engine(mutableListOf()))
+        assertTrue(view.losesWhatKeyboardAppTypes)
         val keyboards = context.getSystemService(InputMethodManager::class.java)
         shadowOf(keyboards).setCurrentInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder().setLanguageTag("ja").build())
         assertFalse(view.losesWhatKeyboardAppTypes)
@@ -258,6 +269,25 @@ class PaneGeckoViewTest {
         heard.clear()
         press(KeyEvent.KEYCODE_ENTER)
         assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_ENTER to false), heard)
+
+        // Shift+Tab goes from the text box to a link, and Shift is let go there
+        fun physical(action: Int, code: Int, meta: Int = 0) {
+            val event = KeyEvent(0, 0, action, code, 0, meta, KeyCharacterMap.BUILT_IN_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            if (!keys.beforeIme(event, view)) {
+                if (action == KeyEvent.ACTION_DOWN) view.onKeyDown(code, event) else view.onKeyUp(code, event)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, shift)
+        ReflectionHelpers.setField(input, "mFocusedChild", null)
+        ReflectionHelpers.setField(input, "mIMEState", 0)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, shift)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+        heard.clear()
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf<Pair<Any?, Boolean>>(KeyEvent.KEYCODE_TAB to false, KeyEvent.KEYCODE_ENTER to false), heard)
         view.releaseSession()
     }
 

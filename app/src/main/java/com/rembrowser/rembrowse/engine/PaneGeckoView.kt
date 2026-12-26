@@ -23,6 +23,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.forgetModifiersLetGo
 import org.mozilla.geckoview.isTextBoxCutOff
 import org.mozilla.geckoview.sendKeyToWindow
 import org.mozilla.geckoview.tellKeyboardHeight
@@ -185,8 +186,9 @@ class PaneGeckoView(
     var takesCode = false
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        // The keyboard app starts anew, as the text box is cut off and again when it is back
-        if (!noteCutOff() && SystemClock.uptimeMillis() < keyboardAppBackAt) {
+        // The keyboard app starts anew, and does so again once a box that was cut off is back. It isn't
+        // asked here whether one is: each change from one box to the next looks like that for a moment
+        if (SystemClock.uptimeMillis() < keyboardAppBackAt) {
             keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
         }
         val connection = super.onCreateInputConnection(outAttrs)
@@ -255,6 +257,14 @@ class PaneGeckoView(
             if (noteCutOff()) return true
             return SystemClock.uptimeMillis() < keyboardAppBackAt && !keyboardComposesCharacters()
         }
+
+    override fun accentWaitsInKeyboardApp() {
+        keyboardAppBackAt = 0
+    }
+
+    override fun forgetModifiersLetGo(key: KeyEvent) {
+        session?.forgetModifiersLetGo(key)
+    }
 
     private var keyboardAppBackAt = 0L
 

@@ -9,6 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 
 /** How a physical keyboard's key presses, repeats and releases follow each other to a page. */
 @RunWith(AndroidJUnit4::class)
@@ -22,6 +25,10 @@ class PhysicalKeyRouterTest {
         val sent = mutableListOf<Pair<Int, Int>>()
         val askedEnter = mutableListOf<Boolean>()
         override var losesWhatKeyboardAppTypes = false
+        var accents = 0
+        override fun accentWaitsInKeyboardApp() {
+            accents++
+        }
         override fun takesKeysPastKeyboardApp(enter: Boolean): Boolean {
             askedEnter += enter
             return takes
@@ -29,6 +36,21 @@ class PhysicalKeyRouterTest {
         override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean {
             sent += event.action to event.keyCode
             return sends
+        }
+    }
+
+    /** A layout whose key left of 1 is a dead one, as on many outside the USA. */
+    @Implements(KeyCharacterMap::class)
+    class WithDeadKey {
+        companion object {
+            @JvmStatic
+            @Implementation
+            fun load(deviceId: Int): KeyCharacterMap = Shadow.newInstanceOf(KeyCharacterMap::class.java)
+
+            @JvmStatic
+            @Implementation
+            fun nativeGetCharacter(map: Long, keyCode: Int, metaState: Int): Char =
+                if (keyCode == KeyEvent.KEYCODE_GRAVE) '\u0300' else 'a' + (keyCode - KeyEvent.KEYCODE_A)
         }
     }
 
@@ -60,6 +82,19 @@ class PhysicalKeyRouterTest {
     private val numpadEnter = KeyEvent.KEYCODE_NUMPAD_ENTER
 
     @Test
+    @Config(shadows = [WithDeadKey::class])
+    fun aDeadKey_isLeftToTheKeyboardApp_andThePageToldThatItsLetterGoesThereToo() {
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue("A letter goes past it", route(down(KeyEvent.KEYCODE_S)))
+        assertEquals(0, page.accents)
+        assertFalse(route(down(KeyEvent.KEYCODE_GRAVE)))
+        assertFalse(route(down(KeyEvent.KEYCODE_GRAVE, repeat = 1)))
+        assertFalse(route(up(KeyEvent.KEYCODE_GRAVE)))
+        assertEquals(1, page.accents)
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_S), page.sent)
+    }
+
+    @Test
     fun anEnterPress_isTakenAndSent_andItsRepeatAndReleaseFollow() {
         assertTrue(route(down(enter)))
         assertTrue(route(down(enter, repeat = 1)))
@@ -72,6 +107,18 @@ class PhysicalKeyRouterTest {
             ),
             page.sent
         )
+    }
+
+    @Test
+    fun aKeyWhoseReleaseWentMissing_isPressedAnew_forTheKeyboardAppAlone() {
+        val a = KeyEvent.KEYCODE_A
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(a)))
+        // Another window got its release
+        page.losesWhatKeyboardAppTypes = false
+        assertFalse(route(down(a)))
+        assertFalse("The release belongs to the press before it", route(up(a)))
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to a), page.sent)
     }
 
     @Test

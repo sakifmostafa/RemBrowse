@@ -413,6 +413,21 @@ class BackNavigationUiTest {
         assertTrue(imeVisible)
     }
 
+    /** It would cover half of the tabs, and what is typed would go to the page behind them. */
+    @Test
+    fun theTabSwitcher_putsTheOnScreenKeyboardAway() {
+        launchOnAPageWithHistory()
+        keyboardUpFor()
+        composeRule.runOnUiThread { chrome.showTabSwitcher = true }
+        composeRule.waitForIdle()
+        assertEquals(1, hideRequests)
+
+        composeRule.runOnUiThread { chrome.focusTabSearch() }
+        composeRule.waitForIdle()
+        assertTrue(chrome.isTabSearchFocused)
+        assertEquals("It stays for the search", 1, hideRequests)
+    }
+
     /**
      * With the keyboard up, Back's first press asks Android to put it away ([hideRequests] counts
      * the asks) and does nothing else; Android then takes the keyboard's inset away

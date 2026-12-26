@@ -14,6 +14,12 @@ interface PageKeyTarget {
     val losesWhatKeyboardAppTypes: Boolean
         get() = false
 
+    /** Before each key pressed on the page: a Shift or an Alt it comes without isn't held any more, whatever the page noted. */
+    fun forgetModifiersLetGo(key: KeyEvent) = Unit
+
+    /** An accent typed with a dead key waits in the keyboard app for its letter, so that one has to go there, too. */
+    fun accentWaitsInKeyboardApp() = Unit
+
     /**
      * What stays the same for this page when its view is made anew, as switching tabs and back
      * does: the engine's session, for PaneGeckoView. Null without a page.
@@ -59,8 +65,12 @@ class PhysicalKeyRouter {
             else -> return false
         }
         if (event.repeatCount > 0) return taken[event.keyCode]?.sendKeyPastKeyboardApp(event) ?: false
+        // Its last release went missing, to another window perhaps; the next one belongs to this press
+        taken.remove(event.keyCode)
         val page = focusedPage ?: return false
         if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
+        page.forgetModifiersLetGo(event)
+        if (PhysicalTyping.isAccent(event.unicodeChar)) page.accentWaitsInKeyboardApp()
         val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
             page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))
         } else {

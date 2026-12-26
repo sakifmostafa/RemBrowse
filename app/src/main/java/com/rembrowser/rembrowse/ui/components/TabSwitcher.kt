@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -89,6 +90,7 @@ import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
+import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 
 /**
@@ -156,10 +158,12 @@ fun TabSwitcher(
     val emptyPartMenu = remember { EmptyPartMenuState() }
     val searchFocus = remember { FocusRequester() }
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
+    val view = LocalView.current
     LaunchedEffect(Unit) {
         // With a hardware keyboard, typing should filter straight away. On touch devices
-        // focusing would raise the on-screen keyboard over the grid, so the user opts in.
-        if (hasKeyboard) runCatching { searchFocus.requestFocus() }
+        // focusing would raise the on-screen keyboard over the grid, so the user opts in. One that
+        // is up already goes: it covers half the grid, and types into the page behind.
+        if (hasKeyboard) runCatching { searchFocus.requestFocus() } else view.hideSoftKeyboard()
     }
     // Only requests made while the switcher is open: an older one must not raise the on-screen keyboard
     val requestsAtOpen = remember { searchFocusRequests }

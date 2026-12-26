@@ -33,6 +33,9 @@ object PhysicalTyping {
     fun isEnter(keyCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
+    /** A dead key: its accent belongs to the letter typed next. */
+    fun isAccent(unicodeChar: Int): Boolean = unicodeChar and KeyCharacterMap.COMBINING_ACCENT != 0
+
     /**
      * Whether the key does something in a text box: it writes, takes something away, moves the caret,
      * sends what is there (Enter), goes to the next box (Tab), or is a command with Ctrl and a letter.

@@ -3,7 +3,10 @@ package org.mozilla.geckoview
 
 import android.app.Application
 import android.os.Looper
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
@@ -14,6 +17,9 @@ import org.junit.runner.RunWith
 import org.mozilla.gecko.IGeckoEditableChild
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 
 /** Keys for a page's window, and when its text box hears none, over GeckoView's own text input. */
@@ -86,5 +92,95 @@ class PageKeysTest {
     @Test
     fun withoutAWindow_theKeyIsNotTaken() {
         assertFalse(session.sendKeyToWindow(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Q) { 'q'.code }))
+    }
+
+    private val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+    private val alt = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+
+    /** The page's focus is in a text box, or on a link. */
+    private fun focusInATextBox(isThere: Boolean) {
+        setState(if (isThere) SessionTextInput.EditableListener.IME_STATE_ENABLED else SessionTextInput.EditableListener.IME_STATE_DISABLED)
+        editable.mFocusedChild = if (isThere) engine else null
+    }
+
+    private fun aPageWithATextBox() {
+        session.textInput.view = View(ApplicationProvider.getApplicationContext())
+        editable.mDefaultChild = engine
+        focusInATextBox(true)
+    }
+
+    private fun press(code: Int, held: Int = 0) {
+        val event = KeyEvent(5, 7, KeyEvent.ACTION_DOWN, code, 0, held, 3, 30)
+        session.forgetModifiersLetGo(event)
+        session.textInput.onKeyDown(code, event)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun letGo(code: Int, held: Int = 0) {
+        session.textInput.onKeyUp(code, KeyEvent(5, 7, KeyEvent.ACTION_UP, code, 0, held, 3, 30))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** What the page hears is held as each of [codes] is pressed. */
+    private fun heldWith(vararg codes: Int, held: Int = 0): List<Int> {
+        sent.clear()
+        for (code in codes) press(code, held)
+        assertEquals(codes.toList(), sent.map { it[1] })
+        return sent.map { it[3] as Int and (KeyEvent.META_SHIFT_ON or KeyEvent.META_ALT_ON) }
+    }
+
+    @Test
+    fun shiftLetGoOnALink_isNotHeldForTheKeysAfterIt() {
+        aPageWithATextBox()
+        press(KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        press(KeyEvent.KEYCODE_TAB, shift)
+        focusInATextBox(false)
+        letGo(KeyEvent.KEYCODE_SHIFT_LEFT)
+
+        assertEquals(listOf(0, 0), heldWith(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ENTER))
+        focusInATextBox(true)
+        assertEquals(listOf(0, 0), heldWith(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_ENTER))
+    }
+
+    @Test
+    fun aShiftStillHeld_staysSo_besideAnAltLetGoElsewhere() {
+        aPageWithATextBox()
+        press(KeyEvent.KEYCODE_ALT_LEFT, alt)
+        focusInATextBox(false)
+        letGo(KeyEvent.KEYCODE_ALT_LEFT)
+        focusInATextBox(true)
+
+        press(KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        val shiftOnly = KeyEvent.META_SHIFT_ON
+        assertEquals(listOf(shiftOnly, shiftOnly), heldWith(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT, held = shift))
+        letGo(KeyEvent.KEYCODE_SHIFT_LEFT)
+        assertEquals(listOf(0), heldWith(KeyEvent.KEYCODE_DPAD_LEFT))
+    }
+
+    /** A phone's own small keyboard. */
+    @Implements(KeyCharacterMap::class)
+    class OfASmallKeyboard {
+        companion object {
+            @JvmStatic
+            @Implementation
+            fun load(deviceId: Int): KeyCharacterMap = Shadow.newInstanceOf(KeyCharacterMap::class.java)
+
+            @JvmStatic
+            @Implementation
+            fun nativeGetKeyboardType(map: Long): Int = KeyCharacterMap.ALPHA
+
+            @JvmStatic
+            @Implementation
+            fun nativeGetCharacter(map: Long, keyCode: Int, metaState: Int): Char = 0.toChar()
+        }
+    }
+
+    @Test
+    @Config(shadows = [OfASmallKeyboard::class])
+    fun onASmallKeyboard_shiftPressedAndLetGo_stillCountsForTheNextKey() {
+        aPageWithATextBox()
+        press(KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        letGo(KeyEvent.KEYCODE_SHIFT_LEFT)
+        assertEquals(listOf(KeyEvent.META_SHIFT_ON, 0), heldWith(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT))
     }
 }

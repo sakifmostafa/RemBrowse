@@ -17,9 +17,13 @@
 #     it) is created with `git worktree add` on branch next if missing, with signing/ (and .env,
 #     for the VirusTotal key) linked to ../RemBrowser/ as in the other worktrees. Each run resets it
 #     to the tip of next, so it must never be edited by hand.
-#  2. The nightly number N is the count of commits since the tag v<releaseVersion> (the last stable
-#     version, from app/build.gradle.kts); the version is <nextVersion>-nightly.N, or
-#     X.Y.(Z+1)-nightly.N when nextVersion isn't above releaseVersion. N must be 1..98.
+#  2. The nightly number N is the count of commits on next's own line since the tag v<releaseVersion>
+#     (the last stable version, from app/build.gradle.kts): a branch merged into it counts once,
+#     however many commits it brings. The version is <nextVersion>-nightly.N, or X.Y.(Z+1)-nightly.N
+#     when nextVersion isn't above releaseVersion. N must be 1..98, and above the live nightly's of
+#     the same version: the app offers only what is newer than itself. Merge into next with --no-ff.
+#     A fast-forward to a branch that next was merged into makes that branch's line next's own, and
+#     N can go down.
 #     The v* tags are fetched first: a tag vX.Y.Z above releaseVersion (a stable release tagged
 #     without bumping it) stops the run. So do commits since the stable tag whose messages, author
 #     or committer carry names or trailers that must not reach the public repo.
@@ -144,13 +148,13 @@ main() {
   newer="$(newer_release_tag "$WT" "$RV")"
   [ -z "$newer" ] || fail "the tag $newer is newer than releaseVersion $RV: a stable release was tagged without bumping it. Set releaseVersion in app/build.gradle.kts to that release (on next too) first"
   git -C "$WT" merge-base --is-ancestor "refs/tags/$TAG" "$SHA" || fail "next doesn't contain $TAG: merge the release into it first"
-  N="$(git -C "$WT" rev-list --count "refs/tags/$TAG..$SHA")"
+  N="$(git -C "$WT" rev-list --count --first-parent "refs/tags/$TAG..$SHA")"
   if [ "$N" -lt 1 ]; then
     # Normal right after a stable release, so not a failure: the timer shouldn't show one
     echo "nothing new since $TAG (0 commits): no nightly to build"
     exit 0
   fi
-  [ "$N" -le 98 ] || fail "$N commits since $TAG: nightly numbers stop at 98, release a stable version first"
+  [ "$N" -le 98 ] || fail "$N commits on next's own line since $TAG: nightly numbers stop at 98, release a stable version first"
   IFS=. read -r VMAJ VMIN VPATCH <<< "$RV"
   IFS=. read -r NMAJ NMIN NPATCH <<< "$NV"
   # As ReleaseVersions.next
@@ -159,7 +163,7 @@ main() {
   else
     EXPECTED_VN="$VMAJ.$VMIN.$((10#$VPATCH + 1))-nightly.$N"
   fi
-  echo "    releaseVersion $RV, $N commit(s) since $TAG: nightly $N, versionName $EXPECTED_VN"
+  echo "    releaseVersion $RV, $N commit(s) on next's own line since $TAG: nightly $N, versionName $EXPECTED_VN"
   public_repo_guard "$WT" "$TAG" "$SHA"
 
   # ---- 3. Already published? ----
@@ -176,7 +180,13 @@ main() {
     GITHUB_ONLY=1
     echo "    decision: GitHub only (nightly/ already has ${SHA:0:12}, but $why): no build, nightly/ is left as it is"
   else
-    echo "    decision: publish (live nightly: $( [ -f "$NIGHTLY/update.json" ] && json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none))"
+    local live_name=none
+    [ ! -f "$NIGHTLY/update.json" ] || live_name="$(json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none)"
+    if [ "$FORCE" = 0 ] && [ "$ALLOW_OLDER" = 0 ] && [[ "$live_name" =~ ^(.*-nightly\.)([0-9]{1,9})$ ]] \
+      && [ "${BASH_REMATCH[1]}$N" = "$EXPECTED_VN" ] && [ "$N" -le "${BASH_REMATCH[2]}" ]; then
+      fail "nightly $N isn't above the live $live_name, so no app would offer it. Was next fast-forwarded to a branch it had been merged into? Merge that branch into next with --no-ff instead"
+    fi
+    echo "    decision: publish (live nightly: $live_name)"
   fi
 
   # ---- 4. Build ----
