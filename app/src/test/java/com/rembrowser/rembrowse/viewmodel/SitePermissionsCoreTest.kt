@@ -652,6 +652,20 @@ class SitePermissionsCoreTest {
         assertEquals(tab3, viewModel.uiState.value.activeTabId)
     }
 
+    /** It was the page that showed the notification, and it alone does what a click on it asks for. */
+    @Test
+    fun showTabForSitePrefersTheVeryPage() {
+        val chat = secondTab("$site/other")
+        engine.sessions.getValue(chat).simulatePageLoad("$site/mail#inbox", "Mail")
+        viewModel.selectTab("tab-1")
+
+        assertEquals(chat, viewModel.showTabForSite("$site/mail"))
+        assertEquals(chat, viewModel.uiState.value.activeTabId)
+
+        assertEquals("tab-1", viewModel.showTabForSite("$site/chat#today"))
+        assertEquals("tab-1", viewModel.uiState.value.activeTabId)
+    }
+
     @Test
     fun showTabForSiteOpensANewTabWhenNoneIsOnThatOrigin() {
         val before = viewModel.uiState.value.tabs.size
