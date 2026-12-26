@@ -347,13 +347,28 @@ class BuiltInExtensionAssetsTest {
         assertTrue(source.contains("type: \"openLink\""))
         // Capturing, so a page that only stops the click (or a right click) from bubbling still gets
         // the tab (or the menu)
-        assertEquals(3, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
+        assertEquals(4, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
     }
 
     @Test
     fun pageMenu_versionWasBumpedSoInstalledCopiesUpdate() {
         // Versions already shipped: an installed copy of the same version keeps its old script
-        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0", "1.4.0", "1.4.1"))
+        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3"))
+    }
+
+    @Test
+    fun pageMenu_scriptTellsOfAClickOnALinkToAnotherHost_beforeThePageHearsOfIt() {
+        val told = pageMenuSource.substringBefore("type: \"linkClick\"").substringAfterLast("window.addEventListener(\"click\"")
+        assertTrue("A page must not be able to fake the click", told.contains("!event.isTrusted"))
+        assertTrue("Not one that opens a new tab", told.contains("event.ctrlKey || event.shiftKey"))
+        assertTrue(told.contains("new URL(url).host === location.host"))
+        assertFalse("The load may begin right after the click", told.contains("setTimeout"))
+        val message = JSONObject().put("type", "linkClick").put("url", "https://news.example/")
+        assertEquals("https://news.example/", GeckoBrowserEngine.clickedLink(message))
+        assertEquals(null, GeckoBrowserEngine.clickedLink(JSONObject().put("type", "openLink").put("url", "https://news.example/")))
+        assertEquals(null, GeckoBrowserEngine.clickedLink(JSONObject().put("type", "linkClick")))
+        assertEquals(null, GeckoBrowserEngine.clickedLink("linkClick"))
+        assertEquals("A click is no request for a new tab", null, GeckoBrowserEngine.linkOpenRequest(message))
     }
 
     @Test

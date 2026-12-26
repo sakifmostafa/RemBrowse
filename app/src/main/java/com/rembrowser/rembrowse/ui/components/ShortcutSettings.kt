@@ -168,7 +168,7 @@ internal fun ShortcutTable.notesOn(shortcut: BrowserShortcut): String? {
     val also = inPage.drop(1).filterNot { it.shift && it.copy(shift = false) in inPage }
     val onlyThere = (inTerminal - inPage.toSet()).firstOrNull()?.text
     return listOfNotNull(
-        "Standard: ${shortcut.command.keys.text}".takeIf { inPage.firstOrNull() != shortcut.command.keys },
+        "Standard: ${shortcut.command.keys?.text ?: "none"}".takeIf { inPage.firstOrNull() != shortcut.command.keys },
         "Also ${also.joinToString(" and ") { it.text }}".takeIf { also.isNotEmpty() },
         when {
             inTerminal.isEmpty() -> "Not in a terminal".takeIf { inPage.isNotEmpty() }
@@ -273,25 +273,28 @@ internal fun ChooseKeysDialog(shortcut: BrowserShortcut, shortcuts: Shortcuts, o
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
                         onClick = { choose(null) },
-                        enabled = shortcut !in table.chosen || table.chosen[shortcut] != null,
+                        enabled = if (shortcut in table.chosen) table.chosen[shortcut] != null else command.keys != null,
                         modifier = Modifier.testTag("shortcut_none")
                     ) {
                         Text("No keys")
                     }
-                    TextButton(
-                        onClick = {
-                            if (table.takenFor(shortcut, command.keys) == null) {
-                                choose(command.keys)
-                            } else {
-                                // Another command has them by now: asked as if they had been pressed
-                                recorder.show(command.keys)
-                                field.requestFocus()
-                            }
-                        },
-                        enabled = table.keysOf(shortcut) != command.keys,
-                        modifier = Modifier.testTag("shortcut_standard")
-                    ) {
-                        Text("Standard keys (${command.keys.text})")
+                    // A command that comes without keys has its standard with the first button
+                    command.keys?.let { standard ->
+                        TextButton(
+                            onClick = {
+                                if (table.takenFor(shortcut, standard) == null) {
+                                    choose(standard)
+                                } else {
+                                    // Another command has them by now: asked as if they had been pressed
+                                    recorder.show(standard)
+                                    field.requestFocus()
+                                }
+                            },
+                            enabled = table.keysOf(shortcut) != standard,
+                            modifier = Modifier.testTag("shortcut_standard")
+                        ) {
+                            Text("Standard keys (${standard.text})")
+                        }
                     }
                 }
             }

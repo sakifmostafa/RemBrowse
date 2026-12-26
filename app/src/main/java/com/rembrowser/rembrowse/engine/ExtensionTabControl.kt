@@ -28,8 +28,8 @@ import org.mozilla.geckoview.WebExtension
  * Gecko has already checked the call before asking (the tab id, the `tabs` permission where
  * one is needed, and for `tabs.update` that the address may be loaded), but not whether the tab is
  * a private one and the extension kept out of those ([mayControl]). A request for any other of the
- * browser's tabs is allowed, and one for a session that is not a tab (an extension's popup) is
- * refused.
+ * browser's tabs is allowed, and one for a session that is not a tab (an extension's popup, a web
+ * panel's page) is refused.
  * - `onCloseTab` closes the tab as the user closing it would ([closeTab]): its pane, in a split
  *   view too, takes another tab. The close is posted to the main thread, and Gecko passes its
  *   answer on through two posts of its own, so the tab goes (and `tabs.onRemoved` fires) just
@@ -91,7 +91,7 @@ internal object GeckoExtensionTabs {
 
     /**
      * From now on, extensions may close ([closeTab]) and bring to the front ([selectTab]) the
-     * tabs of [engine]. The extensions are read from the engine again whenever the list of
+     * tabs of [engine], but not the pages [isWebPanel] says are no tabs. The extensions are read from the engine again whenever the list of
      * [installed] ones changes, so one added later gets the delegate on every tab, and every tab
      * created later gets it for every extension.
      */
@@ -99,6 +99,7 @@ internal object GeckoExtensionTabs {
         engine: GeckoBrowserEngine,
         installed: Flow<List<InstalledExtension>>,
         scope: CoroutineScope,
+        isWebPanel: (pageId: String) -> Boolean,
         closeTab: (tabId: String) -> Unit,
         selectTab: (tabId: String) -> Unit
     ) {
@@ -110,7 +111,7 @@ internal object GeckoExtensionTabs {
                 runCatching { session.webExtensionController.setTabDelegate(extension, delegate) }
                     .onFailure { Log.w(TAG, "Couldn't let ${extension.id} control tabs", it) }
             },
-            tabIdOf = engine::tabIdOf,
+            tabIdOf = { session -> engine.tabIdOf(session)?.takeUnless(isWebPanel) },
             mayControl = { extension, session ->
                 !session.settings.usePrivateMode || extension?.metaData?.allowedInPrivateBrowsing == true
             },

@@ -26,8 +26,8 @@ data class ShortcutKeys(
 class ShortcutCommand(
     val shortcut: BrowserShortcut,
     val label: String,
-    /** The keys the hints name. */
-    val keys: ShortcutKeys,
+    /** The keys the hints name. Null for a command that comes without any. */
+    val keys: ShortcutKeys?,
     /** Others that do the same, for hands that know them from another browser or keyboard. */
     val aliases: List<ShortcutKeys> = emptyList(),
     /** Those that reach it in a terminal, the ones to name there first. */
@@ -171,7 +171,8 @@ val SHORTCUT_GROUPS: List<ShortcutGroup> = listOf(
             ShortcutCommand(
                 BrowserShortcut.OPEN_SETTINGS, "Settings", ctrl(KeyEvent.KEYCODE_COMMA),
                 inTerminal = listOf(ctrlShift(KeyEvent.KEYCODE_COMMA))
-            )
+            ),
+            ShortcutCommand(BrowserShortcut.TOGGLE_WEB_PANEL, "Show or hide web panel", keys = null)
         )
     )
 )
@@ -180,7 +181,7 @@ val SHORTCUT_GROUPS: List<ShortcutGroup> = listOf(
 private fun zoom(shortcut: BrowserShortcut, label: String, keys: ShortcutKeys, vararg aliases: ShortcutKeys) =
     ShortcutCommand(shortcut, label, keys, aliases.toList(), inTerminal = listOf(keys) + aliases)
 
-/** The command's words and standard keys. Every command has them, a test sees to it. */
+/** The command's words and standard keys. Every command is in a group, a test sees to it. */
 val BrowserShortcut.command: ShortcutCommand
     get() = COMMANDS.getValue(this)
 
@@ -189,7 +190,7 @@ private val COMMANDS: Map<BrowserShortcut, ShortcutCommand> =
 
 /**
  * What the browser keeps for itself while the page's developer tools have the keyboard: tabs, the
- * address bar, the palette, Settings, and what is about the page beside them. Every other key is
+ * address bar, the palette, Settings, the web panel, and what is about the page beside them. Every other key is
  * theirs, as Ctrl+F, Ctrl+P, Ctrl+S and the zoom keys are.
  */
 private val KEPT_IN_DEV_TOOLS = setOf(
@@ -197,7 +198,7 @@ private val KEPT_IN_DEV_TOOLS = setOf(
     BrowserShortcut.REOPEN_CLOSED_TAB, BrowserShortcut.NEXT_TAB, BrowserShortcut.PREVIOUS_TAB,
     BrowserShortcut.FOCUS_ADDRESS_BAR, BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.OPEN_SETTINGS,
     BrowserShortcut.RELOAD, BrowserShortcut.SCREENSHOT, BrowserShortcut.DEV_TOOLS, BrowserShortcut.PICK_ELEMENT,
-    BrowserShortcut.PAGE_CONSOLE
+    BrowserShortcut.PAGE_CONSOLE, BrowserShortcut.TOGGLE_WEB_PANEL
 )
 
 /** Who else has keys that are about to be chosen: in a page, and in a terminal when it is another one there. */
@@ -208,7 +209,8 @@ data class KeysTaken(val inPage: BrowserShortcut?, val inTerminal: BrowserShortc
  * looked up here, and every hint, the list in Settings and the system's sheet read it, so none of
  * them can name keys that do something else.
  *
- * [chosen] holds what somebody chose instead of the standard keys, null for no keys. A command in it
+ * [chosen] holds what somebody chose instead of the standard keys, null for no keys; never what is
+ * standard anyway, which for a command that comes without keys is none. A command in it
  * has those keys alone, without its standard ones and their aliases. Chosen keys come before
  * standard ones: the command that had them goes without for as long as they are chosen, so nothing
  * has to be remembered about it, and it has them back as soon as they are given up.
@@ -227,7 +229,7 @@ class ShortcutTable(val chosen: Map<BrowserShortcut, ShortcutKeys?> = emptyMap()
         }
         for (command in COMMANDS.values) {
             if (command.shortcut in chosen) continue
-            (listOf(command.keys) + command.aliases).forEach { pageKeys.putIfAbsent(it, command.shortcut) }
+            (listOfNotNull(command.keys) + command.aliases).forEach { pageKeys.putIfAbsent(it, command.shortcut) }
             command.inTerminal.forEach { terminalKeys.putIfAbsent(it, command.shortcut) }
         }
     }
@@ -254,7 +256,7 @@ class ShortcutTable(val chosen: Map<BrowserShortcut, ShortcutKeys?> = emptyMap()
         val its = when {
             shortcut in chosen -> listOfNotNull(chosen[shortcut])
             inTerminal -> command.inTerminal
-            else -> listOf(command.keys) + command.aliases
+            else -> listOfNotNull(command.keys) + command.aliases
         }
         return its.filter { commandFor(it, inTerminal, inDevTools) == shortcut }
     }
@@ -279,10 +281,13 @@ class ShortcutTable(val chosen: Map<BrowserShortcut, ShortcutKeys?> = emptyMap()
      */
     fun with(shortcut: BrowserShortcut, keys: ShortcutKeys?): ShortcutTable {
         val next = LinkedHashMap(chosen)
-        if (keys != null) {
-            for ((other, itsKeys) in chosen) if (other != shortcut && itsKeys == keys) next[other] = null
+        fun choose(command: BrowserShortcut, its: ShortcutKeys?) {
+            if (its == command.command.keys) next.remove(command) else next[command] = its
         }
-        if (keys == shortcut.command.keys) next.remove(shortcut) else next[shortcut] = keys
+        if (keys != null) {
+            for ((other, itsKeys) in chosen) if (other != shortcut && itsKeys == keys) choose(other, null)
+        }
+        choose(shortcut, keys)
         return ShortcutTable(next)
     }
 

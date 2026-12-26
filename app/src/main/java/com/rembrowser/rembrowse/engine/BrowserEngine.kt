@@ -147,6 +147,13 @@ interface SessionEventListener {
      */
     fun onOpenLinkRequested(tabId: String, url: String, inForeground: Boolean) {}
 
+    /**
+     * Whether a link to [url], clicked on [tabId]'s page, is to leave it: it then comes as
+     * [onOpenLinkRequested], in front, and the page stays where it is. Only a web panel sends links
+     * away. Asked before the load begins, also for what the site itself does, which always goes on.
+     */
+    fun leavesByLink(tabId: String, url: String): Boolean = false
+
     /** Ctrl and the mouse wheel over [tabId]'s page, which left it to the browser, ask for [change]. */
     fun onZoomRequested(tabId: String, change: ZoomChange) {}
 
@@ -291,7 +298,7 @@ interface BrowserEngine {
      */
     fun addressAskedFor(tabId: String, url: String): String = url
 
-    /** The tabs there are at the start: what the engine kept of any other is dropped. */
+    /** The tabs and web panels there are at the start: what the engine kept of any other is dropped. */
     fun onTabsRestored(tabIds: Set<String>) {}
 
     /**

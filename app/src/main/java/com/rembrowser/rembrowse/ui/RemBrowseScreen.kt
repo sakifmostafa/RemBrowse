@@ -121,6 +121,7 @@ import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.otherWorkspaceNames
+import com.rembrowser.rembrowse.model.page
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.model.workspaceRows
 import com.rembrowser.rembrowse.ui.components.AddressBarPresses
@@ -252,6 +253,9 @@ class BrowserChromeState {
 
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
+
+    /** The dialog that asks for the address of a new web panel is open. */
+    var showAddPanel by mutableStateOf(false)
 
     /** The page being put on the Home screen, while the dialog for it is open. */
     var pageForHomeScreen by mutableStateOf<HomeScreenPage?>(null)
@@ -422,6 +426,7 @@ class BrowserChromeState {
         showGoToAddress = false
         pageToSend = null
         pageForHomeScreen = null
+        showAddPanel = false
         closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
@@ -2046,7 +2051,7 @@ fun RemBrowseScreen(
             LaunchedEffect(prompt.id) { onShareForPage(prompt) }
             return@let
         }
-        val origin = browserState.tabs.firstOrNull { it.id == prompt.tabId }
+        val origin = browserState.page(prompt.tabId)
             ?.let { UrlResolver.extractDisplayHost(it.url) }
             ?.takeIf { it.isNotBlank() }
             ?: "This page"

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import android.webkit.MimeTypeMap
@@ -164,6 +165,9 @@ class GeckoSessionHandle(
 
     /** Made with the handle, so before the session gets the delegate that asks it what arrived. */
     internal val arrivals = ArrivedPageListener(session)
+
+    /** Which loads are links the user clicked. Only asked of a page whose links can leave it. */
+    internal val links = ClickedLinks(after = mainHandler::callLater, clock = SystemClock::elapsedRealtime)
 
     /**
      * True for a session created on behalf of `window.open` / `target=_blank` / `tabs.create`.
@@ -792,7 +796,8 @@ class GeckoBrowserEngine(
             // Asked before every load but those through the history, the app's own included. What
             // counts is that one is about to begin: after an error page it had kept, the engine
             // reports no start of it. Turned down are only the engine's own files, the developer
-            // tools among them: they have the system's rights and are no pages to visit.
+            // tools among them: they have the system's rights and are no pages to visit. And a link
+            // that leads out of a web panel, which opens in a tab (see ClickedLinks).
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
@@ -801,10 +806,11 @@ class GeckoBrowserEngine(
                     handle.page.stayed()?.let(handle::reportStayed)
                     return GeckoResult.deny()
                 }
-                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
-                    handle.page.begins(request.uri)
-                    handle.reportLoading(request.uri)
-                }
+                if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) return null
+                // Neither the app nor a server sending the page on is a click
+                val mayBeALink = !request.isDirectNavigation && !request.isRedirect && pageMenuHelper != null
+                if (mayBeALink && listener.leavesByLink(tabId, request.uri)) return askWhetherClicked(handle, request)
+                begin(handle, request.uri)
                 return null
             }
 
@@ -1072,6 +1078,32 @@ class GeckoBrowserEngine(
         }.onFailure { Log.w(TAG, "Page menu helper could not be installed", it) }
     }
 
+    /** The load of [url] is about to begin in [handle]'s page. */
+    private fun begin(handle: GeckoSessionHandle, url: String) {
+        handle.links.forget()
+        handle.page.begins(url)
+        handle.reportLoading(url)
+    }
+
+    /** Lets a load that would leave [handle]'s page go on, unless it is a link the user clicked: that opens in a tab. */
+    private fun askWhetherClicked(
+        handle: GeckoSessionHandle,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> {
+        val answer = GeckoResult<AllowOrDeny>()
+        handle.links.ask(request.uri, request.hasUserGesture) { load ->
+            if (load == ClickedLinks.Load.OWN) {
+                begin(handle, request.uri)
+                answer.complete(AllowOrDeny.ALLOW)
+            } else {
+                handle.page.stayed()?.let(handle::reportStayed)
+                answer.complete(AllowOrDeny.DENY)
+                if (load == ClickedLinks.Load.LINK) handle.listener.onOpenLinkRequested(handle.tabId, request.uri, inForeground = true)
+            }
+        }
+        return answer
+    }
+
     /** Hears the page menu helper's content script in [handle]'s page, once the helper is there. */
     private fun listenForPageMenus(handle: GeckoSessionHandle) {
         val helper = pageMenuHelper ?: return
@@ -1091,6 +1123,7 @@ class GeckoBrowserEngine(
                             linkOpenRequest(message)?.let {
                                 handle.listener.onOpenLinkRequested(handle.tabId, it.url, it.inForeground)
                             }
+                            clickedLink(message)?.let(handle.links::clicked)
                             // The page's address as the engine knows it, never as the page says
                             declaredSiteIcons(message, sender.url, sender.isTopLevel)?.takeIf { it.isNotEmpty() }?.let {
                                 handle.listener.onSiteIconsDeclared(handle.tabId, sender.url, it)
@@ -1411,6 +1444,10 @@ class GeckoBrowserEngine(
             if (!isWebAddress) return null
             return LinkOpenRequest(url = url, inForeground = json.optBoolean("foreground", false))
         }
+
+        /** The address of the link that [message] from the page menu helper says was clicked, or null. */
+        internal fun clickedLink(message: Any?): String? =
+            (message as? org.json.JSONObject)?.takeIf { it.optString("type") == "linkClick" }?.optString("url")?.takeIf { it.isNotEmpty() }
 
         /** The most icons read from one page's list, and the longest address and `sizes` taken. */
         private const val MAX_DECLARED_ICONS_READ = 16

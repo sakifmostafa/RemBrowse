@@ -419,6 +419,13 @@ class FakeBrowserEngine : BrowserEngine {
         enhancedPrivacy = enabled
     }
 
+    /** Whose pages the engine was told there are at the start. */
+    var restoredTabs: Set<String>? = null
+
+    override fun onTabsRestored(tabIds: Set<String>) {
+        restoredTabs = tabIds
+    }
+
     /** The zoom levels in force: the one for all sites, and each site's own. */
     var pageZoom: Pair<Int, Map<String, Int>>? = null
 

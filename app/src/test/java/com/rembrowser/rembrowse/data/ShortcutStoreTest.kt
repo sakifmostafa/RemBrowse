@@ -63,6 +63,19 @@ class ShortcutStoreTest {
     }
 
     @Test
+    fun aCommandThatComesWithoutKeys_isSavedOnlyWithSome() {
+        val shortcuts = start()
+        shortcuts.choose(BrowserShortcut.TOGGLE_WEB_PANEL, keys("Ctrl+Shift+M"))
+        assertEquals(mapOf("toggle_web_panel" to "ctrl+shift+41"), prefs.all)
+        assertEquals(keys("Ctrl+Shift+M"), start().table.keysOf(BrowserShortcut.TOGGLE_WEB_PANEL))
+        shortcuts.choose(BrowserShortcut.TOGGLE_WEB_PANEL, null)
+        assertTrue(prefs.all.isEmpty())
+
+        save("toggle_web_panel" to "")
+        assertTrue("None is what it has anyway", start().table.chosen.isEmpty())
+    }
+
+    @Test
     fun keysMovedToAnotherCommand_areSavedForBoth() {
         val shortcuts = start()
         shortcuts.choose(BrowserShortcut.PRINT, keys("Ctrl+M"))
