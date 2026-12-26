@@ -13,6 +13,7 @@ import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.DevToolsCommands
+import com.rembrowser.rembrowse.ui.Shortcuts
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -42,7 +43,9 @@ internal class BrowserKeys(
     /** The saved passwords suggested for the page; null leaves their keys out. */
     private val passwords: PasswordsViewModel? = null,
     /** The page's developer tools; null leaves their keys without effect. */
-    private val devTools: DevToolsCommands? = null
+    private val devTools: DevToolsCommands? = null,
+    /** Which keys give which command. */
+    private val shortcuts: Shortcuts = Shortcuts()
 ) {
     // An Enter press that submitted a text field must not also deliver its repeats and its release
     // to whatever receives focus next (the page, or a button).
@@ -352,6 +355,10 @@ internal class BrowserKeys(
      */
     private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
         if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
+        // No standard shortcut has Enter, but it can be chosen (Ctrl+Enter), and then isn't the page's
+        if (event.action == KeyEvent.ACTION_DOWN && PhysicalTyping.isEnter(event.keyCode)) {
+            if (resolveShortcut(event, focus) != null) return false
+        }
         return keyRouter.route(event, focus as? PaneGeckoView, isShortcut = { resolveShortcut(event, focus) != null }) {
             val swallow = isEnterTaken
             isEnterTaken = false
@@ -359,16 +366,8 @@ internal class BrowserKeys(
         }
     }
 
-    private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? = KeyboardShortcuts.resolve(
-        keyCode = event.keyCode,
-        ctrl = event.isCtrlPressed,
-        shift = event.isShiftPressed,
-        alt = event.isAltPressed,
-        meta = event.isMetaPressed,
-        repeatCount = event.repeatCount,
-        inTerminal = terminalHasKeyboard(focus),
-        inDevTools = devToolsHaveKeyboard(focus)
-    )
+    private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? =
+        shortcuts.commandFor(event, inTerminal = terminalHasKeyboard(focus), inDevTools = devToolsHaveKeyboard(focus))
 
     private fun takeShortcut(shortcut: BrowserShortcut, event: KeyEvent, focus: View?) {
         takenKeys.take(event.keyCode)

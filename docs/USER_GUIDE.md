@@ -430,11 +430,12 @@ Sections are listed down the left side (across the top on a phone-sized window):
 * **Downloads** — whether to ask before saving a file, where files go, and your recent downloads. See [Downloads](#10-downloads).
 * **Extensions** — your installed extensions and the Firefox Add-ons catalog. See [Extensions](#9-extensions-xpi).
 * **Translation** — **Offer to translate pages** (on by default), the languages downloaded to this device with their size and a button to remove each, and the languages and sites never to offer. See [Translating a page](#translating-a-page).
+* **Shortcuts** — every command that has a keyboard shortcut, with its keys, which you can change. See [Your own shortcuts](#your-own-shortcuts).
 * **Sync** — keeps your bookmarks and their folders the same on all your devices, and shows the tabs open on the others. It needs a sync server of your own; [its guide](../deploy/sync-server/README.md) says how to run one. On the first device choose **First device** and type the server's address and key. There, **Add a device** shows a code that works once, for ten minutes: type it on the other one under **Add this device**. **More → Page tools → Send to your device…** opens the page in front on another device, the next time RemBrowse is on screen there (within 30 days); **Tabs on other devices** lists what is open on them. Devices sync while RemBrowse is on screen. All of it is encrypted before it leaves the device. History, passwords, terminal hosts and keys are never synced. **Turn off sync** keeps the bookmarks on the device.
 * **Terminal** — your SSH hosts and keys, the servers you trust, how terminals look and suggest commands, and how copy and paste work in them. See [Terminal](#11-terminal).
 * **About** — the version you have, and updates. See [Updates](#updates) below.
 
-Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
+Each section has an address, shown in the address bar: `rem://settings/appearance`, `rem://settings/search`, `rem://settings/tabs`, `rem://settings/privacy`, `rem://settings/passwords`, `rem://settings/history`, `rem://settings/downloads`, `rem://settings/extensions`, `rem://settings/translation`, `rem://settings/shortcuts`, `rem://settings/terminal`, `rem://settings/sync` and `rem://settings/about`. Typing one takes you straight there. If a website is open in the current tab, it stays open and Settings appear in a tab of their own. Websites and extensions cannot open these addresses.
 
 Back, reload and bookmark do nothing on the settings page. Typing a web address or a search into the address bar while on it loads that page in the same tab.
 
@@ -611,6 +612,8 @@ Some requests are answered without asking: sites may keep their data on the devi
 
 ## 13. Keyboard shortcuts
 
+These are the standard keys, which this guide names everywhere. You can choose others in Settings: see [Your own shortcuts](#your-own-shortcuts).
+
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl + T` | New tab |
@@ -632,6 +635,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 | `↑` / `↓`, then `Enter` | Choose from the saved passwords listed for a sign-in field (`Esc` closes the list) |
 | `Ctrl + R` or `F5` | Reload / stop |
 | `Alt + ←` / `Alt + →` | Back / forward (a mouse's Forward button goes forward too) |
+| `Alt + Home` | Your home page |
 | `Ctrl + D` | Bookmark this page |
 | `F12` or `Ctrl + Shift + I` | Developer tools, open or closed |
 | `Ctrl + Shift + C` | Pick an element to inspect (`Esc` ends it) |
@@ -644,7 +648,7 @@ Some requests are answered without asking: sites may keep their data on the devi
 
 These work anywhere in the window, also while you are typing in a web page's text box.
 
-**The list on screen.** Android's Keyboard Shortcuts sheet (`Meta + /` on most keyboards) lists RemBrowse's shortcuts in six groups: Tabs, Navigation, Page, Developer tools, Split view and RemBrowse, and the screenshot overlay's own keys (`Enter`, `P` and `Esc`) in a seventh, **While taking a screenshot**. It also opens from **More → Keyboard shortcuts** (shown when a keyboard is attached) and from **Keyboard shortcuts** in the command palette. While a terminal has the keyboard, it lists the keys that work there, such as `Ctrl + Shift + L` for the address bar (see below), and while the developer tools have it, those that stay RemBrowse's.
+**The list on screen.** Android's Keyboard Shortcuts sheet (`Meta + /` on most keyboards) lists RemBrowse's shortcuts in six groups: Tabs, Navigation, Page, Developer tools, Split view and RemBrowse, and the screenshot overlay's own keys (`Enter`, `P` and `Esc`) in a seventh, **While taking a screenshot**. It also opens from **More → Keyboard shortcuts** (shown when a keyboard is attached) and from **Keyboard shortcuts** in the command palette. It names the keys you chose, if you did. While a terminal has the keyboard, it lists the keys that work there, such as `Ctrl + Shift + L` for the address bar (see below), and while the developer tools have it, those that stay RemBrowse's.
 
 **Moving around with the keyboard.** `Tab` and `Shift + Tab` move between the toolbar's buttons, the tabs and group headings in the rail and the tab switcher, the rows in Settings, History and Bookmarks, and the choices in dialogs; `Enter` presses the one with the focus and, held down, opens the menu of a tab, a group's heading or a pinned site on the rail. It is marked with Android's focus ring: two thin lines just inside its edge, the accent colour outside and a contrasting one inside, so it shows on any background. A control with an outline of its own (the **Split** button, the tabs and buttons on the rail, the cards in the tab switcher, the Settings sections, the command palette's rows) gets an accent ring just outside its outline instead, with a small gap, which shows even when the outline is already the accent colour. The ring shows only while you are using the keyboard; touching the screen hides it.
 
@@ -662,3 +666,18 @@ These work anywhere in the window, also while you are typing in a web page's tex
 | `Ctrl + Shift + C` or `Ctrl + Insert` / `Ctrl + Shift + V` or `Shift + Insert` | Copy / paste, always |
 | `Shift + Page Up` / `Shift + Page Down` | Scroll back through earlier output |
 | `Tab` or `→` | Take the suggested command |
+
+### Your own shortcuts
+
+**Settings → Shortcuts** lists the commands in the same groups, each with the keys it has now. Connect a keyboard, choose a command and press the keys you want for it. **Use these keys** or `Enter` keeps them, `Esc` leaves everything as it was. They work at once, and the menus, the command palette, the tooltips and the list on screen name them.
+
+* **Which keys**: `Ctrl` or `Alt`, with or without `Shift`, and another key; or `F1` to `F12`, alone or with any of those. RemBrowse says why when it can't take what you pressed. Copying, pasting, undoing and selecting everything keep their keys, and Android has `Alt + Tab` and everything with `Meta` for itself. The letter printed on the key counts, whatever language your keyboard is for. Signs go by their names on an American keyboard, which on yours may not be what is printed on the key.
+* **Keys that another command has**: RemBrowse says which. **Move them here** gives them to this one, and the other has to do without them.
+* **No keys** leaves a command without any, so that a website can use them.
+* **Standard keys** brings back what the command came with, and **Bring back all standard keys**, at the end of the page, does so for all of them. That one asks first.
+
+New keys take the place of all the old ones: with `Ctrl + M` for Reload, neither `Ctrl + R` nor `F5` reloads any more.
+
+In a terminal the shell comes first. Keys you choose work there only with two of `Ctrl`, `Alt` and `Shift`, or if RemBrowse has them there anyway, as `Ctrl + T`. A command's row says when its keys don't work in a terminal, or which ones do. In the developer tools, the commands that stay RemBrowse's do so with the keys you chose.
+
+Your choices are kept on this device. Sync doesn't carry them to the others.

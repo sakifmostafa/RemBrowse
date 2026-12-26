@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.PageZoom
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.util.BrowserShortcut
 
 /**
  * Minus, the level in percent, plus. [percent] is read out as it changes, as the page it changes
@@ -41,7 +42,7 @@ internal fun ZoomStepper(
         RemIconButton(
             icon = Icons.Outlined.Remove,
             label = "Zoom out",
-            shortcut = "Ctrl+Minus".takeIf { showKeys },
+            shortcut = BrowserShortcut.ZOOM_OUT.takeIf { showKeys },
             enabled = enabled && percent > PageZoom.LEVELS.first(),
             onClick = { onChange(ZoomChange.SMALLER) },
             modifier = Modifier.testTag("${tag}_out")
@@ -63,7 +64,7 @@ internal fun ZoomStepper(
         RemIconButton(
             icon = Icons.Outlined.Add,
             label = "Zoom in",
-            shortcut = "Ctrl+Plus".takeIf { showKeys },
+            shortcut = BrowserShortcut.ZOOM_IN.takeIf { showKeys },
             enabled = enabled && percent < PageZoom.LEVELS.last(),
             onClick = { onChange(ZoomChange.LARGER) },
             modifier = Modifier.testTag("${tag}_in")

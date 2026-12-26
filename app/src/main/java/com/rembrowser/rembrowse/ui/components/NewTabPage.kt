@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -99,9 +100,10 @@ fun NewTabPage(modifier: Modifier = Modifier) {
                 style = if (roomy) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 color = colors.onSurface
             )
-            if (hasKeyboard) {
+            val paletteKeys = shortcutText(BrowserShortcut.COMMAND_PALETTE)
+            if (hasKeyboard && paletteKeys != null) {
                 Text(
-                    text = "Press Ctrl+K for commands",
+                    text = "Press $paletteKeys for commands",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp)
