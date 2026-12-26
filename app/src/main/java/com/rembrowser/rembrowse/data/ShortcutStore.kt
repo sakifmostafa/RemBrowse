@@ -69,7 +69,7 @@ internal fun chosenKeys(saved: Map<String, String>): Map<BrowserShortcut, Shortc
     for (shortcut in BrowserShortcut.entries) {
         val text = saved[shortcut.id] ?: continue
         val keys = if (text.isEmpty()) null else keysIn(text) ?: continue
-        if (keys != null && (keys == shortcut.command.keys || whyNotChosen(keys, shortcut) != null)) continue
+        if (keys == shortcut.command.keys || keys != null && whyNotChosen(keys, shortcut) != null) continue
         put(shortcut, keys)
     }
 }

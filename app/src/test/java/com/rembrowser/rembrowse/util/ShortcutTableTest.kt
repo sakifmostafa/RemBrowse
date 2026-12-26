@@ -165,12 +165,12 @@ class ShortcutTableTest {
             assertEquals(command.keys, ShortcutTable.STANDARD.keysOf(command.shortcut))
             assertEquals(
                 "${command.label} has keys that another command has, too",
-                listOf(command.keys) + command.aliases,
+                listOfNotNull(command.keys) + command.aliases,
                 ShortcutTable.STANDARD.allKeysOf(command.shortcut)
             )
             assertEquals(command.inTerminal, ShortcutTable.STANDARD.allKeysOf(command.shortcut, inTerminal = true))
             // Settings offers them, and must be able to bring them back
-            assertNull(command.label, whyNotChosen(command.keys, command.shortcut))
+            command.keys?.let { assertNull(command.label, whyNotChosen(it, command.shortcut)) }
         }
     }
 
@@ -182,7 +182,7 @@ class ShortcutTableTest {
                 "reload, focus_address_bar, go_to_address, find_in_page, find_next, find_previous, print, zoom_in, zoom_out, " +
                 "zoom_reset, reader_view, toggle_bookmark, screenshot, dev_tools, pick_element, page_console, toggle_split_view, " +
                 "layout_single, layout_side_by_side, layout_stacked, layout_grid, layout_one_and_two, command_palette, " +
-                "open_history, open_downloads, open_settings",
+                "open_history, open_downloads, open_settings, toggle_web_panel",
             SHORTCUT_GROUPS.flatMap { it.commands }.joinToString { it.shortcut.id }
         )
     }
@@ -256,6 +256,24 @@ class ShortcutTableTest {
         val again = without.with(BrowserShortcut.RELOAD, keys("Ctrl+R"))
         assertEquals("The aliases come along", listOf(keys("Ctrl+R"), keys("F5")), again.allKeysOf(BrowserShortcut.RELOAD))
         assertTrue("Nothing to save", again.chosen.isEmpty())
+    }
+
+    /** "No keys" is what such a command has anyway: noted as a choice, it would keep keys it is given one day from everyone. */
+    @Test
+    fun aCommandThatComesWithoutKeys_canBeGivenSome_andHasNoneAgain() {
+        val panel = BrowserShortcut.TOGGLE_WEB_PANEL
+        assertNull(panel.command.keys)
+        assertEquals(emptyList<ShortcutKeys>(), ShortcutTable.STANDARD.allKeysOf(panel))
+        assertTrue("Not in the sheet of keys", ShortcutTable.STANDARD.helpGroups().flatMap { it.second }.none { it.shortcut == panel })
+        assertTrue(ShortcutTable().with(panel, null).chosen.isEmpty())
+
+        val given = ShortcutTable().with(panel, keys("Ctrl+Shift+M"))
+        assertEquals(panel, given.press("Ctrl+Shift+M"))
+        assertEquals(panel, given.inATerminal("Ctrl+Shift+M"))
+        assertEquals("The tools have no use for it", panel, given.press("Ctrl+Shift+M", inDevTools = true))
+        assertTrue(given.helpGroups().flatMap { it.second }.any { it.shortcut == panel })
+        assertTrue(given.with(panel, null).chosen.isEmpty())
+        assertEquals("Taken by another", setOf(BrowserShortcut.PRINT), given.with(BrowserShortcut.PRINT, keys("Ctrl+Shift+M")).chosen.keys)
     }
 
     @Test
@@ -389,7 +407,7 @@ class ShortcutTableTest {
     fun afterManyChanges_theHintsAndThePressesAgree() {
         val random = java.util.Random(7)
         val candidates = (
-            SHORTCUT_GROUPS.flatMap { it.commands }.flatMap { listOf(it.keys) + it.aliases + it.inTerminal } +
+            SHORTCUT_GROUPS.flatMap { it.commands }.flatMap { listOfNotNull(it.keys) + it.aliases + it.inTerminal } +
                 listOf("Ctrl+M", "Ctrl+Shift+M", "Alt+M", "F8", "Ctrl+Alt+M").map { keys(it) }
             ).distinct()
         repeat(200) {

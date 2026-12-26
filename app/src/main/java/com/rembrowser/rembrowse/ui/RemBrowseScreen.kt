@@ -11,10 +11,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -72,6 +74,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -84,6 +87,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.AbstractComposeView
@@ -91,6 +96,8 @@ import androidx.compose.ui.platform.AutoClearFocusBehavior
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -105,6 +112,7 @@ import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.HomeScreenResult
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PagePrompt
+import com.rembrowser.rembrowse.model.PanelPlace
 import com.rembrowser.rembrowse.model.SharedContent
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -115,18 +123,33 @@ import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.ReadingListEntry
+import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.model.activePageId
 import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.forPanes
 import com.rembrowser.rembrowse.model.forTabRail
 import com.rembrowser.rembrowse.model.forToolbar
+import com.rembrowser.rembrowse.model.forWebPanel
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.otherWorkspaceNames
+import com.rembrowser.rembrowse.model.page
 import com.rembrowser.rembrowse.model.pageMenuCopyText
 import com.rembrowser.rembrowse.model.workspaceRows
+import com.rembrowser.rembrowse.ui.components.AddWebPanelDialog
 import com.rembrowser.rembrowse.ui.components.AddressBarPresses
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.BoxWithConstraints
+import com.rembrowser.rembrowse.ui.components.DividerGrabMargin
 import com.rembrowser.rembrowse.ui.components.LocalPanesCovered
+import com.rembrowser.rembrowse.ui.components.PanelEdgeDrag
+import com.rembrowser.rembrowse.ui.components.RailPanelActions
+import com.rembrowser.rembrowse.ui.components.WebPanelActions
+import com.rembrowser.rembrowse.ui.components.WebPanelEdge
+import com.rembrowser.rembrowse.ui.components.WebPanelNoticeBar
+import com.rembrowser.rembrowse.ui.components.WebPanelPane
+import com.rembrowser.rembrowse.ui.components.WebPanelScrim
+import com.rembrowser.rembrowse.ui.components.WebPanelsMenu
+import com.rembrowser.rembrowse.ui.components.fingersTakeDivider
 import com.rembrowser.rembrowse.ui.components.interfaceSizeCommands
 import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
@@ -214,6 +237,7 @@ import com.rembrowser.rembrowse.ui.components.keepsHeldKeyInPlace
 import com.rembrowser.rembrowse.ui.components.windowNarrowerSideDp
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
+import com.rembrowser.rembrowse.ui.theme.isCompactHeight
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
 import com.rembrowser.rembrowse.util.BrowserShortcut
@@ -234,6 +258,8 @@ import com.rembrowser.rembrowse.viewmodel.TranslationViewModel
 import com.rembrowser.rembrowse.viewmodel.UpdatesViewModel
 import androidx.compose.ui.platform.LocalContext
 import com.rembrowser.rembrowse.engine.PointerDevices
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
@@ -257,6 +283,9 @@ class BrowserChromeState {
 
     /** The page to choose another device for, while the dialog asking for it is open. */
     var pageToSend by mutableStateOf<SyncedPage?>(null)
+
+    /** The dialog that asks for the address of a new web panel is open. */
+    var showAddPanel by mutableStateOf(false)
 
     /** The page being put on the Home screen, while the dialog for it is open. */
     var pageForHomeScreen by mutableStateOf<HomeScreenPage?>(null)
@@ -433,6 +462,7 @@ class BrowserChromeState {
         showGoToAddress = false
         pageToSend = null
         pageForHomeScreen = null
+        showAddPanel = false
         closeBookmarks()
         closeTabRailOverlay(giveFocusBack = false)
     }
@@ -519,6 +549,7 @@ fun RemBrowseScreen(
     val railState by wholeState.rememberPart(BrowserUiState::forTabRail)
     val panesState by wholeState.rememberPart(BrowserUiState::forPanes)
     val toolbarState by wholeState.rememberPart(BrowserUiState::forToolbar)
+    val panelState by wholeState.rememberPart(BrowserUiState::forWebPanel)
     // Only these parts, so that a download's progress doesn't recompose the screen
     val downloadNotice by remember { derivedStateOf { downloadsState.notice } }
     val downloadMessage by remember { derivedStateOf { downloadsState.message } }
@@ -528,6 +559,8 @@ fun RemBrowseScreen(
     // Waiting a frame lets a closing dialog (the command palette) hand window focus back first
     LaunchedEffect(chrome.addressFocusRequests) {
         if (chrome.addressFocusRequests > 0) {
+            // Under a web panel nobody would see it
+            browserViewModel.webPanels.giveWay()
             withFrameNanos { }
             runCatching { chrome.addressBarFocusRequester.requestFocus() }
             chrome.onAddressFocusAnswered()
@@ -580,6 +613,13 @@ fun RemBrowseScreen(
     val devToolsBackOn = !chrome.showTabSwitcher && browserState.activeTabId in devToolsOpen
     BackHandler(enabled = devToolsBackOn) {
         devTools?.goBack(closesThem = !backAtRootStays) { if (pageBackOn) browserViewModel.goBack(pageFirst = true) }
+    }
+    val webPanelNotice by browserViewModel.webPanels.notice.collectAsStateWithLifecycle()
+    val panels = remember(browserViewModel, chrome) { WebPanelControls(browserViewModel, chrome) }
+    // The web panel's while the user is in it: back in its page, then it goes
+    val panelBackOn = !chrome.showTabSwitcher && browserState.panels.isActive
+    BackHandler(enabled = panelBackOn) {
+        browserViewModel.goBack(WebPanels.PANE, pageFirst = true)
     }
     val closeTabSwitcher = {
         chrome.showTabSwitcher = false
@@ -659,8 +699,9 @@ fun RemBrowseScreen(
             is TerminalTarget.SavedHost -> terminalState?.hosts?.firstOrNull { it.id == target.hostId }?.let { "ssh ${it.address}" } ?: "Terminal"
         }
     }
-    // One that asks for a server, a password or an answer leaves the keyboard to its fields and buttons
-    val terminalInFront = browserState.activeTab?.takeIf { it.isTerminal }?.let { tab ->
+    // One that asks for a server, a password or an answer leaves the keyboard to its fields and buttons,
+    // and with the user in a web panel the keys are the panel's
+    val terminalInFront = browserState.activeTab?.takeIf { it.isTerminal && !browserState.panels.isActive }?.let { tab ->
         key(tab.id) { terminalViewModel?.session(tab.id)?.status?.collectAsStateWithLifecycle()?.value?.hearsKeys }
     } == true
     val syncState = syncViewModel?.uiState?.collectAsStateWithLifecycle()?.value
@@ -922,7 +963,8 @@ fun RemBrowseScreen(
     // a terminal or a crashed page, which have no page for the engine to draw
     val wholePageKeys by remember {
         derivedStateOf(structuralEqualityPolicy()) {
-            browserState.tabs.filter { it.isWebPage && !it.crashed }.mapTo(HashSet()) { CaptureRegions.pane(it.id) }
+            (browserState.tabs + browserState.panels.pages.values).filter { it.isWebPage && !it.crashed }
+                .mapTo(HashSet()) { CaptureRegions.pane(it.id) }
         }
     }
     val noticeScope = rememberCoroutineScope()
@@ -1011,6 +1053,44 @@ fun RemBrowseScreen(
             onCheckForAddonUpdates = extensionsViewModel::checkForAddonUpdates
         )
     }
+    val panelActions = remember(browserViewModel, panels) {
+        WebPanelActions(
+            onEnter = { browserViewModel.webPanels.setActive(true) },
+            onBack = { browserViewModel.goBack(WebPanels.PANE) },
+            onReloadOrStop = { browserViewModel.reloadOrStop(WebPanels.PANE) },
+            onOpenAsTab = panels::openAsTab,
+            onHide = panels::hide,
+            onSetMuted = browserViewModel::setTabMuted,
+            onSetDesktopMode = browserViewModel.webPanels::setDesktopMode,
+            onRemove = panels::remove,
+            onResize = browserViewModel.webPanels::setWidth,
+            onKeepWidth = browserViewModel.webPanels::saveWidth
+        )
+    }
+    val railPanelActions = remember(panels, chrome) {
+        RailPanelActions(
+            onToggle = { id ->
+                panels.toggle(id)
+                chrome.closeTabRailOverlay()
+            },
+            onAdd = {
+                chrome.closeTabRailOverlay()
+                chrome.showAddPanel = true
+            },
+            onDropTab = panels::addPageOf
+        )
+    }
+    // What the page's address is changes with every page, whether it can be a panel hardly ever
+    val pageForPanel = browserState.activeTab?.takeIf(WebPanels::canHold)?.id
+    val webPanelsMenu = remember(panels, chrome, pageForPanel) {
+        WebPanelsMenu(
+            panels = { railState.panels },
+            sounds = { railState.tabSounds },
+            onToggle = panels::toggle,
+            onAdd = { chrome.showAddPanel = true },
+            onAddPage = pageForPanel?.let { tabId -> { panels.addPageOf(tabId) } }
+        )
+    }
     val toggleSplitView = {
         if (browserState.isSplit) {
             browserViewModel.setLayoutMode(LayoutMode.SINGLE_1X1)
@@ -1047,27 +1127,43 @@ fun RemBrowseScreen(
         if (!chrome.isOverPanes && browserViewModel.uiState.value.activeTab?.isNewTabPage != true) chrome.focusContent()
     }
 
+    // A web panel that goes with the keyboard leaves it to the page, and one that comes back by itself
+    // brings it along: Back hid it, a tab it opened took its place or has closed again. Android asks
+    // for the next one before the other is ready to have it, and is told to wait (onEnter below).
+    val panelsNow = browserState.panels
+    val panelsLast = remember { arrayOf(panelsNow) }
+    LaunchedEffect(panelsNow.shownId, panelsNow.isActive) {
+        val before = panelsLast[0]
+        panelsLast[0] = panelsNow
+        val isAnother = before.shownId != panelsNow.shownId && (before.isActive || panelsNow.isActive)
+        val isWantedElsewhere = chrome.isOverPanes || chrome.isAddressBarAwaitingFocus ||
+            browserViewModel.uiState.value.isAddressBarFocused
+        if (isAnother && !isWantedElsewhere) chrome.focusContent()
+    }
+
     // The on-screen keyboard was for a page that is out of sight now. It would cover half of the one
     // that came in its place, with nothing to type into; a field there that wants it brings it back.
     // An address being typed keeps it, or what is looked for in the tab switcher, and a terminal has a
     // use for it. From one pane of a split to the other it stays as well: the page would move under
     // the finger that taps its field. Once a pane is out of sight, closed or behind the other one's
     // fullscreen, it goes as well, unless a field in what is left has it.
-    val tabsInSight = browserState.fullscreenTabId?.let(::listOf) ?: browserState.layout.tabIds
+    val tabsInSight = browserState.fullscreenTabId?.let(::listOf) ?: browserState.visiblePageIds
     val tabsLastInSight = remember { arrayOf(tabsInSight) }
-    LaunchedEffect(browserState.activeTabId, tabsInSight) {
+    LaunchedEffect(browserState.activePageId, tabsInSight) {
         val before = tabsLastInSight[0]
         tabsLastInSight[0] = tabsInSight
-        val cameIntoSight = browserState.activeTabId !in before
+        val cameIntoSight = browserState.activePageId !in before
         val wasForAnotherPane = !tabsInSight.containsAll(before) && !composeView.isTypedInto
         val isBeingTypedElsewhere = browserState.isAddressBarFocused || chrome.showTabSwitcher && chrome.isTabSearchFocused
-        val isForWhatWasThere = !isBeingTypedElsewhere && browserState.activeTab?.isTerminal != true
+        val isInTerminal = !browserState.panels.isActive && browserState.activeTab?.isTerminal == true
+        val isForWhatWasThere = !isBeingTypedElsewhere && !isInTerminal
         if ((cameIntoSight || wasForAnotherPane) && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
     }
 
     // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
     // well. With a start page in a narrow window that is the address bar, the window's first control.
-    fun pageIsNext() = !chrome.isOverPanes && (railShown || browserState.activeTab?.isNewTabPage == false)
+    fun pageIsNext() =
+        !chrome.isOverPanes && (browserState.panels.isActive || railShown || browserState.activeTab?.isNewTabPage == false)
 
     // After a finger's touch or a mouse's press Android gives it to nobody, and a shortcut doesn't
     // change that: RemBrowse takes those keys before Android has looked at them. So Ctrl+Tab right
@@ -1091,7 +1187,9 @@ fun RemBrowseScreen(
                 // would bring up the one on the screen.
                 onEnter = {
                     if (requestedFocusDirection == FocusDirection.Down) {
-                        if (pageIsNext()) chrome.contentFocus.fallBack()
+                        val isPanelChanging = panelsLast[0].shownId != browserViewModel.uiState.value.panels.shownId
+                        if (isPanelChanging) cancelFocusChange()
+                        else if (pageIsNext()) chrome.contentFocus.fallBack()
                         else if (hasKeyboard && chrome.showTabSwitcher && !chrome.tabRailOverlayOpen) chrome.focusTabSearch()
                     }
                 }
@@ -1154,13 +1252,142 @@ fun RemBrowseScreen(
         // The room the page leaves the rail
         val railRoom = if (railExpanded && besidePage) RemDimens.RailExpandedWidth else RemDimens.RailWidth
 
+        // The web panel: its place, and whether its page or another one fills the window
+        val panel = panelState.panels.shown
+        val panelFillsWindow = panel != null && browserState.fullscreenTabId == panel.id
+        val panelHidden = (fullscreen || pictureInPicture) && !panelFillsWindow
+        // What it shares with the pages, a gap between them
+        val panelRoom = (maxWidth - (if (compact) 0.dp else railRoom) - RemDimens.PaneGap).value
+        val panelPlace = panel?.let { PanelPlace.of(it.width.toFloat(), panelRoom, isPhone = compact) }
+        val panelWidth = panel?.let { PanelPlace.widthIn(it.width, panelRoom) } ?: 0f
+        // A page of it stays in sight above a panel that covers it, unless the window is low
+        val panelTop = if (panelPlace == PanelPlace.COVER && !isCompactHeight(screenSizeDp().height)) PanelPlace.MIN_PAGES_UNDER.dp else 0.dp
+        // All of the pages and the toolbar are under it then, and out of reach
+        val panelCovers = panelFillsWindow || panelPlace == PanelPlace.COVER && !panelHidden
+        SideEffect { browserViewModel.webPanels.isOverPages = panelPlace?.isOverPages ?: compact }
+        // The tab switcher opens over the pages, and so would lie half under it
+        LaunchedEffect(chrome.showTabSwitcher) {
+            if (chrome.showTabSwitcher && panelPlace?.isOverPages == true) browserViewModel.webPanels.hide()
+        }
+        // Also when the window became too narrow for the two beside each other
+        LaunchedEffect(panelCovers) {
+            if (panelCovers && !browserViewModel.uiState.value.panels.isActive) {
+                browserViewModel.webPanels.setActive(true)
+                chrome.focusContent()
+            }
+        }
+        val hasPanelEdge = panel != null && !panelCovers && !panelHidden && !railOverlay
+        val isMirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val latestPanelWidth by rememberUpdatedState(panelWidth)
+        val panelEdgeScale by rememberUpdatedState(if (isMirrored) -LocalDensity.current.density else LocalDensity.current.density)
+        val panelEdgeDrag = remember(panel?.id) {
+            PanelEdgeDrag(
+                width = { latestPanelWidth },
+                scale = { panelEdgeScale },
+                onResize = { width -> panel?.let { panelActions.onResize(it.id, width) } },
+                onEnd = panelActions.onKeepWidth
+            )
+        }
+        val panelEdgeStart = railRoom + panelWidth.dp
+        val panelEdgeMiddle by rememberUpdatedState(
+            (panelEdgeStart + RemDimens.PaneGap / 2).let { if (!hasPanelEdge) Dp.Infinity else if (isMirrored) maxWidth - it else it }
+        )
+        var isPanelEdgeHeld by remember { mutableStateOf(false) }
+        var panelEdgeCursor by remember { mutableStateOf<PointerIcon?>(null) }
+
+        // What lies over a page, in a pane as in the web panel: its find bar, its menu, what it asks
+        val pageOverlay: @Composable BoxScope.(BrowserTab) -> Unit = overlay@{ tab ->
+            if (pictureInPicture) return@overlay
+            val isPanel = tab.id == browserState.panels.shownId
+            // A click on the screenshot overlay over this pane takes all of it
+            CaptureRegionMarker(chrome.screenCapture, CaptureRegions.pane(tab.id), layer = if (isPanel) 1 else 0)
+            // The tab switcher stands beside a web panel; a panel that covers the pages lies over their questions
+            val isCovered = if (isPanel) {
+                chrome.tabRailOverlayOpen || chrome.screenCapture.isSelecting
+            } else {
+                chrome.isOverPanes || panelCovers
+            }
+            CompositionLocalProvider(LocalPanesCovered provides isCovered) {
+                // The oldest question of this pane's tab, under the find bar if both are open
+                PermissionPromptOverlay(
+                    request = permissionRequests.firstOrNull { it.tabId == tab.id },
+                    findBarOpen = findInPage?.tabId == tab.id,
+                    onAnswer = browserViewModel::answerPermission,
+                    onReturnFocus = chrome::focusContent
+                )
+                // In the same place, so it waits for the page's questions
+                PasswordOfferOverlay(
+                    offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
+                    findBarOpen = findInPage?.tabId == tab.id,
+                    actions = passwordActions,
+                    onReturnFocus = chrome::focusContent
+                )
+                PasswordSuggestionsOverlay(
+                    suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
+                    actions = passwordActions
+                )
+            }
+            ReaderControlsOverlay(
+                tab = tab,
+                style = browserState.settings.reader,
+                compact = compact,
+                onStyleChange = browserViewModel::setReaderStyle,
+                onClose = {
+                    browserViewModel.closeReader(tab.id)
+                    chrome.focusContent()
+                }
+            )
+            FindInPageOverlay(tabId = tab.id, find = findInPage, actions = findActions)
+            PageContextMenuOverlay(
+                menu = pageMenu,
+                tab = tab,
+                canSplit = browserState.paneCount < PaneNode.MAX_PANES,
+                isBookmarked = browserState.isBookmarked(tab.url),
+                onAction = { action ->
+                    pageMenu?.let { menu ->
+                        pageMenuCopyText(menu, action, tab.url)?.let { clipboard.setText(AnnotatedString(it)) }
+                        if (action == PageMenuAction.COPY_IMAGE) {
+                            menu.copyableImageUrl?.let { onCopyImage(it, tab) }
+                        }
+                        if (action == PageMenuAction.SAVE_MEDIA) {
+                            menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
+                        }
+                        if (action == PageMenuAction.SHARE_LINK) {
+                            menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(shareable(it), menu.linkText)) }
+                        }
+                        if (action == PageMenuAction.READ_LINK_LATER) {
+                            menu.openableLinkUrl?.let { readingListViewModel?.add(it, menu.linkText) }
+                        }
+                        if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
+                        if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
+                        if (action == PageMenuAction.INSPECT_ELEMENT) {
+                            if (isPanel) browserViewModel.webPanels.explainDevTools() else devTools?.inspectPressedElement(menu.tabId)
+                        }
+                    }
+                    browserViewModel.onPageMenuAction(action)
+                },
+                onDismiss = browserViewModel::dismissPageMenu,
+                canShrinkVideo = onShrinkVideo != null,
+                canInspect = {
+                    // In a web panel it is there to say where the tools are
+                    devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.let { isPanel || it.canInspect(tab.id) }
+                }
+            )
+        }
+
         // The rail is placed before the page, so the keyboard's Tab reaches it first as before, and
         // drawn over it (zIndex): when it is wider than the room the page leaves it, it lies over
         // the toolbar and the panes. On a window 840dp and wider the page makes room for the
         // expanded rail at once, so the panes are resized once rather than on every frame, and the
         // rail grows into the room; on a narrower one the expanded rail opens over the page, which
         // is dimmed, and anything chosen in it closes it.
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // The resize cursor while the web panel's edge is dragged, wherever the pointer runs
+                .then(panelEdgeCursor?.let { Modifier.pointerHoverIcon(it, overrideDescendants = true) } ?: Modifier)
+                .fingersTakeDivider(isBeside = true, middle = { panelEdgeMiddle }, drag = panelEdgeDrag, onHeldChange = { isPanelEdgeHeld = it })
+        ) {
             if (showRail) {
                 TabRail(
                     uiState = railState,
@@ -1234,24 +1461,81 @@ fun RemBrowseScreen(
                     groupActions = tabGroupActions,
                     workspaces = workspaceRows,
                     workspaceActions = workspaceActions,
+                    panelActions = railPanelActions,
                     modifier = Modifier
                         .zIndex(1f)
-                        .onFocusChanged { railHasFocus[0] = it.hasFocus }
+                        .onFocusChanged {
+                            railHasFocus[0] = it.hasFocus
+                            if (it.hasFocus) browserViewModel.webPanels.setActive(false)
+                        }
                 )
             }
 
+            // The web panel: between the rail and the pages, which make room for it at once as they do
+            // for the rail, or over them. Always here, so that its page's view is never made anew.
+            if (panelPlace != null) {
+                if (panelPlace == PanelPlace.COVER && panelCovers && !panelFillsWindow) {
+                    WebPanelScrim(onHide = panels::hide, modifier = Modifier.matchParentSize().zIndex(0.15f))
+                }
+                WebPanelPane(
+                    uiState = panelState,
+                    place = panelPlace,
+                    fillsWindow = panelFillsWindow,
+                    hidden = panelHidden,
+                    outOfReach = railOverlay,
+                    compact = compact,
+                    contentFocus = chrome.contentFocus,
+                    actions = panelActions,
+                    onFocusWebContent = onFocusWebContent,
+                    paneViewport = paneViewport,
+                    paneOverlay = pageOverlay,
+                    modifier = Modifier
+                        .zIndex(if (panelHidden) -1f else 0.2f)
+                        .then(
+                            when {
+                                panelFillsWindow -> Modifier.fillMaxSize()
+                                panelPlace == PanelPlace.COVER -> Modifier.padding(top = panelTop).fillMaxSize()
+                                else -> Modifier.padding(start = railRoom).width(panelWidth.dp + RemDimens.PaneGap).fillMaxHeight()
+                            }
+                        )
+                )
+                if (hasPanelEdge && panel != null) {
+                    WebPanelEdge(
+                        panelId = panel.id,
+                        width = panelWidth,
+                        drag = panelEdgeDrag,
+                        actions = panelActions,
+                        isHeldByFinger = isPanelEdgeHeld,
+                        onHeldChange = { panelEdgeCursor = it },
+                        onLeave = chrome::focusContent,
+                        modifier = Modifier
+                            .zIndex(0.21f)
+                            .padding(start = panelEdgeStart - DividerGrabMargin, top = RemDimens.ToolbarHeight, bottom = 6.dp)
+                            .width(RemDimens.PaneGap + DividerGrabMargin * 2)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
+            val pagesOutOfReach = railOverlay || panelCovers
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     // Under the rail drawn over it, the dimmed page and toolbar are out of reach,
                     // as behind a dialog: screen readers don't find them (the scrim's "Close the
                     // tab rail" is beside the rail instead), and the keyboard's Tab and arrows
-                    // never move into them (the rail keeps the focus too: TabRail)
-                    .then(if (railOverlay) Modifier.clearAndSetSemantics {} else Modifier)
-                    .focusProperties { onEnter = { if (railOverlay) cancelFocusChange() } }
+                    // never move into them (the rail keeps the focus too: TabRail). So it is under a
+                    // web panel that covers them.
+                    .then(if (pagesOutOfReach) Modifier.clearAndSetSemantics {} else Modifier)
+                    .onFocusChanged { if (it.hasFocus) browserViewModel.webPanels.setActive(false) }
+                    // (Asked now: what is to have the keyboard next may ask for it as the panel goes)
+                    .focusProperties {
+                        onEnter = { if (railOverlay || panelCovers && browserViewModel.uiState.value.panels.shown != null) cancelFocusChange() }
+                    }
                     .focusGroup()
             ) {
                 if (showRail) Spacer(modifier = Modifier.width(railRoom))
+                if (panelPlace == PanelPlace.BESIDE && !fullscreen) Spacer(modifier = Modifier.width(panelWidth.dp + RemDimens.PaneGap))
                 Column(modifier = Modifier.weight(1f)) {
                     if (!fullscreen) BrowserTopBar(
                         uiState = toolbarState,
@@ -1323,6 +1607,7 @@ fun RemBrowseScreen(
                                 onToggle = tools::toggle
                             )
                         },
+                        webPanels = webPanelsMenu,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
@@ -1340,7 +1625,8 @@ fun RemBrowseScreen(
                         TiledBrowserGrid(
                             uiState = panesState,
                             compact = compact,
-                            pictureInPicture = pictureInPicture,
+                            // Under a web panel's page that fills the window they are as little to be seen
+                            pictureInPicture = pictureInPicture || panelFillsWindow,
                             onFocusPane = browserViewModel::focusPane,
                             onResizeSplit = browserViewModel::setSplitRatio,
                             onCommitSplit = browserViewModel::commitSplitRatios,
@@ -1355,9 +1641,9 @@ fun RemBrowseScreen(
                                     TerminalPage(
                                         tab = tab,
                                         terminal = terminalViewModel,
-                                        isInFront = browserState.activeTabId == tab.id && !chrome.isOverPanes,
+                                        isInFront = browserState.activeTabId == tab.id && !chrome.isOverPanes && !panelCovers,
                                         isActive = browserState.activeTabId == tab.id && !browserState.isAddressBarFocused &&
-                                            !chrome.isAddressBarAwaitingFocus && !chrome.isOverPanes,
+                                            !chrome.isAddressBarAwaitingFocus && !chrome.isOverPanes && !browserState.panels.isActive,
                                         onChooseTarget = { target -> browserViewModel.showTerminalTarget(tab.id, target) },
                                         onOpenSettings = { openSettings(SettingsSection.TERMINAL) },
                                         modifier = pageModifier,
@@ -1406,74 +1692,7 @@ fun RemBrowseScreen(
                                 }
                             },
                             paneViewport = paneViewport,
-                            paneOverlay = { tab ->
-                                if (pictureInPicture) return@TiledBrowserGrid
-                                // A click on the screenshot overlay over this pane takes all of it
-                                CaptureRegionMarker(chrome.screenCapture, CaptureRegions.pane(tab.id))
-                                CompositionLocalProvider(LocalPanesCovered provides chrome.isOverPanes) {
-                                    // The oldest question of this pane's tab, under the find bar if both are open
-                                    PermissionPromptOverlay(
-                                        request = permissionRequests.firstOrNull { it.tabId == tab.id },
-                                        findBarOpen = findInPage?.tabId == tab.id,
-                                        onAnswer = browserViewModel::answerPermission,
-                                        onReturnFocus = chrome::focusContent
-                                    )
-                                    // In the same place, so it waits for the page's questions
-                                    PasswordOfferOverlay(
-                                        offer = passwords?.offers?.get(tab.id)?.takeIf { permissionRequests.none { it.tabId == tab.id } },
-                                        findBarOpen = findInPage?.tabId == tab.id,
-                                        actions = passwordActions,
-                                        onReturnFocus = chrome::focusContent
-                                    )
-                                    PasswordSuggestionsOverlay(
-                                        suggestions = passwords?.suggestions?.takeIf { it.field.tabId == tab.id },
-                                        actions = passwordActions
-                                    )
-                                }
-                                ReaderControlsOverlay(
-                                    tab = tab,
-                                    style = browserState.settings.reader,
-                                    compact = compact,
-                                    onStyleChange = browserViewModel::setReaderStyle,
-                                    onClose = {
-                                        browserViewModel.closeReader(tab.id)
-                                        chrome.focusContent()
-                                    }
-                                )
-                                FindInPageOverlay(tabId = tab.id, find = findInPage, actions = findActions)
-                                PageContextMenuOverlay(
-                                    menu = pageMenu,
-                                    tab = tab,
-                                    canSplit = browserState.paneCount < PaneNode.MAX_PANES,
-                                    isBookmarked = browserState.isBookmarked(tab.url),
-                                    onAction = { action ->
-                                        pageMenu?.let { menu ->
-                                            pageMenuCopyText(menu, action, tab.url)?.let { clipboard.setText(AnnotatedString(it)) }
-                                            if (action == PageMenuAction.COPY_IMAGE) {
-                                                menu.copyableImageUrl?.let { onCopyImage(it, tab) }
-                                            }
-                                            if (action == PageMenuAction.SAVE_MEDIA) {
-                                                menu.savableMediaUrl?.let { onSaveMedia(it, tab) }
-                                            }
-                                            if (action == PageMenuAction.SHARE_LINK) {
-                                                menu.openableLinkUrl?.let { onShare(SharedContent.ofAddress(shareable(it), menu.linkText)) }
-                                            }
-                                            if (action == PageMenuAction.READ_LINK_LATER) {
-                                                menu.openableLinkUrl?.let { readingListViewModel?.add(it, menu.linkText) }
-                                            }
-                                            if (action == PageMenuAction.SCREENSHOT) takeScreenshot()
-                                            if (action == PageMenuAction.PICTURE_IN_PICTURE) onShrinkVideo?.invoke(menu.tabId)
-                                            if (action == PageMenuAction.INSPECT_ELEMENT) devTools?.inspectPressedElement(menu.tabId)
-                                        }
-                                        browserViewModel.onPageMenuAction(action)
-                                    },
-                                    onDismiss = browserViewModel::dismissPageMenu,
-                                    canShrinkVideo = onShrinkVideo != null,
-                                    canInspect = {
-                                        devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.canInspect(tab.id)
-                                    }
-                                )
-                            }
+                            paneOverlay = pageOverlay
                         )
 
                         if (chrome.showTabSwitcher && !fullscreen) {
@@ -1502,6 +1721,7 @@ fun RemBrowseScreen(
                                 groupActions = tabGroupActions,
                                 workspaces = workspaceRows,
                                 workspaceActions = workspaceActions,
+                                webPanels = webPanelsMenu.takeIf { compact },
                                 modifier = (if (compact) Modifier else Modifier.padding(end = 6.dp, bottom = 6.dp))
                                     // Over the panes: a click on the screenshot overlay there takes the switcher
                                     .reportCaptureRegion(chrome.screenCapture, CaptureRegions.TAB_SWITCHER, layer = 1)
@@ -1590,6 +1810,15 @@ fun RemBrowseScreen(
                 )
                 TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
                 HomeScreenNoticeBar(result = homeScreenResult, onDismiss = { homeScreenResult = null })
+                WebPanelNoticeBar(
+                    notice = webPanelNotice,
+                    onUndo = browserViewModel.webPanels::undoRemoval,
+                    onOpenAsTab = {
+                        browserViewModel.webPanels.dismissNotice()
+                        panels.openAsTab()
+                    },
+                    onDismiss = browserViewModel.webPanels::dismissNotice
+                )
                 PasswordNoticeBar(notice = passwords?.notice, onDismiss = { passwordsViewModel?.dismissNotice() })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
@@ -1635,7 +1864,7 @@ fun RemBrowseScreen(
             focusedRegionKey = if (chrome.showTabSwitcher && !fullscreen) {
                 CaptureRegions.TAB_SWITCHER
             } else {
-                browserState.activeTabId?.let(CaptureRegions::pane)
+                browserState.activePageId?.let(CaptureRegions::pane)
             },
             wholePageKeys = wholePageKeys
         )
@@ -1687,7 +1916,7 @@ fun RemBrowseScreen(
     // other handler's enabled condition is in anotherBackHandlerOn: a new handler belongs there too.
     KeyboardFirstBackHandler(
         keyboardUp = keyboardUp,
-        anotherBackHandlerOn = backAtRootStays || pageBackOn || devToolsBackOn || chrome.showTabSwitcher || fullscreen ||
+        anotherBackHandlerOn = backAtRootStays || pageBackOn || devToolsBackOn || panelBackOn || chrome.showTabSwitcher || fullscreen ||
             findBarBackOn || terminalTouchSelectionOn || chrome.tabRailOverlayOpen || screenCapture.isSelecting
     )
 
@@ -1857,7 +2086,7 @@ fun RemBrowseScreen(
                 openSettings(null)
             }
         ) + devTools?.let(::devToolsCommands).orEmpty() + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
-            interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
+            webPanelCommands(browserState, panels) + interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {
@@ -1979,6 +2208,16 @@ fun RemBrowseScreen(
         )
     }
 
+    if (chrome.showAddPanel) {
+        val pageHere = browserState.activeTab?.takeIf(WebPanels::canHold)?.url?.takeIf { browserState.panels.at(it) == null }
+        AddWebPanelDialog(
+            address = pageHere.orEmpty(),
+            onAdd = panels::addTyped,
+            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onDismiss = { chrome.showAddPanel = false }
+        )
+    }
+
     if (homeScreen != null) chrome.pageForHomeScreen?.let { page ->
         HomeScreenDialog(
             page = page,
@@ -2082,7 +2321,7 @@ fun RemBrowseScreen(
             LaunchedEffect(prompt.id) { onShareForPage(prompt) }
             return@let
         }
-        val origin = browserState.tabs.firstOrNull { it.id == prompt.tabId }
+        val origin = browserState.page(prompt.tabId)
             ?.let { UrlResolver.extractDisplayHost(it.url) }
             ?.takeIf { it.isNotBlank() }
             ?: "This page"

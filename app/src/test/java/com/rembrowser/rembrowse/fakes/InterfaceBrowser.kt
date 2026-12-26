@@ -14,8 +14,10 @@ import com.rembrowser.rembrowse.data.DevToolsSizeStore
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
 import com.rembrowser.rembrowse.data.NoDevToolsSizes
+import com.rembrowser.rembrowse.data.NoWebPanels
 import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.data.TerminalStore
+import com.rembrowser.rembrowse.data.WebPanelStore
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.PersistedBrowserState
@@ -53,13 +55,16 @@ internal class InterfaceBrowser(
     passwords: PasswordStore? = null,
     devToolsSizes: DevToolsSizeStore = NoDevToolsSizes,
     isPhone: Boolean = false,
-    private val shortcuts: Shortcuts = Shortcuts()
+    private val shortcuts: Shortcuts = Shortcuts(),
+    webPanels: WebPanelStore = NoWebPanels
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val engine = FakeBrowserEngine()
     val browser = BrowserViewModel(
-        engine, FakeBrowserStateRepository(PersistedBrowserState(settings = BrowserSettings(interfaceSize = interfaceSize)))
+        engine,
+        FakeBrowserStateRepository(PersistedBrowserState(settings = BrowserSettings(interfaceSize = interfaceSize))),
+        webPanelStore = webPanels
     )
     val extensions = FakeExtensionManager()
     private val extensionsVm = ExtensionsViewModel(extensions, FakeAmoApiClient(), scope)

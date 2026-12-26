@@ -83,6 +83,7 @@ import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.sync.SyncDocs
+import com.rembrowser.rembrowse.ui.components.AddWebPanelDialog
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.ChooseKeysDialog
@@ -658,6 +659,9 @@ class LowWindowsUiTest {
         }),
         Shown("add to Home screen", "Add", content = homeScreen(isThere = false)),
         Shown("rename on Home screen", "Rename", content = homeScreen(isThere = true)),
+        Shown("add a web panel", "Add", content = { AddWebPanelDialog("https://tide-tables.example.com/", { _, _ -> false }, {}, {}) }),
+        Shown("no web address", "Add", press = hasTestTag("add_panel_confirm"), news = "Enter a web address, such as example.com.",
+            again = { front.press("add_panel_confirm") }, content = { AddWebPanelDialog("tide tables", { _, _ -> false }, {}, {}) }),
         Shown("new group", "Create", "Cancel", content = group(TabGroupEdit.New("t"))),
         Shown("rename group", "Rename", "Cancel", content = group(TabGroupEdit.Rename("g"))),
         Shown("group colour", "Save", "Cancel", content = group(TabGroupEdit.Recolour("g"))),

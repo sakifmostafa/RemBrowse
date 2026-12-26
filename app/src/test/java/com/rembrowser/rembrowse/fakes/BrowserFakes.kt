@@ -438,6 +438,13 @@ class FakeBrowserEngine : BrowserEngine {
         enhancedPrivacy = enabled
     }
 
+    /** Whose pages the engine was told there are at the start. */
+    var restoredTabs: Set<String>? = null
+
+    override fun onTabsRestored(tabIds: Set<String>) {
+        restoredTabs = tabIds
+    }
+
     /** The tabs whose clicked links are handed over. */
     var tabsWithLinksBeside: Set<String> = emptySet()
 

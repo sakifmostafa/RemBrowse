@@ -97,6 +97,8 @@ import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PaneDropTarget
 import com.rembrowser.rembrowse.model.PaneTyping
 import com.rembrowser.rembrowse.model.SplitOrientation
+import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.model.isPaneActive
 import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import kotlin.math.abs
@@ -105,7 +107,7 @@ import kotlin.math.sign
 /** The keyboard's way to "the page", which is whatever the pane in front shows. */
 @Stable
 class ContentFocus {
-    /** The focus of the pane in front, whichever pane that is. */
+    /** The focus of the pane in front, whichever pane that is; of the web panel while the user is in it. */
     internal val pane = FocusRequester()
 
     /** How often it was asked for: the pane takes the keyboard from whatever has it, and gives it to its page. */
@@ -124,6 +126,9 @@ class ContentFocus {
 
     /** Whether the keyboard is in one of the panes, whichever it is. */
     internal var inPanes = false
+
+    /** Whether it is in the web panel's page. */
+    internal var inPanel = false
 
     /** Whether nothing in the window has the keyboard. */
     internal var isNowhere by mutableStateOf(false)
@@ -427,8 +432,9 @@ private fun DropHighlight(dragState: TabDragState) {
     }
 }
 
+/** One pane, or with the index [WebPanels.PANE] the web panel's page. */
 @Composable
-private fun BrowserPane(
+internal fun BrowserPane(
     paneIndex: Int,
     uiState: BrowserUiState,
     framed: Boolean,
@@ -453,7 +459,8 @@ private fun BrowserPane(
 ) {
     val tab = uiState.tabForPane(paneIndex) ?: return
     val colors = MaterialTheme.colorScheme
-    val isActive = uiState.activePaneIndex == paneIndex
+    val isPanel = paneIndex == WebPanels.PANE
+    val isActive = uiState.isPaneActive(paneIndex)
     val shape = if (framed) RoundedCornerShape(RemDimens.PaneRadius) else RoundedCornerShape(0.dp)
     val showFocusRing = isSplit && isActive
     val borderColor by animateColorAsState(
@@ -472,8 +479,9 @@ private fun BrowserPane(
     val showsWebContent = tab.isWebPage && !tab.crashed
     // The page is not in the window but behind it, seen through a hole the size of its view
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
-    // corners are painted over it instead, in the colour of the chrome around the pane.
-    val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
+    // corners are painted over it instead, in the colour of the chrome around the pane. A web
+    // panel's never is: it can lie over another page.
+    val pageBehindWindow = showsWebContent && !isPanel && uiState.settings.pageRendering == PageRendering.DIRECT
 
     val toolsState = devTools?.open?.get(tab.id)
     val toolsContent = toolsState?.let(DevToolsContent::of)
@@ -508,7 +516,7 @@ private fun BrowserPane(
         // A pane that comes to the front takes the keyboard along if it was in another one, and by a
         // press from anywhere: an address half typed was for the other one, too. (A page's or a
         // terminal's view, or a field here, has taken it itself by now.)
-        val comesAlong = (contentFocus.inPanes || focusNow.isPressed) && !focusNow.within
+        val comesAlong = (contentFocus.inPanes || contentFocus.inPanel || focusNow.isPressed) && !focusNow.within
         focusNow.isPressed = false
         // What the pane shows keeps it, if it is there already: to lose it and get it back closes a
         // page's open list and ends a terminal's selection
@@ -612,6 +620,7 @@ private fun BrowserPane(
                     internalPage(tab, whole)
                 }
                 tab.crashed -> CrashedPane(
+                    title = if (isPanel) "This panel stopped working" else "This tab stopped working",
                     onReload = { onReloadPane(paneIndex) },
                     modifier = whole
                 )
@@ -709,7 +718,7 @@ private fun Modifier.cornersPaintedOver(radius: Dp, color: Color): Modifier = dr
 
 /** Shown when a tab's content process crashed repeatedly and needs a manual reload. */
 @Composable
-private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
+private fun CrashedPane(title: String, onReload: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
@@ -724,7 +733,7 @@ private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "This tab stopped working",
+            text = title,
             style = MaterialTheme.typography.titleMedium,
             color = colors.onSurface,
             textAlign = TextAlign.Center

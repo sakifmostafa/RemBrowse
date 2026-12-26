@@ -128,6 +128,23 @@ window.addEventListener("auxclick", event => {
   }
 }, { capture: true });
 
+// A plain click (or Enter) on a link to another host is told as it happens. In a web panel such a
+// link opens in a tab, while a site that goes to another one itself, to sign the user in, stays;
+// what the engine says of a load doesn't tell the two apart. It is told at once, before the page
+// hears of the click, as the load may begin right after it. Whether this is a panel isn't known
+// here: the app forgets the word where it has no use for it.
+window.addEventListener("click", event => {
+  if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+    return;
+  }
+  const link = clickedLink(event);
+  const url = link && linkAddress(link);
+  if (!url || !/^https?:/i.test(url) || new URL(url).host === location.host) {
+    return;
+  }
+  browser.runtime.sendNativeMessage(NATIVE_APP, { type: "linkClick", url }).catch(() => {});
+}, { capture: true });
+
 // A page's own button for copying a picture (navigator.clipboard.write with a PNG, as in an
 // image viewer's Copy button) fails in GeckoView: Android's clipboard takes a picture only as a
 // content: address, and GeckoView's clipboard handles text, HTML and web custom formats only, so
