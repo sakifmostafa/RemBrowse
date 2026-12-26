@@ -30,6 +30,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 private class FakeBrowser : SyncedBrowser {
     override val uiState = MutableStateFlow(BrowserUiState())
@@ -98,6 +99,33 @@ class SyncViewModelTest {
         pair(a, b)
         assertNull(b.state.error)
         return a to b
+    }
+
+    @Test
+    fun aRequestGivenUpThatArrivesAfterTheNextOneCostsNoBookmark() = runTest {
+        val (a, b) = twoDevices()
+        for ((first, second) in listOf("one" to "two", "three" to "four", "five" to "six")) {
+            b.sync.setWindowShown(false)
+            server.holdsUp = { it.endsWith("-bookmarks") }
+            a.browser.add(first)
+            settle(5_000)
+            server.holdsUp = { false }
+            a.browser.add(second)
+            // The first request is given up after a while, or now
+            if (first == "three") a.sync.setWindowShown(false)
+            if (first == "five") a.sync.setShareTabs(false)
+            settle(60_000)
+            server.letIn()
+            a.sync.setWindowShown(true)
+            settle(60_000)
+            b.sync.setWindowShown(true)
+            settle(60_000)
+            assertEquals(a.browser.names, b.browser.names)
+        }
+        assertEquals(setOf("one", "two", "three", "four", "five", "six"), b.browser.names)
+        val puts = server.puts
+        settle(10 * 60_000)
+        assertEquals("Once is enough", puts, server.puts)
     }
 
     @Test
@@ -415,6 +443,18 @@ class SyncViewModelTest {
         b.sync.turnOff()
         settle()
         assertFalse(b.state.isOn)
+    }
+
+    @Test
+    fun whatGoesWrongIsLoggedWithoutWhatItSays() = runTest {
+        val a = Device(backgroundScope, this, "Laptop", serverAt = { address, _ -> error("No way to $address") })
+        ShadowLog.clear()
+        a.sync.setUp("sync.example.com", FakeSyncServer.KEY, "")
+        settle()
+        assertEquals("That didn't work on this device.", a.state.error)
+        val logged = ShadowLog.getLogs().map { "${it.msg} ${it.throwable}" }
+        assertTrue("$logged", logged.any { "Sync failed" in it && "IllegalStateException" in it })
+        assertTrue("$logged", logged.none { "sync.example.com" in it })
     }
 
     /** Against the real server: SYNC_TEST_SERVER=http://127.0.0.1:8475 SYNC_TEST_KEY=…, skipped without. */

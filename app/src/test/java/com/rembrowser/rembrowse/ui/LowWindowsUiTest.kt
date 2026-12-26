@@ -82,6 +82,7 @@ import com.rembrowser.rembrowse.model.SshKeyInfo
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.model.Workspace
+import com.rembrowser.rembrowse.sync.SyncDocs
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
 import com.rembrowser.rembrowse.ui.components.ChooseKeysDialog
@@ -139,6 +140,7 @@ import com.rembrowser.rembrowse.viewmodel.LoginOffer
 import com.rembrowser.rembrowse.viewmodel.LoginSuggestions
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
+import com.rembrowser.rembrowse.viewmodel.SyncQuestion
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.SyncedDevice
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
@@ -348,8 +350,17 @@ class LowWindowsUiTest {
     }
 
     private val laptop = SyncedDevice("a", "Laptop in the harbour office", isPhone = false, lastSeenMillis = 0, tabs = emptyList())
-    private fun sync(pairingCode: String? = null) = settings {
-        SyncSettingsSection(SyncUiState(address = "https://sync.example.com", deviceName = "Phone", pairingCode = pairingCode), SyncActions())
+    private val syncedKinds = setOf(SyncDocs.READING_LIST, SyncDocs.HISTORY, SyncDocs.PASSWORDS)
+
+    /** Settings → Sync with all of it synced, which makes the longest texts. */
+    private fun sync(
+        pairingCode: String? = null, isCodeHidden: Boolean = false, question: SyncQuestion? = null, needsScreenLock: Boolean = false
+    ) = settings {
+        val state = SyncUiState(
+            address = "https://sync.example.com", deviceName = "Phone", kinds = syncedKinds,
+            pairingCode = pairingCode, isCodeHidden = isCodeHidden, question = question, needsScreenLock = needsScreenLock
+        )
+        SyncSettingsSection(state, SyncActions())
     }
 
     /** A card over a page, which has about the room that the toolbar and the rail leave it. */
@@ -399,7 +410,10 @@ class LowWindowsUiTest {
         PasswordSuggestionsOverlay(LoginSuggestions(LoginField("t", origin), logins), PagePasswordActions())
     }
 
-    /** Settings → Passwords with two saved, and what [then] opens with one. A screen lock, if there is one, is opened when asked for. */
+    /**
+     * Settings → Passwords with two saved, which are synced, as more is said then; and what [then]
+     * opens with one. A screen lock, if there is one, is opened when asked for.
+     */
     private fun passwords(
         hasLock: Boolean = true,
         isLost: Boolean = false,
@@ -419,8 +433,8 @@ class LowWindowsUiTest {
             if (isLost) key.delete()
             SavedPasswordsViewModel(store, lock, FakePasswordClipboard(), PasswordFiles(files), scope, Dispatchers.Unconfined)
         }
-        settings { PasswordSettingsSection(onPages, saved, PasswordFilePicker({}, {})) }()
-        SavedPasswordDialogs(saved)
+        settings { PasswordSettingsSection(onPages, saved, PasswordFilePicker({}, {}), isSynced = true) }()
+        SavedPasswordDialogs(saved, isSynced = true)
         LaunchedEffect(saved) {
             saved.uiState.value.list?.logins?.first { it.username == username }?.let { saved.then(it) }
             if (lock.asked.isNotEmpty()) lock.answer()
@@ -527,7 +541,10 @@ class LowWindowsUiTest {
             DeleteFolderDialog(BookmarkFolder("f", "Boats, harbours, ferries and everything on the northern islands"), 12, {}, {})
         },
         Shown("clear history", "Clear", "Cancel", press = hasTestTag("history_clear")) {
-            HistoryPanel(List(3) { HistoryEntry("https://$it.example/", "Page $it", 0) }, keepHistory = true, actions = HistoryActions({}, {}, {}))
+            HistoryPanel(
+                List(3) { HistoryEntry("https://$it.example/", "Page $it", 0) }, keepHistory = true, actions = HistoryActions({}, {}, {}),
+                isSynced = true
+            )
         },
         Shown("remove languages", "Remove all", "Cancel", press = hasTestTag("translation_remove_all"), content = settings {
             TranslationSettingsSection(
@@ -535,8 +552,13 @@ class LowWindowsUiTest {
                 TranslationActions()
             )
         }),
-        Shown("turn off sync", "Turn off", "Cancel", press = hasTestTag("sync_turn_off"), content = sync()),
+        Shown("turn off sync", "Turn off", "Cancel", content = sync(question = SyncQuestion.TurnOff(emptySet()))),
+        Shown("turn off sync, with something to lose", "Turn off", "Cancel",
+            content = sync(question = SyncQuestion.TurnOff(syncedKinds + SyncDocs.BOOKMARKS, isUnsure = true))),
+        Shown("remove a device", "Remove", "Cancel", content = sync(question = SyncQuestion.Remove(laptop, syncedKinds + SyncDocs.BOOKMARKS))),
+        Shown("no screen lock to sync passwords", "OK", content = sync(needsScreenLock = true)),
         Shown("add a device", "Done", content = sync(pairingCode = "KX4M-7PQ2-9RTW-3HVN")),
+        Shown("add a device, code hidden", "Done", "Show code", content = sync(isCodeHidden = true)),
         Shown("send to device", "Close") { SendToDeviceDialog(listOf(laptop, laptop.copy(id = "b", name = "Phone")), {}, {}) },
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
         Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
@@ -628,7 +650,7 @@ class LowWindowsUiTest {
             shadowOf(app.contentResolver).registerInputStream(importedFile, importedText.byteInputStream())
             readImport(importedFile)
         }),
-        Shown("start again without passwords", "Start again", "Cancel", press = hasTestTag("password_start_again"),
+        Shown("start again with the passwords that are synced", "Start again", "Cancel", press = hasTestTag("password_start_again"),
             content = passwords(isLost = true)),
         Shown("no screen lock", "OK", content = passwords(hasLock = false) {
             open(it)

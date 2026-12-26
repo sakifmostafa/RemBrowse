@@ -37,7 +37,7 @@ class AndroidScreenLock(context: Context) : ScreenLock {
         if (window === activity) window = null
     }
 
-    override fun ask(title: String, onResult: (Boolean) -> Unit) {
+    override fun ask(title: String, detail: String?, onResult: (Boolean) -> Unit) {
         val activity = window ?: return onResult(false)
         asking?.cancel()
         val signal = CancellationSignal().also { asking = it }
@@ -45,7 +45,7 @@ class AndroidScreenLock(context: Context) : ScreenLock {
             // Android refuses an app that isn't in front, and coming back from the file picker,
             // RemBrowse isn't yet
             activity.lifecycle.withResumed {
-                if (!signal.isCanceled) runCatching { show(activity, title, signal, onResult) }.onFailure {
+                if (!signal.isCanceled) runCatching { show(activity, title, detail, signal, onResult) }.onFailure {
                     Log.w(TAG, "The screen lock couldn't be asked for", it)
                     onResult(false)
                 }
@@ -53,9 +53,11 @@ class AndroidScreenLock(context: Context) : ScreenLock {
         }
     }
 
-    private fun show(activity: ComponentActivity, title: String, signal: CancellationSignal, onResult: (Boolean) -> Unit) =
+    private fun show(activity: ComponentActivity, title: String, detail: String?, signal: CancellationSignal, onResult: (Boolean) -> Unit) =
         BiometricPrompt.Builder(activity)
             .setTitle(title)
+            // Not as the subtitle, which Android 14 cuts to one line: the end of a server's name says whose it is
+            .apply { detail?.let(::setDescription) }
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
             .authenticate(signal, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {

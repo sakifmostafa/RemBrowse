@@ -125,14 +125,14 @@ class PasswordSettingsUiTest {
         store.save(LoginWithPassword(origin, username, password)).value()
 
     /** The section as each of [places] panes shows it, and its dialogs. */
-    private fun show(places: Int = 1) {
+    private fun show(places: Int = 1, isSynced: Boolean = false) {
         val picker = PasswordFilePicker(import = { picks += "import" }, export = { picks += "export" })
         composeRule.setContent {
             RemBrowseTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    repeat(places) { PasswordSettingsSection(passwords, saved, picker) }
+                    repeat(places) { PasswordSettingsSection(passwords, saved, picker, isSynced) }
                 }
-                SavedPasswordDialogs(saved)
+                SavedPasswordDialogs(saved, isSynced)
             }
         }
     }
@@ -401,6 +401,12 @@ class PasswordSettingsUiTest {
         assertTrue("$replaces\n" in text(changed = 2, undated = 0))
         assertTrue("$replaces RemBrowse can't tell which of the two is newer.\n" in text(changed = 2, undated = 2))
         assertTrue("$replaces For 1 of them, RemBrowse can't tell which of the two is newer.\n" in text(changed = 2, undated = 1))
+
+        val goes = "What is new or changed also goes to the devices you sync your passwords with."
+        assertTrue(goes in importText(ImportCounts(added = 1), isSynced = true))
+        assertTrue(goes in importText(ImportCounts(changed = 1), isSynced = true))
+        assertFalse(goes in importText(ImportCounts(unchanged = 1, leftOut = 1), isSynced = true))
+        assertFalse(goes in importText(ImportCounts(added = 1)))
     }
 
     // When they can't be opened
@@ -429,6 +435,26 @@ class PasswordSettingsUiTest {
         tap("password_start_again_dialog_confirm")
         says("None yet.")
         assertTrue(store.list().value().logins.isEmpty())
+    }
+
+    @Test
+    fun whileTheyAreSynced_deletingGoesEverywhere_andStartingAgainBringsThemBack() {
+        save()
+        show(isSynced = true)
+        tap("password_login_0")
+        tap("password_delete")
+        says("It is also deleted on the devices you sync your passwords with.")
+        tap("password_delete_dialog_confirm")
+        says("None yet.")
+
+        key.delete()
+        composeRule.runOnUiThread { saved.retry() }
+        composeRule.waitForIdle()
+        says("Those you sync come back once you start again.")
+        tap("password_start_again")
+        says("The passwords you sync then come back")
+        tap("password_start_again_dialog_confirm")
+        says("None yet.")
     }
 
     // With an autofill app

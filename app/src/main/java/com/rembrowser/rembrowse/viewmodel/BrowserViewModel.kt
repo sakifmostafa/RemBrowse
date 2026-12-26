@@ -34,6 +34,7 @@ import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HistoryMarks
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.InterfaceSize
@@ -93,6 +94,8 @@ import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
+import com.rembrowser.rembrowse.sync.HistoryRemovals
+import com.rembrowser.rembrowse.sync.SyncedHistory
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.io.File
 import java.io.FileInputStream
@@ -152,13 +155,14 @@ class BrowserViewModel(
     private val declaredIconStore: DeclaredSiteIconStore = NoDeclaredSiteIcons,
     /** The tabs closed last, kept between launches with the history and cleared with it. */
     private val closedTabStore: ClosedTabStore = NoClosedTabs
-) : SyncedBrowser {
+) : SyncedBrowser, SyncedHistory {
     private val _uiState = MutableStateFlow(BrowserUiState())
     override val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     /** Pages visited, most recent first; one entry per address (see [HistoryEntry]). */
     private val _history = MutableStateFlow(historyStore.load())
-    val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+    override val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+    override val historyRemovals = HistoryRemovals(historyStore.loadMarks(), ::saveHistoryMarks)
 
     /** The tabs closed last, newest first, for "Reopen closed tab" ([reopenClosedTab]). */
     private val _closedTabs = MutableStateFlow(closedTabStore.load().take(MAX_CLOSED_TABS))
@@ -2443,6 +2447,7 @@ class BrowserViewModel(
     fun openHistoryEntry(url: String) = openInEmptyOrNewTab(url)
 
     fun removeHistoryEntry(url: String) {
+        historyRemovals.removing(url, _history.value, clock())
         updateHistory { entries -> entries.filterNot { it.url == url } }
         updateClosedTabs { tabs -> tabs.filterNot { it.url == url } }
         // What the user removes is gone from the device now, not when the store gets to it
@@ -2456,11 +2461,26 @@ class BrowserViewModel(
      * been.
      */
     fun clearHistory() {
+        historyRemovals.clearing(_history.value, clock())
         updateHistory { emptyList() }
         historyStore.flush()
         siteIcons.clear()
         forgetDeclaredIcons()
         forgetClosedTabs()
+    }
+
+    /** The history as the user's other devices have changed it, too (see HistorySync). */
+    override fun applySyncedHistory(entries: List<HistoryEntry>, isCleared: Boolean, isGone: (url: String) -> Boolean) {
+        updateHistory { entries }
+        updateClosedTabs { tabs -> tabs.filterNot { isGone(it.url) } }
+        if (isCleared) {
+            siteIcons.clear()
+            forgetDeclaredIcons()
+        }
+    }
+
+    private fun saveHistoryMarks(marks: HistoryMarks) {
+        if (!handedOver) historyStore.saveMarks(marks)
     }
 
     private fun forgetClosedTabs() {
@@ -2511,7 +2531,7 @@ class BrowserViewModel(
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isPrivate || engine.getSession(tabId)?.isOnErrorPage == true) return
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
-            val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
+            val visit = HistoryEntry(shownUrl, tab.title, historyRemovals.timeOfVisit(shownUrl, _history.value, clock()))
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
         } else if (title != null && UrlResolver.isWebUrl(tab.url)) {
             // The title usually arrives after the address; it belongs to the entry just made. So
@@ -2519,7 +2539,9 @@ class BrowserViewModel(
             val current = _history.value
             val index = current.indexOfFirst { it.url == tab.url }
             if (index >= 0 && current[index].title != title) {
-                updateHistory { entries -> entries.map { if (it.url == tab.url) it.copy(title = title) else it } }
+                updateHistory { entries ->
+                    entries.map { if (it.url == tab.url) it.copy(title = title, titleChanges = it.titleChanges + 1) else it }
+                }
             }
         }
     }

@@ -30,8 +30,8 @@ class AndroidScreenLockTest {
     private val controller = Robolectric.buildActivity(ComponentActivity::class.java)
     private val answers = mutableListOf<Boolean>()
 
-    private fun ask() {
-        lock.ask("Show the password") { answers += it }
+    private fun ask(detail: String? = null) {
+        lock.ask("Show the password", detail) { answers += it }
         idle()
     }
 
@@ -50,6 +50,7 @@ class AndroidScreenLockTest {
         ask()
         val prompt = ShadowBiometricPrompt.getCurrentPrompt()!!
         assertEquals("Show the password", prompt.title)
+        assertNull(prompt.description)
         assertEquals(BIOMETRIC_STRONG or DEVICE_CREDENTIAL, prompt.allowedAuthenticators)
 
         ShadowBiometricPrompt.failCurrentSessionOnce()
@@ -58,6 +59,13 @@ class AndroidScreenLockTest {
         ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
         idle()
         assertEquals(listOf(true), answers)
+    }
+
+    @Test
+    fun itSaysMoreBelowTheTitle() {
+        lock.attach(controller.setup().get())
+        ask(detail = "Sync server: sync.example.com")
+        assertEquals("Sync server: sync.example.com", ShadowBiometricPrompt.getCurrentPrompt()!!.description)
     }
 
     @Test

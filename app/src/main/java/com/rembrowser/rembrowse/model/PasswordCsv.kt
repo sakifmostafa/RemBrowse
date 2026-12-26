@@ -10,7 +10,10 @@ import java.nio.charset.CodingErrorAction
  * `url`, `username` and `password`, and pass over those they don't know.
  */
 object PasswordCsv {
-    /** What a file holds: one login for each site and user name, and how many lines were left out. */
+    /**
+     * What a file holds: one login for each site and user name, any number for a site if they have
+     * no user name but different passwords, and how many lines were left out.
+     */
     class Content(val logins: List<LoginWithPassword>, val leftOut: Int)
 
     /** A file with thousands of logins is well below this. */
@@ -35,7 +38,7 @@ object PasswordCsv {
         }
         var columns: Columns? = null
         var leftOut = 0
-        val logins = LinkedHashMap<Pair<String, String>, LoginWithPassword>()
+        val logins = LinkedHashMap<Any, LoginWithPassword>()
         forEachLine(text) { fields ->
             val known = columns
             if (known == null) {
@@ -47,7 +50,7 @@ object PasswordCsv {
                 leftOut++
                 return@forEachLine true
             }
-            val key = login.origin to login.username
+            val key = Triple(login.origin, login.username, login.password.takeIf { login.username.isEmpty() })
             val earlier = logins[key]
             if (earlier != null || logins.size == MAX_LOGINS) leftOut++
             // The same one twice: the one changed last stays, or else the one further down

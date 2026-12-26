@@ -38,10 +38,15 @@ import org.robolectric.annotation.Config
 /** A screen lock that waits for the test to open it. */
 internal class FakeScreenLock(override var isSet: Boolean = true) : ScreenLock {
     val asked = mutableListOf<String>()
+
+    /** What stood below the last title. */
+    var detail: String? = null
+        private set
     private var onResult: ((Boolean) -> Unit)? = null
 
-    override fun ask(title: String, onResult: (Boolean) -> Unit) {
+    override fun ask(title: String, detail: String?, onResult: (Boolean) -> Unit) {
         asked += title
+        this.detail = detail
         this.onResult = onResult
     }
 

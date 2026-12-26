@@ -29,10 +29,15 @@ import org.robolectric.shadows.ShadowLog
 
 /** A key in memory, in the place of the Android keystore's. */
 internal class FakePasswordKey(var key: SecretKey? = null) : PasswordKey {
-    /** What the keystore answers instead, when it fails. */
+    /** What the keystore answers instead, when it fails, and whether it does so only the next time. */
     var failure: Exception? = null
+    var failsOnce = false
 
-    override fun find(): SecretKey? = failure?.let { throw it } ?: key
+    override fun find(): SecretKey? {
+        val failed = failure ?: return key
+        if (failsOnce) failure = null
+        throw failed
+    }
 
     override fun create(): SecretKey =
         KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
@@ -354,8 +359,11 @@ class PasswordStoreTest {
         val id = store().loginsFor(shop).value().single().id
         val offer = store().offerFor(LoginWithPassword(shop, "alice", "secret")).value()
         assertEquals(id, (offer as SaveOffer.Update).login.id)
+        val before = store().withPassword(id).value()!!.changedMillis
+        clock += 9
         store().save(LoginWithPassword(shop, "alice", "secret"), replaced = id).value()
         assertEquals(listOf(LoginWithPassword(shop, "alice", "secret")), store().all())
+        assertEquals("The password is none the newer for it", before, store().withPassword(id).value()!!.changedMillis)
     }
 
     @Test
@@ -483,6 +491,28 @@ class PasswordStoreTest {
 
         store().edit(store().idOf(bob), "bob", "typed here").value()
         assertEquals(9_000L, dates()["bob"])
+    }
+
+    @Test
+    fun withoutAUserName_onlyTheSamePasswordIsTheSameLogin() {
+        val one = LoginWithPassword(shop, "", "one")
+        val two = LoginWithPassword(shop, "", "two")
+        store().saveAll(alice)
+        assertEquals("Whose they are nobody knows", ImportCounts(added = 2), store().importLogins(listOf(one, two)).value())
+        assertEquals(listOf(alice, one, two), store().all())
+
+        val exported = PasswordCsv.read(store().export().value().file)!!
+        assertEquals(0, exported.leftOut)
+        assertEquals(setOf(alice, one, two), exported.logins.map { it.copy(changedMillis = null) }.toSet())
+        assertEquals(ImportCounts(unchanged = 3), store().importLogins(exported.logins).value())
+        store().delete(store().list().value().logins[1].id).value()
+        assertEquals(ImportCounts(added = 1, unchanged = 2), store().importLogins(exported.logins).value())
+        assertEquals(listOf(alice, two, one), store().all())
+
+        // One that is there several times, each time with a later date
+        val three = List(3) { LoginWithPassword(shop, "", "three", changedMillis = 500L + it) }
+        assertEquals(ImportCounts(added = 1, unchanged = 2), store().importLogins(three).value())
+        assertEquals(4, store().all().size)
     }
 
     @Test

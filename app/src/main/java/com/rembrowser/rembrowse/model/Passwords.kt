@@ -105,7 +105,7 @@ sealed interface SaveOffer {
      * its password.
      */
     data class Which(val logins: List<SavedLogin>) : SaveOffer {
-        /** Whether it can also be saved beside them: there is one login without a user name for a site at most. */
+        /** Whether it can also be saved beside them: not if one has no user name either, or they would look the same. */
         val canSaveAsNew: Boolean get() = logins.none { it.username.isEmpty() }
 
         override fun toString() = "Which"
