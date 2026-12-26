@@ -465,6 +465,13 @@ class BrowserViewModel(
             refreshSitePermissions()
         }
 
+        override fun onDevToolsAttention(tabId: String) {
+            val state = _uiState.value
+            val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
+            if (tabId in state.paneTabIds && state.fullscreenTabId == null) return
+            onScriptStoppedUnseen?.invoke(tabId, tab.displayTitle.takeUnless { tab.isPrivate })
+        }
+
         override fun onRecordingChanged(tabId: String, recording: Boolean) {
             val changed = if (recording) recordingTabIds.add(tabId) else recordingTabIds.remove(tabId)
             if (changed) syncSessions()
@@ -508,6 +515,12 @@ class BrowserViewModel(
 
     /** Told of a terminal tab opened again ([reopenClosedTab]), which connects to its host once more. */
     var onTerminalReopened: ((tabId: String, target: TerminalTarget) -> Unit)? = null
+
+    /**
+     * Told of a script that the developer tools have stopped in a tab where nobody sees them. A private
+     * tab's title is left out: which page it shows is not to be read over another one.
+     */
+    var onScriptStoppedUnseen: ((tabId: String, title: String?) -> Unit)? = null
 
     /** Whether the browser window is on screen at all (false while it is minimised or covered). */
     private var windowShown = true
@@ -1311,8 +1324,9 @@ class BrowserViewModel(
             }
             PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
             // Copying happens in the UI, which has the clipboard; so do sharing, saving, the
-            // screenshot overlay and the reading list
+            // screenshot overlay, the developer tools and the reading list
             PageMenuAction.SCREENSHOT,
+            PageMenuAction.INSPECT_ELEMENT,
             PageMenuAction.SHARE_LINK,
             PageMenuAction.READ_LINK_LATER,
             PageMenuAction.SAVE_MEDIA,
@@ -2991,6 +3005,9 @@ class BrowserViewModel(
             session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
+        // In fullscreen, and in a small window, the page is there without its developer tools
+        val pageIsAlone = _uiState.value.fullscreenTabId != null || pictureInPictureTabId != null
+        engine.devTools?.setSeen(if (windowShown && !pageIsAlone) visibleIds else emptySet())
     }
 
     /** Saves the state without its private tabs, unless what is saved of it is the same as last time. */

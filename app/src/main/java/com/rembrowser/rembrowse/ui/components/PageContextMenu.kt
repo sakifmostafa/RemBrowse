@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.DpOffset
@@ -36,10 +37,13 @@ fun BoxScope.PageContextMenuOverlay(
     onAction: (PageMenuAction) -> Unit,
     onDismiss: () -> Unit,
     /** Whether the device has picture-in-picture, for a video. */
-    canShrinkVideo: Boolean = false
+    canShrinkVideo: Boolean = false,
+    /** Whether the developer tools can look into the page, asked as the menu opens; null leaves them out. */
+    canInspect: () -> Boolean? = { null }
 ) {
     if (menu == null || menu.tabId != tab.id) return
-    val sections = pageMenuSections(menu, tab, canSplit, canShrinkVideo)
+    val inspectable = remember(menu.serial) { canInspect() }
+    val sections = pageMenuSections(menu, tab, canSplit, canShrinkVideo, inspectable)
     if (sections.isEmpty()) return
 
     // A new right click is a new menu, at its own place
@@ -101,6 +105,7 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
         PageMenuAction.FIND_IN_PAGE -> "Find in page"
         PageMenuAction.PRINT -> "Print…"
         PageMenuAction.SCREENSHOT -> "Take screenshot"
+        PageMenuAction.INSPECT_ELEMENT -> "Inspect element"
     }
 }
 

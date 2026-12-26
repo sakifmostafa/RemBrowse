@@ -1,0 +1,17 @@
+Extensions: the window of the tools isn't a tab that they can list, reload or close
+
+diff --git a/chrome/geckoview/content/ext-android.js b/chrome/geckoview/content/ext-android.js
+--- a/chrome/geckoview/content/ext-android.js
++++ b/chrome/geckoview/content/ext-android.js
+@@ -145,6 +145,11 @@ class WindowTracker extends WindowTrackerBase {
+   }
+ 
+   isBrowserWindow(window) {
++    // RemBrowse: the window of the developer tools is no tab. It has this name from the start, see
++    // GeckoSession.openNamed
++    if (window.name.startsWith("rembrowse-tools-")) {
++      return false;
++    }
+     const { documentElement } = window.document;
+     return documentElement.getAttribute("windowtype") === WINDOW_TYPE;
+   }

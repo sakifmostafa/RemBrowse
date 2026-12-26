@@ -1,0 +1,399 @@
+Private pages: nothing the tools note leaves the window
+
+diff --git a/chrome/devtools/modules/devtools/client/debugger/src/utils/prefs.js b/chrome/devtools/modules/devtools/client/debugger/src/utils/prefs.js
+--- a/chrome/devtools/modules/devtools/client/debugger/src/utils/prefs.js
++++ b/chrome/devtools/modules/devtools/client/debugger/src/utils/prefs.js
+@@ -15,6 +15,17 @@ const {
+   PrefsHelper
+ } = require("resource://devtools/client/shared/prefs.js");
+ 
++const {
++  toolsOf
++} = require("resource://devtools/client/rembrowse/tools-window.js");
++
++// RemBrowse: what was looked at and typed in the tools of a private page stays in memory
++const noted = toolsOf(window).isPrivate ? null : {
++  pendingSelectedLocation: ["Json", "debugger.pending-selected-location", {}],
++  expressions: ["Json", "debugger.expressions", []],
++  searchOptions: ["Json", "debugger.search-options"]
++};
++
+ // Schema version to bump when the async store format has changed incompatibly
+ // and old stores should be cleared.
+ const prefsSchemaVersion = 11;
+@@ -100,9 +111,7 @@ const prefs = new PrefsHelper("devtools", {
+   startPanelSize: ["Int", "debugger.start-panel-size"],
+   endPanelSize: ["Int", "debugger.end-panel-size"],
+   frameworkGroupingOn: ["Bool", "debugger.ui.framework-grouping-on"],
+-  pendingSelectedLocation: ["Json", "debugger.pending-selected-location", {}],
+-  expressions: ["Json", "debugger.expressions", []],
+-  searchOptions: ["Json", "debugger.search-options"],
++  ...noted,
+   debuggerPrefsSchemaVersion: ["Int", "debugger.prefs-schema-version"],
+   skipPausing: ["Bool", "debugger.skip-pausing"],
+   mapScopes: ["Bool", "debugger.map-scopes-enabled"],
+@@ -123,6 +132,15 @@ const prefs = new PrefsHelper("devtools", {
+ // Hardcode the fallback value to that of CodeMirror.defaults.cursorBlinkRate.
+ 
+ exports.prefs = prefs;
++
++if (!noted) {
++  Object.assign(prefs, {
++    pendingSelectedLocation: {},
++    expressions: [],
++    searchOptions: {}
++  });
++}
++
+ prefs.cursorBlinkRate = Services.prefs.getIntPref("ui.caretBlinkTime", 530); // Pref which decides whether updates to the stylesheet use transitions
+ 
+ prefs.styleSheetTransitions = Services.prefs.getBoolPref("devtools.styleeditor.transitions", true);
+@@ -138,13 +156,13 @@ const features = new PrefsHelper("devtools.debugger.features", {
+   windowlessServiceWorkers: ["Bool", "windowless-service-workers"],
+   javascriptTracing: ["Bool", "javascript-tracing"],
+   stylesheetsInDebugger: ["Bool", "stylesheets-in-debugger"]
+-}); // Import the asyncStore already spawned by the TargetMixin class
++});
+ 
+ exports.features = features;
+ 
+ const ThreadUtils = require("resource://devtools/client/shared/thread-utils.js");
+ 
+-const asyncStore = ThreadUtils.asyncStore;
++const asyncStore = ThreadUtils.asyncStoreFor(window);
+ exports.asyncStore = asyncStore;
+ 
+ function resetSchemaVersion() {
+@@ -152,7 +170,7 @@ function resetSchemaVersion() {
+ }
+ 
+ function verifyPrefSchema() {
+-  if (prefs.debuggerPrefsSchemaVersion < prefsSchemaVersion) {
++  if (noted && prefs.debuggerPrefsSchemaVersion < prefsSchemaVersion) {
+     asyncStore.pendingBreakpoints = {};
+     asyncStore.openedURLs = [];
+     asyncStore.xhrBreakpoints = [];
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -2436,7 +2436,7 @@ class Toolbox extends EventEmitter {
+     const targetConfiguration = {};
+ 
+     // Get the current thread settings from the prefs as well as debugger internal storage for breakpoints.
+-    const threadConfiguration = await getThreadOptions();
++    const threadConfiguration = await getThreadOptions(this.win);
+ 
+     for (const prefName in CONFIGURATION_PREFS) {
+       const { name, thread } = CONFIGURATION_PREFS[prefName];
+diff --git a/chrome/devtools/modules/devtools/client/inspector/flexbox/flexbox.js b/chrome/devtools/modules/devtools/client/inspector/flexbox/flexbox.js
+--- a/chrome/devtools/modules/devtools/client/inspector/flexbox/flexbox.js
++++ b/chrome/devtools/modules/devtools/client/inspector/flexbox/flexbox.js
+@@ -20,11 +20,10 @@ loader.lazyRequireGetter(
+   "resource://devtools/client/shared/source-utils.js",
+   true
+ );
+-loader.lazyRequireGetter(
+-  this,
+-  "asyncStorage",
+-  "resource://devtools/shared/async-storage.js"
+-);
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
++const { storage: asyncStorage } = toolsOf(window);
+ 
+ const FLEXBOX_COLOR = "#9400FF";
+ 
+diff --git a/chrome/devtools/modules/devtools/client/inspector/grids/grid-inspector.js b/chrome/devtools/modules/devtools/client/inspector/grids/grid-inspector.js
+--- a/chrome/devtools/modules/devtools/client/inspector/grids/grid-inspector.js
++++ b/chrome/devtools/modules/devtools/client/inspector/grids/grid-inspector.js
+@@ -32,11 +32,10 @@ loader.lazyRequireGetter(
+   "resource://devtools/client/shared/source-utils.js",
+   true
+ );
+-loader.lazyRequireGetter(
+-  this,
+-  "asyncStorage",
+-  "resource://devtools/shared/async-storage.js"
+-);
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
++const { storage: asyncStorage } = toolsOf(window);
+ 
+ const SHOW_GRID_AREAS = "devtools.gridinspector.showGridAreas";
+ const SHOW_GRID_LINE_NUMBERS = "devtools.gridinspector.showGridLineNumbers";
+diff --git a/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js b/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
+--- a/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
++++ b/chrome/devtools/modules/devtools/client/inspector/shared/highlighters-overlay.js
+@@ -26,8 +26,9 @@ loader.lazyRequireGetter(
+ );
+ loader.lazyRequireGetter(
+   this,
+-  "asyncStorage",
+-  "resource://devtools/shared/async-storage.js"
++  "toolsOf",
++  "resource://devtools/client/rembrowse/tools-window.js",
++  true
+ );
+ loader.lazyRequireGetter(
+   this,
+@@ -823,8 +824,9 @@ class HighlightersOverlay extends EventEmitter {
+ 
+     // If the flexbox inspector has not been initialized, attempt to get the flexbox
+     // highlighter from the async storage.
++    const { storage } = toolsOf(this.inspector.panelWin);
+     const customHostColors =
+-      (await asyncStorage.getItem("flexboxInspectorHostColors")) || {};
++      (await storage.getItem("flexboxInspectorHostColors")) || {};
+ 
+     // Get the hostname, if there is no hostname, fall back on protocol
+     // ex: `data:` uri, and `about:` pages
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/components/new-request/HTTPCustomRequestPanel.js b/chrome/devtools/modules/devtools/client/netmonitor/src/components/new-request/HTTPCustomRequestPanel.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/components/new-request/HTTPCustomRequestPanel.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/components/new-request/HTTPCustomRequestPanel.js
+@@ -8,7 +8,11 @@ const {
+   Component,
+   createFactory,
+ } = require("resource://devtools/client/shared/vendor/react.mjs");
+-const asyncStorage = require("resource://devtools/shared/async-storage.js");
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
++// RemBrowse: for a private page in memory, also while there is no page to ask
++const asyncStorage = toolsOf(window).storage;
+ const PropTypes = require("resource://devtools/client/shared/vendor/react-prop-types.mjs");
+ const dom = require("resource://devtools/client/shared/vendor/react-dom-factories.js");
+ const {
+@@ -122,12 +126,10 @@ class HTTPCustomRequestPanel extends Component {
+ 
+   async componentDidMount() {
+     let { connector, request } = this.props;
+-    if (!connector.currentTarget?.targetForm?.isPrivate) {
+-      const persistedCustomRequest = await asyncStorage.getItem(
+-        "devtools.netmonitor.customRequest"
+-      );
+-      request = request || persistedCustomRequest;
+-    }
++    const persistedCustomRequest = await asyncStorage.getItem(
++      "devtools.netmonitor.customRequest"
++    );
++    request = request || persistedCustomRequest;
+ 
+     if (!request) {
+       this.setState({ _isStateDataReady: true });
+@@ -193,9 +195,7 @@ class HTTPCustomRequestPanel extends Component {
+   }
+ 
+   componentWillUnmount() {
+-    if (!this.props.connector.currentTarget?.targetForm?.isPrivate) {
+-      asyncStorage.setItem("devtools.netmonitor.customRequest", this.state);
+-    }
++    asyncStorage.setItem("devtools.netmonitor.customRequest", this.state);
+   }
+ 
+   handleChangeURL(event) {
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/middleware/prefs.js b/chrome/devtools/modules/devtools/client/netmonitor/src/middleware/prefs.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/middleware/prefs.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/middleware/prefs.js
+@@ -17,6 +17,9 @@ const {
+   WS_TOGGLE_COLUMN,
+   WS_RESET_COLUMNS,
+ } = require("resource://devtools/client/netmonitor/src/constants.js");
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
+ 
+ /**
+  * Update the relevant prefs when:
+@@ -41,10 +44,13 @@ function prefsMiddleware(store) {
+         break;
+       }
+       case SET_REQUEST_FILTER_TEXT:
+-        Services.prefs.setCharPref(
+-          "devtools.netmonitor.requestfilter",
+-          store.getState().filters.requestFilterText
+-        );
++        // RemBrowse: what is typed in the tools of a private page isn't kept
++        if (!toolsOf(window).isPrivate) {
++          Services.prefs.setCharPref(
++            "devtools.netmonitor.requestfilter",
++            store.getState().filters.requestFilterText
++          );
++        }
+         break;
+       case ENABLE_PERSISTENT_LOGS: {
+         const enabled = store.getState().ui.persistentLogsEnabled;
+diff --git a/chrome/devtools/modules/devtools/client/shared/async-store-helper.js b/chrome/devtools/modules/devtools/client/shared/async-store-helper.js
+--- a/chrome/devtools/modules/devtools/client/shared/async-store-helper.js
++++ b/chrome/devtools/modules/devtools/client/shared/async-store-helper.js
+@@ -4,18 +4,17 @@
+ 
+ "use strict";
+ 
+-const asyncStorage = require("resource://devtools/shared/async-storage.js");
+ 
+ /*
+  * asyncStoreHelper wraps asyncStorage so that it is easy to define project
+  * specific properties. It is similar to PrefsHelper.
+  *
+  * e.g.
+- *   const asyncStore = asyncStoreHelper("r", {a: "_a"})
++ *   const asyncStore = asyncStoreHelper("r", {a: "_a"}, asyncStorage)
+  *   asyncStore.a         // => asyncStorage.getItem("r._a")
+  *   asyncStore.a = 2     // => asyncStorage.setItem("r._a", 2)
+  */
+-function asyncStoreHelper(root, mappings) {
++function asyncStoreHelper(root, mappings, asyncStorage) {
+   let store = {};
+ 
+   function getMappingKey(key) {
+diff --git a/chrome/devtools/modules/devtools/client/shared/thread-utils.js b/chrome/devtools/modules/devtools/client/shared/thread-utils.js
+--- a/chrome/devtools/modules/devtools/client/shared/thread-utils.js
++++ b/chrome/devtools/modules/devtools/client/shared/thread-utils.js
+@@ -4,23 +4,33 @@
+ "use strict";
+ 
+ const asyncStoreHelper = require("resource://devtools/client/shared/async-store-helper.js");
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
+ const { validateBreakpointLocation } = ChromeUtils.importESModule(
+   "resource://devtools/shared/validate-breakpoint.sys.mjs",
+   { global: "contextual" }
+ );
+ 
+-const asyncStore = asyncStoreHelper("debugger", {
+-  pendingBreakpoints: ["pending-breakpoints", {}],
+-  openedURLs: ["openedURLs", []],
+-  prettyPrintedURLs: ["pretty-printed-urls", []],
+-  xhrBreakpoints: ["xhr-breakpoints", []],
+-  eventListenerBreakpoints: ["event-listener-breakpoints", undefined],
+-  blackboxedRanges: ["blackboxedRanges", {}],
+-  directoryRoots: ["directory-roots", {}],
+-});
+-exports.asyncStore = asyncStore;
++// RemBrowse: a store for each tools window, as a private page's is kept in memory
++const asyncStoreFor = window =>
++  asyncStoreHelper(
++    "debugger",
++    {
++      pendingBreakpoints: ["pending-breakpoints", {}],
++      openedURLs: ["openedURLs", []],
++      prettyPrintedURLs: ["pretty-printed-urls", []],
++      xhrBreakpoints: ["xhr-breakpoints", []],
++      eventListenerBreakpoints: ["event-listener-breakpoints", undefined],
++      blackboxedRanges: ["blackboxedRanges", {}],
++      directoryRoots: ["directory-roots", {}],
++    },
++    toolsOf(window).storage
++  );
++exports.asyncStoreFor = asyncStoreFor;
+ 
+-exports.getThreadOptions = async function () {
++exports.getThreadOptions = async function (window) {
++  const asyncStore = asyncStoreFor(window);
+   return {
+     shouldPauseOnDebuggerStatement: Services.prefs.getBoolPref(
+       "devtools.debugger.pause-on-debugger-statement"
+diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/FilterWidget.js b/chrome/devtools/modules/devtools/client/shared/widgets/FilterWidget.js
+--- a/chrome/devtools/modules/devtools/client/shared/widgets/FilterWidget.js
++++ b/chrome/devtools/modules/devtools/client/shared/widgets/FilterWidget.js
+@@ -20,7 +20,9 @@ const {
+   cssTokenizer,
+ } = require("resource://devtools/shared/css/parsing-utils.js");
+ 
+-const asyncStorage = require("resource://devtools/shared/async-storage.js");
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
+ 
+ const DEFAULT_FILTER_TYPE = "length";
+ const UNIT_MAPPING = {
+@@ -978,18 +980,20 @@ class CSSFilterEditorWidget extends EventEmitter {
+   }
+ 
+   getPresets() {
+-    return asyncStorage.getItem("cssFilterPresets").then(presets => {
+-      if (!presets) {
+-        return [];
+-      }
++    return toolsOf(this.win)
++      .storage.getItem("cssFilterPresets")
++      .then(presets => {
++        if (!presets) {
++          return [];
++        }
+ 
+-      return presets;
+-    }, console.error);
++        return presets;
++      }, console.error);
+   }
+ 
+   setPresets(presets) {
+-    return asyncStorage
+-      .setItem("cssFilterPresets", presets)
++    return toolsOf(this.win)
++      .storage.setItem("cssFilterPresets", presets)
+       .catch(console.error);
+   }
+ }
+diff --git a/chrome/devtools/modules/devtools/client/webconsole/middleware/history-persistence.js b/chrome/devtools/modules/devtools/client/webconsole/middleware/history-persistence.js
+--- a/chrome/devtools/modules/devtools/client/webconsole/middleware/history-persistence.js
++++ b/chrome/devtools/modules/devtools/client/webconsole/middleware/history-persistence.js
+@@ -12,11 +12,9 @@ const {
+ 
+ const historyActions = require("resource://devtools/client/webconsole/actions/history.js");
+ 
+-loader.lazyRequireGetter(
+-  this,
+-  "asyncStorage",
+-  "resource://devtools/shared/async-storage.js"
+-);
++const {
++  toolsOf,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
+ 
+ /**
+  * History persistence middleware is responsible for loading
+@@ -24,6 +22,8 @@ loader.lazyRequireGetter(
+  */
+ function historyPersistenceMiddleware(webConsoleUI, store) {
+   let historyLoaded = false;
++  // RemBrowse: for a private page in memory, also while there is no page to ask
++  const asyncStorage = toolsOf(webConsoleUI.window).storage;
+   asyncStorage.getItem("webConsoleHistory").then(
+     value => {
+       if (Array.isArray(value)) {
+@@ -48,14 +48,7 @@ function historyPersistenceMiddleware(webConsoleUI, store) {
+ 
+     // Save the current history entries when modified, but wait till
+     // entries from the previous session are loaded.
+-    const { isPrivate } =
+-      webConsoleUI.hud?.commands?.targetCommand?.targetFront?.targetForm || {};
+-
+-    if (
+-      !isPrivate &&
+-      historyLoaded &&
+-      triggerStoreActions.includes(action.type)
+-    ) {
++    if (historyLoaded && triggerStoreActions.includes(action.type)) {
+       const state = store.getState();
+       asyncStorage
+         .setItem("webConsoleHistory", state.history.entries)
+diff --git a/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js b/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
+--- a/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
++++ b/chrome/devtools/modules/devtools/server/actors/stylesheets/stylesheet-utils.js
+@@ -115,6 +115,11 @@ async function fetchStyleSheetText(styleSheet) {
+       result = await fetch(href, options);
+     }
+   } catch (e) {
++    // RemBrowse: without its window the request would leave the private tab, and take the cookies
++    // of ordinary ones along
++    if (/^https?:/i.test(href)) {
++      throw e;
++    }
+     // The list of excluded protocols can be missing some protocols, try to use the
+     // system principal if the first fetch failed.
+     console.error(

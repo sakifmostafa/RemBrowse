@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Devices
@@ -236,6 +237,8 @@ fun BrowserTopBar(
     inReadingList: Boolean = false,
     /** Puts the active page in the reading list, or takes it out; null when there is no page to save. */
     onToggleReadingList: (() -> Unit)? = null,
+    /** The developer tools of the active page, in the menu; null leaves them out. */
+    devTools: DevToolsMenuEntry? = null,
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -387,6 +390,7 @@ fun BrowserTopBar(
                 onToggleReader = onToggleReader,
                 inReadingList = inReadingList,
                 onToggleReadingList = onToggleReadingList,
+                devTools = devTools,
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
@@ -559,9 +563,13 @@ private fun AddressPill(
     // A bar that begins anew lets go of the old text here and not in the effect below, a frame later:
     // the first letter typed in a new tab would be added to it. It stays the same state, which the
     // presses hold on to.
+    // So does the bar of another tab, unless it is in use: then a page changed the tab, and what is
+    // being typed stays as it is, its caret too.
     var begun by remember { mutableIntStateOf(starts) }
-    if (begun != starts) {
+    var ofTab by remember { mutableStateOf(activeTab?.id) }
+    if (begun != starts || !isFocused && ofTab != activeTab?.id) {
         begun = starts
+        ofTab = activeTab?.id
         value = unfocused(shown)
     }
     // To the end only in the frame after the site has come: a field that gets the focus looks for its
@@ -622,7 +630,7 @@ private fun AddressPill(
             withFrameNanos { }
             if (presses.selectAllPending && !presses.pressed) {
                 presses.selectAllPending = false
-                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                if (value.selection.collapsed && !edited) value = value.copy(selection = TextRange(0, value.text.length))
             }
         }
     }
@@ -759,7 +767,12 @@ private fun AddressPill(
                     .onFocusChanged { state ->
                         if (state.isFocused && !presses.focused) {
                             presses.selectAllPending = true
-                            if (!presses.pressed) selectAllIfPending()
+                            if (!presses.pressed) {
+                                // By a key: at once as well, for letters typed right behind it. After a
+                                // click the field still places its caret, so a frame later once more.
+                                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                                selectAllIfPending()
+                            }
                         } else if (!state.isFocused) {
                             presses.selectAllPending = false
                         }
@@ -1093,7 +1106,8 @@ private fun MoreMenu(
     clearableSite: ClearableSite? = null,
     onClearSiteData: (ClearableSite) -> Unit = {},
     translateUnavailable: String? = null,
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    devTools: DevToolsMenuEntry? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1221,6 +1235,20 @@ private fun MoreMenu(
             // so it needs no confirming, and the page reloads at once to show it worked
             if (clearableSite != null) {
                 ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
+            }
+            if (devTools != null) {
+                divider()
+                val inspectable = remember { devTools.canInspect() }
+                RemCheckableMenuItem(
+                    text = { Text("Developer tools") },
+                    checked = devTools.isOpen,
+                    onCheckedChange = { run(devTools.onToggle)() },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Code) },
+                    // Those that are open can be closed wherever their tab has gone
+                    enabled = devTools.isOpen || inspectable,
+                    hint = hint("Ctrl+Shift+I"),
+                    modifier = Modifier.testTag("menu_dev_tools")
+                )
             }
             return@RemDropdownMenu
         }

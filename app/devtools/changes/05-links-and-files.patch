@@ -1,0 +1,730 @@
+Links, files and pictures from the tools go through RemBrowse
+
+diff --git a/chrome/devtools/content/styleeditor/index.xhtml b/chrome/devtools/content/styleeditor/index.xhtml
+--- a/chrome/devtools/content/styleeditor/index.xhtml
++++ b/chrome/devtools/content/styleeditor/index.xhtml
+@@ -118,10 +118,7 @@
+             class="style-editor-newButton devtools-toolbarbutton"
+             data-l10n-id="styleeditor-new-button"
+           />
+-          <toolbarbutton
+-            class="style-editor-importButton devtools-toolbarbutton"
+-            data-l10n-id="styleeditor-import-button"
+-          />
++
+           <toolbaritem class="devtools-searchbox" flex="1">
+             <html:input
+               class="devtools-filterinput"
+diff --git a/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationList.js b/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationList.js
+--- a/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationList.js
++++ b/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationList.js
+@@ -69,21 +69,6 @@ class RegistrationList extends PureComponent {
+           )
+         )
+       ),
+-
+-      footer(
+-        { className: "aboutdebugging-plug" },
+-        Localized(
+-          {
+-            id: "serviceworker-list-aboutdebugging",
+-            key: "serviceworkerlist-footer",
+-            a: a({
+-              className: "aboutdebugging-plug__link",
+-              onClick: () => openTrustedLink("about:debugging#workers"),
+-            }),
+-          },
+-          p({})
+-        )
+-      ),
+     ];
+   }
+ }
+diff --git a/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationListEmpty.js b/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationListEmpty.js
+--- a/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationListEmpty.js
++++ b/chrome/devtools/modules/devtools/client/application/src/components/service-workers/RegistrationListEmpty.js
+@@ -4,9 +4,7 @@
+ 
+ "use strict";
+ 
+-const {
+-  openTrustedLink,
+-} = require("resource://devtools/client/shared/link.js");
++
+ const {
+   createFactory,
+   PureComponent,
+@@ -51,9 +49,6 @@ class RegistrationListEmpty extends PureComponent {
+     services.selectTool("jsdebugger");
+   }
+ 
+-  openAboutDebugging() {
+-    openTrustedLink("about:debugging#workers");
+-  }
+ 
+   render() {
+     return article(
+@@ -101,16 +96,6 @@ class RegistrationListEmpty extends PureComponent {
+             { id: "serviceworker-empty-intro-link" },
+             MDNLink({ url: DOC_URL })
+           )
+-        ),
+-        p(
+-          {},
+-          Localized(
+-            { id: "serviceworker-empty-suggestions-aboutdebugging2" },
+-            a({
+-              className: "js-trusted-link",
+-              onClick: () => this.openAboutDebugging(),
+-            })
+-          )
+         )
+       )
+     );
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -1139,7 +1139,6 @@ class Toolbox extends EventEmitter {
+         });
+       }
+ 
+-      await this.initHarAutomation();
+       // Local Mode mappings only work with local tab debugging.
+       // It sounds irrelevant for workers/add-ons, and would require
+       // some very specific work to be functional for remote tabs debugging.
+@@ -4680,12 +4679,6 @@ class Toolbox extends EventEmitter {
+     }
+   }
+ 
+-  /**
+-   * Returns gViewSourceUtils for viewing source.
+-   */
+-  get gViewSourceUtils() {
+-    return this.win.gViewSourceUtils;
+-  }
+ 
+   /**
+    * Open a CSS file when there is no line or column information available.
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/app.js b/chrome/devtools/modules/devtools/client/netmonitor/src/app.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/app.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/app.js
+@@ -57,14 +57,9 @@ class NetMonitorApp {
+     // Get the root element for mounting.
+     this.mount = document.querySelector("#mount");
+ 
+-    const openLink = link => {
+-      const parentDoc = toolbox.doc;
+-      const iframe = parentDoc.getElementById(
+-        "toolbox-panel-iframe-netmonitor"
+-      );
+-      const { top } = iframe.ownerDocument.defaultView;
+-      top.openWebLinkIn(link, "tab");
+-    };
++    const {
++      openContentLink: openLink,
++    } = require("resource://devtools/client/shared/link.js");
+ 
+     const openSplitConsole = err => {
+       toolbox.openSplitConsole().then(() => {
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/components/Toolbar.js b/chrome/devtools/modules/devtools/client/netmonitor/src/components/Toolbar.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/components/Toolbar.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/components/Toolbar.js
+@@ -511,10 +511,8 @@ class Toolbar extends Component {
+ 
+   renderSettingsMenuItems() {
+     const {
+-      actions,
+       connector,
+       displayedRequests,
+-      openSplitConsole,
+       persistentLogsEnabled,
+       togglePersistentLogs,
+     } = this.props;
+@@ -530,14 +528,6 @@ class Toolbar extends Component {
+         onClick: () => togglePersistentLogs(),
+       }),
+       hr({ key: "netmonitor-settings-har-divider" }),
+-      MenuItem({
+-        key: "request-list-context-import-har",
+-        className: "menu-item netmonitor-settings-import-har-item",
+-        label: L10N.getStr("netmonitor.har.importHarDialogTitle"),
+-        tooltip: L10N.getStr("netmonitor.settings.importHarTooltip"),
+-        accesskey: L10N.getStr("netmonitor.context.importHar.accesskey"),
+-        onClick: () => HarMenuUtils.openHarFile(actions, openSplitConsole),
+-      }),
+       MenuItem({
+         key: "request-list-context-save-all-as-har",
+         className: "menu-item netmonitor-settings-save-har-item",
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/har/har-exporter.js b/chrome/devtools/modules/devtools/client/netmonitor/src/har/har-exporter.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/har/har-exporter.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/har/har-exporter.js
+@@ -77,9 +77,8 @@ const HarExporter = {
+     const defaultFileName = Services.prefs.getCharPref(
+       "devtools.netmonitor.har.defaultFileName"
+     );
+-    const compress = Services.prefs.getBoolPref(
+-      "devtools.netmonitor.har.compress"
+-    );
++    // RemBrowse: the app is handed the file as it is
++    const compress = false;
+ 
+     trace.log("HarExporter.save; " + defaultFileName, options);
+ 
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/utils/firefox/open-request-in-tab.js b/chrome/devtools/modules/devtools/client/netmonitor/src/utils/firefox/open-request-in-tab.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/utils/firefox/open-request-in-tab.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/utils/firefox/open-request-in-tab.js
+@@ -4,9 +4,6 @@
+ 
+ "use strict";
+ 
+-const {
+-  gDevTools,
+-} = require("resource://devtools/client/framework/devtools.js");
+ const {
+   openContentLink,
+ } = require("resource://devtools/client/shared/link.js");
+@@ -15,45 +12,11 @@ const {
+  * Opens given request in a new tab.
+  */
+ function openRequestInTab(url, requestHeaders, requestPostData) {
+-  const win = Services.wm.getMostRecentWindow(gDevTools.chromeWindowType);
+-  const rawData = requestPostData ? requestPostData.postData : null;
+-  let postData;
+-
+-  if (rawData?.text) {
+-    const stringStream = getInputStreamFromString(rawData.text);
+-    postData = Cc["@mozilla.org/network/mime-input-stream;1"].createInstance(
+-      Ci.nsIMIMEInputStream
+-    );
+-
+-    const contentTypeHeader = requestHeaders.headers.find(e => {
+-      return e.name.toLowerCase() === "content-type";
+-    });
+-
+-    postData.addHeader(
+-      "Content-Type",
+-      contentTypeHeader
+-        ? contentTypeHeader.value
+-        : "application/x-www-form-urlencoded"
+-    );
+-    postData.setData(stringStream);
++  // RemBrowse opens addresses. Without what was sent along, another page than this request's would
++  // come up.
++  if (!requestPostData?.postData?.text) {
++    openContentLink(url);
+   }
+-  const { userContextId } = win.gBrowser.contentPrincipal;
+-  openContentLink(url, {
+-    // TODO this should be using the original request principal
+-    triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({
+-      userContextId,
+-    }),
+-    relatedToCurrent: true,
+-    postData,
+-  });
+-}
+-
+-function getInputStreamFromString(data) {
+-  const stringStream = Cc[
+-    "@mozilla.org/io/string-input-stream;1"
+-  ].createInstance(Ci.nsIStringInputStream);
+-  stringStream.setByteStringData(data);
+-  return stringStream;
+ }
+ 
+ module.exports = {
+diff --git a/chrome/devtools/modules/devtools/client/netmonitor/src/widgets/RequestListContextMenu.js b/chrome/devtools/modules/devtools/client/netmonitor/src/widgets/RequestListContextMenu.js
+--- a/chrome/devtools/modules/devtools/client/netmonitor/src/widgets/RequestListContextMenu.js
++++ b/chrome/devtools/modules/devtools/client/netmonitor/src/widgets/RequestListContextMenu.js
+@@ -463,7 +463,11 @@ class RequestListContextMenu {
+         id: "request-list-context-newtab",
+         label: L10N.getStr("netmonitor.context.newTab"),
+         accesskey: L10N.getStr("netmonitor.context.newTab.accesskey"),
+-        visible: !!clickedRequest,
++        // RemBrowse opens addresses, without what was sent along
++        visible:
++          !!clickedRequest &&
++          !clickedRequest.requestPostDataAvailable &&
++          !requestPostData,
+         click: () =>
+           this.openRequestInTab(id, url, requestHeaders, requestPostData),
+       },
+diff --git a/chrome/devtools/modules/devtools/client/shared/components/AppErrorBoundary.js b/chrome/devtools/modules/devtools/client/shared/components/AppErrorBoundary.js
+--- a/chrome/devtools/modules/devtools/client/shared/components/AppErrorBoundary.js
++++ b/chrome/devtools/modules/devtools/client/shared/components/AppErrorBoundary.js
+@@ -331,24 +331,13 @@ class AppErrorBoundary extends Component {
+         this.props.panel
+       );
+ 
+-      const href = this.getBugLink();
+ 
+       return div(
+         {
+           className: `app-error-panel${this.props.disableVerticalOverflow ? " disable-vertical-overflow" : ""}`,
+         },
++        // RemBrowse: without the button that reports it to Mozilla
+         h1({ className: "error-panel-header" }, errorDescription),
+-        a(
+-          {
+-            className: "error-panel-file-button",
+-            href,
+-            target: "_blank",
+-            onClick: this.props.openLink
+-              ? e => this.props.openLink(href, e)
+-              : null,
+-          },
+-          FILE_BUG_BUTTON
+-        ),
+         this.state.showToolboxCloseButton
+           ? button({
+               className: "devtools-tabbar-button error-panel-close",
+diff --git a/chrome/devtools/modules/devtools/client/shared/link.js b/chrome/devtools/modules/devtools/client/shared/link.js
+--- a/chrome/devtools/modules/devtools/client/shared/link.js
++++ b/chrome/devtools/modules/devtools/client/shared/link.js
+@@ -5,24 +5,17 @@
+ "use strict";
+ 
+ const {
+-  gDevTools,
+-} = require("resource://devtools/client/framework/devtools.js");
++  toolsInUse,
++} = require("resource://devtools/client/rembrowse/tools-window.js");
+ 
+ /**
+- * Retrieve the most recent chrome window.
++ * RemBrowse: there is no browser window here that opens links. The app does it, in a tab beside
++ * the page's.
+  */
+ function _getTopWindow() {
+-  // Try the main application window, such as a browser window.
+-  let win = Services.wm.getMostRecentWindow(gDevTools.chromeWindowType);
+-  if (win?.openWebLinkIn && win?.openTrustedLinkIn) {
+-    return win;
+-  }
+-  // For non-browser cases like Browser Toolbox, try any chrome window.
+-  win = Services.wm.getMostRecentWindow(null);
+-  if (win?.openWebLinkIn && win?.openTrustedLinkIn) {
+-    return win;
+-  }
+-  return null;
++  const tools = toolsInUse();
++  const open = url => tools.openLink(url);
++  return tools && { openWebLinkIn: open, openTrustedLinkIn: open };
+ }
+ 
+ /**
+diff --git a/chrome/devtools/modules/devtools/client/shared/screenshot.js b/chrome/devtools/modules/devtools/client/shared/screenshot.js
+--- a/chrome/devtools/modules/devtools/client/shared/screenshot.js
++++ b/chrome/devtools/modules/devtools/client/shared/screenshot.js
+@@ -6,13 +6,7 @@
+ 
+ const { LocalizationHelper } = require("resource://devtools/shared/l10n.js");
+ 
+-const lazy = {};
+-
+-ChromeUtils.defineESModuleGetters(lazy, {
+-  Downloads: "resource://gre/modules/Downloads.sys.mjs",
+-  FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
+-  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+-});
++const { saveAs } = require("resource://devtools/shared/DevToolsUtils.js");
+ 
+ const BASE64_PREFIX = "data:image/png;base64,";
+ const STRINGS_URI = "devtools/shared/locales/screenshot.properties";
+@@ -222,25 +216,9 @@ function saveScreenshot(window, args = {}, value) {
+     return [];
+   }
+ 
+-  simulateCameraShutter(window);
+   return save(window, args, value);
+ }
+ 
+-/**
+- * This function is called to simulate camera effects
+- *
+- * @param object document
+- *        The DevTools Client document.
+- */
+-function simulateCameraShutter(window) {
+-  if (Services.prefs.getBoolPref("devtools.screenshot.audio.enabled")) {
+-    const audioCamera = new window.Audio(
+-      "resource://devtools/client/themes/audio/shutter.wav"
+-    );
+-    audioCamera.play();
+-  }
+-}
+-
+ /**
+  * Save the captured screenshot to one of several destinations.
+  *
+@@ -317,44 +295,6 @@ function saveToClipboard(base64URI) {
+   }
+ }
+ 
+-let _outputDirectory = null;
+-
+-/**
+- * Returns the default directory for DevTools screenshots.
+- * For consistency with the Firefox Screenshots feature, this will default to
+- * the preferred downloads directory.
+- *
+- * @return {Promise<string>} Resolves the path as a string
+- */
+-async function getOutputDirectory() {
+-  if (_outputDirectory) {
+-    return _outputDirectory;
+-  }
+-
+-  _outputDirectory = await lazy.Downloads.getPreferredScreenshotsDirectory();
+-  return _outputDirectory;
+-}
+-
+-/**
+- * Convert a base64 encoded image/png data to a blob URL.
+- * Makes creating the download much faster than feeding the full data URI.
+- *
+- * @param {string} base64data
+- *     Base 64 encoded data for the image, expected to start with "data:image/png;base64,"
+- * @return {string}
+- *     The URL to use for the download, or null if base64data has an unexpected
+- *     format.
+- */
+-function getImageDataAsBlobURL(base64Data) {
+-  if (!base64Data.startsWith(BASE64_PREFIX)) {
+-    // In case we received an unexpected format, return null explicitly.
+-    return null;
+-  }
+-
+-  const data = Uint8Array.fromBase64(base64Data.slice(BASE64_PREFIX.length));
+-  const imageBlob = new Blob([data], { type: "image/png" });
+-  return URL.createObjectURL(imageBlob);
+-}
+ 
+ /**
+  * Save the screenshot data to disk, returning a promise which is resolved on
+@@ -382,43 +322,13 @@ async function saveToFile(window, image) {
+     filename += ".png";
+   }
+ 
+-  const dir = await getOutputDirectory();
+-  const dirExists = await IOUtils.exists(dir);
+-  if (dirExists) {
+-    // If filename is absolute, it will override the downloads directory and
+-    // still be applied as expected.
+-    filename = PathUtils.isAbsolute(filename)
+-      ? filename
+-      : PathUtils.joinRelative(dir, filename);
+-  }
+-
+-  const targetFile = new lazy.FileUtils.File(filename);
+-
+-  // Create download and track its progress.
+-  let blobURL = null;
+   try {
+-    blobURL = getImageDataAsBlobURL(image.data);
+-    const download = await lazy.Downloads.createDownload({
+-      source: {
+-        // If blobURL is null, image data could not be converted to a blob url.
+-        // Fallback to using the raw image data.
+-        url: blobURL !== null ? blobURL : image.data,
+-        // Here we want to know if the window in which the screenshot is taken is private.
+-        // We have a ChromeWindow when this is called from Browser Console (:screenshot) and
+-        // RDM (screenshot button).
+-        isPrivate: window.isChromeWindow
+-          ? lazy.PrivateBrowsingUtils.isWindowPrivate(window)
+-          : lazy.PrivateBrowsingUtils.isBrowserPrivate(
+-              window.browsingContext.embedderElement
+-            ),
+-      },
+-      target: targetFile,
+-    });
+-    const list = await lazy.Downloads.getList(lazy.Downloads.ALL);
+-    // add the download to the download list in the Downloads list in the Browser UI
+-    list.add(download);
+-    // Await successful completion of the save via the download manager
+-    await download.start();
++    // RemBrowse: the app puts it into Downloads
++    await saveAs(
++      window,
++      Uint8Array.fromBase64(image.data.slice(BASE64_PREFIX.length)),
++      filename
++    );
+     return { text: L10N.getFormatStr("screenshotSavedToFile", filename) };
+   } catch (ex) {
+     console.error(ex);
+@@ -426,11 +336,6 @@ async function saveToFile(window, image) {
+       level: "error",
+       text: L10N.getFormatStr("screenshotErrorSavingToFile", filename),
+     };
+-  } finally {
+-    if (blobURL) {
+-      // If created, revove the blob URL created earlier.
+-      URL.revokeObjectURL(blobURL);
+-    }
+   }
+ }
+ 
+diff --git a/chrome/devtools/modules/devtools/client/shared/view-source.js b/chrome/devtools/modules/devtools/client/shared/view-source.js
+--- a/chrome/devtools/modules/devtools/client/shared/view-source.js
++++ b/chrome/devtools/modules/devtools/client/shared/view-source.js
+@@ -183,16 +183,10 @@ async function getOriginalLocation(
+  *
+  * @return {Promise}
+  */
+-exports.viewSource = async function (
+-  toolbox,
+-  sourceURL,
+-  sourceLine,
+-  sourceColumn
+-) {
+-  const utils = toolbox.gViewSourceUtils;
+-  utils.viewSource({
+-    URL: sourceURL,
+-    lineNumber: sourceLine || -1,
+-    columnNumber: sourceColumn || -1,
+-  });
++exports.viewSource = async function (toolbox, sourceURL) {
++  // RemBrowse: as every other link, but the engine shows the text of what is there
++  const {
++    openContentLink,
++  } = require("resource://devtools/client/shared/link.js");
++  openContentLink(`view-source:${sourceURL}`);
+ };
+diff --git a/chrome/devtools/modules/devtools/client/styleeditor/StyleEditorUI.sys.mjs b/chrome/devtools/modules/devtools/client/styleeditor/StyleEditorUI.sys.mjs
+--- a/chrome/devtools/modules/devtools/client/styleeditor/StyleEditorUI.sys.mjs
++++ b/chrome/devtools/modules/devtools/client/styleeditor/StyleEditorUI.sys.mjs
+@@ -261,14 +261,6 @@ export class StyleEditorUI extends EventEmitter {
+       );
+     }
+ 
+-    this.#root.querySelector(".style-editor-importButton").addEventListener(
+-      "click",
+-      () => {
+-        this.#importFromFile(this._mockImportFile || null, this.#window);
+-        this.#clearFilterInput();
+-      },
+-      eventListenersConfig
+-    );
+ 
+     this.#prettyPrintButton = this.#root.querySelector(
+       ".style-editor-prettyPrintButton"
+diff --git a/chrome/devtools/modules/devtools/client/styleeditor/StyleSheetEditor.sys.mjs b/chrome/devtools/modules/devtools/client/styleeditor/StyleSheetEditor.sys.mjs
+--- a/chrome/devtools/modules/devtools/client/styleeditor/StyleSheetEditor.sys.mjs
++++ b/chrome/devtools/modules/devtools/client/styleeditor/StyleSheetEditor.sys.mjs
+@@ -35,10 +35,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
+   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
+ });
+ 
+-import {
+-  getString,
+-  showFilePicker,
+-} from "resource://devtools/client/styleeditor/StyleEditorUtil.sys.mjs";
++const { saveAs } = require("resource://devtools/shared/DevToolsUtils.js");
++
++import { getString } from "resource://devtools/client/styleeditor/StyleEditorUtil.sys.mjs";
+ 
+ import { TYPES as HIGHLIGHTER_TYPES } from "resource://devtools/shared/highlighters.mjs";
+ 
+@@ -776,30 +775,11 @@ export class StyleSheetEditor extends EventEmitter {
+   }
+ 
+   /**
+-   * Save the editor contents into a file and set savedFile property.
+-   * A file picker UI will open if file is not set and editor is not headless.
+-   *
+-   * @param mixed file
+-   *        Optional nsIFile or string representing the filename to save in the
+-   *        background, no UI will be displayed.
+-   *        If not specified, the original style sheet URI is used.
+-   *        To implement 'Save' instead of 'Save as', you can pass
+-   *        savedFile here.
+-   * @param function(nsIFile aFile) callback
+-   *        Optional callback called when the operation has finished.
+-   *        aFile has the nsIFile object for saved file or null if the operation
+-   *        has failed or has been canceled by the user.
+-   * @see savedFile
++   * Save the editor contents into a file. RemBrowse: the app puts it into Downloads and nothing
++   * here knows where, so there is no savedFile to follow or to write to again.
+    */
+-  saveToFile(file, callback) {
+-    const onFile = async returnFile => {
+-      if (!returnFile) {
+-        if (callback) {
+-          callback(null);
+-        }
+-        return;
+-      }
+-
++  async saveToFile() {
++    try {
+       // We may try saving the file without opening it,
+       // for force loading its text content from the backend
+       if (!this._state.text) {
+@@ -808,36 +788,19 @@ export class StyleSheetEditor extends EventEmitter {
+       if (this.sourceEditor) {
+         this._state.text = this.sourceEditor.getText();
+       }
+-
+-      const ostream = lazy.FileUtils.openSafeFileOutputStream(returnFile);
+-      const buffer = new TextEncoder().encode(this._state.text).buffer;
+-      const istream = new lazy.BufferStream(buffer, 0, buffer.byteLength);
+-
+-      lazy.NetUtil.asyncCopy(istream, ostream, status => {
+-        if (!Components.isSuccessCode(status)) {
+-          if (callback) {
+-            callback(null);
+-          }
+-          this.emit("error", { key: SAVE_ERROR });
+-          return;
+-        }
+-        lazy.FileUtils.closeSafeFileOutputStream(ostream);
+-
+-        this.onFileSaved(returnFile);
+-
+-        if (callback) {
+-          callback(returnFile);
+-        }
+-      });
+-    };
+-
+-    let defaultName;
+-    if (this._friendlyName) {
+-      defaultName = PathUtils.isAbsolute(this._friendlyName)
+-        ? PathUtils.filename(this._friendlyName)
+-        : this._friendlyName;
++      const name = this.friendlyName;
++      await saveAs(
++        this._window,
++        new TextEncoder().encode(this._state.text),
++        /\.\w+$/.test(name) ? name : `${name}.css`
++      );
++    } catch (e) {
++      console.error(e);
++      this.emit("error", { key: SAVE_ERROR });
++      return;
+     }
+-    showFilePicker(file, true, this._window, onFile, defaultName);
++    this.sourceEditor?.setClean();
++    this.emit("property-change");
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/client/webconsole/components/Input/JSTerm.js b/chrome/devtools/modules/devtools/client/webconsole/components/Input/JSTerm.js
+--- a/chrome/devtools/modules/devtools/client/webconsole/components/Input/JSTerm.js
++++ b/chrome/devtools/modules/devtools/client/webconsole/components/Input/JSTerm.js
+@@ -324,7 +324,6 @@ class JSTerm extends Component {
+           ]);
+         },
+ 
+-        [Editor.accel("O")]: async () => this._openFile(),
+ 
+         Tab: () => {
+           if (this.hasEmptyInput()) {
+diff --git a/chrome/devtools/modules/devtools/client/webconsole/components/Output/Message.js b/chrome/devtools/modules/devtools/client/webconsole/components/Output/Message.js
+--- a/chrome/devtools/modules/devtools/client/webconsole/components/Output/Message.js
++++ b/chrome/devtools/modules/devtools/client/webconsole/components/Output/Message.js
+@@ -227,8 +227,7 @@ class Message extends Component {
+   }
+ 
+   renderErrorState() {
+-    const newBugUrl =
+-      "https://bugzilla.mozilla.org/enter_bug.cgi?product=DevTools&component=Console";
++
+     const timestampEl = this.renderTimestamp();
+ 
+     console.error(
+@@ -253,9 +252,8 @@ class Message extends Component {
+           timestampEl ? " " : null,
+           dom.span(
+             { className: "message-body devtools-monospace" },
+-            l10n.getFormatStr("webconsole.message.componentDidCatch.label", [
+-              newBugUrl,
+-            ]),
++            // RemBrowse: Mozilla isn't who should hear of it
++            "This message can’t be shown. ",
+             dom.button(
+               {
+                 className: "devtools-button",
+diff --git a/chrome/devtools/modules/devtools/client/webconsole/webconsole.js b/chrome/devtools/modules/devtools/client/webconsole/webconsole.js
+--- a/chrome/devtools/modules/devtools/client/webconsole/webconsole.js
++++ b/chrome/devtools/modules/devtools/client/webconsole/webconsole.js
+@@ -118,9 +118,6 @@ class WebConsole extends EventEmitter {
+     return DevToolsUtils.getTopWindow(this.chromeWindow);
+   }
+ 
+-  get gViewSourceUtils() {
+-    return this.chromeUtilsWindow.gViewSourceUtils;
+-  }
+ 
+   getFrontByID(id) {
+     return this.commands.client.getFrontByID(id);
+@@ -221,11 +218,8 @@ class WebConsole extends EventEmitter {
+    * @param integer sourceLine
+    *        The line number which should be highlighted.
+    */
+-  viewSource(sourceURL, sourceLine) {
+-    this.gViewSourceUtils.viewSource({
+-      URL: sourceURL,
+-      lineNumber: sourceLine || -1,
+-    });
++  viewSource(sourceURL) {
++    openDocLink(`view-source:${sourceURL}`);
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/shared/DevToolsUtils.js b/chrome/devtools/modules/devtools/shared/DevToolsUtils.js
+--- a/chrome/devtools/modules/devtools/shared/DevToolsUtils.js
++++ b/chrome/devtools/modules/devtools/shared/DevToolsUtils.js
+@@ -837,7 +837,7 @@ exports.openFileStream = function (filePath) {
+ };
+ 
+ /**
+- * Save the given data to disk after asking the user where to do so.
++ * Save the given data to disk. RemBrowse: the app does that, in Downloads.
+  *
+  * @param {Window} parentWindow
+  *        The parent window to use to display the filepicker.
+@@ -849,35 +849,15 @@ exports.openFileStream = function (filePath) {
+  *        An array of object of the following shape:
+  *          - pattern: A pattern for accepted files (example: "*.js")
+  *          - label: The label that will be displayed in the save file dialog.
+- * @return {string | null}
+- *        The path to the local saved file, if saved.
+  */
+-exports.saveAs = async function (
+-  parentWindow,
+-  dataArray,
+-  fileName = "",
+-  filters = []
+-) {
+-  let returnFile;
+-  try {
+-    returnFile = await exports.showSaveFileDialog(
+-      parentWindow,
+-      lazy.DownloadPaths.sanitize(fileName),
+-      filters
+-    );
+-  } catch (ex) {
+-    return null;
+-  }
+-
+-  // Sanitize the filename again in case the user renamed the file to use a
+-  // vulnerable extension.
+-  returnFile.leafName = lazy.DownloadPaths.sanitize(returnFile.leafName);
+-
+-  await IOUtils.write(returnFile.path, dataArray, {
+-    tmpPath: returnFile.path + ".tmp",
+-  });
+-
+-  return returnFile.path;
++exports.saveAs = async function (parentWindow, dataArray, fileName = "") {
++  const {
++    toolsOf,
++  } = require("resource://devtools/client/rembrowse/tools-window.js");
++  await toolsOf(parentWindow).save(
++    lazy.DownloadPaths.sanitize(fileName),
++    dataArray
++  );
+ };
+ 
+ /**

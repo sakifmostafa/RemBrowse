@@ -1,0 +1,155 @@
+Mozilla's own mistakes that show here: windows that stay in memory, a tool that never opens, pickers that miss their start or end
+
+diff --git a/chrome/devtools/modules/devtools/client/accessibility/panel.js b/chrome/devtools/modules/devtools/client/accessibility/panel.js
+--- a/chrome/devtools/modules/devtools/client/accessibility/panel.js
++++ b/chrome/devtools/modules/devtools/client/accessibility/panel.js
+@@ -171,7 +171,9 @@ class AccessibilityPanel extends EventEmitter {
+ 
+     // Wait for initialization to be done, in case this is called early on.
+     await this.initializedPromise;
+-    const onUpdated = this.panelWin.once(EVENTS.INITIALIZED);
++    // RemBrowse: when another tool was chosen meanwhile, nothing is drawn until this one is shown
++    // again. Waiting for that here kept it from ever opening
++    const onUpdated = this.isVisible && this.panelWin.once(EVENTS.INITIALIZED);
+     this.refresh();
+     await onUpdated;
+ 
+diff --git a/chrome/devtools/modules/devtools/client/accessibility/picker.js b/chrome/devtools/modules/devtools/client/accessibility/picker.js
+--- a/chrome/devtools/modules/devtools/client/accessibility/picker.js
++++ b/chrome/devtools/modules/devtools/client/accessibility/picker.js
+@@ -35,7 +35,8 @@ class Picker {
+   }
+ 
+   get _telemetry() {
+-    return this._panel._telemetry;
++    // RemBrowse: the panel's own is private, and an error here kept back the word that picking began
++    return this.toolbox.telemetry;
+   }
+ 
+   release() {
+@@ -147,9 +148,10 @@ class Picker {
+     this.isPicking = false;
+     this.pickerButton.isChecked = false;
+ 
++    // RemBrowse: said before the page has answered, as one that hangs doesn't
++    this.emit("picker-stopped");
+     await this.accessibilityProxy.cancelPick();
+     this._telemetry.toolClosed("accessibility_picker", this);
+-    this.emit("picker-stopped");
+   }
+ 
+   /**
+@@ -175,7 +177,10 @@ class Picker {
+     );
+ 
+     this._telemetry.toolOpened("accessibility_picker", this);
+-    this.emit("picker-started");
++    // RemBrowse: a second click may have stopped it before the page answered
++    if (this.isPicking) {
++      this.emit("picker-started");
++    }
+   }
+ 
+   /**
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox.js b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox.js
+@@ -1266,7 +1266,8 @@ class Toolbox extends EventEmitter {
+     );
+     this.#chromeEventHandler.removeEventListener("keydown", this.#onKeydown);
+     this.#chromeEventHandler.removeEventListener("focus", this.#onFocus, true);
+-    this.#chromeEventHandler.removeEventListener("focus", this.#onBlur, true);
++    // RemBrowse: Mozilla asks for "focus" here, so the listener stayed, and with it the closed window
++    this.#chromeEventHandler.removeEventListener("blur", this.#onBlur, true);
+     this.#chromeEventHandler.removeEventListener(
+       "contextmenu",
+       this.#onContextMenu
+diff --git a/chrome/devtools/modules/devtools/client/fronts/inspector.js b/chrome/devtools/modules/devtools/client/fronts/inspector.js
+--- a/chrome/devtools/modules/devtools/client/fronts/inspector.js
++++ b/chrome/devtools/modules/devtools/client/fronts/inspector.js
+@@ -214,6 +214,7 @@ class InspectorFront extends FrontClassWithSpec(inspectorSpec) {
+   }
+ 
+   async pickColorFromPage(options) {
++    const pick = (this._colorPick = {});
+     let screenshot = null;
+ 
+     try {
+@@ -235,6 +236,11 @@ class InspectorFront extends FrontClassWithSpec(inspectorSpec) {
+       );
+     }
+ 
++    // RemBrowse: stopped before the screenshot was there
++    if (this._colorPick !== pick) {
++      return;
++    }
++
+     await super.pickColorFromPage({
+       ...options,
+       screenshot,
+@@ -247,6 +253,16 @@ class InspectorFront extends FrontClassWithSpec(inspectorSpec) {
+     }
+   }
+ 
++  /**
++   * RemBrowse: its own button ends every kind of picking at any time. Whoever waits for the colour,
++   * as the editor of a colour in the rules does, has to hear that none will come.
++   */
++  cancelPickColorFromPage() {
++    this._colorPick = null;
++    this.emit("color-pick-canceled");
++    return super.cancelPickColorFromPage();
++  }
++
+   /**
+    * Given a node grip, return a NodeFront on the right context.
+    *
+diff --git a/chrome/devtools/modules/devtools/client/inspector/node-picker.js b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
+--- a/chrome/devtools/modules/devtools/client/inspector/node-picker.js
++++ b/chrome/devtools/modules/devtools/client/inspector/node-picker.js
+@@ -181,8 +181,6 @@ class NodePicker extends EventEmitter {
+         })
+       );
+     }
+-    await Promise.all(promises);
+-
+     this.#currentInspectorFronts.clear();
+ 
+     this.emit("picker-stopped");
+@@ -190,6 +188,9 @@ class NodePicker extends EventEmitter {
+     if (canceled) {
+       this.emit("picker-node-canceled");
+     }
++
++    // RemBrowse: waited for last. A page that hangs doesn't answer, and picking never seemed to end
++    await Promise.all(promises);
+   };
+ 
+   destroy() {
+diff --git a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js
+--- a/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js
++++ b/chrome/devtools/modules/devtools/client/shared/widgets/tooltip/SwatchColorPickerTooltip.js
+@@ -334,7 +334,10 @@ class SwatchColorPickerTooltip extends SwatchBasedEditorTooltip {
+     );
+ 
+     this.eyedropperOpen = false;
+-    this.activeSwatch = null;
++    // RemBrowse: when picking was stopped before the editor made way for it, the editor goes on
++    if (!this.tooltip.isVisible()) {
++      this.activeSwatch = null;
++    }
+   }
+ 
+   _colorToRgba(color) {
+diff --git a/chrome/devtools/modules/devtools/server/actors/inspector/node-picker.js b/chrome/devtools/modules/devtools/server/actors/inspector/node-picker.js
+--- a/chrome/devtools/modules/devtools/server/actors/inspector/node-picker.js
++++ b/chrome/devtools/modules/devtools/server/actors/inspector/node-picker.js
+@@ -515,6 +515,8 @@ class NodePicker {
+ 
+     this._startPickerListeners();
+     this._isPicking = true;
++    // RemBrowse: a click without a move before it would pick the element of the last time
++    this._currentNode = null;
+ 
+     if (doFocus) {
+       this._targetActor.window.focus();

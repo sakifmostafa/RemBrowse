@@ -20,7 +20,10 @@
 #  2. The nightly number N is the count of commits on next's own line since the tag v<releaseVersion>
 #     (the last stable version, from app/build.gradle.kts): a branch merged into it counts once,
 #     however many commits it brings. The version is <nextVersion>-nightly.N, or X.Y.(Z+1)-nightly.N
-#     when nextVersion isn't above releaseVersion. N must be 1..98.
+#     when nextVersion isn't above releaseVersion. N must be 1..98, and above the live nightly's of
+#     the same version: the app offers only what is newer than itself. Merge into next with --no-ff.
+#     A fast-forward to a branch that next was merged into makes that branch's line next's own, and
+#     N can go down.
 #     The v* tags are fetched first: a tag vX.Y.Z above releaseVersion (a stable release tagged
 #     without bumping it) stops the run. So do commits since the stable tag whose messages, author
 #     or committer carry names or trailers that must not reach the public repo.
@@ -177,7 +180,13 @@ main() {
     GITHUB_ONLY=1
     echo "    decision: GitHub only (nightly/ already has ${SHA:0:12}, but $why): no build, nightly/ is left as it is"
   else
-    echo "    decision: publish (live nightly: $( [ -f "$NIGHTLY/update.json" ] && json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none))"
+    local live_name=none
+    [ ! -f "$NIGHTLY/update.json" ] || live_name="$(json_get "$NIGHTLY/update.json" versionName 2>/dev/null || echo none)"
+    if [ "$FORCE" = 0 ] && [ "$ALLOW_OLDER" = 0 ] && [[ "$live_name" =~ ^(.*-nightly\.)([0-9]{1,9})$ ]] \
+      && [ "${BASH_REMATCH[1]}$N" = "$EXPECTED_VN" ] && [ "$N" -le "${BASH_REMATCH[2]}" ]; then
+      fail "nightly $N isn't above the live $live_name, so no app would offer it. If next was fast-forwarded to a branch it had been merged into, set it back to $REMOTE/next, the last one published, and merge that branch with --no-ff. If not, raise nextVersion in app/build.gradle.kts"
+    fi
+    echo "    decision: publish (live nightly: $live_name)"
   fi
 
   # ---- 4. Build ----

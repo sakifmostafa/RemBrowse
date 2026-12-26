@@ -4,10 +4,13 @@
 #   bash scripts/check-updates.sh
 #
 # It reads, from the repository it lives in:
-#   gradle/libs.versions.toml (if there is one), settings.gradle.kts, build.gradle.kts and
-#   app/build.gradle.kts   every "group:artifact:version" and every id("...") version "..." plugin
+#   gradle/libs.versions.toml (if there is one), settings.gradle.kts, build.gradle.kts,
+#   buildSrc/build.gradle.kts and app/build.gradle.kts   every "group:artifact:version" and every
+#                          id("...") version "..." plugin
 #   gradle/wrapper/gradle-wrapper.properties   the Gradle wrapper
-#   GeckoView              looked up on the same artifact, so on the channel the build uses
+#   GeckoView              looked up on the same artifact, so on the channel the build uses. The
+#                          Firefox release the developer tools come from follows it, so it isn't
+#                          listed (see "Updating the engine" in docs/BUILD_AND_TEST_GUIDE.md)
 # and asks the repositories settings.gradle.kts declares (Google Maven, Maven Central, the Gradle
 # Plugin Portal, maven.mozilla.org) for their maven-metadata.xml. The Gradle wrapper is compared
 # with services.gradle.org/versions/current. uBlock Origin's version on addons.mozilla.org is
@@ -90,7 +93,7 @@ seen=" "
 once() { case "$seen" in *" $1 "*) return 1 ;; esac; seen="$seen$1 "; }
 
 # 1. Libraries written as "group:artifact:version" in the Gradle files.
-for f in settings.gradle.kts build.gradle.kts app/build.gradle.kts; do
+for f in settings.gradle.kts build.gradle.kts buildSrc/build.gradle.kts app/build.gradle.kts; do
   [ -f "$f" ] || continue
   while IFS=: read -r group artifact version; do
     once "$group:$artifact" || continue
@@ -99,7 +102,7 @@ for f in settings.gradle.kts build.gradle.kts app/build.gradle.kts; do
 done
 
 # 2. Plugins written as id("...") version "..." (looked up by their plugin marker artifact).
-for f in settings.gradle.kts build.gradle.kts app/build.gradle.kts; do
+for f in settings.gradle.kts build.gradle.kts buildSrc/build.gradle.kts app/build.gradle.kts; do
   [ -f "$f" ] || continue
   while IFS='|' read -r id version; do
     once "plugin:$id" || continue
