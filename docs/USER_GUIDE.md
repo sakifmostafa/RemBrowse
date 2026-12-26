@@ -314,7 +314,7 @@ Workspaces only keep your tabs apart. You are signed in to the same accounts in 
 * **What private doesn't mean**: the sites you visit, and whoever runs your network, can still see what you do.
 * Your keyboard is asked not to learn from what you type, and Android not to show the window's picture among recent apps while a private tab is open.
 * **Password managers**: one you have set up in Android works in private tabs too. It is told which site you are on when you select a sign-in field, and may offer to save what you type. RemBrowse's own [saved passwords](#saved-passwords) can be used there as well, but it never offers to save one.
-* **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions).
+* **Extensions**: uBlock Origin, AdGuard AdBlocker and VPN or proxy extensions work in private tabs, others don't until you allow it. Until then their buttons are off on a private page; see [Extensions](#9-extensions-xpi).
 
 ### Web panels
 

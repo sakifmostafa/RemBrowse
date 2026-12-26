@@ -411,6 +411,9 @@ class LowWindowsUiTest {
         PasswordSuggestionsOverlay(LoginSuggestions(LoginField("t", origin), logins), PagePasswordActions())
     }
 
+    /** When the passwords were saved, which the screen says: the same minute in every window. */
+    private val savedAt = System.currentTimeMillis()
+
     /**
      * Settings → Passwords with two saved, which are synced, as more is said then; and what [then]
      * opens with one. A screen lock, if there is one, is opened when asked for.
@@ -428,7 +431,7 @@ class LowWindowsUiTest {
         val lock = remember { FakeScreenLock(hasLock) }
         val saved = remember {
             val key = FakePasswordKey()
-            val store = PasswordStore(folder.newFolder(), key)
+            val store = PasswordStore(folder.newFolder(), key) { savedAt }
             store.save(LoginWithPassword(harbour, username, "Tr0ub4dor&3"))
             store.save(LoginWithPassword(harbour, "bob", "hunter2"))
             if (isLost) key.delete()
