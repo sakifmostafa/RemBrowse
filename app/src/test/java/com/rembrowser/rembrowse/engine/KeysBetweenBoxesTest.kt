@@ -177,11 +177,6 @@ class KeysBetweenBoxesTest {
         view.setSession(session)
     }
 
-    private fun openAnotherWindowAndCloseIt() {
-        view.onWindowFocusChanged(false)
-        view.onWindowFocusChanged(true)
-    }
-
     /** The tab that shows the page. Its runtime is never started, and can't be made any other way. */
     private val tab by lazy {
         val unsafe = Class.forName("sun.misc.Unsafe")
@@ -574,6 +569,22 @@ class KeysBetweenBoxesTest {
     // ---- A frame of another site
 
     @Test
+    fun aDigitBehindEscape_inABoxThatWantsNoKeyboardApp_waitsForNoOtherKey() {
+        for (soon in 1L..160 step 6) {
+            val pin = Place(mode = "none")
+            tabbed(pin, soon = soon)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)
+            after(20)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_7)
+            after(400)
+            assertEquals("Escape $soon ms after Tab, and 7 is still held", "7", pin.text)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_7)
+            after(300)
+        }
+    }
+
+    @Test
     fun aFrameOfAnotherSite_getsItsLetters_andLosesTheKeyboardAgain() {
         for (soon in listOf(5L, 20, 40, 60, 100)) {
             val (card, city) = listOf(Place(process = Process()), Place())
@@ -891,6 +902,18 @@ class KeysBetweenBoxesTest {
         assertEquals("ét", box.text)
     }
 
+    /** A game may want the key for itself, like any other. */
+    @Test
+    fun aDeadKey_isHeardWhole_whereThereIsNoTextBox() {
+        val game = Place(isBox = false, keepsTab = true)
+        begin(Place(), game)
+        type("\t", every = 500)
+        game.heard.clear()
+        type("´´", every = 200)
+        after(500)
+        assertEquals(listOf("↓key 68", "↑key 68", "↓key 68", "↑key 68"), game.heard)
+    }
+
     /** A letter and what it is made of may wait for each other longer than the keyboard app takes. */
     @Test
     fun anAccentThatWaitsForItsLetter_hasItEvenIfTheKeyboardAppIsBackByThen() {
@@ -962,14 +985,29 @@ class KeysBetweenBoxesTest {
         }
     }
 
+    /**
+     * Android's list of logins for a password field is a window that takes the focus as Tab gets there, and hands back
+     * the keys it has no use for. The page view has the focus all along.
+     */
+    @Test
+    fun aWindowThatTakesTheFocusRightAfterTab_costsNoLetter() {
+        for (every in listOf(30L, 70, 110)) for (comesAfter in listOf(1L, 20, 60, 100, 140)) {
+            val password = Place()
+            val name = tabbed(password, soon = 5)
+            clock.postDelayed({ view.onWindowFocusChanged(false) }, comesAfter)
+            type("berg", every)
+            after(300)
+            assertEquals("A key every $every ms, a window after $comesAfter", listOf("anna", "berg"), listOf(name.text, password.text))
+            view.onWindowFocusChanged(true)
+            after(600)
+        }
+    }
+
     // ---- When the caret goes somewhere else altogether
 
     @Test
     fun aClick_anotherPage_andLosingTheKeyboard_leaveNothingBehind() {
-        val ways = listOf(
-            ::click, ::loseFocus, ::goToAnotherTabAndBack, ::openAnotherWindowAndCloseIt, ::beginToLeaveThePage, ::arriveAtAnotherPage
-        )
-        for (goes in ways) {
+        for (goes in listOf(::click, ::loseFocus, ::goToAnotherTabAndBack, ::beginToLeaveThePage, ::arriveAtAnotherPage)) {
             val box = Place()
             val name = tabbed(box, soon = 5)
             type("b", every = 2)

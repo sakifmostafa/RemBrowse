@@ -241,7 +241,6 @@ class PaneGeckoView(
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         noteFocus(hasWindowFocus)
-        if (!hasWindowFocus) betweenBoxes.forget()
         super.onWindowFocusChanged(hasWindowFocus)
     }
 
