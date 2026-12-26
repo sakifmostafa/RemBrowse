@@ -42,10 +42,12 @@ internal class SyncedKinds(
 
         /** What this device's document said when it was sent, as a digest; null if the server may have another. */
         var sent: ByteArray? = null
+
+        /** What the last one was made of that the server took. */
         var sentRevision: Any? = null
 
-        /** What it sent before it was started, until that is known as [sent]. */
-        var sentBefore: ByteArray? = null
+        /** Whether what it sent before it was started is known as [sent]. Once is enough: what may not have arrived since is sent again. */
+        var knowsBefore = false
         var later: Job? = null
         var refused: Refused? = null
         var notSent: String? = null
@@ -54,7 +56,7 @@ internal class SyncedKinds(
     }
 
     /** What the server didn't take, as a digest: it isn't sent again and again. */
-    private class Refused(val digest: ByteArray, val at: Long, val why: SyncException)
+    private class Refused(val digest: ByteArray, val at: Long, val why: String?)
 
     /** By the kind's name; there is one while it is on. */
     private val states = mutableMapOf<String, State>()
@@ -92,16 +94,9 @@ internal class SyncedKinds(
         devices = changes.ids.filter { SyncDocs.kindOf(it) == SyncDocs.DEVICE }.mapTo(HashSet(), SyncDocs::deviceOf)
         states.forEach { (name, state) ->
             state.arrived = (state.arrived + changes.docs.filterKeys { SyncDocs.kindOf(it) == name }).filterKeys { it in changes.ids }
-            val document = SyncDocs.name(own, name)
             // Gone from the server (set up anew, say): it is sent again
-            if (document !in changes.ids) {
-                state.sent = null
-                state.sentBefore = null
-            }
-            if (isAll) {
-                state.isComplete = true
-                state.sentBefore = state.arrived[document]
-            }
+            if (SyncDocs.name(own, name) !in changes.ids) state.sent = null
+            if (isAll) state.isComplete = true
         }
     }
 
@@ -164,23 +159,24 @@ internal class SyncedKinds(
         if (!state.isComplete) return
         val id = SyncDocs.name(place.deviceId, kind.name)
         if (place.documents.isReplaced(id)) state.sent = null
-        val before = state.sentBefore
-        state.sentBefore = null
-        if (before != null && state.sent == null) {
+        if (!state.knowsBefore) {
+            state.knowsBefore = true
+            val before = state.arrived[id]
             state.sent = withContext(worker) {
-                val document = place.room.openKind(id, before)
+                val document = before?.let { place.room.openKind(id, it) }
                 document?.let { SyncCrypto.digest(it) }.also { document?.fill(0) }
             }
         }
         val revision = kind.revision
         val now = clock()
-        if (state.sent != null) {
-            if (state.sentRevision == revision) return
+        // One that was refused has cost as much as one that was taken: the next waits as long
+        if (state.sent != null || state.refused != null) {
+            if (state.refused == null && state.sentRevision == revision) return
             val last = sentAt[state.round.id] ?: 0
             val isUrgent = kind.isUrgent(state.sentRevision)
-            val isMetered = !isUrgent && kind.meteredGapMillis > 0 && isMetered()
+            val isMetered = !isUrgent && kind.meteredGapMillis > 0 && !kind.keepsWhatIsGone(state.sentRevision) && isMetered()
             val gap = when {
-                isUrgent -> minOf(kind.gapMillis, URGENT_GAP_MS)
+                isUrgent -> minOf(kind.gapMillis, if (state.refused == null) URGENT_GAP_MS else TRY_REFUSED_AGAIN_MS)
                 isMetered -> kind.meteredGapMillis
                 else -> kind.gapMillis
             }
@@ -199,8 +195,9 @@ internal class SyncedKinds(
             } finally {
                 document.fill(0)
             }
-            state.sentRevision = revision
-            null
+            // Of a refused one the others know nothing: what was taken out has yet to reach them
+            if (state.refused == null) state.sentRevision = revision
+            state.refused?.why
         } catch (e: SyncException) {
             if (e.isTransient) throw e
             e.message
@@ -215,11 +212,14 @@ internal class SyncedKinds(
         return kind.document(state.round)
     }
 
-    /** Returns whether it was sent, which it isn't if it says what the last one did. */
+    /** Returns whether it was sent, which it isn't if it says what the last one did. The server may have [State.refused] it. */
     private suspend fun send(document: ByteArray, kind: SyncedKind, state: State, place: KindsPlace): Boolean {
         val digest = withContext(worker) { SyncCrypto.digest(document) }
-        if (digest.contentEquals(state.sent)) return false
-        state.refused?.let { if (digest.contentEquals(it.digest) && clock() - it.at in 0..TRY_REFUSED_AGAIN_MS) throw it.why }
+        if (digest.contentEquals(state.sent)) {
+            state.refused = null
+            return false
+        }
+        state.refused?.let { if (digest.contentEquals(it.digest) && clock() - it.at in 0..TRY_REFUSED_AGAIN_MS) return false }
         val id = SyncDocs.name(place.deviceId, kind.name)
         val sealed = withContext(worker) { place.room.sealKind(id, document) }
         // Turned off meanwhile
@@ -229,12 +229,12 @@ internal class SyncedKinds(
             // Until it is known to have arrived, what the server has is not known
             state.sent = null
             place.documents.put(id, sealed)
+            state.sent = digest
+            state.refused = null
         } catch (e: SyncException) {
-            if (!e.isTransient) state.refused = Refused(digest, clock(), e)
-            throw e
+            if (e.isTransient) throw e
+            state.refused = Refused(digest, clock(), e.message)
         }
-        state.sent = digest
-        state.refused = null
         return true
     }
 

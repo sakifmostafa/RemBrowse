@@ -267,6 +267,151 @@ class HistorySyncTest {
     }
 
     @Test
+    fun whatWasTakenOutIsNotBackOnANewDeviceOnceTheOneThatDidItHasLeft() = runTest {
+        for (isCleared in listOf(true, false)) for (isAllOff in listOf(true, false)) {
+            val (room, visitors) = devices("Laptop", "Phone", "Tablet")
+            val (a, b, c) = visitors
+            visitors.forEach { room.join(it.device) }
+            listOf(a, b).forEach { it.device.turn(KIND) }
+            b.device.isMetered = true
+            a.visit("private")
+            room.settle(1_000)
+            a.visit("news")
+            room.settle(65 * MINUTE)
+            assertTrue("private.example" in b.document())
+
+            // The phone is open, hears of it, and is put away
+            if (isCleared) a.browser.clearHistory() else a.remove("private")
+            room.settle(10_000)
+            assertEquals(if (isCleared) emptyList() else listOf("news"), b.pages)
+            b.visit("mail")
+            b.device.sync.setWindowShown(false)
+            room.settle(1_000)
+            assertFalse("private.example" in b.document())
+
+            // It has been said, and the phone is back to once an hour
+            val sent = b.device.sealed(KIND)
+            b.device.sync.setWindowShown(true)
+            b.visit("later")
+            room.settle(MINUTE)
+            b.device.sync.setWindowShown(false)
+            room.settle(1_000)
+            assertArrayEquals(sent, b.device.sealed(KIND))
+
+            if (isAllOff) a.device.sync.turnOff() else a.device.turn(KIND, false)
+            room.settle(MINUTE)
+            c.device.turn(KIND)
+            room.settle(MINUTE)
+            assertEquals(if (isCleared) listOf("mail") else listOf("mail", "news"), c.pages)
+
+            // After a start too
+            b.device.restart()
+            b.visit("latest")
+            room.settle(MINUTE)
+            b.device.sync.setWindowShown(false)
+            room.settle(MINUTE)
+            assertArrayEquals(sent, b.device.sealed(KIND))
+            visitors.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun aFullServerIsNotSentTheListWithEachPage() = runTest {
+        for (isMetered in listOf(false, true)) {
+            val (room, visitors) = devices("Phone", "Laptop")
+            val (a, b) = visitors
+            room.join(a.device, b.device)
+            // The laptop's history is there, with a page taken out
+            b.device.turn(KIND)
+            b.visit("private")
+            b.remove("private")
+            room.settle(MINUTE)
+            a.device.isMetered = isMetered
+            var tries = 0
+            val isFull = { id: String -> if (id == "${a.device.id}-$KIND") SyncException("The sync server is full.").also { tries++ } else null }
+            room.server.refuses = isFull
+            a.device.turn(KIND)
+            assertEquals(1, tries)
+            // A page a minute, and on mobile data the phone is put away after each
+            repeat(120) {
+                a.visit("page$it")
+                room.settle(50_000)
+                if (isMetered) a.device.sync.setWindowShown(false)
+                room.settle(10_000)
+                a.device.sync.setWindowShown(true)
+            }
+            assertTrue("$tries tries in two hours", tries in if (isMetered) 2..3 else 6..7)
+
+            // A start has forgotten it, and tries once
+            if (isMetered) {
+                tries = 0
+                a.device.restart()
+                repeat(15) {
+                    a.visit("again$it")
+                    room.settle(MINUTE)
+                }
+                assertEquals(1, tries)
+            }
+
+            // What is taken out is tried at once, and every five minutes from then on
+            tries = 0
+            a.remove("page0")
+            room.settle(MINUTE + 5_000)
+            repeat(15) {
+                a.visit("more$it")
+                room.settle(MINUTE)
+            }
+            assertEquals(4, tries)
+            assertEquals(mapOf(KIND to "The sync server is full."), a.device.state.problems)
+
+            // There is room again: it goes by itself soon, or when the user asks
+            room.server.refuses = { null }
+            a.visit("last")
+            if (isMetered) a.device.sync.syncNow() else room.settle(5 * MINUTE)
+            room.settle(1_000)
+            assertTrue("last.example" in a.document())
+            assertTrue(a.device.state.problems.isEmpty())
+
+            // Gone from the server, which has no room for it then: it goes by itself after a while, with nothing new in it
+            room.server.refuses = isFull
+            room.server.docs.keys.removeAll { it.endsWith("/${a.device.id}-$KIND") }
+            room.settle(MINUTE)
+            assertEquals(mapOf(KIND to "The sync server is full."), a.device.state.problems)
+            room.server.refuses = { null }
+            room.settle((if (isMetered) 60 else 20) * MINUTE)
+            assertNotNull(a.device.sealed(KIND))
+            assertTrue(a.device.state.problems.isEmpty())
+            visitors.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
+    fun whatIsTakenOutWhileItsDocumentIsRefusedIsGoneFromTheOthersSoonAfter() = runTest {
+        for (isMetered in listOf(false, true)) {
+            val (room, visitors) = devices("Phone", "Laptop")
+            val (a, b) = visitors
+            room.join(a.device, b.device)
+            visitors.forEach { it.device.turn(KIND) }
+            a.device.isMetered = isMetered
+            a.visit("private")
+            a.device.sync.syncNow()
+            room.settle(2 * MINUTE)
+            assertEquals(listOf("private"), b.pages)
+
+            // Something in front of the server answers for a minute
+            room.server.refuses = { if (it == "${a.device.id}-$KIND") SyncException("There is no RemBrowse sync server at that address.") else null }
+            a.remove("private")
+            room.settle(MINUTE)
+            assertEquals(listOf("private"), b.pages)
+            room.server.refuses = { null }
+            room.settle(5 * MINUTE)
+            assertTrue(b.pages.isEmpty())
+            assertTrue(a.device.state.problems.isEmpty())
+            visitors.forEach { it.device.sync.setWindowShown(false) }
+        }
+    }
+
+    @Test
     fun aStartAloneSendsNothing() = runTest {
         val (room, visitors) = devices("Laptop")
         val a = visitors.single()

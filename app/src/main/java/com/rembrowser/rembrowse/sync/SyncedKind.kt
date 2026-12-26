@@ -36,6 +36,13 @@ interface SyncedKind {
     fun isUrgent(sent: Any?): Boolean = false
 
     /**
+     * Whether this device's document still has what is taken out by now, here or on another device.
+     * It then goes as if the connection weren't metered: the other device may leave, and one that
+     * joins would get it back from here. [sent] is the same as for [isUrgent].
+     */
+    fun keepsWhatIsGone(sent: Any?): Boolean = false
+
+    /**
      * Whether it takes the screen lock to turn this on, and to add a device while any has it on:
      * whoever adds one gets all that is synced.
      */
