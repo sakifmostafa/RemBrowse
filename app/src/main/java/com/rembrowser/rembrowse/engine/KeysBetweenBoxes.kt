@@ -408,8 +408,9 @@ internal class KeysBetweenBoxes(private val page: Page) {
         val before = accent
         accent = if (isAccent && before == 0) character else 0
         return when {
-            // Where there is no text box, the page gets the key as well: a game may use it
-            accent != 0 -> if (caret == Caret.STAYS && !page.hasTextBox) plain else emptyList()
+            // Where there is no text box, the page gets the key as well: a game may use it. Behind a Tab that waits
+            // it would come to the next box
+            accent != 0 -> if (waiting.isEmpty() && caret == Caret.STAYS && !page.hasTextBox) plain else emptyList()
             before == 0 -> plain
             // Backspace takes back the accent, and a key that types nothing does without it
             Character.isISOControl(character) -> if (key.keyCode == KeyEvent.KEYCODE_DEL) emptyList() else plain

@@ -902,6 +902,22 @@ class KeysBetweenBoxesTest {
         assertEquals("ét", box.text)
     }
 
+    /** Tab hasn't gone out yet, and everything behind it is for the next box: there the accent is no key of its own. */
+    @Test
+    fun anAccent_isPutOnItsLetter_behindAButtonThatKeepsThePage() {
+        for (every in listOf(60L, 150)) for (keeps in listOf(100L, 200, 400, 600)) {
+            val box = Place()
+            begin(Place(), Place(isBox = false), box)
+            type("\t", every = 500)
+            page.busyMs = keeps
+            type(" ", every)
+            page.busyMs = 1
+            type("\t´ec", every)
+            after(3_000)
+            assertEquals("A key every $every ms, and Space keeps the page for $keeps", "éc", box.text)
+        }
+    }
+
     /** A game may want the key for itself, like any other. */
     @Test
     fun aDeadKey_isHeardWhole_whereThereIsNoTextBox() {

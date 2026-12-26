@@ -29,6 +29,7 @@ import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewStructure
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoSession
@@ -164,6 +165,24 @@ class PaneGeckoView(
         val ofPage = super.getAccessibilityNodeProvider() ?: return null
         return clicksHeard?.takeIf { it.nodes === ofPage }
             ?: ClickHearingNodes(ofPage) { onAccessibilityClick() }.also { clicksHeard = it }
+    }
+
+    /**
+     * Whether the device's autofill app hears of the page's form. Android passes over a view that was
+     * made in code, unless it says that it matters: the app was asked for a login then, and not told
+     * what for.
+     */
+    override fun setAutofillEnabled(enabled: Boolean) {
+        super.setAutofillEnabled(enabled)
+        importantForAutofill = if (enabled) IMPORTANT_FOR_AUTOFILL_YES else IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    }
+
+    /**
+     * Only the page being used tells of its form. Of two side by side, an app could offer one site's
+     * login on the other. And some devices ask every view, whether it says that it matters or not.
+     */
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        if (autofillEnabled && hasFocus()) super.onProvideAutofillVirtualStructure(structure, flags)
     }
 
     // The keyboard app's connection to the page's focused text box, wrapped to see whether it
