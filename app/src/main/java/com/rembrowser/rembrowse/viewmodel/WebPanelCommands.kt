@@ -71,9 +71,12 @@ class WebPanelCommands internal constructor(
         saves = false
     }
 
+    /** Whether the page [id] is a panel's. A tab's never becomes one, nor the other way round. */
+    fun isPanel(id: String): Boolean = state.value.panels[id] != null
+
     /** Shows the panel [id] in the place of any other; its page loads the first time. False when there is no such panel. */
     fun show(id: String): Boolean {
-        if (state.value.panels[id] == null) return false
+        if (!isPanel(id)) return false
         change { it.showing(id) }
         return true
     }

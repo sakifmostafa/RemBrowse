@@ -329,7 +329,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             engine = engine,
             installed = extensionManager.installedExtensions,
             scope = viewModelScope,
-            isWebPanel = { browser.uiState.value.panels[it] != null },
+            isWebPanel = { browser.webPanels.isPanel(it) },
             closeTab = { browser.leavingTypingAlone { browser.closeTab(it) } },
             selectTab = { browser.leavingTypingAlone { browser.selectTab(it) } }
         )
@@ -794,7 +794,7 @@ class MainActivity : ComponentActivity() {
                                 // A page shown another way needs another view: the choice is made
                                 // once, when the view is created. A web panel lies over other pages at
                                 // times, which only a texture does well
-                                val isPanel = holder.browser.uiState.value.panels[tab.id] != null
+                                val isPanel = remember(tab.id) { holder.browser.webPanels.isPanel(tab.id) }
                                 val rendering = settings.pageRendering.takeUnless { isPanel && it == PageRendering.DIRECT }
                                     ?: PageRendering.STANDARD
                                 val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
