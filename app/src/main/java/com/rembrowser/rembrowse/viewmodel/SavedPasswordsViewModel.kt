@@ -33,9 +33,9 @@ interface ScreenLock {
 
     /**
      * Tells [onResult] whether it was the right finger, face or PIN: false, too, when the user went
-     * back. Nothing may wait for it: Android doesn't always answer.
+     * back. Nothing may wait for it: Android doesn't always answer. [detail] stands below the [title].
      */
-    fun ask(title: String, onResult: (Boolean) -> Unit)
+    fun ask(title: String, detail: String? = null, onResult: (Boolean) -> Unit)
 }
 
 /** A password on show. */

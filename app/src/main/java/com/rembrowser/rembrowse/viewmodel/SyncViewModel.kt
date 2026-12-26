@@ -1,8 +1,10 @@
 package com.rembrowser.rembrowse.viewmodel
 
+import android.os.SystemClock
 import android.util.Log
 import com.rembrowser.rembrowse.data.SecretStore
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.sync.BookmarkRecords
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.DeviceDocument
@@ -73,8 +75,10 @@ data class SyncUiState(
     val isBusy: Boolean = false,
     /** What went wrong with that, or with syncing. */
     val error: String? = null,
-    /** The code to type on a new device, while it can be used. */
+    /** The code to type on a new device, while it can be used and seen. */
     val pairingCode: String? = null,
+    /** There is a code that can be used, but it takes the screen lock to see it. */
+    val isCodeHidden: Boolean = false,
     /** The user wanted something that needs a screen lock, and this device has none. */
     val needsScreenLock: Boolean = false,
     val question: SyncQuestion? = null
@@ -132,7 +136,8 @@ class SyncViewModel(
     /** What else can be kept the same, each when the user turns it on. */
     private val kinds: List<SyncedKind> = emptyList(),
     /** What a [SyncedKind.isSecret] asks for. */
-    private val lock: ScreenLock? = null
+    private val lock: ScreenLock? = null,
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime
 ) {
     private val _uiState = MutableStateFlow(SyncUiState(deviceName = defaultDeviceName))
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -177,8 +182,21 @@ class SyncViewModel(
 
     /** Of what syncs, so that nothing under way changes what the newer window has loaded. */
     private val untilOver = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+
+    /** A code the server has for a new device. With [isLocked] it took the screen lock to see it. */
+    private class Offer(val code: String, val isLocked: Boolean, val madeAt: Long, val withdraw: suspend () -> Unit)
+
+    private var offer: Offer? = null
     private var pairingJob: Job? = null
-    private var withdrawPairing: (suspend () -> Unit)? = null
+
+    /**
+     * When the screen lock was opened to see a code. Null again as soon as the window or the page
+     * with the code is gone, as somebody else may be the one who comes back to it.
+     */
+    private var unlockedAt: Long? = null
+
+    /** In the window is only a video, and the user is in another app. */
+    private var isWindowSmall = false
 
     private val loading: Job = scope.launch {
         val config = withContext(worker) { store.loadConfig() }
@@ -224,14 +242,19 @@ class SyncViewModel(
             browser.uiState.map { it.tabs.asSyncedPages() }.distinctUntilChanged().collect { changed.trySend(Unit) }
         }
         for (kind in kinds) scope.launch { kind.changes.collect { changed.trySend(Unit) } }
+        scope.launch {
+            browser.uiState.map { it.showsSyncSettings() }.distinctUntilChanged().collect { if (!it) hideCode() }
+        }
     }
 
     fun setWindowShown(shown: Boolean) {
         if (isShown == shown) return
         isShown = shown
         if (shown) {
+            backToCode()
             runWhileShown()
         } else {
+            hideCode()
             running?.cancel()
             running = null
             // The last changes, while Android still lets the app run
@@ -701,12 +724,23 @@ class SyncViewModel(
         if (!on || name !in secretKinds) return turn(name, on)
         // Without one, whoever holds the device could do it
         if (lock?.isSet != true) return _uiState.update { it.copy(needsScreenLock = true) }
-        lock.ask("Sync your passwords") { isOpen ->
-            if (isOpen) {
-                // It may have been shown while there was no screen lock, and whoever has it would get them now
-                closePairing()
-                turn(name, true)
-            }
+        unlocked("Sync your passwords") {
+            // It may have been shown while there was no screen lock, and whoever has it would get them now
+            closePairing()
+            turn(name, true)
+        }
+    }
+
+    /**
+     * Does [action] once the screen lock is open. Android's question names the server: whoever holds
+     * the device can turn sync off and join it to devices of their own without the lock, and the
+     * user should see where their passwords would go.
+     */
+    private fun unlocked(title: String, action: () -> Unit) {
+        val asked = session ?: return
+        lock?.ask(title, detail = "Sync server: ${asked.config.address.substringAfter("://")}") { isOpen ->
+            // Not for another room than the one that was named
+            if (isOpen && session?.room === asked.room) action()
         }
     }
 
@@ -767,26 +801,39 @@ class SyncViewModel(
      * that sync them, add their own, and get the passwords as soon as one of those is back.
      */
     fun showPairingCode() {
-        if (lock?.isSet == true) return lock.ask("Add a device") { isOpen -> if (isOpen) doing { offerPairing() } }
+        if (lock?.isSet == true) return unlockedForCode { doing { offerPairing(isLocked = true) } }
         doing {
             val current = session ?: return@doing
             // Any device's will do, and one may have turned them on just now
             val docs = current.server.changes(current.room.name, since, serverDocs.size, 0).ids
             val isSecret = secretKinds.any { it in current.config.rounds } || docs.any { SyncDocs.kindOf(it) in secretKinds }
-            if (isSecret) _uiState.update { it.copy(needsScreenLock = true) } else offerPairing()
+            if (isSecret) _uiState.update { it.copy(needsScreenLock = true) } else offerPairing(isLocked = false)
         }
     }
 
+    /** Shows the code that is hidden ([SyncUiState.isCodeHidden]). */
+    fun showHiddenCode() {
+        // Taken off since the code was made
+        if (lock?.isSet != true) return _uiState.update { it.copy(needsScreenLock = true) }
+        unlockedForCode(::showOffer)
+    }
+
+    private fun unlockedForCode(show: () -> Unit) = unlocked("Add a device") {
+        // Another page may be in its place by now, one from another app say
+        unlockedAt = elapsedMillis().takeIf { !isWindowSmall && browser.uiState.value.showsSyncSettings() }
+        show()
+    }
+
     /** Has the server keep a code for a new device, and shows it for as long. */
-    private suspend fun offerPairing() {
+    private suspend fun offerPairing(isLocked: Boolean) {
         val current = session ?: return
         closePairing()
         val code = PairingCode.make()
         val pairing = withContext(worker) { PairingCode.of(code)!! }
         current.server.offerPairing(pairing.slot, pairing.seal(current.keys.encode()))
         if (session !== current) return
-        _uiState.update { it.copy(pairingCode = code) }
-        withdrawPairing = { current.server.withdrawPairing(pairing.slot) }
+        offer = Offer(code, isLocked, elapsedMillis()) { current.server.withdrawPairing(pairing.slot) }
+        showOffer()
         pairingJob = scope.launch {
             delay(PAIRING_MS)
             closePairing()
@@ -795,19 +842,56 @@ class SyncViewModel(
 
     /** The code is no longer needed. */
     fun closePairing() {
-        val withdraw = withdrawPairing ?: return
-        withdrawPairing = null
-        _uiState.update { it.copy(pairingCode = null) }
+        val old = offer ?: return
+        offer = null
+        showOffer()
         // Should it not reach the server, that forgets the code by itself after ten minutes
         scope.launch {
             try {
-                withdraw()
+                old.withdraw()
             } catch (_: SyncException) {
             }
         }
         pairingJob?.cancel()
         pairingJob = null
     }
+
+    /** Shows whether there is a code, and the code itself to whoever may see it. */
+    private fun showOffer() {
+        val offer = offer
+        val isSeen = offer != null && (!offer.isLocked || isShown && unlockedAt != null)
+        _uiState.update {
+            it.copy(pairingCode = offer?.code?.takeIf { isSeen }, isCodeHidden = offer != null && !isSeen && !isWindowSmall)
+        }
+    }
+
+    /**
+     * Whoever comes back has to open the screen lock again to see the code. It can be used as before:
+     * a screen may go dark while the user types it on the other device.
+     */
+    private fun hideCode() {
+        unlockedAt = null
+        showOffer()
+    }
+
+    /** The window is back on the screen. */
+    private fun backToCode() {
+        val now = elapsedMillis()
+        // Where Android's lock covered the window, it was opened a moment ago; otherwise the user has been somewhere else since
+        if (unlockedAt?.let { now - it > BACK_FROM_LOCK_MS } == true) unlockedAt = null
+        // [pairingJob] doesn't get on while the device sleeps
+        if (offer?.let { now - it.madeAt >= PAIRING_MS } == true) closePairing() else showOffer()
+    }
+
+    /** The window shrinks to a video, or is back from that. */
+    fun setWindowSmall(small: Boolean) {
+        isWindowSmall = small
+        if (small) hideCode() else showOffer()
+    }
+
+    /** Whether a pane has Settings → Sync, where the code is. */
+    private fun BrowserUiState.showsSyncSettings(): Boolean =
+        paneTabIds.any { id -> tabs.any { it.id == id && it.isSettingsPage && SettingsSection.fromUrl(it.url) == SettingsSection.SYNC } }
 
     private companion object {
         /** The kinds of documents read in here; the others are the [SyncedKind]s'. */
@@ -823,6 +907,7 @@ class SyncViewModel(
         /** How long a question to the user waits for the server. */
         const val ASK_MS = 5_000L
         const val PAIRING_MS = 10 * 60_000L
+        const val BACK_FROM_LOCK_MS = 3_000L
         const val MAX_SENT = 50
         const val MAX_OPENED = 500
         const val MAX_OPENED_AT_ONCE = 10

@@ -335,10 +335,12 @@ class LowWindowsUiTest {
     private val syncedKinds = setOf(SyncDocs.READING_LIST, SyncDocs.HISTORY, SyncDocs.PASSWORDS)
 
     /** Settings → Sync with all of it synced, which makes the longest texts. */
-    private fun sync(pairingCode: String? = null, question: SyncQuestion? = null, needsScreenLock: Boolean = false) = settings {
+    private fun sync(
+        pairingCode: String? = null, isCodeHidden: Boolean = false, question: SyncQuestion? = null, needsScreenLock: Boolean = false
+    ) = settings {
         val state = SyncUiState(
             address = "https://sync.example.com", deviceName = "Phone", kinds = syncedKinds,
-            pairingCode = pairingCode, question = question, needsScreenLock = needsScreenLock
+            pairingCode = pairingCode, isCodeHidden = isCodeHidden, question = question, needsScreenLock = needsScreenLock
         )
         SyncSettingsSection(state, SyncActions())
     }
@@ -538,6 +540,7 @@ class LowWindowsUiTest {
         Shown("remove a device", "Remove", "Cancel", content = sync(question = SyncQuestion.Remove(laptop, syncedKinds + SyncDocs.BOOKMARKS))),
         Shown("no screen lock to sync passwords", "OK", content = sync(needsScreenLock = true)),
         Shown("add a device", "Done", content = sync(pairingCode = "KX4M-7PQ2-9RTW-3HVN")),
+        Shown("add a device, code hidden", "Done", "Show code", content = sync(isCodeHidden = true)),
         Shown("send to device", "Close") { SendToDeviceDialog(listOf(laptop, laptop.copy(id = "b", name = "Phone")), {}, {}) },
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
         Shown("search engine", "Close") { SearchEngineDialog(CustomSearchEngine("", "", ""), { _, _ -> }, {}) },

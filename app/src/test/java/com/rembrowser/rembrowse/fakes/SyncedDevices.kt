@@ -2,7 +2,11 @@ package com.rembrowser.rembrowse.fakes
 
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.model.BookmarkItem
+import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.PaneNode
+import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.SplitOrientation
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
 import com.rembrowser.rembrowse.sync.InMemorySyncStore
 import com.rembrowser.rembrowse.sync.SyncedKind
@@ -19,9 +23,19 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 
-/** As much of a browser as sync needs: bookmarks. */
+/** As much of a browser as sync needs: bookmarks, and Settings → Sync on screen. */
 class FakeSyncedBrowser : SyncedBrowser {
-    override val uiState = MutableStateFlow(BrowserUiState())
+    override val uiState = MutableStateFlow(BrowserUiState().showing(SettingsSection.SYNC.url))
+
+    /** Has a pane for each of these addresses. */
+    fun show(vararg urls: String) = uiState.update { it.showing(*urls) }
+
+    private fun BrowserUiState.showing(vararg urls: String): BrowserUiState {
+        val shown = urls.mapIndexed { pane, url -> BrowserTab(id = "pane-$pane", url = url, title = "T") }
+        val panes = shown.map<BrowserTab, PaneNode> { PaneNode.Leaf(it.id) }
+        return copy(tabs = shown, layout = panes.reduce { left, right -> PaneNode.Split(SplitOrientation.ROW, 0.5f, left, right) })
+    }
+
     override fun applySyncedBookmarks(content: BookmarkShelfContent) =
         uiState.update { it.copy(bookmarks = content.bookmarks, bookmarkFolders = content.folders) }
     override fun openSentPage(url: String) = "tab-$url"
@@ -49,7 +63,11 @@ class SyncedDevices(private val test: TestScope) {
         val store = InMemorySyncStore()
         val secrets = InMemorySecretStore()
         val worker: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler)
-        fun now() = START + test.testScheduler.currentTime + clockAhead
+
+        /** For how long the device was asleep, which no delay notices. */
+        var slept = 0L
+        private fun elapsed() = test.testScheduler.currentTime + slept
+        fun now() = START + elapsed() + clockAhead
 
         var sync = start()
             private set
@@ -58,7 +76,7 @@ class SyncedDevices(private val test: TestScope) {
 
         private fun start() = SyncViewModel(
             browser, store, secrets, { _, key -> server.at(key) }, test.backgroundScope, isPhone = false, defaultDeviceName = name,
-            clock = ::now, worker = worker, kinds = kinds(), lock = lock
+            clock = ::now, worker = worker, kinds = kinds(), lock = lock, elapsedMillis = ::elapsed
         )
 
         /** Another window, or another start of RemBrowse. */

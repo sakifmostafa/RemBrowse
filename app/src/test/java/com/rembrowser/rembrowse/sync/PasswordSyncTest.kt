@@ -201,9 +201,10 @@ class PasswordSyncTest {
         a.device.sync.turnOff()
         room.settle()
         a.delete("dave")
+        // It takes the phone to show the code
+        b.device.sync.setWindowShown(true)
         room.join(a.device)
         a.turnOn()
-        b.device.sync.setWindowShown(true)
         room.settle(MINUTE)
         keepers.forEach { assertEquals(setOf("shop carol one", "shop dave one"), it.all()) }
     }
@@ -876,9 +877,10 @@ class PasswordSyncTest {
         a.delete("bob")
         a.device.sync.turnOff()
         room.settle()
+        // It takes the phone to show the code
+        b.device.sync.setWindowShown(true)
         room.join(a.device)
         a.turnOn()
-        b.device.sync.setWindowShown(true)
         room.settle(MINUTE)
         keepers.forEach { assertEquals(setOf("shop bob one", "shop carol one"), it.all()) }
     }
@@ -1019,6 +1021,7 @@ class PasswordSyncTest {
         a.device.sync.setSynced(KIND, true)
         room.settle()
         assertEquals(listOf("Sync your passwords"), a.lock.asked)
+        assertEquals("Sync server: sync.example.com", a.lock.detail)
         assertFalse(KIND in a.device.state.kinds)
         a.lock.answer(false)
         room.settle()

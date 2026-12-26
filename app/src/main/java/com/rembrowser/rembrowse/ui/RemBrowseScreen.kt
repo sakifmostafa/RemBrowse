@@ -660,6 +660,7 @@ fun RemBrowseScreen(
                 onSetShareTabs = sync::setShareTabs,
                 onSetSynced = sync::setSynced,
                 onShowPairingCode = sync::showPairingCode,
+                onShowHiddenCode = sync::showHiddenCode,
                 onClosePairing = sync::closePairing,
                 onDismissScreenLockNote = sync::dismissScreenLockNote,
                 onRemoveDevice = sync::askToRemove,

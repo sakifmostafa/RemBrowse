@@ -71,6 +71,7 @@ class SyncActions(
     val onSetShareTabs: (Boolean) -> Unit = {},
     val onSetSynced: (kind: String, on: Boolean) -> Unit = { _, _ -> },
     val onShowPairingCode: () -> Unit = {},
+    val onShowHiddenCode: () -> Unit = {},
     val onClosePairing: () -> Unit = {},
     val onDismissScreenLockNote: () -> Unit = {},
     val onRemoveDevice: (deviceId: String) -> Unit = {},
@@ -305,8 +306,11 @@ private fun SyncOn(state: SyncUiState, actions: SyncActions) {
         state.devices.forEach { device -> DeviceCard(device, actions) }
     }
 
-    state.pairingCode?.let {
-        PairingDialog(it, state.address.orEmpty(), withPasswords = SyncDocs.PASSWORDS in state.kinds, onClose = actions.onClosePairing)
+    if (state.pairingCode != null || state.isCodeHidden) {
+        PairingDialog(
+            state.pairingCode, state.address.orEmpty(), withPasswords = SyncDocs.PASSWORDS in state.kinds,
+            onShow = actions.onShowHiddenCode, onClose = actions.onClosePairing
+        )
     }
     if (state.needsScreenLock) {
         ScreenLockNote("syncs your passwords, or adds a device that gets them", onDismiss = actions.onDismissScreenLockNote)
@@ -397,15 +401,22 @@ private fun DeviceCard(device: SyncedDevice, actions: SyncActions) {
     }
 }
 
+/** Without a [code] there is one that the user has to unlock the device for ([SyncUiState.isCodeHidden]). */
 @Composable
-private fun PairingDialog(code: String, address: String, withPasswords: Boolean, onClose: () -> Unit) {
+private fun PairingDialog(code: String?, address: String, withPasswords: Boolean, onShow: () -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         // Kept out of screenshots and the list of recent apps: the code is all it takes
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Add a device") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (code == null) {
+                Text(
+                    "A code for a new device is waiting, hidden because this page was out of sight. It works once, for ten minutes " +
+                        "from when it was made. Choose Done if you don't need it any more.",
+                    modifier = Modifier.testTag("sync_code_hidden")
+                )
+            } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("On the other device, open Settings → Sync → Add this device, and type this address and code. The code works once, for ten minutes.")
                 Text("Server address: ${address.removePrefix("https://")}")
                 Text(
@@ -423,7 +434,11 @@ private fun PairingDialog(code: String, address: String, withPasswords: Boolean,
                 )
             }
         },
-        confirmButton = { PrimaryDialogButton("Done", onClick = onClose) }
+        confirmButton = {
+            if (code == null) PrimaryDialogButton("Show code", modifier = Modifier.testTag("sync_show_code"), onClick = onShow)
+            else PrimaryDialogButton("Done", onClick = onClose)
+        },
+        dismissButton = if (code == null) { { TextButton(onClick = onClose) { Text("Done") } } } else null
     )
 }
 

@@ -2,18 +2,23 @@ package com.rembrowser.rembrowse.ui
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,6 +42,7 @@ import com.rembrowser.rembrowse.fakes.FakeReadingListStore
 import com.rembrowser.rembrowse.fakes.FakeSyncServer
 import com.rembrowser.rembrowse.fakes.InMemoryPasswordSettingsStore
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.LoginWithPassword
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.model.SettingsSection
@@ -77,6 +83,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -102,6 +109,7 @@ class SyncUiTest {
     private val passwords by lazy { PasswordStore(folder.root, FakePasswordKey()) }
     private val lock = FakeScreenLock()
     private val chrome = BrowserChromeState()
+    private lateinit var screen: @Composable () -> Unit
 
     @After
     fun tearDown() = uiScope.cancel()
@@ -136,7 +144,7 @@ class SyncUiTest {
             passwords, lock, FakePasswordClipboard(), PasswordFiles(composeRule.activity.contentResolver), uiScope, Dispatchers.Unconfined
         )
         composeRule.runOnUiThread { sync.setWindowShown(true) }
-        composeRule.setContent {
+        screen = {
             CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
                 RemBrowseTheme(darkTheme = dark) {
                     RemBrowseScreen(
@@ -161,6 +169,7 @@ class SyncUiTest {
                 }
             }
         }
+        composeRule.setContent(screen)
         settle()
     }
 
@@ -393,6 +402,108 @@ class SyncUiTest {
         composeRule.onNodeWithText("Done").performClick()
         settle(1)
         composeRule.onNodeWithTag("sync_pairing_code").assertDoesNotExist()
+        assertTrue(server.pairs.isEmpty())
+    }
+
+    /** Chooses Add a device, and opens the screen lock for it. */
+    private fun addDevice() {
+        composeRule.onNodeWithTag("sync_add_device").performScrollTo().performClick()
+        settle(1)
+        composeRule.runOnUiThread { lock.answer() }
+        settle(1)
+    }
+
+    private fun codesOnShow() = composeRule.onAllNodesWithTag("sync_pairing_code").fetchSemanticsNodes().size
+
+    @Test
+    fun aCodeLeftOnShow_isHiddenUntilTheScreenLockIsOpenedAgain() {
+        launch(on = true)
+        openSettings()
+        addDevice()
+        assertEquals(1, codesOnShow())
+        // A link tapped in another app, as MainActivity opens it
+        composeRule.runOnUiThread {
+            browser.openNewTab(url = "https://news.example/")
+            chrome.makeWayForPage()
+        }
+        settle()
+        assertEquals(0, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertDoesNotExist()
+
+        openSettings()
+        assertEquals(0, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertExists()
+        assertEquals(1, server.pairs.size)
+        picture("code-hidden")
+        composeRule.onNodeWithTag("sync_show_code").performClick()
+        composeRule.runOnUiThread { lock.answer(false) }
+        settle(1)
+        assertEquals(0, codesOnShow())
+        composeRule.onNodeWithTag("sync_show_code").performClick()
+        composeRule.runOnUiThread { lock.answer() }
+        settle(1)
+        assertEquals(1, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertDoesNotExist()
+
+        composeRule.runOnUiThread { sync.setWindowShown(false) }
+        settle()
+        composeRule.runOnUiThread { sync.setWindowShown(true) }
+        settle()
+        assertEquals(0, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertExists()
+        composeRule.onNodeWithText("Done").performClick()
+        settle(1)
+        composeRule.onNodeWithTag("sync_code_hidden").assertDoesNotExist()
+        assertTrue(server.pairs.isEmpty())
+    }
+
+    @Test
+    fun turningTheDevice_keepsTheCodeOnShow() {
+        launch(on = true)
+        openSettings()
+        addDevice()
+        // Even if the window is made anew for it, as it is for a change of language
+        RuntimeEnvironment.setQualifiers("w720dp-h360dp-land-xhdpi")
+        composeRule.activityRule.scenario.recreate()
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent(content = screen)
+            sync.setWindowShown(true)
+        }
+        settle()
+        assertEquals(1, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertDoesNotExist()
+    }
+
+    @Test
+    fun inTwoPanes_aHiddenCodeIsShownAndDoneWithInBoth() {
+        launch(on = true)
+        openSettings()
+        composeRule.runOnUiThread {
+            browser.setLayoutMode(LayoutMode.SPLIT_2X1)
+            browser.openNewTab(url = SettingsSection.SYNC.url, assignToPane = 1)
+        }
+        settle()
+        composeRule.onAllNodesWithTag("sync_add_device").assertCountEquals(2).onLast().performScrollTo().performClick()
+        composeRule.runOnUiThread { lock.answer() }
+        settle(1)
+        assertEquals(2, codesOnShow())
+        // One of them is enough to see it
+        composeRule.runOnUiThread { browser.navigatePane(1, SettingsSection.PASSWORDS.url) }
+        settle(1)
+        assertEquals(1, codesOnShow())
+        composeRule.runOnUiThread { sync.setWindowShown(false) }
+        composeRule.runOnUiThread { sync.setWindowShown(true) }
+        composeRule.runOnUiThread { browser.navigatePane(1, SettingsSection.SYNC.url) }
+        settle(1)
+        assertEquals(0, codesOnShow())
+        composeRule.onAllNodesWithTag("sync_show_code").assertCountEquals(2).onLast().performClick()
+        composeRule.runOnUiThread { lock.answer() }
+        settle(1)
+        assertEquals(2, codesOnShow())
+        composeRule.onAllNodesWithText("Done").onLast().performClick()
+        settle(1)
+        assertEquals(0, codesOnShow())
+        composeRule.onNodeWithTag("sync_code_hidden").assertDoesNotExist()
         assertTrue(server.pairs.isEmpty())
     }
 
