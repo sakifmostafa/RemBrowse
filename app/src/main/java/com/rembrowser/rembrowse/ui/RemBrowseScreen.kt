@@ -132,6 +132,7 @@ import com.rembrowser.rembrowse.ui.components.tellsOfPresses
 import com.rembrowser.rembrowse.ui.components.rememberBookmarkFiles
 import com.rembrowser.rembrowse.ui.components.rememberPasswordFilePicker
 import com.rembrowser.rembrowse.ui.components.BrowserTopBar
+import com.rembrowser.rembrowse.ui.components.changeShortcutsCommand
 import com.rembrowser.rembrowse.ui.components.CommandPalette
 import com.rembrowser.rembrowse.ui.components.GoToAddressDialog
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
@@ -214,6 +215,7 @@ import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.LinkCleaner
+import com.rembrowser.rembrowse.util.TakenKeys
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
@@ -309,6 +311,12 @@ class BrowserChromeState {
      * in the browser's window, where it must not reach the page.
      */
     var swallowNextEnterUp = false
+
+    /**
+     * The presses that BrowserKeys took in the browser's window, and one that closed a popup as it
+     * went down: the rest of them must not reach the page either.
+     */
+    internal val takenKeys = TakenKeys()
 
     /** Opens the Go to address popup, or closes it if it is open. */
     fun toggleGoToAddress() {
@@ -648,6 +656,10 @@ fun RemBrowseScreen(
             is TerminalTarget.SavedHost -> terminalState?.hosts?.firstOrNull { it.id == target.hostId }?.let { "ssh ${it.address}" } ?: "Terminal"
         }
     }
+    // One that asks for a server, a password or an answer leaves the keyboard to its fields and buttons
+    val terminalInFront = browserState.activeTab?.takeIf { it.isTerminal }?.let { tab ->
+        key(tab.id) { terminalViewModel?.session(tab.id)?.status?.collectAsStateWithLifecycle()?.value?.hearsKeys }
+    } == true
     val syncState = syncViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     val syncNotice = syncViewModel?.notice?.collectAsStateWithLifecycle()?.value
     val syncActions = remember(syncViewModel) {
@@ -1058,6 +1070,7 @@ fun RemBrowseScreen(
         if (pageIsLeftOut && chrome.contentFocus.isNowhere) chrome.contentFocus.fallBack()
     }
 
+    CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1599,6 +1612,7 @@ fun RemBrowseScreen(
             }
         }
     }
+    }
 
     // Over everything else in the window, the chrome included
     val screenCapture = chrome.screenCapture
@@ -1814,6 +1828,7 @@ fun RemBrowseScreen(
             } else {
                 null
             },
+            changeShortcutsCommand { openSettings(SettingsSection.SHORTCUTS) }.takeIf { hasKeyboard },
             PaletteCommand(
                 "settings", "Open settings", Icons.Outlined.Settings, BrowserShortcut.OPEN_SETTINGS,
                 keywords = listOf("preferences", "options")
@@ -1829,7 +1844,7 @@ fun RemBrowseScreen(
         }
     }
 
-    if (chrome.showCommandPalette) {
+    if (chrome.showCommandPalette) CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
         CommandPalette(
             commands = paletteCommands(),
             tabs = browserState.tabs,
@@ -1850,7 +1865,7 @@ fun RemBrowseScreen(
         )
     }
 
-    if (chrome.showGoToAddress) {
+    if (chrome.showGoToAddress) CompositionLocalProvider(LocalTerminalInFront provides terminalInFront) {
         val tab = browserState.activeTab
         // The window's own width (a freeform window included), without the system bars up to
         // Android 14 (see screenSizeDp)
@@ -1878,7 +1893,7 @@ fun RemBrowseScreen(
                 browserViewModel.selectTab(tabId)
                 closeTabSwitcher()
             },
-            onEnterTaken = { chrome.swallowNextEnterUp = true },
+            onKeyTaken = chrome.takenKeys::take,
             onDismiss = chrome::closeGoToAddress
         )
     }

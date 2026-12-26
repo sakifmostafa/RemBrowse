@@ -97,7 +97,16 @@ fun whyNotChosen(
     keys == shortcut.command.keys -> null
     keys.ctrl && !keys.alt && keys.keyCode in EDITING_KEYS -> "${keys.text} is for editing text, so it stays as it is."
     keys.ctrl || keys.alt || keys.keyCode in FUNCTION_KEYS -> null
-    keys.shift -> "Shift isn't enough by itself. Hold Ctrl or Alt as well."
-    keys.keyCode in KEYS_FOR_THEMSELVES -> "${keys.text} alone is needed everywhere. Hold Ctrl or Alt with it."
-    else -> "Hold Ctrl or Alt with it, or use F1 to F12."
+    keys.shift -> "Shift isn't enough by itself. Hold ${whatHelps(keys, shortcut)} as well."
+    keys.keyCode in KEYS_FOR_THEMSELVES -> "${keys.text} alone is needed everywhere. Hold ${whatHelps(keys, shortcut)} with it."
+    else -> "Hold ${whatHelps(keys, shortcut)} with it, or use F1 to F12."
 }
+
+/**
+ * Which of Ctrl and Alt makes [keys], pressed without either, keys that can be chosen: "Ctrl or Alt",
+ * but only Alt for V, since Ctrl+V pastes. One of them always does.
+ */
+private fun whatHelps(keys: ShortcutKeys, shortcut: BrowserShortcut): String =
+    listOf(keys.copy(ctrl = true), keys.copy(alt = true))
+        .filter { whyNotChosen(it, shortcut) == null }
+        .joinToString(" or ") { if (it.ctrl) "Ctrl" else "Alt" }

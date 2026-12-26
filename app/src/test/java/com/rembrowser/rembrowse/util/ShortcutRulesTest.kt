@@ -42,10 +42,10 @@ class ShortcutRulesTest {
         for (text in listOf("M", "7", "Up", "Space", "Delete", "Home", ",")) {
             assertEquals(text, "Hold Ctrl or Alt with it, or use F1 to F12.", why(text))
         }
-        for (text in listOf("Esc", "Enter", "Tab", "Backspace", "Numpad Enter")) {
+        for (text in listOf("Esc", "Enter", "Backspace", "Numpad Enter")) {
             assertEquals("$text alone is needed everywhere. Hold Ctrl or Alt with it.", why(text))
         }
-        for (text in listOf("Shift+M", "Shift+7", "Shift+Tab", "Shift+Enter")) {
+        for (text in listOf("Shift+M", "Shift+7", "Shift+Enter")) {
             assertEquals(text, "Shift isn't enough by itself. Hold Ctrl or Alt as well.", why(text))
         }
         for (letter in "CVXAZY") for (held in listOf("Ctrl", "Ctrl+Shift")) {
@@ -63,6 +63,24 @@ class ShortcutRulesTest {
         for (unnamed in listOf(KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_FORWARD, KeyEvent.KEYCODE_BUTTON_A)) {
             assertEquals("RemBrowse can't use that key.", whyNotChosen(ShortcutKeys(unnamed, ctrl = true), BrowserShortcut.PRINT))
         }
+    }
+
+    /** Alt+Tab is Android's and Ctrl+V pastes, so what a reason says to hold must make keys that can be chosen. */
+    @Test
+    fun whatAReasonSaysToHold_helps() {
+        for (shortcut in BrowserShortcut.entries) for (code in 0..400) for (shift in listOf(false, true)) {
+            val keys = ShortcutKeys(code, shift = shift)
+            val reason = whyNotChosen(keys, shortcut) ?: continue
+            val seen = "${keys.text} for $shortcut: $reason"
+            assertEquals(seen, whyNotChosen(keys.copy(ctrl = true), shortcut) == null, "Ctrl" in reason)
+            assertEquals(seen, whyNotChosen(keys.copy(alt = true), shortcut) == null, "Alt" in reason)
+        }
+        assertEquals("Tab alone is needed everywhere. Hold Ctrl with it.", why("Tab"))
+        assertEquals("Shift isn't enough by itself. Hold Ctrl as well.", why("Shift+Tab"))
+        assertEquals("Hold Alt with it, or use F1 to F12.", why("V"))
+        assertEquals("Shift isn't enough by itself. Hold Alt as well.", why("Shift+C"))
+        // Its standard keys, which only this command can have
+        assertEquals("Shift isn't enough by itself. Hold Ctrl or Alt as well.", why("Shift+C", BrowserShortcut.PICK_ELEMENT))
     }
 
     /** Ctrl+Shift+C picks an element, as in every browser. It is that command's, and nobody else can have it. */

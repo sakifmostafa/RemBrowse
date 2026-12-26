@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -258,6 +260,17 @@ class LowWindowsUiTest {
     /** As with a key, which needs no button in sight. */
     private fun pressAgain(button: SemanticsMatcher) {
         composeRule.onNode(button and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    /** Presses Ctrl with a key in the window in front, on the way to the keyboard app. */
+    private fun pressKeys(text: String) {
+        composeRule.runOnUiThread {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                WindowInspector.getGlobalWindowViews().last()
+                    .dispatchKeyEventPreIme(KeyEvent(0, 0, action, keys(text).keyCode, 0, KeyEvent.META_CTRL_ON))
+            }
+        }
+        front.settle()
     }
 
     /** For design review: with room for all of it, at the sizes at either end and at 100%, there also on a phone. */
@@ -528,9 +541,19 @@ class LowWindowsUiTest {
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
         Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
         Shown("keys that another command has", "Move them here", "Cancel", press = hasTestTag("shortcut_standard"),
-            news = "History has these keys. If you move them here, it has none. In a terminal the shell gets these keys.",
+            news = "History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+P.",
             again = { pressAgain(hasTestTag("shortcut_standard")) }) {
             ChooseKeysDialog(BrowserShortcut.PRINT, remember { Shortcuts().apply { choose(BrowserShortcut.OPEN_HISTORY, keys("Ctrl+P")) } }, {})
+        },
+        Shown("keys for one with others", "Move them here", "Cancel", then = { pressKeys("Ctrl+H") },
+            news = "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
+                "In a terminal the shell gets Ctrl+H.",
+            again = { pressKeys("Ctrl+H") }) {
+            ChooseKeysDialog(BrowserShortcut.RELOAD, remember { Shortcuts() }, {})
+        },
+        // There is no more to say about any keys than about these. With large text it takes scrolling to read to the end
+        Shown("keys that change a lot", "Move them here", "Cancel", then = { pressKeys("Ctrl+\\") }) {
+            ChooseKeysDialog(BrowserShortcut.FOCUS_ADDRESS_BAR, remember { Shortcuts() }, {})
         },
         Shown("keys without a keyboard", "OK") { ConnectKeyboardDialog(BrowserShortcut.PICK_ELEMENT, {}) },
         Shown("standard keys", "Bring back", "Cancel") { StandardKeysDialog({}, {}) },

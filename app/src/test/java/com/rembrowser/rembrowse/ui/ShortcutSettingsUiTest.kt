@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,6 +43,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Settings → Shortcuts in the whole browser, its keys going the way Android sends them: past the
@@ -92,11 +94,13 @@ class ShortcutSettingsUiTest {
     private val BrowserShortcut.label get() = SHORTCUT_GROUPS.flatMap { it.commands }.single { it.shortcut == this }.label
 
     /** Sends a key to the window in front. Returns whether it was taken before the keyboard app. */
-    private fun send(action: Int, keyCode: Int, meta: Int = 0, repeat: Int = 0): Boolean {
+    private fun send(action: Int, keyCode: Int, meta: Int = 0, repeat: Int = 0, flags: Int = 0): Boolean {
         var early = false
         composeRule.runOnUiThread {
             val now = SystemClock.uptimeMillis()
-            val event = KeyEvent(now, now, action, keyCode, repeat, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            val event = KeyEvent(
+                now, now, action, keyCode, repeat, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags, InputDevice.SOURCE_KEYBOARD
+            )
             val inFront = WindowInspector.getGlobalWindowViews().last()
             val isBrowser = inFront === app.window.activity.window.decorView
             early = isBrowser && browserKeys.beforeIme(event, inFront.findFocus()) || inFront.dispatchKeyEventPreIme(event)
@@ -129,6 +133,17 @@ class ShortcutSettingsUiTest {
         }
     }
 
+    /** Tells the dialog that another window came in front of it, or has gone again: Android does, Robolectric doesn't. */
+    private fun setInFront(isInFront: Boolean) {
+        composeRule.runOnUiThread {
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                WindowInspector.getGlobalWindowViews().last().viewTreeObserver, "dispatchOnWindowFocusChange",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, isInFront)
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun tabTo(tag: String) {
         // More often than any of the dialogs has buttons
         repeat(8) { if (!node(tag).fetchSemanticsNode().config[SemanticsProperties.Focused]) press("Tab") }
@@ -137,6 +152,11 @@ class ShortcutSettingsUiTest {
 
     private fun assertField(text: String) = node("shortcut_field").assertTextEquals(text)
     private fun assertNote(text: String) = node("shortcut_note").assertTextEquals(text)
+
+    private fun assertNothingPressedYet() {
+        assertField("Press the new keys")
+        assertNote("Hold Ctrl or Alt with another key, or use F1 to F12. Keys that Android keeps for itself never get here.")
+    }
 
     @Test
     fun theList_hasEveryCommandWithItsKeys_andWhatCountsInATerminal() {
@@ -164,7 +184,7 @@ class ShortcutSettingsUiTest {
 
         press("Ctrl+M")
         assertField("Ctrl+M")
-        assertNote("In a terminal the shell gets these keys.")
+        assertNote("In a terminal the shell gets Ctrl+M.")
         assertTrue("Not before they are confirmed", shortcuts.table.chosen.isEmpty())
         // Others can still be pressed
         press("Ctrl+Shift+M")
@@ -194,6 +214,32 @@ class ShortcutSettingsUiTest {
         node("shortcut_print").assertIsFocused()
     }
 
+    private fun openPalette(typed: String) {
+        app.browser.navigatePane(0, "https://example.com/")
+        app.show()
+        composeRule.runOnUiThread { app.chrome.showCommandPalette = true }
+        composeRule.waitForIdle()
+        node("command_palette_input").performTextInput(typed)
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun thePalette_leadsHere() {
+        openPalette("customise")
+        node("palette_change_shortcuts").assertTextContains("Change keyboard shortcuts").performClick()
+        composeRule.waitForIdle()
+        node("shortcut_new_tab").assertIsDisplayed()
+    }
+
+    /** As with Android's own list of them: there are no keys to change. */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi-nokeys")
+    fun withoutAKeyboard_thePaletteLeavesItOut() {
+        openPalette("change")
+        node("palette_go").assertIsDisplayed()
+        node("palette_change_shortcuts").assertDoesNotExist()
+    }
+
     /** What Settings shows and what the keys do are one thing. */
     @Test
     fun theNewKeys_workAtOnce_andTheHintsNameThem() {
@@ -214,7 +260,7 @@ class ShortcutSettingsUiTest {
         launch()
         choose(BrowserShortcut.PRINT)
         press("Ctrl+H")
-        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets these keys.")
+        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+H.")
         node("shortcut_use").assertTextEquals("Move them here").performClick()
 
         assertDialogIsGone()
@@ -228,8 +274,8 @@ class ShortcutSettingsUiTest {
         launch()
         choose(BrowserShortcut.PRINT)
         for ((pressed, note) in listOf(
-            "F5" to "Reload has these keys. If you move them here, it still has Ctrl+R. In a terminal the shell gets these keys.",
-            "Ctrl+R" to "Reload has these keys. If you move them here, it still has F5. In a terminal the shell gets these keys.",
+            "F5" to "Reload has these keys. If you move them here, it still has Ctrl+R. In a terminal the shell gets F5.",
+            "Ctrl+R" to "Reload has these keys. If you move them here, it still has F5. In a terminal the shell gets Ctrl+R.",
             "Ctrl+W" to "Close tab has these keys. If you move them here, it still has Ctrl+Shift+W in a terminal.",
             "Ctrl+Shift+W" to "In a terminal, Close tab has these keys. If you move them here, it still has Ctrl+W there.",
             "Ctrl+Shift+L" to "In a terminal, Address bar has these keys. If you move them here, it has none there.",
@@ -239,6 +285,34 @@ class ShortcutSettingsUiTest {
             assertField(pressed)
             assertNote(note)
         }
+    }
+
+    /** F5 goes with Ctrl+R, which nobody who presses new keys for Reload would think of. */
+    @Test
+    fun allThatStopsWorking_isNamedBefore() {
+        launch()
+        choose(BrowserShortcut.RELOAD)
+        for ((pressed, note) in listOf(
+            "Ctrl+Shift+M" to "Ctrl+R and F5 will stop working.",
+            "Ctrl+M" to "Ctrl+R and F5 will stop working. In a terminal the shell gets Ctrl+M.",
+            "F5" to "Ctrl+R will stop working. In a terminal the shell gets F5.",
+            "Ctrl+Alt+F" to "Ctrl+R and F5 will stop working. Programs in a terminal will no longer get Ctrl+Alt+F.",
+            "Ctrl+H" to "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
+                "In a terminal the shell gets Ctrl+H."
+        )) {
+            press(pressed)
+            assertField(pressed)
+            assertNote(note)
+        }
+        press("Ctrl+Shift+M")
+        node("shortcut_use").performClick()
+        assertRow(BrowserShortcut.RELOAD, "Ctrl+Shift+M", "Standard: Ctrl+R")
+
+        choose(BrowserShortcut.FOCUS_ADDRESS_BAR)
+        press("Ctrl+Alt+M")
+        assertNote(
+            "Ctrl+L and Alt+D will stop working, and Ctrl+Shift+L in a terminal. Programs in a terminal will no longer get Ctrl+Alt+M."
+        )
     }
 
     @Test
@@ -267,7 +341,7 @@ class ShortcutSettingsUiTest {
         choose(BrowserShortcut.PRINT)
         node("shortcut_standard").performClick()
         assertField("Ctrl+P")
-        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets these keys.")
+        assertNote("History has these keys. If you move them here, it has none. In a terminal the shell gets Ctrl+P.")
         node("shortcut_use").assertTextEquals("Move them here").performClick()
         assertRow(BrowserShortcut.PRINT, "Ctrl+P", "Not in a terminal")
         assertRow(BrowserShortcut.OPEN_HISTORY, "No keys", "Standard: Ctrl+H")
@@ -330,6 +404,54 @@ class ShortcutSettingsUiTest {
         assertField("Ctrl+M")
     }
 
+    /**
+     * Alt+Tab shows another window. Alt is let go there, and what comes here is nothing, or a release
+     * marked as cancelled that has Alt still down.
+     */
+    @Test
+    fun whatIsHeld_isForgotten_onceAnotherWindowHasTheKeyboard() {
+        launch()
+        choose(BrowserShortcut.PRINT)
+        press("Ctrl+M")
+        val alt = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+        val leaving = listOf(
+            { setInFront(false) },
+            { send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ALT_LEFT, alt, flags = KeyEvent.FLAG_CANCELED) }
+        )
+        for (leave in leaving) {
+            send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ALT_LEFT, alt)
+            assertField("Alt")
+            leave()
+            assertField("Ctrl+M")
+        }
+        // What shows is what Enter uses
+        press("Enter")
+        assertDialogIsGone()
+        assertEquals(keys("Ctrl+M"), shortcuts.table.keysOf(BrowserShortcut.PRINT))
+    }
+
+    @Test
+    fun enterAndEsc_thatAnotherWindowCutOff_answerNothing() {
+        launch()
+        choose(BrowserShortcut.PRINT)
+        press("Ctrl+M")
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_ESCAPE)) {
+            send(KeyEvent.ACTION_DOWN, code)
+            send(KeyEvent.ACTION_UP, code, flags = KeyEvent.FLAG_CANCELED)
+            node("shortcut_dialog").assertIsDisplayed()
+
+            send(KeyEvent.ACTION_DOWN, code)
+            setInFront(false)
+            setInFront(true)
+            send(KeyEvent.ACTION_UP, code)
+            node("shortcut_dialog").assertIsDisplayed()
+        }
+        assertTrue(shortcuts.table.chosen.isEmpty())
+        press("Enter")
+        assertDialogIsGone()
+        assertEquals(keys("Ctrl+M"), shortcuts.table.keysOf(BrowserShortcut.PRINT))
+    }
+
     /** The keyboard app has keys of its own, Ctrl+Space for the next language among them. */
     @Test
     fun theKeyboardApp_getsNoneOfTheKeysThatArePressedHere() {
@@ -349,11 +471,16 @@ class ShortcutSettingsUiTest {
         launch()
         row(BrowserShortcut.PRINT).requestFocus()
         press("Enter")
+        // As in any other dialog, so there is nothing to say about it
         press("Tab")
         node("shortcut_none").assertIsFocused()
-        assertNote("Tab alone is needed everywhere. Hold Ctrl or Alt with it.")
+        assertNothingPressedYet()
+        press("Shift+Tab")
+        node("shortcut_field").assertIsFocused()
+        assertNothingPressedYet()
+        press("Tab")
         press("M")
-        assertField("Tab")
+        assertNothingPressedYet()
         press("Space")
         assertDialogIsGone()
         assertNull(shortcuts.table.keysOf(BrowserShortcut.PRINT))

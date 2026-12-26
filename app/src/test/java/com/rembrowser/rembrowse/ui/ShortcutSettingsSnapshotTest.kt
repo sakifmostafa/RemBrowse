@@ -59,10 +59,11 @@ class ShortcutSettingsSnapshotTest {
         composeRule.waitForIdle()
     }
 
-    /** Pictures of the list from its start and its end, and of the dialogs, with some keys changed. */
+    /** Pictures of the list from its start and its end, of the dialogs, and of the long keys in the palette and in More. */
     private fun pictures(device: String, dark: Boolean) {
         val shortcuts = Shortcuts().apply {
             choose(BrowserShortcut.CLOSE_TAB, keys("Ctrl+Alt+Shift+Backspace"))
+            choose(BrowserShortcut.NEW_PRIVATE_TAB, keys("Ctrl+Alt+Page Down"))
             choose(BrowserShortcut.REOPEN_CLOSED_TAB, null)
             choose(BrowserShortcut.OPEN_DOWNLOADS, keys("Ctrl+H"))
         }
@@ -91,6 +92,13 @@ class ShortcutSettingsSnapshotTest {
             picture("taken")
             press("Ctrl+V")
             picture("refused")
+            node("shortcut_cancel").performClick()
+            composeRule.runOnUiThread { app.chrome.showCommandPalette = true }
+            picture("palette")
+            composeRule.runOnUiThread { app.chrome.showCommandPalette = false }
+            composeRule.waitForIdle()
+            node("more_button").performClick()
+            picture("more")
         } finally {
             app.close()
         }

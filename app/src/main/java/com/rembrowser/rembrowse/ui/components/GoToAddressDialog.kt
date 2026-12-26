@@ -128,8 +128,8 @@ fun GoToAddressDialog(
     onNavigate: (String) -> Unit,
     onNavigateInNewTab: (String) -> Unit,
     onSelectTab: (String) -> Unit,
-    /** Enter was taken here: its release must not reach the page once the popup is gone. */
-    onEnterTaken: () -> Unit = {},
+    /** This key closed the popup as it went down: the rest of its press must not reach the page. */
+    onKeyTaken: (keyCode: Int) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -254,19 +254,22 @@ fun GoToAddressDialog(
                             .semantics { contentDescription = "Address or search" }
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                val code = event.nativeKeyEvent.keyCode
                                 when {
                                     event.key == Key.Escape -> {
+                                        onKeyTaken(code)
                                         onDismiss()
                                         true
                                     }
                                     // The keys that opened it close it again: the popup is its
                                     // own window, so the activity's shortcuts don't see them here
                                     shortcuts.isPress(event.nativeKeyEvent, BrowserShortcut.GO_TO_ADDRESS) -> {
+                                        onKeyTaken(code)
                                         onDismiss()
                                         true
                                     }
                                     event.key == Key.Enter || event.key == Key.NumPadEnter -> {
-                                        onEnterTaken()
+                                        onKeyTaken(code)
                                         if (event.isAltPressed) goInNewTab() else go()
                                         true
                                     }

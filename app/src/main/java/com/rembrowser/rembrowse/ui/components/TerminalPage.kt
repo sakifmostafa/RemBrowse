@@ -220,7 +220,7 @@ fun TerminalPage(
         // Also whenever the pane is given it, once the tab switcher has closed, say: to type on, or
         // for the Enter that reconnects
         val paneKeyboard = LocalPaneKeyboard.current
-        val hearsKeys = status is TerminalStatus.Connected || status is TerminalStatus.Disconnected
+        val hearsKeys = status.hearsKeys
         DisposableEffect(paneKeyboard, hearsKeys) {
             if (hearsKeys) paneKeyboard?.taker = { screen?.requestFocus() }
             onDispose { paneKeyboard?.taker = null }

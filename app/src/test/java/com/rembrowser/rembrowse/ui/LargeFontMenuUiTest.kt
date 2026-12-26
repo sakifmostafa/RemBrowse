@@ -169,7 +169,14 @@ class LargeFontMenuUiTest {
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
-    fun aMenuTooLongForTheWindow_endsInTheMiddleOfARow_soThatMoreIsSeenToFollow() {
+    fun aMenuTooLongForTheWindow_endsInTheMiddleOfARow_soThatMoreIsSeenToFollow() = assertEndsInTheMiddleOfARow()
+
+    /** Reopen closed tab has its keys on two lines there, and a taller row for it. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty", fontScale = 1.3f)
+    fun aMenuTooLongForTheWindow_endsInTheMiddleOfARow_fontAt130() = assertEndsInTheMiddleOfARow()
+
+    private fun assertEndsInTheMiddleOfARow() {
         openMoreMenu()
         // Bounds in the root are what shows of a row; its size is all of it
         val shares = rows(compact = false).plus("menu_keyboard_shortcuts").map { tag ->
@@ -184,7 +191,6 @@ class LargeFontMenuUiTest {
     fun usualFontSize_theMenuKeepsMaterial3ExpressivesRows() {
         openMoreMenu()
         assertOpensBelowTheToolbar_everyRowReachable(compact = false)
-        // 12dp above and below a 20dp line of text
         assertEquals(px(44f), composeRule.onNodeWithTag("menu_new_tab").height(), 1f)
     }
 

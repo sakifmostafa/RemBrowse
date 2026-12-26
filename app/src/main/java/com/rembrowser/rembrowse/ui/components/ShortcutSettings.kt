@@ -1,6 +1,7 @@
 package com.rembrowser.rembrowse.ui.components
 
 import android.content.res.Configuration
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,12 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +39,7 @@ import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -118,6 +123,17 @@ internal fun ShortcutSettingsSection() {
     }
 }
 
+/** The palette's command for this section, beside the one that shows Android's own list of the shortcuts. */
+internal fun changeShortcutsCommand(open: () -> Unit) = PaletteCommand(
+    "change_shortcuts", "Change keyboard shortcuts", Icons.Outlined.Keyboard,
+    keywords = listOf("keys"),
+    promotedBy = listOf(
+        "shortcuts", "change shortcuts", "change keyboard shortcuts", "change keys", "customise shortcuts", "customize shortcuts"
+    ),
+    listedBy = listOf("customise", "customize"),
+    action = open
+)
+
 /** A command and its keys, which go below it where the row is too narrow for both. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -164,12 +180,11 @@ private fun Modifier.readAs(keys: ShortcutKeys): Modifier = clearAndSetSemantics
 internal fun ShortcutTable.notesOn(shortcut: BrowserShortcut): String? {
     val inPage = allKeysOf(shortcut)
     val inTerminal = allKeysOf(shortcut, inTerminal = true)
-    // Shift with a key that does it without isn't worth a word: it is there for a Plus that takes Shift
-    val also = inPage.drop(1).filterNot { it.shift && it.copy(shift = false) in inPage }
+    val also = worthNaming(inPage).drop(1)
     val onlyThere = (inTerminal - inPage.toSet()).firstOrNull()?.text
     return listOfNotNull(
         "Standard: ${shortcut.command.keys.text}".takeIf { inPage.firstOrNull() != shortcut.command.keys },
-        "Also ${also.joinToString(" and ") { it.text }}".takeIf { also.isNotEmpty() },
+        inWords(also)?.let { "Also $it" },
         when {
             inTerminal.isEmpty() -> "Not in a terminal".takeIf { inPage.isNotEmpty() }
             onlyThere == null -> null
@@ -201,12 +216,44 @@ internal fun ShortcutTable.whoHas(keys: ShortcutKeys, shortcut: BrowserShortcut)
     }
 }
 
-/** What [keys] won't do for [shortcut] in a terminal, or null when they work there as well. */
-internal fun ShortcutTable.inTerminalWith(keys: ShortcutKeys, shortcut: BrowserShortcut): String? {
+/**
+ * Which keys of [shortcut] stop working when it gets [keys], the second ones and those of a terminal
+ * with the others. Null when it has only one set of keys, for which the new ones evidently come.
+ */
+internal fun ShortcutTable.whatStops(keys: ShortcutKeys, shortcut: BrowserShortcut): String? {
+    val after = with(shortcut, keys)
+    val inPage = allKeysOf(shortcut)
+    val inTerminal = allKeysOf(shortcut, inTerminal = true)
+    if ((inPage + inTerminal).distinct().size < 2) return null
+    val stop = worthNaming(inPage) - after.allKeysOf(shortcut).toSet()
+    val stopThere = inTerminal - inPage.toSet() - after.allKeysOf(shortcut, inTerminal = true).toSet()
+    val named = listOfNotNull(
+        inWords(stop)?.let { "$it will stop working" },
+        inWords(stopThere)?.let { if (stop.isEmpty()) "In a terminal $it will stop working" else "and $it in a terminal" }
+    )
+    return if (named.isEmpty()) null else named.joinToString(", ") + "."
+}
+
+/** Without those that only add Shift to another of them: they are there for a Plus that takes Shift. */
+private fun worthNaming(keys: List<ShortcutKeys>) = keys.filterNot { it.shift && it.copy(shift = false) in keys }
+
+/** "Ctrl+R", "Ctrl+R and F5", "A, B and C"; null for none. */
+private fun inWords(keys: List<ShortcutKeys>): String? = when (keys.size) {
+    0 -> null
+    1 -> keys.single().text
+    else -> keys.dropLast(1).joinToString(", ") { it.text } + " and " + keys.last().text
+}
+
+/**
+ * What there is to say about terminals once [shortcut] has [keys]: that they don't work there, or
+ * that they do and programs, which [wouldMiss] them, had them until now. Null for nothing.
+ */
+internal fun ShortcutTable.inTerminalWith(keys: ShortcutKeys, shortcut: BrowserShortcut, wouldMiss: Boolean): String? {
     val there = with(shortcut, keys).allKeysOf(shortcut, inTerminal = true)
     return when {
-        keys in there -> null
-        there.isEmpty() -> "In a terminal the shell gets these keys."
+        keys in there -> "Programs in a terminal will no longer get ${keys.text}."
+            .takeIf { wouldMiss && commandFor(keys, inTerminal = true) == null }
+        there.isEmpty() -> "In a terminal the shell gets ${keys.text}."
         else -> "In a terminal it's ${there.first().text}."
     }
 }
@@ -246,6 +293,7 @@ internal fun ChooseKeysDialog(shortcut: BrowserShortcut, shortcuts: Shortcuts, o
         title = { Text("Keys for ${command.label}") },
         text = {
             LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+            ForgetsHeldInOtherWindows(recorder)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // The keys and what there is to say about them, or only that where it is too low for both
                 Column(
@@ -265,7 +313,11 @@ internal fun ChooseKeysDialog(shortcut: BrowserShortcut, shortcuts: Shortcuts, o
                         note = if (usable == null) {
                             "Hold Ctrl or Alt with another key, or use F1 to F12. Keys that Android keeps for itself never get here."
                         } else {
-                            listOfNotNull(whoHas, table.inTerminalWith(usable, shortcut)).joinToString(" ")
+                            listOfNotNull(
+                                whoHas,
+                                table.whatStops(usable, shortcut),
+                                table.inTerminalWith(usable, shortcut, recorder.pressed?.wouldMiss == true)
+                            ).joinToString(" ")
                         },
                         modifier = Modifier.comesInSight(recorder.pressed)
                     )
@@ -307,6 +359,17 @@ internal fun ChooseKeysDialog(shortcut: BrowserShortcut, shortcuts: Shortcuts, o
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("shortcut_cancel")) { Text("Cancel") }
         }
     )
+}
+
+/** Alt+Tab is let go in another window, and [recorder] hears nothing of it: it still showed Alt on the way back. */
+@Composable
+private fun ForgetsHeldInOtherWindows(recorder: KeyRecorder) {
+    val view = LocalView.current
+    DisposableEffect(view, recorder) {
+        val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus -> if (!hasFocus) recorder.forgetHeld() }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
 }
 
 /** Shows the keys as they are pressed, those held as soon as they go down. It has the focus at first, in touch mode too. */
