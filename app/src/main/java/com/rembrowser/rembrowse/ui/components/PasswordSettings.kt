@@ -576,7 +576,7 @@ private fun EditLoginDialog(login: SavedLogin, state: SavedPasswordsUiState, sav
  * autofill app would offer to save it as RemBrowse's own. With [fillableData] it hands over that
  * instead.
  */
-private fun Modifier.notForAutofill(): Modifier = semantics {
+internal fun Modifier.notForAutofill(): Modifier = semantics {
     contentDataType = ContentDataType.None
     inputText = AnnotatedString("")
     FillableData.createFromText("")?.let { fillableData = it }

@@ -267,6 +267,19 @@ class PaneGeckoView(
         noteFocus(gainFocus)
         if (!gainFocus) betweenBoxes.forget()
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (gainFocus) askForFieldInUse()
+    }
+
+    /**
+     * A page can put the cursor in its login field before this view has the focus, as one does that
+     * opens in front. The autofill app was asked then, and told of nothing. The engine doesn't ask
+     * again for the same field, not even when it is tapped.
+     */
+    private fun askForFieldInUse() {
+        val session = session ?: return
+        val form = session.autofillSession
+        val field = form.focused ?: return
+        session.autofillDelegate?.onNodeFocus(session, field, form.dataFor(field))
     }
 
     override fun setSession(session: GeckoSession) {

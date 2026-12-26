@@ -8,11 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -1074,6 +1076,35 @@ class RemBrowseUiTest {
 
         ask("sign-in-2", null)
         composeRule.onNodeWithText("Sign in to links.example").assertIsDisplayed()
+    }
+
+    @Test
+    fun whatAPageOrAServerAsksFor_isNotForAnAutofillApp() {
+        launch()
+        val tabId = browserVm.uiState.value.activeTabId!!
+        loadPage(tabId, "https://links.example/", "Links")
+        fun fieldsOf(prompt: PagePrompt, vararg labels: String) {
+            composeRule.runOnUiThread { engine.sessions.getValue(tabId).simulatePrompt(prompt) }
+            labels.forEach { label ->
+                composeRule.onNodeWithText(label).performTextInput("ada")
+                val field = composeRule.onNodeWithText(label).fetchSemanticsNode().config
+                assertEquals(label, ContentDataType.None, field.getOrNull(SemanticsProperties.ContentDataType))
+                assertEquals(label, "", field.getOrNull(SemanticsProperties.FillableData)?.textValue?.toString())
+            }
+            composeRule.onNodeWithText("Cancel").performClick()
+        }
+
+        fieldsOf(
+            PagePrompt.Authentication(
+                id = "sign-in", tabId = tabId, title = null, message = null, passwordOnly = false, defaultUsername = "",
+                previousAttemptFailed = false, onResult = { _, _ -> }, onDismiss = {}, site = "elsewhere.example"
+            ),
+            "Username", "Password"
+        )
+        fieldsOf(
+            PagePrompt.TextInput(id = "question", tabId = tabId, title = null, message = "Who?", defaultValue = "", onResult = {}, onDismiss = {}),
+            "Your answer"
+        )
     }
 
     @Test
