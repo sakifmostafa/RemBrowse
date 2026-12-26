@@ -62,6 +62,11 @@ data class PageContextMenu(
 enum class PageMenuAction {
     OPEN_LINK_IN_NEW_TAB,
     OPEN_LINK_IN_PRIVATE_TAB,
+
+    /** In the pane beside, whatever it shows, as [BrowserTab.opensLinksBeside] has a click do. */
+    OPEN_LINK_BESIDE,
+
+    /** In a new pane. */
     OPEN_LINK_IN_SPLIT,
     COPY_LINK,
 
@@ -125,6 +130,7 @@ fun pageMenuSections(
             add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_NEW_TAB))
             // From a private tab the row above already opens one
             if (tab?.isPrivate != true) add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB))
+            add(PageMenuEntry(PageMenuAction.OPEN_LINK_BESIDE))
             if (canSplit) add(PageMenuEntry(PageMenuAction.OPEN_LINK_IN_SPLIT))
         }
         if (menu.copyableLinkUrl != null) add(PageMenuEntry(PageMenuAction.COPY_LINK))

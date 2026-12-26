@@ -65,6 +65,9 @@ class GeckoDevToolsTest {
     private var privateWindowsClosed = 0
     private val outOfReach = mutableSetOf<String>()
     private val inspected = mutableListOf<Pair<String, Boolean>>()
+
+    /** Whether something is picked in a page, each time that is said to have changed. */
+    private val picked = mutableListOf<Pair<String, Boolean>>()
     private val pages = mutableMapOf(
         "a" to GeckoSession(),
         "b" to GeckoSession(),
@@ -81,9 +84,14 @@ class GeckoDevToolsTest {
         pageOf = { tabId -> pages[tabId]?.let { GeckoDevTools.InspectedPage(it, listener) } },
         isFromTheWeb = { tabId -> tabId in pages && tabId !in outOfReach },
         onInspected = { tabId, isInspected -> inspected += tabId to isInspected },
+        onPicksInPage = ::notePicking,
         nameOf = { page -> pages.entries.firstOrNull { it.value === page }?.let { "window of ${it.key}" } },
         onPrivateWindowClosed = { privateWindowsClosed++ }
     ).apply { setSeen(pages.keys.toSet()) }
+
+    private fun notePicking(tabId: String) {
+        picked += tabId to (tools.open.value[tabId]?.picksInPage == true)
+    }
 
     /** GeckoView looks for the system's accessibility settings as it gets its first session. */
     private fun view(): GeckoView {
@@ -427,6 +435,31 @@ class GeckoDevToolsTest {
         assertFalse(tools.open.value.getValue("a").picksInPage)
         window.says.onPageChanged(isFromTheWeb = true)
         assertTrue(tools.open.value.getValue("a").picksInPage)
+    }
+
+    @Test
+    fun whetherAPagesClicksAreForThePicking_isSaidWhenItChanges_alsoWhenTheToolsGo() {
+        val window = ready()
+        assertEquals("Not for what else is new", emptyList<Any>(), picked)
+        window.says.onPicking(true)
+        window.says.onPageChanged(isFromTheWeb = false)
+        window.says.onPageChanged(isFromTheWeb = true)
+        window.says.onPicking(false)
+        assertEquals(listOf("a" to true, "a" to false, "a" to true, "a" to false), picked)
+
+        picked.clear()
+        window.says.onPicking(true)
+        tools.close("a")
+        assertEquals("Closed while picking", listOf("a" to true, "a" to false), picked)
+        window.says.onPicking(false)
+        assertEquals("What they say while they leave is of no page", 2, picked.size)
+
+        picked.clear()
+        ready("b").says.run {
+            onPicking(true)
+            onEnded(failed = true)
+        }
+        assertEquals(listOf("b" to true, "b" to false), picked)
     }
 
     @Test

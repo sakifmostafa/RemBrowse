@@ -25,6 +25,7 @@ import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
+import com.rembrowser.rembrowse.engine.GeckoLinksBeside
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoPageZoom
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
@@ -117,6 +118,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     /** Sets how large pages are shown (see the class). One for the process, as the engine is. */
     val pageZoom: GeckoPageZoom by lazy { GeckoPageZoom(geckoRuntime) }
+
+    /** Has clicked links handed over that are to open beside (see the class). One for the process, as the engine is. */
+    val linksBeside: GeckoLinksBeside by lazy { GeckoLinksBeside(geckoRuntime) }
 
     /** The pages translated lately (see TranslationViewModel). One for the process, as the engine's cache is. */
     val translatedPages = mutableSetOf<TranslatedPage>()

@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
@@ -60,6 +61,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +104,8 @@ data class PaletteCommand(
     val inGoToAddress: Boolean = true,
     /** At the row's end, where a long label leaves it in sight: the workspace of a tab that is in another one. */
     val place: String? = null,
+    /** Whether what it switches is on, which a tick shows; null for a command that isn't a switch. */
+    val isOn: Boolean? = null,
     val action: () -> Unit
 )
 
@@ -310,10 +315,13 @@ internal fun PaletteRow(
             .clickable(
                 interactionSource = null,
                 indication = ringOutsideRipple(),
-                role = Role.Button,
+                role = if (command.isOn == null) Role.Button else Role.Checkbox,
                 onClick = onClick
             )
-            .semantics { selected = isHighlighted }
+            .semantics {
+                selected = isHighlighted
+                command.isOn?.let { toggleableState = ToggleableState(it) }
+            }
             .testTag("palette_${command.id}")
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -358,6 +366,14 @@ internal fun PaletteRow(
                 modifier = Modifier
                     .padding(start = 12.dp)
                     .widthIn(max = 140.dp)
+            )
+        }
+        if (command.isOn == true) {
+            Icon(
+                imageVector = Icons.Outlined.Check,
+                contentDescription = null,
+                tint = if (isHighlighted) content else colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp).size(18.dp).testTag("palette_tick")
             )
         }
     }

@@ -71,6 +71,16 @@ class ClosedTabStoreTest {
     }
 
     @Test
+    fun aClosedTabWhoseLinksOpenBeside_isKeptAsOne_andAnyOtherIsWrittenAsBefore() {
+        val feed = ClosedTab("2", "https://two.example/", "Two", 3, desktopMode = true, opensLinksBeside = true)
+        val other = ClosedTab("1", "https://one.example/", "One", 0, desktopMode = true)
+        store().save(listOf(feed, other))
+        assertEquals(listOf(feed, other), store().load())
+        val json = JSONArray(saved.getString("tabs", null))
+        assertEquals(setOf("id", "url", "title", "index", "desktop"), json.getJSONObject(1).keys().asSequence().toSet())
+    }
+
+    @Test
     fun aListSavedWithoutGroups_orWithTheirIdsOnly_loads() {
         saved.edit().putString(
             "tabs",

@@ -4,6 +4,7 @@ import com.rembrowser.rembrowse.data.AmoApiClient
 import com.rembrowser.rembrowse.data.BrowserStateRepository
 import com.rembrowser.rembrowse.engine.BrowserEngine
 import com.rembrowser.rembrowse.engine.BrowserSessionHandle
+import com.rembrowser.rembrowse.engine.ClickedLink
 import com.rembrowser.rembrowse.engine.FindResult
 import com.rembrowser.rembrowse.engine.ExtensionManager
 import com.rembrowser.rembrowse.engine.SessionEventListener
@@ -68,6 +69,14 @@ class FakeSessionHandle(
         if (holdLoads) return
         committedUrl = url
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(url = url))
+    }
+
+    /** The links clicked in another tab that this one was sent to, as opposed to an address alone. */
+    val followedUrls = mutableListOf<String>()
+
+    override fun follow(link: ClickedLink) {
+        followedUrls += link.url
+        super.follow(link)
     }
 
     override fun reload() { reloadCount++ }
@@ -312,6 +321,13 @@ class FakeSessionHandle(
         listener.onOpenLinkRequested(fromTabId, url, inForeground)
     }
 
+    /** A plain click on a link of this page, handed over as its links open beside it. Returns every answer to it. */
+    fun simulateLinkClick(url: String): List<String?> {
+        val answers = mutableListOf<String?>()
+        listener.onLinkClicked(tabId, ClickedLink(url) { answers += it })
+        return answers
+    }
+
     /** Ctrl and the mouse wheel over this page. */
     fun simulateZoomWheel(change: com.rembrowser.rembrowse.model.ZoomChange) {
         listener.onZoomRequested(tabId, change)
@@ -401,6 +417,9 @@ data class SitePermissionChange(
 
 class FakeBrowserEngine : BrowserEngine {
     val sessions = linkedMapOf<String, FakeSessionHandle>()
+
+    /** [FakeSessionHandle.holdLoads] of the sessions made from now on. */
+    var holdLoadsOfNewSessions = false
     override val devTools = FakeDevTools { tabId -> sessions[tabId] }
     var enhancedPrivacy: Boolean? = null
     var httpsOnly: Boolean? = null
@@ -417,6 +436,13 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun setEnhancedPrivacy(enabled: Boolean) {
         enhancedPrivacy = enabled
+    }
+
+    /** The tabs whose clicked links are handed over. */
+    var tabsWithLinksBeside: Set<String> = emptySet()
+
+    override fun setLinksBeside(tabIds: Set<String>) {
+        tabsWithLinksBeside = tabIds
     }
 
     /** The zoom levels in force: the one for all sites, and each site's own. */
@@ -605,6 +631,7 @@ class FakeBrowserEngine : BrowserEngine {
         isPrivate: Boolean
     ): BrowserSessionHandle {
         val handle = FakeSessionHandle(tabId, initialUrl, desktopMode, listener, isPrivate)
+        handle.holdLoads = holdLoadsOfNewSessions
         sessions[tabId] = handle
         return handle
     }

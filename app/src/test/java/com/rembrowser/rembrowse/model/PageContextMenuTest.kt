@@ -19,6 +19,7 @@ class PageContextMenuTest {
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.COPY_LINK_TEXT,
@@ -40,13 +41,14 @@ class PageContextMenuTest {
     }
 
     @Test
-    fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit() {
+    fun aLink_withNoRoomForAnotherPane_isNotOfferedASplit_butStillThePaneBeside() {
         val menu = PageContextMenu(tabId = "t", linkUrl = "https://example.com/a")
         assertEquals(
             listOf(
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.SHARE_LINK,
                     PageMenuAction.READ_LINK_LATER
@@ -69,6 +71,7 @@ class PageContextMenuTest {
                 listOf(
                     PageMenuAction.OPEN_LINK_IN_NEW_TAB,
                     PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB,
+                    PageMenuAction.OPEN_LINK_BESIDE,
                     PageMenuAction.OPEN_LINK_IN_SPLIT,
                     PageMenuAction.COPY_LINK,
                     PageMenuAction.SHARE_LINK,

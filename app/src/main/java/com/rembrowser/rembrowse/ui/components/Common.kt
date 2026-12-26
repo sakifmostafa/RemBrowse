@@ -1141,7 +1141,7 @@ private fun MenuTick() {
 }
 
 /** What Material counts for the tick when it sizes a menu: a slot of 20dp and 8dp before it. */
-private val MenuTickRoom = 28.dp
+internal val MenuTickRoom = 28.dp
 
 /** That slot: a narrower end, such as a tick or F5, stands in its middle. */
 private val MenuEndWidth = 20.dp
@@ -1151,7 +1151,7 @@ private val MenuEndWidth = 20.dp
  * its text first and gives the tick what remains: nothing beside a long name, or a text that fills
  * the row.
  */
-private fun Modifier.leavingRoom(room: Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.leavingRoom(room: Dp): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints.offset(horizontal = -room.roundToPx()))
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }

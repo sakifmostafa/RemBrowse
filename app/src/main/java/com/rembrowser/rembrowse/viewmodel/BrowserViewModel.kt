@@ -11,10 +11,12 @@ import com.rembrowser.rembrowse.data.NoSiteIconCache
 import com.rembrowser.rembrowse.data.SiteIconCache
 import com.rembrowser.rembrowse.engine.BrowserEngine
 import com.rembrowser.rembrowse.engine.BrowserSessionHandle
+import com.rembrowser.rembrowse.engine.ClickedLink
 import com.rembrowser.rembrowse.engine.SessionEventListener
 import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AccentColor
+import com.rembrowser.rembrowse.model.BesidePlace
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkHtml
@@ -75,6 +77,7 @@ import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.model.WorkspaceIcons
 import com.rembrowser.rembrowse.model.WorkspacePanes
 import com.rembrowser.rembrowse.model.Workspaces
+import com.rembrowser.rembrowse.model.besidePlaceOf
 import com.rembrowser.rembrowse.model.canBeReopened
 import com.rembrowser.rembrowse.model.changingTabs
 import com.rembrowser.rembrowse.model.contentOf
@@ -84,6 +87,7 @@ import com.rembrowser.rembrowse.model.panesOf
 import com.rembrowser.rembrowse.model.reluctanceToShow
 import com.rembrowser.rembrowse.model.reopening
 import com.rembrowser.rembrowse.model.tabsOf
+import com.rembrowser.rembrowse.model.withoutPlacesLeft
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
@@ -208,6 +212,12 @@ class BrowserViewModel(
     /** The tab whose video is in the picture-in-picture window, which is then all of RemBrowse on screen. */
     private var pictureInPictureTabId: String? = null
 
+    /**
+     * Whether a pane made for a link goes below its page instead of to the right of it: the window
+     * is a phone's held upright, too narrow for two pages side by side.
+     */
+    var opensPanesBelow = false
+
     /** Counts the times the reader found no article after all; null once the note about it is gone. */
     private val _readerFailure = MutableStateFlow<Long?>(null)
     val readerFailure: StateFlow<Long?> = _readerFailure.asStateFlow()
@@ -290,6 +300,7 @@ class BrowserViewModel(
                         tab.copy(
                             openedByPage = tab.openedByPage && !homeReached,
                             openerTabId = tab.openerTabId.takeUnless { homeReached },
+                            besidePlace = tab.besidePlace.takeUnless { homeReached },
                             url = shownUrl ?: tab.url,
                             title = update.title ?: tab.title,
                             isLoading = update.isLoading ?: tab.isLoading,
@@ -432,6 +443,15 @@ class BrowserViewModel(
             }
         }
 
+        override fun onLinkClicked(tabId: String, link: ClickedLink) {
+            val state = _uiState.value
+            val tab = state.tabs.firstOrNull { it.id == tabId && it.isWebPage && it.opensLinksBeside }
+            // As above, and it may have been turned off since the click
+            val isCovered = state.fullscreenTabId != null && state.fullscreenTabId != tabId
+            val place = if (isCovered) null else state.besidePlaceOf(tabId)
+            if (tab == null || place == null) link.leaveToPage() else openAt(place, link.url, tab) { it.follow(link) }
+        }
+
         override fun onZoomRequested(tabId: String, change: ZoomChange) {
             // Only a page on screen can have the pointer over it
             if (_uiState.value.paneIndexOf(tabId) >= 0) zoomPage(change, tabId)
@@ -487,6 +507,7 @@ class BrowserViewModel(
         }
 
         override fun onDownloadRequested(request: DownloadRequest) {
+            noteFileInstead(request)
             val handler = downloadHandler
             if (handler != null) {
                 handler(request)
@@ -537,8 +558,14 @@ class BrowserViewModel(
     /** Tabs using the camera or microphone, such as a call. They are never paused. */
     private val recordingTabIds = mutableSetOf<String>()
 
-    /** Tabs in which the engine has shown a document since this browser started. */
+    /**
+     * Tabs in which the engine has shown a document since this browser started, and those the user
+     * sent to another address after a file had come in them.
+     */
     private val tabsWithContent = mutableSetOf<String>()
+
+    /** For a tab a page opened in which only files came: those not saved yet. See [closeTabLeftBehindByDownload]. */
+    private val filesInstead = mutableMapOf<String, Set<DownloadRequest>>()
 
     /**
      * Tabs asked to show the start page ([goHome]) whose engine has not yet reported arriving
@@ -665,7 +692,7 @@ class BrowserViewModel(
             splitRatios = current.splitRatios.following(layout),
             activePaneIndex = activePane,
             addressBarInput = if (current.isAddressBarFocused) current.addressBarInput else addressTextFor(activeTab)
-        )
+        ).withoutPlacesLeft()
         syncSessions()
         persistCurrentState()
     }
@@ -873,7 +900,14 @@ class BrowserViewModel(
             if (terminal != null) openTerminal(terminal) else openSettings(SettingsSection.fromUrl(resolvedUrl))
             return
         }
+        sendPane(paneIndex, tab, resolvedUrl) { it.loadUrl(resolvedUrl) }
+    }
+
+    /** The tab [tab], in the pane [paneIndex], goes to the web address [resolvedUrl]: [load] has its session do so. */
+    private fun sendPane(paneIndex: Int, tab: BrowserTab, resolvedUrl: String, load: (BrowserSessionHandle) -> Unit) {
         val session = ensureSessionCreated(tab)
+        // Its page would go with the tab when the file that came before is saved
+        if (filesInstead.remove(tab.id) != null) tabsWithContent += tab.id
 
         _uiState.update { state ->
             val updatedTabs = state.tabs.map {
@@ -893,7 +927,7 @@ class BrowserViewModel(
             updated.copy(addressBarInput = updatedAddress)
         }
 
-        session.loadUrl(resolvedUrl)
+        load(session)
         // A tab that was showing an internal page had no session until now, so the new one
         // still has to be told it is on screen.
         syncSessions()
@@ -968,6 +1002,7 @@ class BrowserViewModel(
         engine.closeSession(tabId)
         tabsWithContent -= tabId
         tabsGoingToStartPage -= tabId
+        filesInstead -= tabId
         endPermissionsOf(tabId)
     }
 
@@ -992,7 +1027,8 @@ class BrowserViewModel(
             group = content.group(tab.groupId),
             groupIndex = tab.groupId?.let { content.tabsIn(it).indexOf(tab) } ?: 0,
             workspaceId = tab.workspaceId,
-            workspaceName = state.workspaces.first { it.id == tab.workspaceId }.name
+            workspaceName = state.workspaces.first { it.id == tab.workspaceId }.name,
+            opensLinksBeside = tab.opensLinksBeside
         )
         updateClosedTabs { tabs -> (listOf(closed) + tabs).take(MAX_CLOSED_TABS) }
     }
@@ -1013,7 +1049,7 @@ class BrowserViewModel(
         val group = closed.group?.let { known -> _closedTabs.value.firstNotNullOf { tab -> tab.group?.takeIf { it.id == known.id } } }
         val home = Workspaces.homeOf(_uiState.value, closed)
         val tab = createTabModel(closed.url, closed.desktopMode, workspaceId = home ?: _uiState.value.workspaceId)
-            .copy(title = closed.title)
+            .copy(title = closed.title, opensLinksBeside = closed.opensLinksBeside)
         if (!tab.isInternalPage) ensureSessionCreated(tab)
 
         val current = Workspaces.goTo(_uiState.value, tab.workspaceId)
@@ -1309,6 +1345,7 @@ class BrowserViewModel(
             PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB -> menu.openableLinkUrl?.let {
                 openTabInBackground(it, menu.tabId, isPrivate = true)
             }
+            PageMenuAction.OPEN_LINK_BESIDE -> menu.openableLinkUrl?.let { openLinkBeside(it, menu.tabId) }
             PageMenuAction.OPEN_LINK_IN_SPLIT -> menu.openableLinkUrl?.let { openBeside(it, menu.tabId) }
             PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> menu.openableMediaUrl?.let { openTabInBackground(it, menu.tabId) }
             PageMenuAction.BACK -> if (pane >= 0) goBack(pane)
@@ -1388,6 +1425,50 @@ class BrowserViewModel(
         val newTabId = openTabInBackground(url, besideTabId)
         val withNewTab = _uiState.value
         applyLayout(withNewTab, withNewTab.layout.split(besideTabId, newTabId, DropZone.RIGHT), besideTabId)
+    }
+
+    /** Opens [url] in the pane beside the tab [tabId], which keeps focus ([besidePlaceOf]). */
+    fun openLinkBeside(url: String, tabId: String) {
+        val state = _uiState.value
+        val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
+        val place = state.besidePlaceOf(tabId) ?: return
+        openAt(place, url, tab) { it.loadUrl(url) }
+    }
+
+    /**
+     * Opens [url], the address of a link on the page of [from], at [place]: [load] has the session of
+     * the tab there go to it. A tab made for it is as one opened in the background from that page
+     * ([openTabInBackground]), but on screen, and Back on its first page closes it with its pane
+     * ([BrowserTab.besidePlace]). The focus stays where it is.
+     */
+    private fun openAt(place: BesidePlace, url: String, from: BrowserTab, load: (BrowserSessionHandle) -> Unit) {
+        // Beside a page that fills the window nobody would see it
+        exitFullscreen()
+        if (place is BesidePlace.InTab) {
+            val pane = _uiState.value.paneIndexOf(place.tabId)
+            _uiState.value.tabForPane(pane)?.let { sendPane(pane, it, url, load) }
+            return
+        }
+        val newTab = createTabModel(url, from.desktopMode, from.isPrivate, from.workspaceId)
+            .copy(openedByPage = true, openedFromTabId = from.id, openerTabId = from.id, besidePlace = place)
+        load(ensureSessionCreated(newTab, initialUrl = ""))
+        val current = _uiState.value
+        val layout = if (place is BesidePlace.InsteadOf) {
+            current.layout.replaceTab(place.tabId, newTab.id)
+        } else {
+            current.layout.split(from.id, newTab.id, if (opensPanesBelow) DropZone.BOTTOM else DropZone.RIGHT)
+        }
+        applyLayout(current.withNewTab(newTab, beside = from.id, openerTabId = from.id), layout, current.activeTabId)
+    }
+
+    /** Turns on or off that links clicked in the pane's tab open beside it. RemBrowse's own pages have none. */
+    fun toggleLinksBeside(paneIndex: Int = _uiState.value.activePaneIndex) {
+        val tab = _uiState.value.tabForPane(paneIndex)?.takeUnless { it.isInternalPage } ?: return
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { if (it.id == tab.id) it.copy(opensLinksBeside = !tab.opensLinksBeside) else it })
+        }
+        syncSessions()
+        persistCurrentState()
     }
 
     /**
@@ -1631,7 +1712,8 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
+     * opener's pane, and one made for a link beside its page gives its pane back
+     * ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
@@ -2455,12 +2537,33 @@ class BrowserViewModel(
     /**
      * Closes the tab a page opened only to hand over a file, back to the page with the link. The
      * engine never shows a document in such a tab (the response became a download instead), so it
-     * would stay behind as an empty page once the download is over.
+     * would stay behind as an empty page once the download is over. Of several files the last one
+     * closes it, and none does once the user has sent it elsewhere.
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
-        val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeReturningToOpener(tab.id, remember = false) }
+        val tab = emptyTabOf(request) ?: return
+        val unsaved = filesInstead[tab.id].orEmpty() - request
+        filesInstead[tab.id] = unsaved
+        if (unsaved.isEmpty()) leavingTypingAlone { closeReturningToOpener(tab.id, remember = false) }
     }
+
+    /**
+     * The link of a tab turned out to be the file of [request]. A tab that opened for it beside its
+     * page gives its pane back at once, so that the next link gets a tab of its own. This one closes
+     * once the file is saved, and not before: whether the rest of it would still come isn't known.
+     */
+    private fun noteFileInstead(request: DownloadRequest) {
+        val tab = emptyTabOf(request) ?: return
+        filesInstead[tab.id] = filesInstead[tab.id].orEmpty() + request
+        if (tab.besidePlace == null) return
+        val state = _uiState.value
+        val returned = Workspaces.returnToOpener(state, tab.id)
+        if (returned !== state) leavingTypingAlone { applyLayout(returned) }
+    }
+
+    /** The tab of [request], if a page opened it and nothing has ever shown in it. */
+    private fun emptyTabOf(request: DownloadRequest): BrowserTab? =
+        _uiState.value.tabs.firstOrNull { it.id == request.tabId && it.openedByPage && it.id !in tabsWithContent }
 
     fun setSearchEngine(engine: SearchEngine) {
         _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine, customSearchEngineId = null)) }
@@ -2919,12 +3022,15 @@ class BrowserViewModel(
     private fun resolve(input: String): String =
         UrlResolver.resolveInput(input, _uiState.value.settings.searchUrl)
 
-    private fun ensureSessionCreated(tab: BrowserTab): BrowserSessionHandle =
+    private fun ensureSessionCreated(
+        tab: BrowserTab,
+        // Reached for an internal page only when its tab is about to load a website: the
+        // session starts empty and the caller loads the address.
+        initialUrl: String = if (tab.isInternalPage) "" else tab.url
+    ): BrowserSessionHandle =
         engine.getSession(tab.id) ?: engine.createSession(
             tabId = tab.id,
-            // Reached for an internal page only when its tab is about to load a website: the
-            // session starts empty and the caller loads the address.
-            initialUrl = if (tab.isInternalPage) "" else tab.url,
+            initialUrl = initialUrl,
             desktopMode = tab.desktopMode,
             listener = sessionListener,
             isPrivate = tab.isPrivate
@@ -3010,6 +3116,8 @@ class BrowserViewModel(
             session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
+        // Nobody clicks a page out of sight
+        engine.setLinksBeside(state.tabs.filter { it.opensLinksBeside && it.id in visibleIds }.mapTo(mutableSetOf()) { it.id })
         // In fullscreen, and in a small window, the page is there without its developer tools
         val pageIsAlone = _uiState.value.fullscreenTabId != null || pictureInPictureTabId != null
         engine.devTools?.setSeen(if (windowShown && !pageIsAlone) visibleIds else emptySet())

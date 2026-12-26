@@ -342,6 +342,59 @@ class TerminalKeysUiTest {
         assertEquals("abc", shell.typed())
     }
 
+    /** The page was busy when its link was clicked, and the terminal is typed into by the time the click comes. */
+    @Test
+    fun aLinkClickedInThePageBesideTheTerminal_opensBetweenThem_withoutTakingTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        onScreen { browserVm.swapPanes(0, 1) }
+        onScreen { browserVm.toggleLinksBeside(paneIndex = 0) }
+        onScreen { browserVm.focusPane(1) }
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+        assertEquals(listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+
+        press(KeyEvent.KEYCODE_A)
+        engine.holdLoadsOfNewSessions = true
+        onScreen { engine.sessions.getValue(page).simulateLinkClick("https://link.example/") }
+        press(KeyEvent.KEYCODE_B)
+        val link = browserVm.uiState.value.tabs.last().id
+        assertEquals(listOf(page, link, terminal), browserVm.uiState.value.paneTabIds)
+        composeRule.onNodeWithTag("browser_pane_2").assertIsDisplayed()
+        onScreen { engine.sessions.getValue(link).simulateDownload("https://link.example/", "file.zip") }
+        press(KeyEvent.KEYCODE_C)
+        assertEquals("It was a file", listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+
+        waitFor { shell.typed().length >= 3 }
+        assertEquals("abc", shell.typed())
+        assertTrue(focus() is TerminalScreenView)
+    }
+
+    /** Back on the link's page shows the terminal again where it was, and is meant for the page beside it. */
+    @Test
+    fun theTerminalWhosePaneALinkTook_isBack_withoutTakingTheKeyboard() {
+        launch()
+        val page = aPageAtTheRight()
+        onScreen { browserVm.swapPanes(0, 1) }
+        onScreen { browserVm.focusPane(1) }
+        val shell = connectedTerminal()
+        val terminal = browserVm.uiState.value.activeTabId!!
+        onScreen { browserVm.focusPane(0) }
+        onScreen { browserVm.toggleLinksBeside() }
+        onScreen { engine.sessions.getValue(page).simulateLinkClick("https://link.example/") }
+        assertFalse(terminal in browserVm.uiState.value.paneTabIds)
+
+        onScreen { browserVm.focusPane(1) }
+        onScreen { browserVm.goBack(pageFirst = true) }
+        assertEquals(listOf(page, terminal), browserVm.uiState.value.paneTabIds)
+        assertEquals(page, browserVm.uiState.value.activeTabId)
+        composeRule.onNodeWithTag("browser_pane_1").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_A)
+        assertFalse(focus() is TerminalScreenView)
+        assertEquals("", shell.typed())
+        assertFalse("It goes on meanwhile", shell.closed)
+    }
+
     @Test
     fun goingToTheTerminalFromAFullscreenPageBesideIt_showsItAndGivesItTheKeyboard() {
         launch()
