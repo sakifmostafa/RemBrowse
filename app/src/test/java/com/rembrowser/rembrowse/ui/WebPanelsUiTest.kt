@@ -806,22 +806,52 @@ class WebPanelsUiTest {
     @Config(qualifiers = "$LAPTOP-keysexposed-qwerty")
     fun aWindowThatBecomesNarrow_letsAnAddressOrASearchForATabGoOn() {
         launch()
-        open()
-        press(KeyEvent.KEYCODE_L, KeyEvent.META_CTRL_ON)
-        node("omnibox_input").performTextInput("wea")
-        resize(500, 800)
-        panel.assertDoesNotExist()
-        node("omnibox_input").assertIsFocused().performTextInput("ther")
-        composeRule.runOnIdle { assertEquals("weather", app.browser.uiState.value.addressBarInput) }
-        press(KeyEvent.KEYCODE_ESCAPE)
+        // Over the pages in part, and over all of them
+        for (width in listOf(700, 500)) {
+            open()
+            press(KeyEvent.KEYCODE_L, KeyEvent.META_CTRL_ON)
+            node("omnibox_input").performTextInput("wea")
+            resize(width, 800)
+            panel.assertDoesNotExist()
+            node("omnibox_input").assertIsFocused().performTextInput("ther")
+            composeRule.runOnIdle { assertEquals("weather", app.browser.uiState.value.addressBarInput) }
+            press(KeyEvent.KEYCODE_ESCAPE)
+            resize(1280, 800)
+        }
 
-        resize(1280, 800)
         open()
         composeRule.runOnIdle { app.chrome.showTabSwitcher = true }
         node("switcher_search").performTextInput("exa")
         resize(500, 800)
         panel.assertDoesNotExist()
         node("switcher_search").assertIsFocused().assertTextContains("exa")
+    }
+
+    @Test
+    @Config(qualifiers = "$LAPTOP-keysexposed-qwerty")
+    fun aWindowThatBecomesNarrow_letsASearchInThePageGoOn_andKeepsAPanelThatIsSearchedItself() {
+        launch()
+        for (width in listOf(700, 500)) {
+            open()
+            node("browser_pane_0").performMouseInput { click(Offset(20f, bottom - 60f)) }
+            press(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+            node("find_input").performTextInput("ab")
+            composeRule.runOnIdle { assertEquals(tab, app.browser.findInPage.value?.tabId) }
+            resize(width, 800)
+            panel.assertDoesNotExist()
+            node("find_input").assertIsFocused().assertTextContains("ab")
+            press(KeyEvent.KEYCODE_ESCAPE)
+            resize(1280, 800)
+        }
+
+        open()
+        press(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+        composeRule.runOnIdle { assertEquals("chat", app.browser.findInPage.value?.tabId) }
+        for (width in listOf(700, 500)) {
+            resize(width, 800)
+            panel.assertIsDisplayed()
+            node("find_input").assertIsFocused()
+        }
     }
 
     // --- the icons on the tab rail ---

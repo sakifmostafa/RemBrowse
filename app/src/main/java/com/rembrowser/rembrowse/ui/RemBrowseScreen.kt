@@ -1278,14 +1278,17 @@ fun RemBrowseScreen(
         LaunchedEffect(chrome.showTabSwitcher) {
             if (chrome.showTabSwitcher && panelPlace?.isOverPages == true) browserViewModel.webPanels.hide()
         }
-        // Also when the window became too narrow for the two beside each other. An address or a search
-        // for a tab that is being typed then goes on: it would be under the panel, the keys with it.
-        LaunchedEffect(panelCovers) {
+        // Also when the window became too narrow for the two beside each other. What is being typed outside
+        // the panel goes on, an address, a search for a tab or one in the page: it would be under the panel.
+        val panelIsOver = panelPlace?.isOverPages == true && !panelHidden
+        LaunchedEffect(panelIsOver, panelCovers) {
             val now = browserViewModel.uiState.value
-            if (!panelCovers || now.panels.isActive) return@LaunchedEffect
-            if (!panelFillsWindow && (now.isAddressBarFocused || chrome.showTabSwitcher)) {
+            if (now.panels.isActive || !panelIsOver && !panelFillsWindow) return@LaunchedEffect
+            val searched = browserViewModel.findInPage.value?.tabId
+            val isInUse = now.isAddressBarFocused || chrome.showTabSwitcher || searched != null && searched != now.panels.shownId
+            if (!panelFillsWindow && isInUse) {
                 browserViewModel.webPanels.hide()
-            } else {
+            } else if (panelCovers) {
                 browserViewModel.webPanels.setActive(true)
                 chrome.focusContent()
             }
