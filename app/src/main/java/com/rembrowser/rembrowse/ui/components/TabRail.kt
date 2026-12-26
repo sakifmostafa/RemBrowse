@@ -148,6 +148,7 @@ import com.rembrowser.rembrowse.model.TabRow
 import com.rembrowser.rembrowse.model.WebPanels
 import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.model.groupedTabs
+import com.rembrowser.rembrowse.model.page
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 import com.rembrowser.rembrowse.util.BrowserShortcut
@@ -982,7 +983,7 @@ fun TabRail(
                     showTitles = expanded,
                     actions = panelActions,
                     dragState = dragState,
-                    takesTab = { id -> WebPanels.canHold(uiState.tabs.firstOrNull { it.id == id }) },
+                    takesTab = { id -> WebPanels.canHold(uiState.page(id)) },
                     lastFocus = lastFocus.takeIf { extensions.isEmpty() },
                     modifier = if (extensions.isEmpty()) Modifier.padding(bottom = 6.dp) else Modifier
                 )

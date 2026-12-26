@@ -34,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -52,6 +53,7 @@ import com.rembrowser.rembrowse.model.MediaCommand
 import com.rembrowser.rembrowse.model.PagePrompt
 import com.rembrowser.rembrowse.model.TabMedia
 import com.rembrowser.rembrowse.model.WebPanel
+import com.rembrowser.rembrowse.model.WebPanels
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -719,6 +721,17 @@ class WebPanelsUiTest {
         node("rail_panel_${store.saved.last().id}").assertIsSelected()
     }
 
+    @Test
+    @Config(qualifiers = "$LAPTOP-keysexposed-qwerty")
+    fun withAKeyboard_theAddressIsThereToBeTypedOver() {
+        launch()
+        node("rail_panel_add").performClick()
+        node("add_panel_address").assertIsFocused().performTextInput("notes.example")
+        node("add_panel_address").assertTextContains("notes.example")
+        press(KeyEvent.KEYCODE_ENTER)
+        composeRule.runOnIdle { assertEquals("https://notes.example", store.saved.last().address.trimEnd('/')) }
+    }
+
     /** It says nothing of a private tab, whose page can't be a panel either. */
     @Test
     fun addAPanel_doesNotOfferAPrivatePage() {
@@ -814,6 +827,177 @@ class WebPanelsUiTest {
         node("tab_rail_toggle").assertIsFocused()
         press(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
         node("rail_panel_add").assertIsFocused()
+    }
+
+    // --- the menus, the palette and the notices ---
+
+    private fun openPageTools() {
+        node("more_button").performClick()
+        node("menu_page_tools").performScrollTo().performClick()
+    }
+
+    @Test
+    fun thePageInFront_becomesAPanel_fromThePageTools() {
+        store.saved = emptyList()
+        launch()
+        node("more_button").performClick()
+        node("menu_web_panels").assertDoesNotExist()
+        node("menu_page_tools").performScrollTo().performClick()
+        node("menu_add_web_panel").performScrollTo().assertIsEnabled().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("Example" to "https://example.com/"), store.saved.map { it.name to it.address })
+            assertEquals("The tab stays", listOf(tab), app.browser.uiState.value.tabs.map { it.id })
+        }
+        assertHasTheKeyboard(store.saved.single().id)
+
+        // The icons are on the rail
+        node("more_button").performClick()
+        node("menu_web_panels").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        composeRule.runOnIdle { app.browser.openNewTab("https://secret.example/", isPrivate = true) }
+        openPageTools()
+        node("menu_add_web_panel").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun onAPhone_theyAreInTheMenu_andInTheTabSwitcher() {
+        launch(isPhone = true, afterATouch = true)
+        node("more_button").performClick()
+        node("menu_web_panels").performScrollTo().performClick()
+        node("menu_new_tab").assertDoesNotExist()
+        node("menu_web_panels_back").performClick()
+        node("menu_new_tab").assertExists()
+        node("menu_web_panels").performScrollTo().performClick()
+        node("web_panel_item_chat").assertIsNotSelected().performClick()
+        assertHasTheKeyboard("chat")
+        goBack()
+        panel.assertDoesNotExist()
+
+        node("tab_switcher_button").performClick()
+        node("switcher_web_panels").assertIsDisplayed().performClick()
+        node("web_panel_item_music").performClick()
+        node("tab_switcher").assertDoesNotExist()
+        assertHasTheKeyboard("music")
+        goBack()
+        assertHasTheKeyboard(tab)
+
+        node("tab_switcher_button").performClick()
+        node("switcher_web_panels").performClick()
+        node("web_panel_item_add").performClick()
+        node("add_panel_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun onAPhoneWithoutAPanel_nothingOfThemTakesRoom() {
+        store.saved = emptyList()
+        launch(isPhone = true)
+        node("more_button").performClick()
+        node("menu_web_panels").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        node("tab_switcher_button").performClick()
+        node("tab_switcher").assertIsDisplayed()
+        node("switcher_web_panels").assertDoesNotExist()
+    }
+
+    @Test
+    fun thePalette_showsAPanelByItsName_andHidesIt() {
+        launch()
+        fun run(typed: String) {
+            composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+            node("command_palette_input").performTextInput(typed)
+            press(KeyEvent.KEYCODE_ENTER)
+            composeRule.runOnIdle { assertFalse(typed, app.chrome.showCommandPalette) }
+        }
+        run("music")
+        assertHasTheKeyboard("music", "Its name is enough")
+        run("show chat")
+        assertHasTheKeyboard("chat")
+        composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+        node("command_palette_input").performTextInput("show")
+        node("palette_web_panel_music").assertIsNotSelected()
+        node("palette_web_panel_chat").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_ESCAPE)
+        run("hide panel")
+        panel.assertDoesNotExist()
+        assertHasTheKeyboard(tab)
+
+        composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+        node("command_palette_input").performTextInput("web panels")
+        node("palette_add_web_panel").performClick()
+        composeRule.runOnIdle { assertEquals("https://example.com/", store.saved.last().address) }
+        composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+        node("command_palette_input").performTextInput("web panels")
+        node("palette_add_web_panel").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRemovedPanel_canBeHadBack() {
+        launch()
+        open()
+        node("web_panel_menu").performClick()
+        node("web_panel_remove").performClick()
+        composeRule.onNodeWithText("Removed Chat from the web panels.").assertIsDisplayed()
+        node("web_panel_notice_action").performClick()
+        node("web_panel_notice").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals("In its place, as wide as it was", listOf("chat" to 400, "music" to 380), store.saved.map { it.id to it.width })
+        }
+        node("rail_panel_chat").assertIsNotSelected()
+
+        composeRule.runOnIdle { controls.remove("chat") }
+        node("web_panel_notice").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(11_000)
+        node("web_panel_notice").assertDoesNotExist()
+    }
+
+    @Test
+    fun aNinthPanel_isRefusedInTheOpen() {
+        store.saved = List(WebPanels.MAX_PANELS) { WebPanel("$it", "https://$it.example/", "Panel $it") }
+        launch()
+        node("rail_panel_7").assertIsDisplayed()
+        node("rail_panel_add").assertDoesNotExist()
+        openPageTools()
+        node("menu_add_web_panel").performScrollTo().performClick()
+        composeRule.onNodeWithText("There is room for 8 web panels. Remove one to add another.").assertIsDisplayed()
+        panel.assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(8, store.saved.size) }
+    }
+
+    /** The entry is there and says where the tools are: they stand below a tab's page. */
+    @Test
+    fun theDeveloperTools_wantAPanelsPageInATab() {
+        launch()
+        open()
+        composeRule.runOnIdle { app.engine.sessions.getValue("chat").simulateContextMenu(linkUrl = null) }
+        node("page_menu_inspect_element").performScrollTo().assertIsEnabled().performClick()
+        node("web_panel_notice").assertIsDisplayed()
+        composeRule.runOnIdle { app.browser.webPanels.dismissNotice() }
+
+        composeRule.runOnIdle { app.chrome.focusContent() }
+        press(KeyEvent.KEYCODE_F12)
+        node("web_panel_notice_action").performClick()
+        node("web_panel_notice").assertDoesNotExist()
+        composeRule.runOnIdle {
+            val state = app.browser.uiState.value
+            assertEquals("https://chat.example/", state.activeTab?.url)
+            assertEquals(2, state.tabs.size)
+            assertFalse(state.panels.isActive)
+        }
+    }
+
+    /** As a site's notification does when it is tapped. */
+    @Test
+    fun aPanelAskedForFromOutside_hasTheKeyboard_whateverWasOpen() {
+        launch()
+        composeRule.runOnIdle { app.chrome.showCommandPalette = true }
+        composeRule.runOnIdle {
+            assertEquals("chat", app.browser.showTabForSite("https://chat.example/room"))
+            app.chrome.makeWayForPage()
+        }
+        composeRule.runOnIdle { assertFalse(app.chrome.showCommandPalette) }
+        assertHasTheKeyboard("chat")
     }
 
     private fun DpRect.isWithin(other: DpRect) =

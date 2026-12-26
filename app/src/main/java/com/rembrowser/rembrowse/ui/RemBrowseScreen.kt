@@ -145,8 +145,10 @@ import com.rembrowser.rembrowse.ui.components.PanelEdgeDrag
 import com.rembrowser.rembrowse.ui.components.RailPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelActions
 import com.rembrowser.rembrowse.ui.components.WebPanelEdge
+import com.rembrowser.rembrowse.ui.components.WebPanelNoticeBar
 import com.rembrowser.rembrowse.ui.components.WebPanelPane
 import com.rembrowser.rembrowse.ui.components.WebPanelScrim
+import com.rembrowser.rembrowse.ui.components.WebPanelsMenu
 import com.rembrowser.rembrowse.ui.components.fingersTakeDivider
 import com.rembrowser.rembrowse.ui.components.interfaceSizeCommands
 import com.rembrowser.rembrowse.ui.components.tellsOfPresses
@@ -601,6 +603,7 @@ fun RemBrowseScreen(
     BackHandler(enabled = devToolsBackOn) {
         devTools?.goBack(closesThem = !backAtRootStays) { if (pageBackOn) browserViewModel.goBack(pageFirst = true) }
     }
+    val webPanelNotice by browserViewModel.webPanels.notice.collectAsStateWithLifecycle()
     val panels = remember(browserViewModel, chrome) { WebPanelControls(browserViewModel, chrome) }
     // The web panel's while the user is in it: back in its page, then it goes
     val panelBackOn = !chrome.showTabSwitcher && browserState.panels.isActive
@@ -1056,6 +1059,17 @@ fun RemBrowseScreen(
             onDropTab = panels::addPageOf
         )
     }
+    // What the page's address is changes with every page, whether it can be a panel hardly ever
+    val pageForPanel = browserState.activeTab?.takeIf(WebPanels::canHold)?.id
+    val webPanelsMenu = remember(panels, chrome, pageForPanel) {
+        WebPanelsMenu(
+            panels = { railState.panels },
+            sounds = { railState.tabSounds },
+            onToggle = panels::toggle,
+            onAdd = { chrome.showAddPanel = true },
+            onAddPage = pageForPanel?.let { tabId -> { panels.addPageOf(tabId) } }
+        )
+    }
     val toggleSplitView = {
         if (browserState.isSplit) {
             browserViewModel.setLayoutMode(LayoutMode.SINGLE_1X1)
@@ -1329,7 +1343,8 @@ fun RemBrowseScreen(
                 onDismiss = browserViewModel::dismissPageMenu,
                 canShrinkVideo = onShrinkVideo != null,
                 canInspect = {
-                    devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.canInspect(tab.id)
+                    // In a web panel it is there to say where the tools are
+                    devToolsViewModel?.takeIf { it.isInPageMenu(tab.id) }?.let { isPanel || it.canInspect(tab.id) }
                 }
             )
         }
@@ -1565,6 +1580,7 @@ fun RemBrowseScreen(
                                 onToggle = tools::toggle
                             )
                         },
+                        webPanels = webPanelsMenu,
                         addressDisplay = terminalAddress,
                         history = history,
                         onNavigateTo = { input ->
@@ -1678,6 +1694,7 @@ fun RemBrowseScreen(
                                 groupActions = tabGroupActions,
                                 workspaces = workspaceRows,
                                 workspaceActions = workspaceActions,
+                                webPanels = webPanelsMenu.takeIf { compact },
                                 modifier = (if (compact) Modifier else Modifier.padding(end = 6.dp, bottom = 6.dp))
                                     // Over the panes: a click on the screenshot overlay there takes the switcher
                                     .reportCaptureRegion(chrome.screenCapture, CaptureRegions.TAB_SWITCHER, layer = 1)
@@ -1766,6 +1783,15 @@ fun RemBrowseScreen(
                 )
                 TranslationNoticeBar(message = translation?.notice, onDismiss = { translationViewModel?.dismissNotice() })
                 HomeScreenNoticeBar(result = homeScreenResult, onDismiss = { homeScreenResult = null })
+                WebPanelNoticeBar(
+                    notice = webPanelNotice,
+                    onUndo = browserViewModel.webPanels::undoRemoval,
+                    onOpenAsTab = {
+                        browserViewModel.webPanels.dismissNotice()
+                        panels.openAsTab()
+                    },
+                    onDismiss = browserViewModel.webPanels::dismissNotice
+                )
                 PasswordNoticeBar(notice = passwords?.notice, onDismiss = { passwordsViewModel?.dismissNotice() })
                 val capture = chrome.screenCapture
                 ScreenshotNoticeBar(
@@ -2023,7 +2049,7 @@ fun RemBrowseScreen(
                 openSettings(null)
             }
         ) + devTools?.let(::devToolsCommands).orEmpty() + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +
-            interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
+            webPanelCommands(browserState, panels) + interfaceSizeCommands(browserState.settings.interfaceSize, narrowerSide, browserViewModel::setInterfaceSize)
     }
     fun paletteHosts(): List<PaletteHost> = terminalState?.hosts.orEmpty().map { host ->
         PaletteHost(id = host.id, name = host.label, address = host.address) {

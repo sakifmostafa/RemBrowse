@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
+import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -252,7 +253,9 @@ fun BrowserTopBar(
     /** Opens Translate page; null leaves translation out. */
     onTranslate: (() -> Unit)? = null,
     /** Tells of presses elsewhere in the window, which close the address bar's suggestions. */
-    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() }
+    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() },
+    /** The web panels in the menu; null leaves them out. */
+    webPanels: WebPanelsMenu? = null
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -407,7 +410,8 @@ fun BrowserTopBar(
                 clearableSite = clearableSite,
                 onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } },
                 translateUnavailable = translateUnavailable,
-                onTranslate = onTranslate
+                onTranslate = onTranslate,
+                webPanels = webPanels
             )
             if (compact) {
                 SplitMenu(
@@ -1108,7 +1112,8 @@ private fun MoreMenu(
     onClearSiteData: (ClearableSite) -> Unit = {},
     translateUnavailable: String? = null,
     onTranslate: (() -> Unit)? = null,
-    devTools: DevToolsMenuEntry? = null
+    devTools: DevToolsMenuEntry? = null,
+    webPanels: WebPanelsMenu? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1124,27 +1129,34 @@ private fun MoreMenu(
 
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, anchor = anchor) {
         // What can be done with the page in front, but for finding, zooming and reading, takes the
-        // menu's place when asked for, so that the menu stays short enough to look over. Kept here,
-        // inside the menu, so that it opens at its start again and doesn't change while it closes.
-        var showPageTools by remember { mutableStateOf(false) }
-        var cameBack by remember { mutableStateOf(false) }
-        if (showPageTools) {
+        // menu's place when asked for, so that the menu stays short enough to look over, and so do a
+        // phone's web panels. Kept here, inside the menu, so that it opens at its start again and
+        // doesn't change while it closes.
+        var submenu by remember { mutableStateOf<MoreSubmenu?>(null) }
+        var cameBackFrom by remember { mutableStateOf<MoreSubmenu?>(null) }
+        submenu?.let { open ->
             val backFocus = remember { FocusRequester() }
             // The row that was selected is gone, and the keyboard with it
             LaunchedEffect(Unit) { backFocus.requestFocus() }
             RemMenuItem(
-                text = { Text("Page tools") },
+                text = { Text(open.title) },
                 leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ArrowBack) },
                 onClick = {
-                    showPageTools = false
-                    cameBack = true
+                    submenu = null
+                    cameBackFrom = open
                 },
                 modifier = Modifier
                     .focusRequester(backFocus)
-                    .semantics { contentDescription = "Page tools, back to the menu" }
-                    .testTag("menu_page_tools_back")
+                    .semantics { contentDescription = "${open.title}, back to the menu" }
+                    .testTag("${open.testTag}_back")
             )
             divider()
+        }
+        if (submenu == MoreSubmenu.WEB_PANELS) {
+            if (webPanels != null) WebPanelMenuItems(webPanels, onDismiss)
+            return@RemDropdownMenu
+        }
+        if (submenu == MoreSubmenu.PAGE_TOOLS) {
             RemMenuItem(
                 text = { Text(if (inReadingList) "Remove from reading list" else "Add to reading list") },
                 leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.MenuBook) },
@@ -1204,6 +1216,15 @@ private fun MoreMenu(
                     leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.AddToHomeScreen) },
                     onClick = run(onAddToHomeScreen),
                     modifier = Modifier.testTag("menu_home_screen")
+                )
+            }
+            if (webPanels != null) {
+                RemMenuItem(
+                    text = { Text("Add to web panels") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.LibraryAdd) },
+                    enabled = webPanels.onAddPage != null,
+                    onClick = run { webPanels.onAddPage?.invoke() },
+                    modifier = Modifier.testTag("menu_add_web_panel")
                 )
             }
             divider()
@@ -1356,16 +1377,18 @@ private fun MoreMenu(
                 modifier = Modifier.testTag("menu_reader")
             )
         }
-        val toolsFocus = remember { FocusRequester() }
+        val submenuFocus = remember { FocusRequester() }
         // Where the keyboard was before
-        if (cameBack) LaunchedEffect(Unit) { toolsFocus.requestFocus() }
-        RemMenuItem(
-            text = { Text("Page tools") },
-            leadingIcon = { MenuIcon(Icons.Outlined.Build) },
+        if (cameBackFrom != null) LaunchedEffect(Unit) { submenuFocus.requestFocus() }
+        @Composable
+        fun submenuItem(menu: MoreSubmenu, icon: ImageVector) = RemMenuItem(
+            text = { Text(menu.title) },
+            leadingIcon = { MenuIcon(icon) },
             trailingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.KeyboardArrowRight) },
-            onClick = { showPageTools = true },
-            modifier = Modifier.focusRequester(toolsFocus).testTag("menu_page_tools")
+            onClick = { submenu = menu },
+            modifier = (if (menu == cameBackFrom) Modifier.focusRequester(submenuFocus) else Modifier).testTag(menu.testTag)
         )
+        submenuItem(MoreSubmenu.PAGE_TOOLS, Icons.Outlined.Build)
         if (compact) {
             RemMenuItem(
                 text = { Text("Split view") },
@@ -1373,6 +1396,8 @@ private fun MoreMenu(
                 onClick = run(onOpenSplitView),
                 modifier = Modifier.testTag("split_button")
             )
+            // Wider windows have their icons on the tab rail
+            if (webPanels?.panels()?.all.isNullOrEmpty().not()) submenuItem(MoreSubmenu.WEB_PANELS, WebPanelsIcon)
         }
         divider()
         RemMenuItem(
@@ -1437,6 +1462,12 @@ private fun MoreMenu(
             modifier = Modifier.testTag("menu_settings")
         )
     }
+}
+
+/** What takes the place of the More menu's rows when asked for. */
+private enum class MoreSubmenu(val title: String, val testTag: String) {
+    PAGE_TOOLS("Page tools", "menu_page_tools"),
+    WEB_PANELS("Web panels", "menu_web_panels")
 }
 
 /** More → "Zoom  −  100%  +". Not a row to click: its buttons are, and the menu stays open for them. */

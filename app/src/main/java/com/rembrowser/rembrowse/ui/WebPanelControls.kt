@@ -1,5 +1,12 @@
 package com.rembrowser.rembrowse.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LibraryAdd
+import com.rembrowser.rembrowse.model.BrowserUiState
+import com.rembrowser.rembrowse.model.WebPanels
+import com.rembrowser.rembrowse.ui.components.PaletteCommand
+import com.rembrowser.rembrowse.ui.components.WebPanelsIcon
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 
 /**
@@ -45,3 +52,40 @@ class WebPanelControls(private val browser: BrowserViewModel, private val chrome
         if (now.isActive || before.isActive) chrome.focusContent()
     }
 }
+
+/**
+ * The web panels in the command palette. What the user called one puts it above the web search, and
+ * "show" alone, a word like any other, doesn't.
+ */
+internal fun webPanelCommands(state: BrowserUiState, panels: WebPanelControls): List<PaletteCommand> = buildList {
+    val current = state.panels
+    current.all.filterNot { it.id == current.shownId }.forEach { panel ->
+        val name = panel.name.lowercase().split(NOT_OF_A_WORD).filter { it.isNotEmpty() }.joinToString(" ")
+        add(
+            PaletteCommand(
+                "web_panel_${panel.id}", "Show ${panel.name}", WebPanelsIcon,
+                shortcut = BrowserShortcut.TOGGLE_WEB_PANEL.takeIf { current.shown == null && panel == current.next },
+                promotedBy = listOf(name, "show $name")
+            ) {
+                panels.show(panel.id)
+            }
+        )
+    }
+    if (current.shown != null) {
+        add(
+            PaletteCommand(
+                "hide_web_panel", "Hide panel", WebPanelsIcon, BrowserShortcut.TOGGLE_WEB_PANEL,
+                promotedBy = listOf("hide panel"), action = panels::hide
+            )
+        )
+    }
+    state.activeTab?.takeIf { WebPanels.canHold(it) && current.at(it.url) == null }?.let { tab ->
+        add(
+            PaletteCommand("add_web_panel", "Add to web panels", Icons.Outlined.LibraryAdd, promotable = false) {
+                panels.addPageOf(tab.id)
+            }
+        )
+    }
+}
+
+private val NOT_OF_A_WORD = Regex("[^\\p{L}\\p{N}]+")

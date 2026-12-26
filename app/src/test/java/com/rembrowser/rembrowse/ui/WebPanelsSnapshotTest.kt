@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -167,6 +168,79 @@ class WebPanelsSnapshotTest {
         }
         composeRule.onNodeWithTag("web_panel_edge").requestFocus()
         save("panel-elsewhere-laptop-light")
+    }
+
+    private fun click(tag: String) = composeRule.onNodeWithTag(tag).performClick()
+
+    /** Where a phone has them, and what there is to add one with. */
+    private fun menus(look: String, dark: Boolean) {
+        launch(dark)
+        show()
+        composeRule.runOnIdle { engine.sessions.getValue("chat").simulateMedia(TabMedia(playing = true)) }
+        composeRule.runOnIdle { controls.hide() }
+        composeRule.runOnIdle { engine.sessions.getValue("chat").simulatePageLoad("https://chat.example/", "(3) Chat", canGoBack = false) }
+        click("more_button")
+        composeRule.onNodeWithTag("menu_web_panels").performScrollTo()
+        save("panel-more-$look")
+        click("menu_web_panels")
+        save("panel-more-list-$look")
+        click("web_panel_item_add")
+        save("panel-add-$look")
+        composeRule.runOnIdle { chrome.showAddPanel = false }
+        composeRule.runOnIdle { chrome.showTabSwitcher = true }
+        save("panel-switcher-$look")
+        click("switcher_web_panels")
+        save("panel-switcher-list-$look")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun inAPhonesMenus() = menus("phone-light", dark = false)
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun inAPhonesMenusInTheDarkTheme() = menus("phone-dark", dark = true)
+
+    /** The notices, the menu in a window too low for all the icons, and the dialog on a laptop. */
+    private fun others(look: String, dark: Boolean) {
+        launch(dark)
+        show()
+        composeRule.runOnIdle { controls.remove("chat") }
+        save("panel-removed-$look")
+        composeRule.runOnIdle { browserVm.webPanels.explainDevTools() }
+        save("panel-no-tools-$look")
+        composeRule.runOnIdle { browserVm.webPanels.dismissNotice() }
+        click("rail_panel_add")
+        save("panel-add-$look")
+    }
+
+    @Test
+    fun whatIsSaidOnALaptop() = others("laptop-light", dark = false)
+
+    @Test
+    fun whatIsSaidOnALaptopInTheDarkTheme() = others("laptop-dark", dark = true)
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun inALowWindow() {
+        launch(dark = false)
+        click("rail_panels_more")
+        save("panel-rail-low")
+    }
+
+    /** Names beside the icons, new messages and sound. */
+    @Test
+    fun onTheExpandedRail() {
+        launch(dark = false)
+        composeRule.runOnIdle { browserVm.setTabRailExpanded(true) }
+        show()
+        composeRule.runOnIdle {
+            engine.sessions.getValue("chat").simulateMedia(TabMedia(playing = true))
+            engine.sessions.getValue("chat").simulatePageLoad("https://chat.example/", "(12) Chat", canGoBack = false)
+        }
+        save("panel-rail-expanded-light")
+        composeRule.runOnIdle { browserVm.setTabRailExpanded(false) }
+        save("panel-rail-signs-light")
     }
 
     @Test

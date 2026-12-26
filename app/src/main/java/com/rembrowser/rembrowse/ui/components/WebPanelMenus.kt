@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.ui.components
 
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,8 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +50,53 @@ import com.rembrowser.rembrowse.model.TabSound
 import com.rembrowser.rembrowse.model.WebPanel
 import com.rembrowser.rembrowse.model.WebPanels
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+
+/**
+ * The web panels in the window's menus: "Add to web panels", and on a phone, which has no icons for
+ * them, the list of them.
+ */
+@Immutable
+class WebPanelsMenu(
+    /** Read while a menu is open: what their pages' titles say can change at any time. */
+    val panels: () -> WebPanels,
+    val sounds: () -> Map<String, TabSound>,
+    val onToggle: (panelId: String) -> Unit,
+    val onAdd: () -> Unit,
+    /** Makes a panel of the page in front; null when it can't be one. */
+    val onAddPage: (() -> Unit)?
+)
+
+/** The list, in a menu that [onDismiss] closes. */
+@Composable
+internal fun WebPanelMenuItems(menu: WebPanelsMenu, onDismiss: () -> Unit) = WebPanelMenuItems(
+    panels = menu.panels(),
+    sounds = menu.sounds(),
+    onToggle = { id ->
+        onDismiss()
+        menu.onToggle(id)
+    },
+    onAdd = {
+        onDismiss()
+        menu.onAdd()
+    }
+)
+
+/** The web panels in the header of a phone's tab switcher. */
+@Composable
+internal fun SwitcherPanelsButton(menu: WebPanelsMenu, modifier: Modifier = Modifier) {
+    var showMenu by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        RemIconButton(
+            icon = WebPanelsIcon,
+            label = "Web panels",
+            onClick = { showMenu = true },
+            modifier = Modifier.testTag("switcher_web_panels")
+        )
+        RemDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            WebPanelMenuItems(menu, onDismiss = { showMenu = false })
+        }
+    }
+}
 
 /**
  * The web panels as rows of a menu, where they have no icons: the one on show is ticked, and a
@@ -80,7 +130,7 @@ internal fun WebPanelMenuItems(
     }
     if (panels.hasRoom) {
         RemMenuItem(
-            text = { Text("Add a panel") },
+            text = { Text("Add a panel…") },
             onClick = onAdd,
             leadingIcon = { Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(RemDimens.IconSize)) },
             modifier = Modifier.testTag("web_panel_item_add")
@@ -105,9 +155,12 @@ internal fun AddWebPanelDialog(
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     var typed by remember { mutableStateOf(TextFieldValue(address, if (hasKeyboard) TextRange(0, address.length) else TextRange.Zero)) }
     var name by remember { mutableStateOf("") }
-    var isNoAddress by remember { mutableStateOf(false) }
+    // How often the address, as it is typed now, was found to be none
+    var refusals by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
-    val confirm = { if (onAdd(typed.text, name)) onDismiss() else isNoAddress = true }
+    fun confirm() {
+        if (onAdd(typed.text, name)) onDismiss() else refusals++
+    }
     val byEnter = Modifier.onPreviewKeyEvent { event ->
         val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
         if (isEnter && event.type == KeyEventType.KeyDown) {
@@ -125,12 +178,12 @@ internal fun AddWebPanelDialog(
             OutlinedTextField(
                 value = typed,
                 onValueChange = {
-                    if (it.text != typed.text) isNoAddress = false
+                    if (it.text != typed.text) refusals = 0
                     typed = it
                 },
                 label = { Text("Address") },
-                isError = isNoAddress,
-                supportingText = if (isNoAddress) { { Text("Enter a web address, such as example.com.") } } else null,
+                isError = refusals > 0,
+                supportingText = if (refusals > 0) { { Text("Enter a web address, such as example.com.", Modifier.comesInSight(refusals)) } } else null,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onDone = { confirm() }),
@@ -150,7 +203,7 @@ internal fun AddWebPanelDialog(
                 PrimaryDialogButton(
                     label = "Add",
                     enabled = typed.text.isNotBlank(),
-                    onClick = confirm,
+                    onClick = ::confirm,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("add_panel_confirm")
                 )
             }
