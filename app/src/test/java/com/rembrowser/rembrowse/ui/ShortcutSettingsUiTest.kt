@@ -162,7 +162,7 @@ class ShortcutSettingsUiTest {
     fun theList_hasEveryCommandWithItsKeys_andWhatCountsInATerminal() {
         launch()
         for (command in SHORTCUT_GROUPS.flatMap { it.commands }) {
-            row(command.shortcut).assertIsDisplayed().assertTextContains(command.label).assertTextContains(command.keys.text)
+            row(command.shortcut).assertIsDisplayed().assertTextContains(command.label).assertTextContains(command.keys?.text ?: "No keys")
         }
         assertRow(BrowserShortcut.NEXT_TAB, "Ctrl+Tab")
         assertRow(BrowserShortcut.NEW_TERMINAL, "Ctrl+Shift+T")
@@ -172,6 +172,25 @@ class ShortcutSettingsUiTest {
         assertRow(BrowserShortcut.CLOSE_TAB, "Ctrl+W", "Also Ctrl+Shift+W in a terminal")
         assertRow(BrowserShortcut.ZOOM_IN, "Ctrl+Plus", "Also Ctrl+Numpad Plus")
         node("shortcuts_standard").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun aCommandWithoutStandardKeys_saysSo_andTakesSome() {
+        launch()
+        val command = BrowserShortcut.TOGGLE_WEB_PANEL
+        assertRow(command, "No keys")
+        choose(command)
+        node("shortcut_standard").assertDoesNotExist()
+        node("shortcut_none").assertIsNotEnabled()
+        press("Ctrl+Shift+M")
+        node("shortcut_use").performClick()
+        assertDialogIsGone()
+        assertRow(command, "Ctrl+Shift+M", "Standard: none")
+
+        choose(command)
+        node("shortcut_none").performClick()
+        assertRow(command, "No keys")
+        assertTrue(shortcuts.table.chosen.isEmpty())
     }
 
     @Test
@@ -558,7 +577,7 @@ class ShortcutSettingsUiTest {
         press("Enter")
         node("standard_keys_dialog").assertDoesNotExist()
         assertTrue(shortcuts.table.chosen.isEmpty())
-        node("shortcut_open_settings").assertIsFocused().assertIsDisplayed()
+        node("shortcut_${SHORTCUT_GROUPS.last().commands.last().shortcut.id}").assertIsFocused().assertIsDisplayed()
     }
 
     /** Back is for the dialog, and what a laptop's own keys do isn't RemBrowse's. */

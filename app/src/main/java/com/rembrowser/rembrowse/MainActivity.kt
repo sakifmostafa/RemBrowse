@@ -173,6 +173,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import com.rembrowser.rembrowse.engine.SwipeDirection
 import com.rembrowser.rembrowse.engine.SwipeNavigation
 import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.page
+import com.rembrowser.rembrowse.model.paneShowing
 import com.rembrowser.rembrowse.model.showsPrivateTab
 import com.rembrowser.rembrowse.ui.components.PullIndicatorState
 import com.rembrowser.rembrowse.ui.components.PullToReloadIndicator
@@ -318,7 +320,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             siteIcons = CoilSiteIconCache(application),
             declaredIconStore = app.declaredSiteIconStore,
-            closedTabStore = app.closedTabStore
+            closedTabStore = app.closedTabStore,
+            webPanelStore = app.webPanelStore
         )
         app.openBrowser = browser
         // Extensions' tabs.remove and tabs.update, on every tab (see ExtensionTabControl)
@@ -326,6 +329,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             engine = engine,
             installed = extensionManager.installedExtensions,
             scope = viewModelScope,
+            isWebPanel = { browser.uiState.value.panels[it] != null },
             closeTab = { browser.leavingTypingAlone { browser.closeTab(it) } },
             selectTab = { browser.leavingTypingAlone { browser.selectTab(it) } }
         )
@@ -413,7 +417,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             isOnScreen = browser::isPageOnScreen,
             translatedPages = app.translatedPages,
             pageIn = { tabId, pair ->
-                val tab = browser.uiState.value.tabs.firstOrNull { it.id == tabId }
+                val tab = browser.uiState.value.page(tabId)
                 TranslatedPage(
                     address = tab?.url.orEmpty().substringBefore('#'),
                     pair = pair,
@@ -464,7 +468,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                 .collect(mediaPlayback::setMayPlayInBackground)
         }
         viewModelScope.launch {
-            combine(browser.tabMedia, browser.uiState.map { it.tabs }.distinctUntilChanged()) { media, tabs ->
+            combine(browser.tabMedia, browser.uiState.map { it.tabs + it.panels.pages.values }.distinctUntilChanged()) { media, tabs ->
                 tabs.mapNotNull { tab -> media[tab.id]?.let { MediaTab(tab.id, it, tab.title, tab.url) } }
             }.distinctUntilChanged().collect(mediaPlayback::setTabs)
         }
@@ -553,7 +557,7 @@ class MainActivity : ComponentActivity() {
 
             override fun canGo(direction: SwipeDirection): Boolean {
                 val state = browser.uiState.value
-                val tab = state.tabs.firstOrNull { it.id == paneViewTabs[view] } ?: return false
+                val tab = state.page(paneViewTabs[view]) ?: return false
                 return when (direction) {
                     SwipeDirection.BACK -> state.canNavigateBack(tab)
                     SwipeDirection.FORWARD -> tab.canGoForward
@@ -562,7 +566,7 @@ class MainActivity : ComponentActivity() {
 
             override fun go(direction: SwipeDirection) {
                 val tabId = paneViewTabs[view] ?: return
-                val pane = browser.uiState.value.paneIndexOf(tabId).takeIf { it >= 0 } ?: return
+                val pane = browser.uiState.value.paneShowing(tabId) ?: return
                 when (direction) {
                     SwipeDirection.BACK -> browser.goBack(pane)
                     SwipeDirection.FORWARD -> browser.goForward(pane)
@@ -581,7 +585,7 @@ class MainActivity : ComponentActivity() {
 
             override fun reload() {
                 val tabId = paneViewTabs[view] ?: return
-                browser.uiState.value.paneIndexOf(tabId).takeIf { it >= 0 }?.let(browser::reload)
+                browser.uiState.value.paneShowing(tabId)?.let(browser::reload)
             }
         }
 
@@ -788,8 +792,11 @@ class MainActivity : ComponentActivity() {
                             },
                             paneViewport = { tab, modifier ->
                                 // A page shown another way needs another view: the choice is made
-                                // once, when the view is created
-                                val rendering = settings.pageRendering
+                                // once, when the view is created. A web panel lies over other pages at
+                                // times, which only a texture does well
+                                val isPanel = holder.browser.uiState.value.panels[tab.id] != null
+                                val rendering = settings.pageRendering.takeUnless { isPanel && it == PageRendering.DIRECT }
+                                    ?: PageRendering.STANDARD
                                 val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
                                 val shareOfPane = LocalKeyboardShare.current
                                 key(rendering) {
@@ -820,7 +827,7 @@ class MainActivity : ComponentActivity() {
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
                                                     // As a press does
-                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::selectTab) }
+                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::showTab) }
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },

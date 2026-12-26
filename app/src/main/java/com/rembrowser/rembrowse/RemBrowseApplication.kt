@@ -21,6 +21,8 @@ import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.SharedPrefsReadingListStore
 import com.rembrowser.rembrowse.data.SharedPrefsShortcutStore
+import com.rembrowser.rembrowse.data.SharedPrefsWebPanelStore
+import com.rembrowser.rembrowse.data.WebPanelStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
@@ -79,6 +81,7 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     val browsingHistoryStore: BrowsingHistoryStore by lazy { SharedPrefsBrowsingHistoryStore(this) }
     val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
     val closedTabStore: ClosedTabStore by lazy { SharedPrefsClosedTabStore(this) }
+    val webPanelStore: WebPanelStore by lazy { SharedPrefsWebPanelStore(this) }
     val readingListStore: ReadingListStore by lazy { SharedPrefsReadingListStore(this) }
 
     /** The saved passwords. One for the process too, but any browser may write to it: it reads what is there first. */

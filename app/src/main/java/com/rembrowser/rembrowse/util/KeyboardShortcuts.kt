@@ -68,7 +68,10 @@ enum class BrowserShortcut(
     PICK_ELEMENT("pick_element"),
 
     /** The page's console, in them (Ctrl+Shift+J). */
-    PAGE_CONSOLE("page_console")
+    PAGE_CONSOLE("page_console"),
+
+    /** The web panel shown last, there or gone. It comes without keys, for the user to give it some. */
+    TOGGLE_WEB_PANEL("toggle_web_panel")
 }
 
 /** What a key does while the screenshot overlay is up. */
@@ -218,7 +221,7 @@ object KeyboardShortcuts {
     /**
      * Whether [shortcut] puts the keyboard somewhere itself: a new tab's address bar, the address
      * bar, find, the palette, Go to address, a new terminal, the print screen, the screenshot
-     * overlay. The tab rail it closes ([closesTabRail]) then leaves the focus to it, rather than
+     * overlay, a web panel that comes or goes. The tab rail it closes ([closesTabRail]) then leaves the focus to it, rather than
      * giving it back to where it was before the rail opened, as it does for the rest (another
      * tab, Back, Reload, a layout...). The developer tools' aren't among them: they place it where
      * there is a page for them, and take it from the rail themselves then (DevToolsCommands).
@@ -227,7 +230,7 @@ object KeyboardShortcuts {
         BrowserShortcut.NEW_TAB, BrowserShortcut.NEW_PRIVATE_TAB, BrowserShortcut.NEW_TERMINAL, BrowserShortcut.FOCUS_ADDRESS_BAR,
         BrowserShortcut.COMMAND_PALETTE, BrowserShortcut.GO_TO_ADDRESS, BrowserShortcut.FIND_IN_PAGE,
         BrowserShortcut.FIND_NEXT, BrowserShortcut.FIND_PREVIOUS, BrowserShortcut.PRINT,
-        BrowserShortcut.SCREENSHOT -> true
+        BrowserShortcut.SCREENSHOT, BrowserShortcut.TOGGLE_WEB_PANEL -> true
         else -> false
     }
 

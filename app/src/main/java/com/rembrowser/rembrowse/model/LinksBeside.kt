@@ -23,10 +23,12 @@ sealed interface BesidePlace {
  * terminal may be typed into, and the rest of a password would go to the link's page. With no other
  * to take, it gets a pane of its own, for which there is always room: of two others, one hasn't the
  * focus.
+ *
+ * A web panel has all the panes beside it. The one with the focus keeps its page there, too.
  */
 fun BrowserUiState.besidePlaceOf(tabId: String): BesidePlace? {
-    val pane = paneIndexOf(tabId)
-    val tab = tabForPane(pane) ?: return null
+    val pane = if (panels[tabId] != null) activePaneIndex else paneIndexOf(tabId)
+    val tab = page(tabId)?.takeIf { pane >= 0 } ?: return null
     val others = (1 until paneCount).mapNotNull { tabForPane((pane + it) % paneCount) }
     for (beside in others.sortedBy { it.isInternalPage }) {
         if (!beside.isInternalPage && beside.isPrivate == tab.isPrivate) return BesidePlace.InTab(beside.id)

@@ -78,7 +78,7 @@ class ShortcutNotesTest {
     @Test
     fun allThatStops_isNamed_andNothingThatStillWorks() {
         val table = ShortcutTable.STANDARD
-        val every = SHORTCUT_GROUPS.flatMap { it.commands }.flatMap { listOf(it.keys) + it.aliases + it.inTerminal }.distinct()
+        val every = SHORTCUT_GROUPS.flatMap { it.commands }.flatMap { listOfNotNull(it.keys) + it.aliases + it.inTerminal }.distinct()
         val texts = every.map { it.text }
         var notes = 0
         for (shortcut in BrowserShortcut.entries) for (new in every + keys("Ctrl+M") + keys("Ctrl+Alt+M")) {

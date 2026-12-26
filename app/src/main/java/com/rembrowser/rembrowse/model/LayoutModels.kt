@@ -505,7 +505,7 @@ data class BrowserUiState(
     val settings: BrowserSettings = BrowserSettings(),
     /** Page dialogs (alert/confirm/prompt/select/auth) waiting for an answer, oldest first. */
     val pendingPrompts: List<PagePrompt> = emptyList(),
-    /** The tab whose page asked to fill the screen (a video, say), or null. Always a visible tab. */
+    /** The tab, or web panel, whose page asked to fill the screen (a video, say), or null. Always a visible one. */
     val fullscreenTabId: String? = null,
     /** The tabs making sound or muted by the user, for the rail and the tab switcher. */
     val tabSounds: Map<String, TabSound> = emptyMap(),
@@ -521,7 +521,9 @@ data class BrowserUiState(
     /** The workspace in front. */
     val workspaceId: String = Workspace.FIRST_ID,
     /** The panes of the other workspaces, as they were left. */
-    val otherPanes: Map<String, WorkspacePanes> = emptyMap()
+    val otherPanes: Map<String, WorkspacePanes> = emptyMap(),
+    /** The sites at the side of the window, whatever tab is open. Their pages aren't among [tabs]: see [page]. */
+    val panels: WebPanels = WebPanels()
 ) {
     /**
      * The web page to offer on the user's other devices: the one in front, unless it is private
@@ -573,7 +575,13 @@ data class BrowserUiState(
     val visibleTabIds: List<String>
         get() = paneTabIds
 
+    /** The pages on screen: the visible tabs' and the web panel's. */
+    val visiblePageIds: List<String>
+        get() = panels.shownId?.let { visibleTabIds + it } ?: visibleTabIds
+
+    /** The page in the pane at [paneIndex], or with [WebPanels.PANE] that of the web panel on show. */
     fun tabForPane(paneIndex: Int): BrowserTab? {
+        if (paneIndex == WebPanels.PANE) return panels.shownPage
         val tabId = paneTabIds.getOrNull(paneIndex) ?: return null
         return tabs.firstOrNull { it.id == tabId }
     }
@@ -589,10 +597,10 @@ data class BrowserUiState(
     val isSplit: Boolean
         get() = paneCount > 1
 
-    /** The oldest pending page dialog that belongs to a tab the user can currently see. */
+    /** The oldest pending page dialog that belongs to a page the user can currently see. */
     val visiblePrompt: PagePrompt?
         get() {
-            val visible = visibleTabIds
+            val visible = visiblePageIds
             return pendingPrompts.firstOrNull { it.tabId in visible }
         }
 }
@@ -616,7 +624,8 @@ fun BrowserUiState.forTabRail(): BrowserUiState = contentOf(workspaceId).let { c
         bookmarkFolders = bookmarkFolders,
         tabSounds = tabSounds,
         tabGroups = content.groups,
-        workspaceId = workspaceId
+        workspaceId = workspaceId,
+        panels = panels.forIcons()
     )
 }
 
@@ -629,9 +638,22 @@ fun BrowserUiState.forPanes(): BrowserUiState {
         activePaneIndex = activePaneIndex,
         settings = settings,
         fullscreenTabId = fullscreenTabId,
-        workspaceId = workspaceId
+        workspaceId = workspaceId,
+        panels = WebPanels(shownId = panels.shownId, isActive = panels.isActive)
     )
 }
+
+/** What the web panel on show and its bar read. */
+fun BrowserUiState.forWebPanel(): BrowserUiState = BrowserUiState(
+    settings = settings,
+    fullscreenTabId = fullscreenTabId,
+    tabSounds = tabSounds.filterKeys { it == panels.shownId },
+    panels = panels.copy(
+        all = listOfNotNull(panels.shown),
+        pages = panels.pages.filterKeys { it == panels.shownId },
+        lastShownId = null
+    )
+)
 
 /**
  * What the toolbar and its menus read, with the ratios evened. The open Split menu also shows the
@@ -649,7 +671,8 @@ fun BrowserUiState.forToolbar(): BrowserUiState = BrowserUiState(
     settings = settings,
     privateZoom = privateZoom,
     workspaces = workspaces,
-    workspaceId = workspaceId
+    workspaceId = workspaceId,
+    panels = WebPanels(all = panels.all)
 )
 
 /**
