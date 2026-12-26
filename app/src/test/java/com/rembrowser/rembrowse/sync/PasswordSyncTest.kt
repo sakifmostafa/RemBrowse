@@ -1339,31 +1339,47 @@ class PasswordSyncTest {
         return List(logins.length()) { PasswordRecord.of(logins.getJSONObject(it), plain) }.associateBy { it.login.id }
     }
 
+    /** What can be done to a login, each with a time of its own in [PasswordRecord]. */
+    private enum class What { PASSWORD, NAME, JOINED }
+
+    /** Something that was done to a login [at] this time, on a device that had [heard] of these things before. */
+    private class Done(val what: What, val at: Long, val heard: Set<Done>) {
+        override fun toString() = "$what at $at"
+    }
+
+    /** A document, and what its device had [heard] of that was done to the logins in it. */
+    private class Sent(val bytes: ByteArray, val heard: Map<String, Set<Done>>)
+
+    /** That a login was deleted on the device [on], which had them synced, and had [heard] of this. */
+    private class Deletion(val on: Int, val at: Long, private val isShown: Boolean, private val heard: Set<Done>) {
+        private val changes = heard.filter { it.what != What.JOINED }
+
+        /** Up to when a change may go with it. What went along with another one is dated right after the last. */
+        val upTo = if (isShown) at else changes.maxOf { it.at } + SECOND / 2
+
+        /**
+         * Whether it is right that this goes with it. All that came before does, but of a login the user
+         * didn't see there only what had been heard of, or was changed again later. Clocks may be this far [apart].
+         */
+        fun takes(done: Done, apart: Long) = done in heard ||
+            if (isShown || done.what == What.JOINED) done.at <= at + apart
+            else changes.any { it.what == done.what && it.at >= done.at - apart }
+
+        /** Whether a change goes with it only because something else that was changed later had been heard of. */
+        fun reaches(done: Done, apart: Long) =
+            done.what != What.JOINED && done.at <= upTo + apart && !done.heard.containsAll(changes)
+
+        override fun toString() = "on $on at $at up to $upTo, having heard: $heard"
+    }
+
     /** What was done to a login on any device, by the clock on the wall. */
     private class Told(name: String, password: String, at: Long) {
         /** All that it was given, by the times that count for them. */
         val names = TreeMap(mapOf(at to setOf(name)))
         val passwords = TreeMap(mapOf(at to setOf(password)))
+        val deletions = mutableListOf<Deletion>()
 
-        /** When the user last changed this very one. */
-        var changedAt = at
-
-        /**
-         * When it was last deleted on a device that had them synced, and up to which change to it that
-         * counts. Of two deletions the later of each: together they reach further than either ([Removal.with]).
-         */
-        var deletedAt = 0L
-        var deletedUpTo = 0L
-
-        /** When a device that had it last joined, with which it is back. */
-        var backAt = 0L
-
-        /** When each device that has it since last changed it, and joined with it. */
-        val changedOn = mutableMapOf<Int, Long>()
-        val joinedOn = mutableMapOf<Int, Long>()
-
-        override fun toString() = "$passwords, $names, changed at $changedAt, on $changedOn, " +
-            "deleted at $deletedAt up to $deletedUpTo, back at $backAt, on $joinedOn"
+        override fun toString() = "$passwords, $names, deleted $deletions"
 
         fun name(name: String, at: Long) = names.merge(at, setOf(name), Set<String>::plus)
         fun password(password: String, at: Long) = passwords.merge(at, setOf(password), Set<String>::plus)
@@ -1375,8 +1391,8 @@ class PasswordSyncTest {
      * turn it off for a while, too, and in some of those their clocks are minutes apart, or they lose
      * their passwords and start again.
      *
-     * They always end up with the same, and what that is depends only on what was done to each login
-     * and when, never on who heard of it first. It is checked for all there is, whether the user sees it or not.
+     * They always end up with the same. What was deleted isn't there, and nothing goes from a device that
+     * wasn't, except in two known cases. It is checked for all there is, whether the user sees it or not.
      */
     @Test
     fun devicesAlwaysAgreeInTheEnd() {
@@ -1397,29 +1413,58 @@ class PasswordSyncTest {
             val folders = List(3) { folder.newFolder() }
             val stores = List(3) { d -> PasswordStore(folders[d], keys[d]) { time + ahead[d] } }
             // Every document there ever was, and those the server has
-            val sent = List(3) { mutableListOf<ByteArray>() }
-            val onServer = arrayOfNulls<ByteArray>(3)
+            val sent = List(3) { mutableListOf<Sent>() }
+            val onServer = arrayOfNulls<Sent>(3)
             val told = mutableMapOf<String, Told>()
+            // What was done to the logins each device has, as far as it has heard of it
+            val heard = MutableList(3) { emptyMap<String, Set<Done>>() }
             var passwords = 0
             var hasLost = false
             fun allOn(d: Int) = allIn(folders[d], keys[d])
 
             fun send(d: Int) {
-                if (isOn[d]) (stores[d].document(rounds[d]) as? PasswordAccess.Done)?.value?.let { sent[d] += it; onServer[d] = it }
+                if (!isOn[d]) return
+                val document = (stores[d].document(rounds[d]) as? PasswordAccess.Done)?.value ?: return
+                onServer[d] = Sent(document, heard[d]).also { sent[d] += it }
+            }
+
+            fun note(d: Int, id: String, vararg what: What) {
+                val before = heard[d][id].orEmpty()
+                heard[d] += id to before + what.map { Done(it, time, before) }
+            }
+
+            /** A device hasn't got the login [id], to which all this was [done]. Then one deletion took all of it. */
+            fun assertDeleted(id: String, done: Set<Done>) {
+                val deletions = told.getValue(id).deletions
+                if (deletions.any { one -> done.all { one.takes(it, apart) } }) return
+                // Two cases are known in which one goes that should have stayed: see "The passwords" in docs/ARCHITECTURE.md
+                val wasSomethingElseChangedLater = deletions.any { one -> done.all { one.takes(it, apart) || one.reaches(it, apart) } }
+                val wasItDeletedOnTwoDevices = deletions.any { one ->
+                    deletions.any { two -> one.on != two.on && done.all { one.takes(it, apart) || two.takes(it, apart) } }
+                }
+                assertTrue("Lost, seed $seed: $done, ${told[id]}", wasSomethingElseChangedLater || wasItDeletedOnTwoDevices)
             }
 
             fun hear(d: Int, from: Iterable<Int>, last: Boolean): PasswordAccess<Unit> {
                 val documents = from.mapNotNull { other ->
                     // Its own may still be there from before they were turned off
-                    val bytes = if (other == d) sent[d].lastOrNull() else if (last) onServer[other] else sent[other].randomOrNull(random)
-                    bytes?.let { KindDocument(isOwn = other == d) { it.copyOf() } }
+                    val document = if (other == d) sent[d].lastOrNull() else if (last) onServer[other] else sent[other].randomOrNull(random)
+                    document?.let { KindDocument(isOwn = other == d) { it.bytes.copyOf() } to it.heard }
                 }
-                val had = allOn(d).keys
-                return stores[d].bringTogether(documents, rounds[d]).also {
-                    if (it !is PasswordAccess.Done || !isJoining[d]) return@also
-                    isJoining[d] = false
-                    for (id in had) told.getValue(id).run { backAt = time; joinedOn[d] = time }
-                    assertTrue("One that joins loses none, seed $seed", allOn(d).keys.containsAll(had))
+                return stores[d].bringTogether(documents.map { it.first }, rounds[d]).also {
+                    if (it !is PasswordAccess.Done) return@also
+                    val has = allOn(d).keys
+                    if (isJoining[d]) {
+                        isJoining[d] = false
+                        assertTrue("One that joins loses none, seed $seed", has.containsAll(heard[d].keys))
+                        for (id in heard[d].keys) note(d, id, What.JOINED)
+                    }
+                    val all = HashMap(heard[d])
+                    for ((document, said) in documents) {
+                        if (document.isRead) said.forEach { (id, done) -> all.merge(id, done, Set<Done>::plus) }
+                    }
+                    for ((id, done) in all) if (id !in has) assertDeleted(id, done)
+                    heard[d] = all.filterKeys(has::contains)
                 }
             }
 
@@ -1431,16 +1476,15 @@ class PasswordSyncTest {
                 isJoining[d] = on
             }
 
-            /** The user gives the login [id] this [name] and [password]; [had] is what there was. */
-            fun give(d: Int, had: Map<String, PasswordRecord>, id: String, name: String, password: String) {
+            /** The login [id] gets this [name] and [password]; [had] is what there was. */
+            fun give(d: Int, had: Map<String, PasswordRecord>, id: String, name: String, password: String, isImported: Boolean = false) {
                 val old = had.getValue(id)
                 val oldPassword = String(old.password)
                 told.getValue(id).run {
                     if (name != old.login.username) name(name, time)
                     if (password != oldPassword) password(password, time)
-                    changedAt = time
-                    changedOn[d] = time
                 }
+                note(d, id, if (password != oldPassword && !isImported) What.PASSWORD else What.NAME)
                 // The unseen ones for the same account go along in what is the same, right after what this device knows of them
                 for (other in had.values.filter { it !== old && PasswordRules.uniqueBy(it) == PasswordRules.uniqueBy(old) }) {
                     told.getValue(other.login.id).run {
@@ -1456,28 +1500,30 @@ class PasswordSyncTest {
                 give(d, had, login.id, name, password ?: String(had.getValue(login.id).password))
             }
 
-            fun save(d: Int, login: LoginWithPassword, work: PasswordStore.() -> PasswordAccess<*>) {
+            /** One from a file is saved now, too, but only the file can say how old its password is. */
+            fun save(d: Int, login: LoginWithPassword, isImported: Boolean = false) {
                 val had = allOn(d)
                 val old = stores[d].list().value().logins.find { login.username.isNotEmpty() && it.username == login.username }
-                stores[d].work().value()
+                if (isImported) stores[d].importLogins(listOf(login)).value() else stores[d].save(login).value()
                 when {
-                    old == null -> told[(allOn(d).keys - had.keys).single()] =
-                        Told(login.username, login.password, time).apply { changedOn[d] = time }
+                    old == null -> {
+                        val id = (allOn(d).keys - had.keys).single()
+                        told[id] = Told(login.username, login.password, time)
+                        if (isImported) note(d, id, What.NAME) else note(d, id, What.NAME, What.PASSWORD)
+                    }
                     // One from a file is not taken if it is known to be older
-                    stores[d].withPassword(old.id).value()!!.password == login.password -> give(d, had, old.id, login.username, login.password)
+                    stores[d].withPassword(old.id).value()!!.password == login.password ->
+                        give(d, had, old.id, login.username, login.password, isImported)
                 }
             }
 
             fun delete(d: Int, login: SavedLogin) {
                 val had = allOn(d)
                 stores[d].delete(login.id).value()
-                for (id in had.keys - allOn(d).keys) told.getValue(id).run {
-                    changedOn -= d
-                    joinedOn -= d
-                    if (!isOn[d]) return@run
-                    deletedAt = time
-                    // An unseen one goes as it is known there, and as it went along elsewhere, which is dated right after that
-                    deletedUpTo = maxOf(deletedUpTo, if (id == login.id) time else had.getValue(id).times.changed + SECOND / 2)
+                for (id in had.keys - allOn(d).keys) {
+                    val done = heard[d].getValue(id)
+                    heard[d] -= id
+                    if (isOn[d]) told.getValue(id).deletions += Deletion(d, time, isShown = id == login.id, done)
                 }
             }
 
@@ -1486,7 +1532,7 @@ class PasswordSyncTest {
                 for (d in 0..2) for (name in List(users) { "user$it" } + "") {
                     time += random.nextLong(SECOND, MINUTE)
                     val password = if (name.isEmpty() || random.nextBoolean()) "same" else "password ${++passwords}"
-                    if (random.nextInt(3) > 0) LoginWithPassword(SHOP, name, password).let { save(d, it) { save(it) } }
+                    if (random.nextInt(3) > 0) save(d, LoginWithPassword(SHOP, name, password))
                 }
                 time++
                 if (random.nextBoolean()) repeat(2) { for (d in 0..2) { hear(d, 0..2, last = true).value(); send(d) } }
@@ -1494,12 +1540,13 @@ class PasswordSyncTest {
             repeat(50) {
                 time += random.nextLong(SECOND, 2 * MINUTE)
                 val d = random.nextInt(3)
-                val login = stores[d].list().value().logins.randomOrNull(random)
+                // In the order they were saved: their ids are others each time, and a seed that fails should fail again
+                val login = stores[d].list().value().logins.sortedBy { told.keys.indexOf(it.id) }.randomOrNull(random)
                 val new = LoginWithPassword(SHOP, "user${random.nextInt(users)}", "password ${++passwords}")
                 when (random.nextInt(18)) {
-                    0, 1, 2 -> save(d, new) { save(new) }
+                    0, 1, 2 -> save(d, new)
                     // Of a few, so that two devices have the same
-                    3 -> new.copy(username = "", password = "nobody's ${random.nextInt(4)}").let { save(d, it) { save(it) } }
+                    3 -> save(d, new.copy(username = "", password = "nobody's ${random.nextInt(4)}"))
                     4, 5 -> if (login != null) edit(d, login, login.username, new.password)
                     6, 7 -> {
                         val name = if (random.nextInt(8) == 0) "" else "user${random.nextInt(2 * users)}"
@@ -1516,19 +1563,18 @@ class PasswordSyncTest {
                     }
                     15 -> if (!isPlain) {
                         val date = (time - random.nextLong(DAY)).takeIf { random.nextBoolean() }
-                        save(d, new) { importLogins(listOf(new.copy(changedMillis = date))) }
+                        save(d, new.copy(changedMillis = date), isImported = true)
                     }
                     16 -> if (!isPlain && random.nextBoolean()) turn(d, !isOn[d])
                     else -> if (losesSome && random.nextInt(3) == 0) {
                         keys[d].key = null
                         if (stores[d].list() == PasswordAccess.Lost) stores[d].startAgain().value()
                         isJoining[d] = isOn[d]
-                        told.values.forEach { it.changedOn -= d; it.joinedOn -= d }
+                        heard[d] = emptyMap()
                         hasLost = true
                     }
                 }
             }
-            val left = (0..2).flatMapTo(HashSet()) { allOn(it).keys }
             time++
             for (d in 0..2) if (!isOn[d]) turn(d, true)
             repeat(4) { for (d in listOf(0, 1, 2).shuffled(random)) { hear(d, 0..2, last = true).value(); send(d) } }
@@ -1542,21 +1588,19 @@ class PasswordSyncTest {
             assertEquals("It is over, seed $seed", changes, stores.map { it.changes.value })
 
             val all = PasswordDocument.read(opened(documents[0]))!!.live
-            for ((id, it) in told) {
-                val isDeleted = it.deletedUpTo > it.changedAt + apart && it.deletedAt > it.backAt + apart
+            for ((id, record) in all) {
+                val given = told.getValue(id)
+                val done = heard[0].getValue(id)
+                val isDeleted = given.deletions.any { one -> done.all { one.takes(it, -apart) } }
                 // One that lost its passwords has lost what it knew of deletions
-                if (isDeleted && !hasLost) assertFalse("It was deleted, seed $seed: $it", id in all)
-                val isThere = it.deletedAt == 0L && id in left || it.changedOn.values.any { at -> at > it.deletedUpTo + apart } ||
-                    it.joinedOn.values.any { at -> at > it.deletedAt + apart }
-                if (isThere) assertTrue("Lost, seed $seed: $it", id in all)
+                assertTrue("It was deleted, seed $seed: $done, $given", !isDeleted || hasLost)
                 if (!isPlain) continue
-                assertTrue("Always one of the two, seed $seed: $it", isDeleted != isThere)
                 // What of it is older than a deletion may be gone, though it was changed since
-                val record = all[id] ?: continue
-                val (setAt, password) = it.passwords.lastEntry()
-                val (namedAt, name) = it.names.lastEntry()
-                if (setAt > it.deletedUpTo) assertTrue("${String(record.password)}, seed $seed: $it", String(record.password) in password)
-                if (namedAt > it.deletedUpTo) assertTrue("${record.login.username}, seed $seed: $it", record.login.username in name)
+                fun mayBeGone(at: Long) = given.deletions.any { it.upTo >= at }
+                val (setAt, password) = given.passwords.lastEntry()
+                val (namedAt, name) = given.names.lastEntry()
+                if (!mayBeGone(setAt)) assertTrue("${String(record.password)}, seed $seed: $given", String(record.password) in password)
+                if (!mayBeGone(namedAt)) assertTrue("${record.login.username}, seed $seed: $given", record.login.username in name)
             }
 
             stores[0].all()

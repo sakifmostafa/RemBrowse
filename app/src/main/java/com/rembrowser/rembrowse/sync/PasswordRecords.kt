@@ -35,7 +35,7 @@ internal class PasswordRecord(
     /**
      * That it is deleted [now]. One that isn't [shown][RecordRules.shown] goes with the one that is, but
      * only as it is known here, or as it went along elsewhere. What the user did to this very login on
-     * another device after that still counts: here they never saw it.
+     * another device still counts if it is dated later than the last change known here, where they never saw it.
      */
     fun removal(now: Long, isShown: Boolean): Removal {
         val next = nextChange(now)
