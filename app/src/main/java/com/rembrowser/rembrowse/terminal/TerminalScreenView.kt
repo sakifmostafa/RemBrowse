@@ -977,14 +977,17 @@ class TerminalScreenView(context: Context) : View(context.unscaled) {
          * passes it on). Ctrl turns letters into control characters, and Alt sends Escape first
          * (so Alt+B and Alt+F move by words in the shell).
          */
-        fun encodeKey(keyCode: Int, event: KeyEvent, emulator: TerminalEmulator, deadKey: DeadKey = DeadKey()): String? {
+        fun encodeKey(keyCode: Int, event: KeyEvent, emulator: TerminalEmulator, deadKey: DeadKey = DeadKey()): String? =
+            encodeKey(keyCode, event, emulator.isCursorKeysApplicationMode, emulator.isKeypadApplicationMode, deadKey)
+
+        /** [cursorKeys], [keypad]: the program on screen has asked for codes of their own for these keys. */
+        private fun encodeKey(keyCode: Int, event: KeyEvent, cursorKeys: Boolean, keypad: Boolean, deadKey: DeadKey): String? {
             var keyMod = 0
             if (event.isCtrlPressed) keyMod = keyMod or KeyHandler.KEYMOD_CTRL
             if (event.isAltPressed) keyMod = keyMod or KeyHandler.KEYMOD_ALT
             if (event.isShiftPressed) keyMod = keyMod or KeyHandler.KEYMOD_SHIFT
             if (event.isNumLockOn) keyMod = keyMod or KeyHandler.KEYMOD_NUM_LOCK
-            KeyHandler.getCode(keyCode, keyMod, emulator.isCursorKeysApplicationMode, emulator.isKeypadApplicationMode)
-                ?.let { return it }
+            KeyHandler.getCode(keyCode, keyMod, cursorKeys, keypad)?.let { return it }
 
             // Right Alt is AltGr on many layouts (German @, { and }, …): what the layout types
             // with it is the character, not Alt plus a letter. Only where it types nothing is it Alt.
@@ -1010,6 +1013,31 @@ class TerminalScreenView(context: Context) : View(context.unscaled) {
             }
             return encodeCodePoint(unicode, event.isCtrlPressed, alt)
         }
+
+        /**
+         * Whether programs would miss [press] if it didn't reach the terminal: whether it sends what
+         * its key doesn't send without one of the Ctrl, Alt and Shift held for it. So it is with
+         * Ctrl+Alt+F, but not with Ctrl+Shift+F, which sends the same as Ctrl+F.
+         */
+        fun programsWouldMiss(press: KeyEvent): Boolean {
+            // With Shift these paste and scroll here (handleViewShortcut), and no program hears of it
+            if (press.isShiftPressed && !press.isCtrlPressed && press.keyCode in KEPT_WITH_SHIFT) return false
+            val withoutOne = MODIFIERS.filter { press.metaState and it != 0 }.map { press.metaState and it.inv() }
+            return listOf(false, true).any { asked ->
+                fun sent(metaState: Int): String? {
+                    val event = KeyEvent(
+                        press.downTime, press.eventTime, press.action, press.keyCode, 0, metaState,
+                        press.deviceId, press.scanCode, press.flags, press.source
+                    )
+                    return encodeKey(press.keyCode, event, cursorKeys = asked, keypad = asked, DeadKey())
+                }
+                val own = sent(press.metaState)
+                !own.isNullOrEmpty() && withoutOne.none { sent(it) == own }
+            }
+        }
+
+        private val MODIFIERS = listOf(KeyEvent.META_CTRL_MASK, KeyEvent.META_ALT_MASK, KeyEvent.META_SHIFT_MASK)
+        private val KEPT_WITH_SHIFT = setOf(KeyEvent.KEYCODE_INSERT, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN)
 
         /** [codePoint] as typed with [ctrl] and [alt] held. */
         fun encodeCodePoint(codePoint: Int, ctrl: Boolean, alt: Boolean): String {

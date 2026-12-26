@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Where a terminal tab's connection is. [label] names the server (`user@host`, or its saved name). */
 sealed interface TerminalStatus {
+    /** Whether the keyboard is the terminal's then: to type on, or for the Enter that reconnects. */
+    val hearsKeys: Boolean get() = this is Connected || this is Disconnected
+
     /** Nothing chosen yet: the tab offers the saved hosts. */
     data object Idle : TerminalStatus
 

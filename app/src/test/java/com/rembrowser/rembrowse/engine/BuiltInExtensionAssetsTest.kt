@@ -295,6 +295,52 @@ class BuiltInExtensionAssetsTest {
         assertNull(GeckoPageZoom.wheelZoom("zoomWheel"))
     }
 
+    // --- Open links beside ---
+
+    private val linksBesideDir = File(assets, LINKS_BESIDE_EXTENSION_URI.removePrefix("resource://android/assets/"))
+    private val linksBesideManifest by lazy { JSONObject(File(linksBesideDir, "manifest.json").readText()) }
+
+    @Test
+    fun linksBeside_isBundledUnderItsId_andPutsNothingIntoPagesByItself() {
+        assertTrue(LINKS_BESIDE_EXTENSION_URI.endsWith("/"))
+        assertEquals(
+            LINKS_BESIDE_EXTENSION_ID,
+            linksBesideManifest.getJSONObject("browser_specific_settings").getJSONObject("gecko").getString("id")
+        )
+        // Nobody who doesn't use this has any of it in a page: no content script, and no page of its own
+        assertFalse(linksBesideManifest.has("content_scripts") || linksBesideManifest.has("background"))
+        assertEquals(listOf("geckoViewAddons"), linksBesideManifest.getJSONArray("permissions").strings())
+    }
+
+    @Test
+    fun linksBeside_startsWithTheEngine_andGoesByTheAppsNames() {
+        val api = linksBesideManifest.getJSONObject("experiment_apis").getJSONObject("linksBeside")
+        assertEquals("linksBeside", JSONArray(File(linksBesideDir, api.getString("schema")).readText()).getJSONObject(0).getString("namespace"))
+        val parent = api.getJSONObject("parent")
+        assertEquals(listOf("addon_parent"), parent.getJSONArray("scopes").strings())
+        assertEquals("Else it would wait for a page of its own", listOf("startup"), parent.getJSONArray("events").strings())
+        val script = File(linksBesideDir, parent.getString("script")).readText()
+        assertTrue(script.contains("this.linksBeside = class extends ExtensionAPI"))
+        assertTrue(script.contains("registerListener(this, \"$LINKS_BESIDE_TABS\")"))
+        assertTrue(script.contains("sendRequest(\"$LINKS_BESIDE_READY\")"))
+
+        // The engine makes the names of the two classes from this one
+        val actor = Regex("ACTOR = \"(\\w+)\"").find(script)!!.groupValues[1]
+        val (child, browser) = listOf("Child", "Parent").map { side ->
+            assertTrue(script.contains("script(\"$actor$side.sys.mjs\")"))
+            File(linksBesideDir, "$actor$side.sys.mjs").readText().also { assertTrue(it.contains("export class $actor$side extends JSWindowActor$side")) }
+        }
+        val key = Regex("TABS = \"([^\"]+)\"")
+        assertEquals("Both sides read the same list of tabs", key.find(script)!!.value, key.find(child)!!.value)
+        assertTrue(browser.contains("sendRequestForResult(\"$LINK_CLICKED\", { url: uri.spec })"))
+    }
+
+    @Test
+    fun linksBeside_versionWasBumpedSoInstalledCopiesUpdate() {
+        // Versions already built: an installed copy of the same version keeps its old scripts
+        assertFalse(linksBesideManifest.getString("version") in listOf("1.0.0"))
+    }
+
     // --- The page menu helper ---
 
     private val pageMenuDir = File(assets, PAGE_MENU_EXTENSION_URI.removePrefix("resource://android/assets/"))
@@ -347,13 +393,28 @@ class BuiltInExtensionAssetsTest {
         assertTrue(source.contains("type: \"openLink\""))
         // Capturing, so a page that only stops the click (or a right click) from bubbling still gets
         // the tab (or the menu)
-        assertEquals(3, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
+        assertEquals(4, Regex("""\}, \{ capture: true \}\);""").findAll(source).count())
     }
 
     @Test
     fun pageMenu_versionWasBumpedSoInstalledCopiesUpdate() {
         // Versions already shipped: an installed copy of the same version keeps its old script
-        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0", "1.4.0", "1.4.1"))
+        assertFalse(pageMenuManifest.getString("version") in listOf("1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3"))
+    }
+
+    @Test
+    fun pageMenu_scriptTellsOfAClickOnALinkToAnotherHost_beforeThePageHearsOfIt() {
+        val told = pageMenuSource.substringBefore("type: \"linkClick\"").substringAfterLast("window.addEventListener(\"click\"")
+        assertTrue("A page must not be able to fake the click", told.contains("!event.isTrusted"))
+        assertTrue("Not one that opens a new tab", told.contains("event.ctrlKey || event.shiftKey"))
+        assertTrue(told.contains("new URL(url).host === location.host"))
+        assertFalse("The load may begin right after the click", told.contains("setTimeout"))
+        val message = JSONObject().put("type", "linkClick").put("url", "https://news.example/")
+        assertEquals("https://news.example/", GeckoBrowserEngine.clickedLink(message))
+        assertEquals(null, GeckoBrowserEngine.clickedLink(JSONObject().put("type", "openLink").put("url", "https://news.example/")))
+        assertEquals(null, GeckoBrowserEngine.clickedLink(JSONObject().put("type", "linkClick")))
+        assertEquals(null, GeckoBrowserEngine.clickedLink("linkClick"))
+        assertEquals("A click is no request for a new tab", null, GeckoBrowserEngine.linkOpenRequest(message))
     }
 
     @Test

@@ -61,6 +61,9 @@ sealed interface TabDrop {
 
     /** On the rail, at a place among the tabs. */
     data class OnRail(val slot: TabSlot) : TabDrop
+
+    /** On the web panels' icons: its page becomes one. Tabs only. */
+    data object OnPanels : TabDrop
 }
 
 /** The rail's side of a drag: whether a root position is over it, and what letting go there would do. */
@@ -68,6 +71,9 @@ internal class RailDropZone(
     val contains: (position: Offset) -> Boolean,
     val dropAt: (position: Offset, dragged: DraggedItem) -> RailDrop?
 )
+
+/** The web panels' icons at the foot of the rail: which root positions are level with them, and whose pages they take. */
+internal class PanelDropZone(val contains: (position: Offset) -> Boolean, val takes: (tabId: String) -> Boolean)
 
 /**
  * A tab or a group being dragged from the rail, onto the panes (a tab) or to another place among
@@ -93,6 +99,17 @@ class TabDragState {
     /** Set by the rail. */
     internal var railZone by mutableStateOf<RailDropZone?>(null)
 
+    /** Set by the web panels' icons. */
+    internal var panelZone by mutableStateOf<PanelDropZone?>(null)
+
+    /** Whether a tab is over those icons, which are no place among the tabs. */
+    internal val isOverPanels: Boolean
+        get() = draggedTabId != null && isOverRail && panelZone?.contains(position) == true
+
+    /** Whether its page would become a web panel if it were let go now. */
+    internal val becomesPanel: Boolean
+        get() = isOverPanels && draggedTabId?.let { panelZone?.takes(it) } == true
+
     /** Whether something is being dragged and still over the rail, which may lie over a pane. */
     val isOverRail: Boolean
         get() = dragged != null && railZone?.contains(position) == true
@@ -108,7 +125,7 @@ class TabDragState {
     internal val railTarget: RailDrop?
         get() {
             val item = dragged ?: return null
-            return if (isOverRail) railZone?.dropAt(position, item) else null
+            return if (isOverRail && !isOverPanels) railZone?.dropAt(position, item) else null
         }
 
     fun start(item: DraggedItem, position: Offset) {
@@ -122,7 +139,9 @@ class TabDragState {
 
     /** Ends the drag and returns where it was dropped, if something comes of it there. */
     fun finish(): TabDrop? {
-        val dropped = railTarget?.let { TabDrop.OnRail(it.slot) } ?: target?.let { TabDrop.OnPane(it) }
+        val dropped = TabDrop.OnPanels.takeIf { becomesPanel }
+            ?: railTarget?.let { TabDrop.OnRail(it.slot) }
+            ?: target?.let { TabDrop.OnPane(it) }
         dragged = null
         return dropped
     }

@@ -93,6 +93,32 @@ class SitePermissionAsk(
     }
 }
 
+/**
+ * A link the user clicked on a page whose links open beside it ([BrowserEngine.setLinksBeside]).
+ * Nothing has come of the click yet, and the page doesn't know of it. The first answer counts, and
+ * one has to come: a tab goes to it ([BrowserSessionHandle.follow]), or the page has its click back.
+ */
+class ClickedLink(
+    /** Where it leads: always a web address (http or https). */
+    val url: String,
+    private val onAnswer: (window: String?) -> Unit
+) {
+    private val answered = AtomicBoolean(false)
+
+    /** The engine itself loads the page in its window [name], as it would have for a link followed there. */
+    internal fun openIn(name: String) = answer(name)
+
+    /** The page is seen to without the engine's help. */
+    fun taken() = answer("")
+
+    /** The click does what it would have done. */
+    fun leaveToPage() = answer(null)
+
+    private fun answer(window: String?) {
+        if (answered.compareAndSet(false, true)) onAnswer(window)
+    }
+}
+
 interface SessionEventListener {
     fun onSessionUpdated(tabId: String, update: SessionNavigationUpdate)
 
@@ -147,6 +173,18 @@ interface SessionEventListener {
      */
     fun onOpenLinkRequested(tabId: String, url: String, inForeground: Boolean) {}
 
+    /**
+     * Whether a link to [url], clicked on [tabId]'s page, is to leave it: it then comes as
+     * [onOpenLinkRequested], in front, and the page stays where it is. Only a web panel sends links
+     * away. Asked before the load begins, also for what the site itself does, which always goes on.
+     */
+    fun leavesByLink(tabId: String, url: String): Boolean = false
+
+    /** A plain click, a tap or Enter on [link] in [tabId], one of the tabs of [BrowserEngine.setLinksBeside]. */
+    fun onLinkClicked(tabId: String, link: ClickedLink) {
+        link.leaveToPage()
+    }
+
     /** Ctrl and the mouse wheel over [tabId]'s page, which left it to the browser, ask for [change]. */
     fun onZoomRequested(tabId: String, change: ZoomChange) {}
 
@@ -195,6 +233,16 @@ interface SessionEventListener {
 interface BrowserSessionHandle {
     val tabId: String
     fun loadUrl(url: String)
+
+    /**
+     * Has the tab go to [link], which was clicked in another one: as [loadUrl], but the site is told
+     * where the click came from, so far as that page allows it.
+     */
+    fun follow(link: ClickedLink) {
+        link.taken()
+        loadUrl(link.url)
+    }
+
     fun reload()
 
     /** Whether all there is of the page at the tab's address is that it couldn't be loaded. */
@@ -203,6 +251,13 @@ interface BrowserSessionHandle {
 
     /** Whether the title reported last is that of the page at [url]. It isn't while that page is still to come. */
     fun isTitled(url: String): Boolean = true
+
+    /**
+     * The address the page on screen was loaded from. It can have moved on within itself since, to
+     * another address. Null when none is known.
+     */
+    val loadedFrom: String?
+        get() = null
 
     fun stop()
     fun goBack()
@@ -284,7 +339,7 @@ interface BrowserEngine {
      */
     fun addressAskedFor(tabId: String, url: String): String = url
 
-    /** The tabs there are at the start: what the engine kept of any other is dropped. */
+    /** The tabs and web panels there are at the start: what the engine kept of any other is dropped. */
     fun onTabsRestored(tabIds: Set<String>) {}
 
     /**
@@ -294,6 +349,13 @@ interface BrowserEngine {
      * [privateSites] come first in private tabs, and don't count in any other.
      */
     fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int> = emptyMap()) {}
+
+    /**
+     * In the tabs [tabIds], and no longer in any other, a clicked link goes to
+     * [SessionEventListener.onLinkClicked] instead of being followed. Not one within the page, to a
+     * file to save or clicked with a key held, nor anything the page does by itself.
+     */
+    fun setLinksBeside(tabIds: Set<String>) {}
 
     /** Shows the article of [tabId]'s page alone, in the page's place, looking like [style]. */
     fun openReader(tabId: String, style: ReaderStyle) {}

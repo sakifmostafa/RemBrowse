@@ -14,9 +14,11 @@ import com.rembrowser.rembrowse.ui.components.PaletteHost
 import com.rembrowser.rembrowse.ui.components.TabGroupActions
 import com.rembrowser.rembrowse.ui.components.WorkspaceActions
 import com.rembrowser.rembrowse.ui.components.buildPaletteResults
+import com.rembrowser.rembrowse.ui.components.changeShortcutsCommand
 import com.rembrowser.rembrowse.ui.components.goToAddressRowLimit
 import com.rembrowser.rembrowse.ui.components.goToAddressTopOffset
 import com.rembrowser.rembrowse.ui.components.limitKeepingGoRow
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,8 +27,8 @@ import org.junit.Test
 class CommandPaletteResultsTest {
 
     private val commands = listOf(
-        PaletteCommand("new_tab", "New tab", Icons.Outlined.Settings, "Ctrl+T") {},
-        PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,") {}
+        PaletteCommand("new_tab", "New tab", Icons.Outlined.Settings, BrowserShortcut.NEW_TAB) {},
+        PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, BrowserShortcut.OPEN_SETTINGS) {}
     )
     private val tabs = listOf(
         BrowserTab(id = "t1"),
@@ -97,25 +99,26 @@ class CommandPaletteResultsTest {
 
     // The commands as RemBrowseScreen's paletteCommands() lists them, with their keywords and flags
     private fun browserCommands(isSplit: Boolean = false, inGroup: Boolean = false) = listOf(
-        PaletteCommand("search", "Search the web", icon, "Ctrl+L", inGoToAddress = false) {},
-        PaletteCommand("go_to_address", "Go to address…", icon, "Ctrl+G", keywords = listOf("url"), inGoToAddress = false) {},
+        PaletteCommand("search", "Search the web", icon, BrowserShortcut.FOCUS_ADDRESS_BAR, inGoToAddress = false) {},
+        PaletteCommand("go_to_address", "Go to address…", icon, BrowserShortcut.GO_TO_ADDRESS, keywords = listOf("url"), inGoToAddress = false) {},
         PaletteCommand("switch_tab", "Switch to tab…", icon, keywords = listOf("tabs")) {},
-        PaletteCommand("split_view", if (isSplit) "Exit split view" else "Split view", icon, "Ctrl+\\", promotable = false) {},
-        PaletteCommand("new_tab", "New tab", icon, "Ctrl+T") {},
-        PaletteCommand("new_terminal", "New terminal", icon, "Ctrl+Shift+T", keywords = listOf("terminal", "ssh", "shell", "console")) {},
-        PaletteCommand("close_tab", "Close tab", icon, "Ctrl+W", promotable = false) {},
+        PaletteCommand("split_view", if (isSplit) "Exit split view" else "Split view", icon, BrowserShortcut.TOGGLE_SPLIT_VIEW, promotable = false) {},
+        PaletteCommand("new_tab", "New tab", icon, BrowserShortcut.NEW_TAB) {},
+        PaletteCommand("new_terminal", "New terminal", icon, BrowserShortcut.NEW_TERMINAL, keywords = listOf("terminal", "ssh", "shell", "console")) {},
+        PaletteCommand("close_tab", "Close tab", icon, BrowserShortcut.CLOSE_TAB, promotable = false) {},
         PaletteCommand("bookmarks", "Bookmarks", icon, keywords = listOf("favourites", "favorites")) {},
-        PaletteCommand("find_in_page", "Find in page", icon, "Ctrl+F") {},
-        PaletteCommand("print", "Print…", icon, "Ctrl+P", keywords = listOf("pdf")) {},
-        PaletteCommand("screenshot", "Take screenshot", icon, "Ctrl+Alt+S", keywords = listOf("screenshot", "capture", "snip")) {},
+        PaletteCommand("find_in_page", "Find in page", icon, BrowserShortcut.FIND_IN_PAGE) {},
+        PaletteCommand("print", "Print…", icon, BrowserShortcut.PRINT, keywords = listOf("pdf")) {},
+        PaletteCommand("screenshot", "Take screenshot", icon, BrowserShortcut.SCREENSHOT, keywords = listOf("screenshot", "capture", "snip")) {},
         // Listed with a web page in the focused pane
         PaletteCommand("whole_page_screenshot", "Screenshot whole page", icon, keywords = listOf("capture", "full", "long", "scrolling")) {},
-        PaletteCommand("history", "History", icon, "Ctrl+H", keywords = listOf("recent")) {},
-        PaletteCommand("downloads", "Downloads", icon, "Ctrl+J", keywords = listOf("files")) {},
+        PaletteCommand("history", "History", icon, BrowserShortcut.OPEN_HISTORY, keywords = listOf("recent")) {},
+        PaletteCommand("downloads", "Downloads", icon, BrowserShortcut.OPEN_DOWNLOADS, keywords = listOf("files")) {},
         PaletteCommand("extensions", "Extensions", icon, keywords = listOf("addons")) {},
         PaletteCommand("site_permissions", "Site permissions", icon) {},
         PaletteCommand("keyboard_shortcuts", "Keyboard shortcuts", icon, keywords = listOf("keys", "help")) {},
-        PaletteCommand("settings", "Open settings", icon, "Ctrl+,", keywords = listOf("preferences", "options")) {}
+        changeShortcutsCommand {},
+        PaletteCommand("settings", "Open settings", icon, BrowserShortcut.OPEN_SETTINGS, keywords = listOf("preferences", "options")) {}
     ) + groupCommands(inGroup) + workspaceCommands
 
     /** The commands about groups, for a tab in no group or for one in the middle of its group. */
@@ -157,8 +160,24 @@ class CommandPaletteResultsTest {
     @Test
     fun keyboardShortcuts_isFoundByItsNameOrByHelp() {
         assertEquals(listOf("keyboard_shortcuts", "go"), ranked("keyb").take(2))
-        assertEquals(listOf("keyboard_shortcuts", "go"), ranked("shortcuts").take(2))
+        assertEquals(listOf("keyboard_shortcuts", "go"), ranked("keyboard shortcuts").take(2))
         assertEquals(listOf("keyboard_shortcuts", "go"), ranked("help").take(2))
+    }
+
+    @Test
+    fun changeKeyboardShortcuts_isFoundByWhatItChanges_andByCustomise() {
+        // Android's list first: more people look a shortcut up than change one
+        for (typed in listOf("shortcut", "shortcuts", "keys")) {
+            assertEquals(typed, listOf("keyboard_shortcuts", "change_shortcuts", "go"), ranked(typed).take(3))
+        }
+        for (typed in listOf("change shortcuts", "change keyb", "change keys", "customise shortcuts", "customize shortcuts")) {
+            assertEquals(typed, listOf("change_shortcuts", "go"), ranked(typed).take(2))
+        }
+        // By themselves these are the start of many a search, and Enter searches
+        for (typed in listOf("change", "custom", "customise", "Customize")) {
+            assertEquals(typed, listOf("go", "change_shortcuts"), ranked(typed).take(2))
+        }
+        for (typed in listOf("cus", "customs")) assertFalse(typed, "change_shortcuts" in ranked(typed))
     }
 
     @Test

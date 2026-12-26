@@ -12,6 +12,16 @@ import com.rembrowser.rembrowse.model.PasswordList
 import com.rembrowser.rembrowse.model.SaveOffer
 import com.rembrowser.rembrowse.model.SavedLogin
 import com.rembrowser.rembrowse.model.isShortNumber
+import com.rembrowser.rembrowse.sync.KEEP_REMOVALS_MILLIS
+import com.rembrowser.rembrowse.sync.KindDocument
+import com.rembrowser.rembrowse.sync.PasswordDocument
+import com.rembrowser.rembrowse.sync.PasswordRecord
+import com.rembrowser.rembrowse.sync.PasswordRules
+import com.rembrowser.rembrowse.sync.RecordsById
+import com.rembrowser.rembrowse.sync.Removal
+import com.rembrowser.rembrowse.sync.SyncException
+import com.rembrowser.rembrowse.sync.SyncRound
+import com.rembrowser.rembrowse.sync.countingIn
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -120,6 +130,10 @@ private object KeystorePasswordKey : PasswordKey {
  * The file is in the folder Android never backs up, whatever the manifest says. One for the
  * process, since two would write over each other's changes; from any thread but the main one,
  * as the keystore takes its time.
+ *
+ * It also holds all there is to remember for syncing the passwords (PasswordSync), and brings them
+ * together with the other devices' in one change of the file: of a login that was deleted the id
+ * and the time stay, for a year.
  */
 class PasswordStore internal constructor(
     directory: File,
@@ -132,6 +146,13 @@ class PasswordStore internal constructor(
 
     /** The content that is to take [file]'s place, until it has. */
     private val next: Path = File(directory, "passwords.new").toPath()
+
+    /**
+     * Whether what is deleted is noted for the user's other devices. While the passwords aren't synced
+     * that is this device's own business. Until it is known, a moment after each start, they may be.
+     */
+    @Volatile
+    internal var isSynced = true
 
     private val _changes = MutableStateFlow(0)
 
@@ -190,16 +211,31 @@ class PasswordStore internal constructor(
         val ofSite = content.entries.filter { it.login.origin == login.origin }
         val old = ofSite.firstOrNull { login.username.isNotEmpty() && it.login.username == login.username }
             ?: ofSite.firstOrNull { it.login.id == replaced }
-        content.put(
-            SavedLogin(
-                id = old?.login?.id ?: newId(),
-                origin = login.origin,
-                username = login.username.ifEmpty { old?.login?.username.orEmpty() },
-                changedMillis = now()
-            ),
-            login.password.toByteArray()
-        )
+        val username = login.username.ifEmpty { old?.login?.username.orEmpty() }
+        val password = login.password.toByteArray()
+        if (old != null) {
+            content.change(old, old.changedTo(username, password))
+        } else {
+            val new = SavedLogin(newId(), login.origin, username, changedMillis = now())
+            content.put(PasswordRecord(new, password, setAt = now(), namedAt = now(), keptAt = 0))
+        }
         null
+    }
+
+    /**
+     * With this user name and [password]. The password counts as set now only if it is another one:
+     * with a name added to it, an old one would take the place of the one set on another device since.
+     */
+    private fun PasswordRecord.changedTo(username: String, password: ByteArray): PasswordRecord {
+        val at = nextChange(now())
+        val isSamePassword = password.contentEquals(this.password)
+        return PasswordRecord(
+            login.copy(username = username, changedMillis = if (isSamePassword) login.changedMillis else now()),
+            password,
+            setAt = if (isSamePassword) setAt else at,
+            namedAt = if (username == login.username) namedAt else at,
+            keptAt = keptAt
+        )
     }
 
     /** Changes the login [id]; without a [password] that stays as it is. */
@@ -210,56 +246,66 @@ class PasswordStore internal constructor(
         if (isTaken) return@changed LoginEdit.TAKEN
         check(username.length <= LoginWithPassword.MAX_LENGTH)
         check(password == null || password.length in 1..LoginWithPassword.MAX_LENGTH)
-        val bytes = password?.toByteArray() ?: old.password.copyOf()
-        val changedMillis = if (bytes.contentEquals(old.password)) old.login.changedMillis else now()
-        content.put(old.login.copy(username = username, changedMillis = changedMillis), bytes)
+        content.change(old, old.changedTo(username, password?.toByteArray() ?: old.password.copyOf()))
         LoginEdit.SAVED
     }
 
-    fun delete(id: String): PasswordAccess<Unit> = changed { it.remove(id) }
+    fun delete(id: String): PasswordAccess<Unit> = changed { it.remove(id, now(), isNoted = isSynced) }
 
     /** Whether sign-ins on [origin] are never to be offered for saving. */
     fun setNever(origin: String, never: Boolean): PasswordAccess<Unit> = changed { it.setNever(origin, never) }
 
     /**
      * Saves [logins], which came from a file. They replace other passwords saved for the same site
-     * and user name, unless the file's is known to be the older one. Most files don't say when a
+     * and user name, unless the file's is known to be the older one; without a user name they are
+     * saved beside them, as nobody knows whose they are. Most files don't say when a
      * password was changed, and then it stays unknown ([ImportCounts.undated]): with a date made up
-     * here, an old password would pass for a new one in the next import, and in other browsers. With
+     * here, an old password would pass for a new one in the next import, and in other browsers. Nor
+     * does it count as set now on the user's other devices, where a newer one may be saved. With
      * [isTrial] it only counts what would come of it.
      */
     fun importLogins(logins: List<LoginWithPassword>, isTrial: Boolean = false): PasswordAccess<ImportCounts> =
         if (isTrial) opened { it.add(logins) } else changed { it.add(logins) }
 
     private fun Content.add(logins: List<LoginWithPassword>): ImportCounts {
-        val known = HashMap<Pair<String, String>, Entry>()
-        entries.forEach { known.putIfAbsent(it.login.origin to it.login.username, it) }
+        val known = HashMap<Any, PasswordRecord>()
+        entries.forEach { known.putIfAbsent(PasswordRules.uniqueBy(it), it) }
+        fun keep(place: Any, record: PasswordRecord) {
+            // First, as the key that is there may hold the very bytes that are wiped now
+            known -= place
+            known[place] = put(record)
+        }
         var counts = ImportCounts()
         for (login in logins) {
-            val place = login.origin to login.username
-            val old = known[place]
             val password = login.password.toByteArray()
+            val place = PasswordRules.accountOf(login.origin, login.username, password)
+            val old = known[place]
             // The file may say anything, but no password was changed later than now
             val changedMillis = login.changedMillis?.coerceAtMost(now())
             val savedMillis = old?.login?.changedMillis
             when {
-                !login.isSavable || old == null && entries.size >= PasswordCsv.MAX_LOGINS ->
+                !login.isSavable || old == null && known.size >= PasswordCsv.MAX_LOGINS ->
                     counts = counts.copy(leftOut = counts.leftOut + 1)
                 old == null -> {
-                    known[place] = put(SavedLogin(newId(), login.origin, login.username, changedMillis), password)
+                    val new = SavedLogin(newId(), login.origin, login.username, changedMillis)
+                    keep(place, PasswordRecord(new, password, setAt = changedMillis ?: 0, namedAt = now(), keptAt = 0))
                     counts = counts.copy(added = counts.added + 1)
                 }
                 password.contentEquals(old.password) -> {
                     // The file may know its date
                     if (savedMillis == null && changedMillis != null) {
-                        known[place] = put(old.login.copy(changedMillis = changedMillis), password)
+                        val dated = old.login.copy(changedMillis = changedMillis)
+                        keep(place, PasswordRecord(dated, password, maxOf(old.setAt, changedMillis), old.namedAt, old.keptAt))
                     }
                     counts = counts.copy(unchanged = counts.unchanged + 1)
                 }
                 changedMillis != null && savedMillis != null && changedMillis < savedMillis ->
                     counts = counts.copy(leftOut = counts.leftOut + 1)
                 else -> {
-                    known[place] = put(old.login.copy(changedMillis = changedMillis), password)
+                    val changed = old.login.copy(changedMillis = changedMillis)
+                    // Newer than the one here, which is all that is known
+                    val setAt = maxOf(changedMillis ?: 0, old.setAt + 1)
+                    keep(place, PasswordRecord(changed, password, setAt, namedAt = old.nextChange(now()), old.keptAt))
                     val isUndated = changedMillis == null || savedMillis == null
                     counts = counts.copy(changed = counts.changed + 1, undated = counts.undated + if (isUndated) 1 else 0)
                 }
@@ -293,24 +339,80 @@ class PasswordStore internal constructor(
         }
     }
 
+    /**
+     * Brings the logins together with what the user's devices say in [documents] (see [PasswordRules]).
+     * If that can't be done or saved now, everything is as it was.
+     */
+    internal fun bringTogether(documents: List<KindDocument>, round: SyncRound): PasswordAccess<Unit> {
+        val others = mutableListOf<RecordsById<PasswordRecord>>()
+        return try {
+            changed { content ->
+                documents.countingIn(round, content.syncRound).mapNotNullTo(others, PasswordDocument::read)
+                val isJoining = content.syncRound != round.id
+                content.become(PasswordRules.together(content.records, others, isJoining, now()), round)
+            }
+        } finally {
+            // Not before it is written: what came of it has the same bytes
+            others.forEach { device -> device.live.values.forEach { it.wipe() } }
+        }
+    }
+
+    /** Whether what is saved was ever brought together with the other devices'. After [startAgain] it was not. */
+    internal fun wasBroughtTogether(): PasswordAccess<Boolean> = opened { it.syncRound != null }
+
+    /** What this device says to the others, for the caller to wipe; null if it was not yet brought together in this [round]. */
+    internal fun document(round: SyncRound): PasswordAccess<ByteArray?> = opened { content ->
+        if (content.syncRound == round.id) PasswordDocument.write(content.records) else null
+    }
+
     /** What is in the file, while it is open. */
-    private class Content(val revision: Long, entries: List<Entry>, never: List<String>) {
-        private val logins = entries.associateByTo(LinkedHashMap()) { it.login.id }
+    private class Content(
+        val revision: Long = 0,
+        logins: List<PasswordRecord> = emptyList(),
+        never: List<String> = emptyList(),
+        removed: Map<String, Removal> = emptyMap(),
+        /** The round of syncing (SyncConfig.rounds) in which the logins were last brought together, or null if they never were. */
+        syncRound: String? = null
+    ) {
+        private val logins = logins.associateByTo(LinkedHashMap()) { it.login.id }
         private val never = LinkedHashSet(never)
-        val entries: Collection<Entry> get() = logins.values
+        private val removed = LinkedHashMap(removed)
+
+        /** What the user has. */
+        val entries: List<PasswordRecord> get() = PasswordRules.shown(logins.values)
         val neverSites: Set<String> get() = never
+
+        /** All there is. Of an account that was saved on two devices that is one more than the user sees. */
+        val records: RecordsById<PasswordRecord> get() = RecordsById(logins, removed)
+        var syncRound = syncRound
+            private set
 
         var isChanged = false
             private set
 
-        fun put(login: SavedLogin, password: ByteArray): Entry {
+        fun put(record: PasswordRecord): PasswordRecord {
             isChanged = true
-            return Entry(login, password).also { logins.put(login.id, it)?.password?.fill(0) }
+            return record.also { logins.put(record.login.id, it)?.wipe() }
         }
 
-        fun remove(id: String) {
-            val removed = logins.remove(id) ?: return
-            removed.password.fill(0)
+        /**
+         * Makes [new] of the login [old]. The unseen ones for the same account go along, or they would be
+         * listed beside it as what it was. None is removed for it: that one may have been changed on a
+         * device that is away, or be all there is if [new] is deleted.
+         */
+        fun change(old: PasswordRecord, new: PasswordRecord) {
+            (PasswordRules.sameAs(old, logins.values) - old).forEach { put(it.goingWith(old, new)) }
+            put(new)
+        }
+
+        /** Removes the login [id], and with it the unseen ones for the same account. */
+        fun remove(id: String, now: Long, isNoted: Boolean) {
+            val shown = logins[id] ?: return
+            for (record in PasswordRules.sameAs(shown, logins.values)) {
+                logins -= record.login.id
+                if (isNoted) removed[record.login.id] = record.removal(now, isShown = record === shown)
+                record.wipe()
+            }
             isChanged = true
         }
 
@@ -318,10 +420,25 @@ class PasswordStore internal constructor(
             if (if (isNever) never.add(origin) else never.remove(origin)) isChanged = true
         }
 
-        fun wipe() = logins.values.forEach { it.password.fill(0) }
-    }
+        fun become(together: RecordsById<PasswordRecord>, round: SyncRound) {
+            val isSame = syncRound == round.id && removed == together.removed && logins.keys == together.live.keys &&
+                logins.values.all { it.isSameAs(together.live.getValue(it.login.id)) }
+            if (isSame) return
+            // Those that stay may be the very same bytes
+            val before = logins.values.filter { old -> together.live[old.login.id]?.password !== old.password }
+            val live = together.live.toMap()
+            val gone = together.removed.toMap()
+            logins.clear()
+            logins += live
+            removed.clear()
+            removed += gone
+            syncRound = round.id
+            isChanged = true
+            before.forEach { it.wipe() }
+        }
 
-    private class Entry(val login: SavedLogin, val password: ByteArray)
+        fun wipe() = logins.values.forEach { it.wipe() }
+    }
 
     private class LostException : Exception()
 
@@ -341,6 +458,9 @@ class PasswordStore internal constructor(
     @Synchronized
     private fun <T> trying(block: () -> T): PasswordAccess<T> = try {
         PasswordAccess.Done(block())
+    } catch (e: SyncException) {
+        // Says itself what is wrong, which has nothing to do with the file
+        throw e
     } catch (e: Exception) {
         // Only what kind of exception it is: the text of some quotes what they came across
         if (isLost(e)) {
@@ -359,7 +479,7 @@ class PasswordStore internal constructor(
 
     private fun read(): Content {
         // Sure to be gone, not just out of reach: the same goes for the file itself below
-        if (Files.notExists(next)) return unseal(file) ?: Content(0, emptyList(), emptyList())
+        if (Files.notExists(next)) return unseal(file) ?: Content()
         val newer = try {
             unseal(next)
         } catch (e: Exception) {
@@ -379,7 +499,7 @@ class PasswordStore internal constructor(
         }
         newer?.wipe()
         Files.deleteIfExists(next)
-        return saved ?: Content(0, emptyList(), emptyList())
+        return saved ?: Content()
     }
 
     /** The content of [path], or null when there is no such file. */
@@ -409,41 +529,31 @@ class PasswordStore internal constructor(
         val list = JSONObject(String(ByteArray(bytes.getInt()).also(bytes::get)))
         val logins = list.getJSONArray("logins")
         val never = list.getJSONArray("never")
-        val entries = List(logins.length()) { i ->
-            val login = logins.getJSONObject(i)
-            Entry(
-                SavedLogin(
-                    id = login.getString("id"),
-                    origin = login.getString("site"),
-                    username = login.getString("user"),
-                    changedMillis = if (login.isNull("changed")) null else login.getLong("changed")
-                ),
-                ByteArray(login.getInt("length")).also(bytes::get)
-            )
-        }
-        return Content(list.getLong("revision"), entries, List(never.length(), never::getString))
+        return Content(
+            revision = list.getLong("revision"),
+            logins = List(logins.length()) { i -> PasswordRecord.of(logins.getJSONObject(i), bytes) },
+            never = List(never.length(), never::getString),
+            // Neither was there before passwords could be synced
+            removed = PasswordRecord.removedOf(list.optJSONObject("removed")),
+            syncRound = list.optString("syncRound").ifEmpty { null }
+        )
     }
 
     private fun write(content: Content) {
-        val logins = JSONArray()
-        content.entries.forEach {
-            logins.put(
-                JSONObject()
-                    .put("id", it.login.id)
-                    .put("site", it.login.origin)
-                    .put("user", it.login.username)
-                    .put("changed", it.login.changedMillis)
-                    .put("length", it.password.size)
-            )
-        }
+        val (all, noted) = content.records
+        val logins = all.values
+        // While they are synced, it is known only when they are brought together whether a device still has one
+        val removed = if (content.syncRound != null) noted else noted.filterValues { it.at >= now() - KEEP_REMOVALS_MILLIS }
         val list = JSONObject()
             .put("revision", content.revision + 1)
-            .put("logins", logins)
+            .put("logins", JSONArray().apply { logins.forEach { put(it.toJson()) } })
             .put("never", JSONArray(content.neverSites))
+            .put("removed", PasswordRecord.toJson(removed))
+            .putOpt("syncRound", content.syncRound)
             .toString().toByteArray()
-        val plain = ByteBuffer.allocate(Int.SIZE_BYTES + list.size + content.entries.sumOf { it.password.size })
+        val plain = ByteBuffer.allocate(Int.SIZE_BYTES + list.size + logins.sumOf { it.password.size })
         plain.putInt(list.size).put(list)
-        content.entries.forEach { plain.put(it.password) }
+        logins.forEach { plain.put(it.password) }
         val sealed = try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             // Everything there was has been opened, so nothing is lost should the key have to be a new one

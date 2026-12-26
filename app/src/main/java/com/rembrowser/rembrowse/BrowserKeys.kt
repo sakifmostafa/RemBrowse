@@ -9,10 +9,14 @@ import android.widget.FrameLayout
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.SettingsSection
+import com.rembrowser.rembrowse.model.WebPanels
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.activePageId
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.DevToolsCommands
+import com.rembrowser.rembrowse.ui.Shortcuts
+import com.rembrowser.rembrowse.ui.WebPanelControls
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -42,8 +46,20 @@ internal class BrowserKeys(
     /** The saved passwords suggested for the page; null leaves their keys out. */
     private val passwords: PasswordsViewModel? = null,
     /** The page's developer tools; null leaves their keys without effect. */
-    private val devTools: DevToolsCommands? = null
+    private val devTools: DevToolsCommands? = null,
+    /** Which keys give which command. */
+    private val shortcuts: Shortcuts = Shortcuts()
 ) {
+    private val panels = WebPanelControls(browser, chrome)
+
+    /** Whether the user is in the web panel: what is about "the page" is about its page then. */
+    private val isInPanel: Boolean
+        get() = browser.uiState.value.panels.isActive
+
+    /** The pane that is about. */
+    private val pane: Int
+        get() = if (isInPanel) WebPanels.PANE else browser.uiState.value.activePaneIndex
+
     // An Enter press that submitted a text field must not also deliver its repeats and its release
     // to whatever receives focus next (the page, or a button).
     private var swallowEnterKeyUp = false
@@ -57,10 +73,10 @@ internal class BrowserKeys(
         }
 
     /**
-     * Presses taken by a shortcut or by the screenshot overlay: their repeats and their release
-     * are taken too, and nothing after them (see [TakenKeys]).
+     * Presses taken by a shortcut, by the screenshot overlay or by a popup that closed on them: their
+     * repeats and their release are taken too, and nothing after them (see [TakenKeys]).
      */
-    private val takenKeys = TakenKeys()
+    private val takenKeys = chrome.takenKeys
 
     /** The key (Esc, or a keyboard's Back) that closed the find bar; its release is ours too. */
     private var escapeTakenForFindBar = KeyEvent.KEYCODE_UNKNOWN
@@ -214,7 +230,7 @@ internal class BrowserKeys(
         if (passwords == null || event.action != KeyEvent.ACTION_DOWN || event.keyCode !in SUGGESTION_KEYS) return false
         if (focus !is PageKeyTarget || devToolsHaveKeyboard(focus) || !event.hasNoModifiers()) return false
         val suggestedIn = passwords.uiState.value.suggestions?.field?.tabId
-        if (suggestedIn != browser.uiState.value.activeTabId) return false
+        if (suggestedIn != browser.uiState.value.activePageId) return false
         // A held key has to ask, too: it keeps the wait from ending
         if (!passwords.takesKey() || event.repeatCount > 0) return false
         when (event.keyCode) {
@@ -352,6 +368,10 @@ internal class BrowserKeys(
      */
     private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
         if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
+        // No standard shortcut has Enter, but it can be chosen (Ctrl+Enter), and then isn't the page's
+        if (event.action == KeyEvent.ACTION_DOWN && PhysicalTyping.isEnter(event.keyCode)) {
+            if (resolveShortcut(event, focus) != null) return false
+        }
         return keyRouter.route(event, focus as? PaneGeckoView, isShortcut = { resolveShortcut(event, focus) != null }) {
             val swallow = isEnterTaken
             isEnterTaken = false
@@ -359,16 +379,8 @@ internal class BrowserKeys(
         }
     }
 
-    private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? = KeyboardShortcuts.resolve(
-        keyCode = event.keyCode,
-        ctrl = event.isCtrlPressed,
-        shift = event.isShiftPressed,
-        alt = event.isAltPressed,
-        meta = event.isMetaPressed,
-        repeatCount = event.repeatCount,
-        inTerminal = terminalHasKeyboard(focus),
-        inDevTools = devToolsHaveKeyboard(focus)
-    )
+    private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? =
+        shortcuts.commandFor(event, inTerminal = terminalHasKeyboard(focus), inDevTools = devToolsHaveKeyboard(focus))
 
     private fun takeShortcut(shortcut: BrowserShortcut, event: KeyEvent, focus: View?) {
         takenKeys.take(event.keyCode)
@@ -419,17 +431,19 @@ internal class BrowserKeys(
                 chrome.showTabSwitcher = false
                 browser.openTerminal()
             }
-            BrowserShortcut.CLOSE_TAB -> browser.uiState.value.activeTabId?.let { browser.closeTab(it) }
+            BrowserShortcut.CLOSE_TAB ->
+                if (isInPanel) panels.hide() else browser.uiState.value.activeTabId?.let { browser.closeTab(it) }
             BrowserShortcut.FOCUS_ADDRESS_BAR -> chrome.focusAddressBar()
-            BrowserShortcut.RELOAD -> browser.reloadOrStop()
-            BrowserShortcut.BACK -> browser.goBack()
-            BrowserShortcut.FORWARD -> browser.goForward()
+            BrowserShortcut.RELOAD -> browser.reloadOrStop(pane)
+            BrowserShortcut.BACK -> browser.goBack(pane)
+            BrowserShortcut.FORWARD -> browser.goForward(pane)
             BrowserShortcut.HOME -> {
                 chrome.showTabSwitcher = false
-                val wasTyping = browser.uiState.value.isAddressBarFocused
+                val wasElsewhere = browser.uiState.value.isAddressBarFocused || isInPanel
+                browser.webPanels.giveWay()
                 browser.goHome()
                 // The typed text is dropped; the keyboard goes to the page
-                if (wasTyping) chrome.focusContent()
+                if (wasElsewhere) chrome.focusContent()
             }
             BrowserShortcut.NEXT_TAB -> browser.selectAdjacentTab(1)
             BrowserShortcut.PREVIOUS_TAB -> browser.selectAdjacentTab(-1)
@@ -449,14 +463,8 @@ internal class BrowserKeys(
             BrowserShortcut.LAYOUT_STACKED -> browser.setLayoutMode(LayoutMode.SPLIT_2X1)
             BrowserShortcut.LAYOUT_GRID -> browser.setLayoutMode(LayoutMode.GRID_2X2)
             BrowserShortcut.LAYOUT_ONE_AND_TWO -> browser.setLayoutMode(LayoutMode.SPLIT_1_2)
-            BrowserShortcut.FIND_IN_PAGE -> {
-                chrome.showTabSwitcher = false
-                browser.openFindInPage()
-            }
-            BrowserShortcut.PRINT -> {
-                chrome.showTabSwitcher = false
-                browser.printPage()
-            }
+            BrowserShortcut.FIND_IN_PAGE -> panels.findInPage()
+            BrowserShortcut.PRINT -> panels.printPage()
             // Over whatever is showing, the tab switcher included
             BrowserShortcut.SCREENSHOT -> {
                 if (chrome.screenCapture.start()) {
@@ -466,9 +474,9 @@ internal class BrowserKeys(
             }
             // With the bar closed, F3 opens it, as in a desktop browser
             BrowserShortcut.FIND_NEXT ->
-                if (browser.findInPage.value == null) browser.openFindInPage() else browser.findNext()
+                if (browser.findInPage.value == null) openFindInPage() else browser.findNext()
             BrowserShortcut.FIND_PREVIOUS ->
-                if (browser.findInPage.value == null) browser.openFindInPage() else browser.findPrevious()
+                if (browser.findInPage.value == null) openFindInPage() else browser.findPrevious()
             BrowserShortcut.ZOOM_IN -> zoom(ZoomChange.LARGER)
             BrowserShortcut.ZOOM_OUT -> zoom(ZoomChange.SMALLER)
             BrowserShortcut.ZOOM_RESET -> zoom(ZoomChange.RESET)
@@ -476,10 +484,18 @@ internal class BrowserKeys(
                 chrome.showTabSwitcher = false
                 browser.toggleReader()
             }
-            BrowserShortcut.DEV_TOOLS -> devTools?.toggle()
-            BrowserShortcut.PICK_ELEMENT -> devTools?.pickElement()
-            BrowserShortcut.PAGE_CONSOLE -> devTools?.showConsole()
+            BrowserShortcut.DEV_TOOLS -> withDevTools { it.toggle() }
+            BrowserShortcut.PICK_ELEMENT -> withDevTools { it.pickElement() }
+            BrowserShortcut.PAGE_CONSOLE -> withDevTools { it.showConsole() }
+            BrowserShortcut.TOGGLE_WEB_PANEL -> panels.toggleLast()
         }
+    }
+
+    private fun openFindInPage() = browser.openFindInPage(browser.uiState.value.activePageId)
+
+    private fun withDevTools(use: (DevToolsCommands) -> Unit) {
+        val tools = devTools ?: return
+        if (isInPanel) browser.webPanels.explainDevTools() else use(tools)
     }
 
     private fun openSettings(section: SettingsSection?) {
@@ -490,7 +506,8 @@ internal class BrowserKeys(
     }
 
     private fun zoom(change: ZoomChange) {
-        if (browser.uiState.value.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change)
+        val state = browser.uiState.value
+        if (!isInPanel && state.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change, state.activePageId)
     }
 }
 

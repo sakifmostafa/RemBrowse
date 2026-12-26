@@ -523,8 +523,8 @@ class InterfaceSizeUiTest {
         val (tab, page) = app.pages.single()
         for (percent in InterfaceSize.STEPS) {
             choose(percent)
-            // A link's menu, which has room below at every size
-            composeRule.runOnUiThread { app.engine.sessions.getValue(tab).simulateContextMenu(linkUrl = "https://example.com/a") }
+            // A picture's menu, which has room below at every size
+            composeRule.runOnUiThread { app.engine.sessions.getValue(tab).simulateContextMenu(mediaUrl = "https://example.com/a.png") }
             composeRule.waitForIdle()
             val (left, top) = IntArray(2).also(page::getLocationOnScreen)
             val menu = node("page_context_menu").fetchSemanticsNode().positionOnScreen

@@ -8,13 +8,17 @@ import com.rembrowser.rembrowse.data.NoBrowsingHistory
 import com.rembrowser.rembrowse.data.NoClosedTabs
 import com.rembrowser.rembrowse.data.NoDeclaredSiteIcons
 import com.rembrowser.rembrowse.data.NoSiteIconCache
+import com.rembrowser.rembrowse.data.NoWebPanels
 import com.rembrowser.rembrowse.data.SiteIconCache
+import com.rembrowser.rembrowse.data.WebPanelStore
 import com.rembrowser.rembrowse.engine.BrowserEngine
 import com.rembrowser.rembrowse.engine.BrowserSessionHandle
+import com.rembrowser.rembrowse.engine.ClickedLink
 import com.rembrowser.rembrowse.engine.SessionEventListener
 import com.rembrowser.rembrowse.engine.SessionNavigationUpdate
 import com.rembrowser.rembrowse.engine.SitePermissionAsk
 import com.rembrowser.rembrowse.model.AccentColor
+import com.rembrowser.rembrowse.model.BesidePlace
 import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkFolderIcons
 import com.rembrowser.rembrowse.model.BookmarkHtml
@@ -32,6 +36,7 @@ import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.FindInPageState
 import com.rembrowser.rembrowse.model.GroupedTabs
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.HistoryMarks
 import com.rembrowser.rembrowse.model.HomePage
 import com.rembrowser.rembrowse.model.HomeScreenPage
 import com.rembrowser.rembrowse.model.InterfaceSize
@@ -71,24 +76,33 @@ import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.TerminalTarget
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.model.ThemeMode
+import com.rembrowser.rembrowse.model.WebPanels
 import com.rembrowser.rembrowse.model.Workspace
 import com.rembrowser.rembrowse.model.WorkspaceIcons
 import com.rembrowser.rembrowse.model.WorkspacePanes
 import com.rembrowser.rembrowse.model.Workspaces
+import com.rembrowser.rembrowse.model.activePageId
+import com.rembrowser.rembrowse.model.besidePlaceOf
 import com.rembrowser.rembrowse.model.canBeReopened
 import com.rembrowser.rembrowse.model.changingTabs
 import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.page
+import com.rembrowser.rembrowse.model.paneShowing
 import com.rembrowser.rembrowse.model.panesOf
 import com.rembrowser.rembrowse.model.reluctanceToShow
 import com.rembrowser.rembrowse.model.reopening
 import com.rembrowser.rembrowse.model.tabsOf
+import com.rembrowser.rembrowse.model.withPage
+import com.rembrowser.rembrowse.model.withoutPlacesLeft
 import com.rembrowser.rembrowse.model.withoutPrivateTabs
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.model.zoomed
 import com.rembrowser.rembrowse.util.DownloadFileNames
 import com.rembrowser.rembrowse.sync.BookmarkShelfContent
+import com.rembrowser.rembrowse.sync.HistoryRemovals
+import com.rembrowser.rembrowse.sync.SyncedHistory
 import com.rembrowser.rembrowse.util.UrlResolver
 import java.io.File
 import java.io.FileInputStream
@@ -147,14 +161,19 @@ class BrowserViewModel(
      */
     private val declaredIconStore: DeclaredSiteIconStore = NoDeclaredSiteIcons,
     /** The tabs closed last, kept between launches with the history and cleared with it. */
-    private val closedTabStore: ClosedTabStore = NoClosedTabs
-) : SyncedBrowser {
+    private val closedTabStore: ClosedTabStore = NoClosedTabs,
+    webPanelStore: WebPanelStore = NoWebPanels
+) : SyncedBrowser, SyncedHistory {
     private val _uiState = MutableStateFlow(BrowserUiState())
     override val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    /** The sites at the side of the window. Their pages are looked up by [page], never among the tabs. */
+    val webPanels = WebPanelCommands(_uiState, engine, webPanelStore, this, sync = ::syncSessions, letGoOf = ::letGoOf)
+
     /** Pages visited, most recent first; one entry per address (see [HistoryEntry]). */
     private val _history = MutableStateFlow(historyStore.load())
-    val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+    override val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+    override val historyRemovals = HistoryRemovals(historyStore.loadMarks(), ::saveHistoryMarks)
 
     /** The tabs closed last, newest first, for "Reopen closed tab" ([reopenClosedTab]). */
     private val _closedTabs = MutableStateFlow(closedTabStore.load().take(MAX_CLOSED_TABS))
@@ -207,6 +226,12 @@ class BrowserViewModel(
 
     /** The tab whose video is in the picture-in-picture window, which is then all of RemBrowse on screen. */
     private var pictureInPictureTabId: String? = null
+
+    /**
+     * Whether a pane made for a link goes below its page instead of to the right of it: the window
+     * is a phone's held upright, too narrow for two pages side by side.
+     */
+    var opensPanesBelow = false
 
     /** Counts the times the reader found no article after all; null once the note about it is gone. */
     private val _readerFailure = MutableStateFlow<Long?>(null)
@@ -277,10 +302,10 @@ class BrowserViewModel(
             // A new session's own about:blank is no content
             if (!shownUrl.isNullOrBlank() && shownUrl != BrowserTab.NEW_TAB_URL) tabsWithContent += tabId
             _uiState.update { state ->
-                val updatedTabs = state.tabs.map { tab ->
+                val newState = state.withPage(tabId) { tab ->
                     // An internal page is drawn by the app. Whatever a session still reports
                     // for that tab (a late about:blank, say) is not what is on screen.
-                    if (tab.id != tabId || tab.isInternalPage) {
+                    if (tab.isInternalPage) {
                         tab
                     } else {
                         // Home took a tab a page opened to the start page: from here it is an
@@ -290,6 +315,7 @@ class BrowserViewModel(
                         tab.copy(
                             openedByPage = tab.openedByPage && !homeReached,
                             openerTabId = tab.openerTabId.takeUnless { homeReached },
+                            besidePlace = tab.besidePlace.takeUnless { homeReached },
                             url = shownUrl ?: tab.url,
                             title = update.title ?: tab.title,
                             isLoading = update.isLoading ?: tab.isLoading,
@@ -301,7 +327,6 @@ class BrowserViewModel(
                         )
                     }
                 }
-                val newState = state.copy(tabs = updatedTabs)
                 val syncedInput = if (!newState.isAddressBarFocused && newState.activeTabId == tabId && shownUrl != null) {
                     addressTextFor(newState.activeTab)
                 } else {
@@ -320,12 +345,17 @@ class BrowserViewModel(
             // created, so the engine reports the window as not opened.
             if (isInternalUrl(url)) return
             val state = _uiState.value
+            if (openerTabId != null && state.panels[openerTabId] != null) {
+                webPanels.open(url, openerTabId, inForeground = true, isPrivate = isPrivate)
+                return
+            }
             val opener = state.tabs.firstOrNull { it.id == openerTabId }
             val openerPane = opener?.let { state.paneIndexOf(it.id) }
-            if (opener != null && openerPane == -1) {
-                // Nobody is looking at that page, which is in a tab behind or in another workspace: it
-                // can do this seconds after it was clicked. Its tab opens beside it, and what is on
-                // screen stays there, with the keyboard: a terminal's password may be half typed.
+            if (opener != null && (openerPane == -1 || state.panels.isActive)) {
+                // Nobody is looking at that page, which is in a tab behind or in another workspace, or
+                // the user has gone to the web panel: it can do this seconds after it was clicked. Its
+                // tab opens beside it, and what is on screen stays there, with the keyboard: a
+                // terminal's password may be half typed.
                 openTabInBackground(url, opener.id, isPrivate, backToOpener = true)
                 return
             }
@@ -358,7 +388,7 @@ class BrowserViewModel(
         override fun onFullScreenChanged(tabId: String, fullScreen: Boolean) {
             if (!fullScreen) {
                 _uiState.update { if (it.fullscreenTabId == tabId) it.copy(fullscreenTabId = null) else it }
-            } else if (_uiState.value.activeTabId == tabId) {
+            } else if (_uiState.value.activePageId == tabId) {
                 _uiState.update { it.copy(fullscreenTabId = tabId) }
             } else {
                 // Only the tab in front takes the window, and the keyboard with it. A page in a pane
@@ -372,9 +402,9 @@ class BrowserViewModel(
 
         override fun onContextMenuRequested(menu: PageContextMenu) {
             val state = _uiState.value
-            val tab = state.tabs.firstOrNull { it.id == menu.tabId } ?: return
+            val tab = state.page(menu.tabId) ?: return
             // Only a page on screen can have been clicked, and not one under a fullscreen page
-            if (!tab.isWebPage || state.paneIndexOf(tab.id) < 0) return
+            if (!tab.isWebPage || tab.id !in state.visiblePageIds) return
             if (state.fullscreenTabId != null && state.fullscreenTabId != tab.id) return
             _pageMenu.value = menu
         }
@@ -390,9 +420,9 @@ class BrowserViewModel(
                 return
             }
             val state = _uiState.value
-            val tab = state.tabs.firstOrNull { it.id == tabId }
+            val tab = state.page(tabId)
             // Only a page on screen prints, and not one under another page in fullscreen
-            val onScreen = tab != null && tab.isWebPage && state.paneIndexOf(tab.id) >= 0 &&
+            val onScreen = tab != null && tab.isWebPage && tab.id in state.visiblePageIds &&
                 (state.fullscreenTabId == null || state.fullscreenTabId == tab.id)
             if (!onScreen) {
                 File(pdfPath).delete()
@@ -414,11 +444,15 @@ class BrowserViewModel(
 
         override fun onOpenLinkRequested(tabId: String, url: String, inForeground: Boolean) {
             val state = _uiState.value
-            val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
+            val tab = state.page(tabId) ?: return
             val pane = state.paneIndexOf(tab.id)
             // Only a page on screen can have been clicked, and not one under a fullscreen page
-            if (!tab.isWebPage || pane < 0) return
+            if (!tab.isWebPage || tab.id !in state.visiblePageIds) return
             if (state.fullscreenTabId != null && state.fullscreenTabId != tab.id) return
+            if (state.panels[tab.id] != null) {
+                webPanels.open(url, tab.id, inForeground)
+                return
+            }
             if (inForeground) {
                 openNewTab(
                     url = url,
@@ -432,10 +466,21 @@ class BrowserViewModel(
             }
         }
 
+        override fun onLinkClicked(tabId: String, link: ClickedLink) {
+            val state = _uiState.value
+            val tab = state.tabs.firstOrNull { it.id == tabId && it.isWebPage && it.opensLinksBeside }
+            // As above, and it may have been turned off since the click
+            val isCovered = state.fullscreenTabId != null && state.fullscreenTabId != tabId
+            val place = if (isCovered) null else state.besidePlaceOf(tabId)
+            if (tab == null || place == null) link.leaveToPage() else openAt(place, link.url, tab) { it.follow(link) }
+        }
+
         override fun onZoomRequested(tabId: String, change: ZoomChange) {
             // Only a page on screen can have the pointer over it
-            if (_uiState.value.paneIndexOf(tabId) >= 0) zoomPage(change, tabId)
+            if (tabId in _uiState.value.visiblePageIds) zoomPage(change, tabId)
         }
+
+        override fun leavesByLink(tabId: String, url: String): Boolean = webPanels.leavesByLink(tabId, url)
 
         override fun onReaderChanged(tabId: String, state: ReaderState) = setReaderState(tabId, state)
 
@@ -444,7 +489,7 @@ class BrowserViewModel(
         }
 
         override fun onSiteIconsDeclared(tabId: String, pageUrl: String, icons: List<DeclaredSiteIcon>) {
-            val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+            val tab = _uiState.value.page(tabId) ?: return
             // Which sites a private tab was on is nobody's to know once it has closed
             if (tab.isPrivate) return
             val origin = SiteOrigins.originOf(pageUrl) ?: return
@@ -478,7 +523,7 @@ class BrowserViewModel(
         }
 
         override fun onMediaChanged(tabId: String, media: TabMedia?) {
-            if (media != null && _uiState.value.tabs.none { it.id == tabId }) return
+            if (media != null && _uiState.value.page(tabId) == null) return
             val wasAudible = _tabMedia.value[tabId]?.audible == true
             _tabMedia.update { if (media == null) it - tabId else it + (tabId to media) }
             showTabSounds()
@@ -487,6 +532,7 @@ class BrowserViewModel(
         }
 
         override fun onDownloadRequested(request: DownloadRequest) {
+            noteFileInstead(request)
             val handler = downloadHandler
             if (handler != null) {
                 handler(request)
@@ -537,8 +583,14 @@ class BrowserViewModel(
     /** Tabs using the camera or microphone, such as a call. They are never paused. */
     private val recordingTabIds = mutableSetOf<String>()
 
-    /** Tabs in which the engine has shown a document since this browser started. */
+    /**
+     * Tabs in which the engine has shown a document since this browser started, and those the user
+     * sent to another address after a file had come in them.
+     */
     private val tabsWithContent = mutableSetOf<String>()
+
+    /** For a tab a page opened in which only files came: those not saved yet. See [closeTabLeftBehindByDownload]. */
+    private val filesInstead = mutableMapOf<String, Set<DownloadRequest>>()
 
     /**
      * Tabs asked to show the start page ([goHome]) whose engine has not yet reported arriving
@@ -573,6 +625,8 @@ class BrowserViewModel(
             workspaces = persisted.workspaces,
             workspaceId = persisted.workspaceId
         )
+        webPanels.load()
+        val panels = _uiState.value.panels
 
         // "Open a new tab" at launch: the last session's tabs and layout are dropped, while
         // bookmarks and settings are kept, and the workspaces, each with one new tab.
@@ -607,7 +661,7 @@ class BrowserViewModel(
 
         engine.setEnhancedPrivacy(persisted.settings.enhancedPrivacy)
         engine.setHttpsOnly(persisted.settings.httpsOnly)
-        engine.onTabsRestored(openTabIds)
+        engine.onTabsRestored(openTabIds + panels.all.map { it.id })
         // Before the first page: it loads at its zoom
         engine.setPageZoom(persisted.settings.pageZoom, persisted.settings.siteZoom)
         _uiState.value = BrowserUiState(
@@ -622,7 +676,8 @@ class BrowserViewModel(
             tabGroups = if (restore) persisted.tabGroups else emptyList(),
             workspaces = persisted.workspaces,
             workspaceId = persisted.workspaceId,
-            otherPanes = otherPanes
+            otherPanes = otherPanes,
+            panels = panels
         )
         // The app may have ended between the two writes of a closing: such a tab is open, not closed
         updateClosedTabs { tabs -> tabs.filterNot { it.id in openTabIds } }
@@ -651,27 +706,35 @@ class BrowserViewModel(
 
     /**
      * Shows [current] with [layout]. Focus goes to the pane of [focusTabId]; when that tab is not
-     * on screen (or none is given) it stays on the pane position it was on.
+     * on screen (or none is given) it stays on the pane position it was on. [closingTabId] is a tab
+     * that gives up its place there, as it is about to close.
      */
-    private fun applyLayout(current: BrowserUiState, layout: PaneNode = current.layout, focusTabId: String? = null) {
+    private fun applyLayout(
+        current: BrowserUiState,
+        layout: PaneNode = current.layout,
+        focusTabId: String? = null,
+        closingTabId: String? = null
+    ) {
         val paneTabIds = layout.tabIds
         val activePane = paneTabIds.indexOf(focusTabId).takeIf { it >= 0 }
             ?: current.activePaneIndex.coerceIn(0, paneTabIds.lastIndex)
         val activeTab = current.tabs.firstOrNull { it.id == paneTabIds[activePane] }
         // A Back pressed for a pane of another workspace isn't meant for the one there now
         if (current.workspaceId != _uiState.value.workspaceId) backWaitingPane = null
-        _uiState.value = current.copy(
+        val next = current.copy(
             layout = layout,
             splitRatios = current.splitRatios.following(layout),
             activePaneIndex = activePane,
             addressBarInput = if (current.isAddressBarFocused) current.addressBarInput else addressTextFor(activeTab)
-        )
+        ).withoutPlacesLeft()
+        _uiState.value = next.copy(panels = webPanels.with(next, closingTabId))
         syncSessions()
         persistCurrentState()
     }
 
     /** Rearranges the panes into one of the fixed layouts, keeping the tabs already on screen. */
     fun setLayoutMode(mode: LayoutMode) {
+        webPanels.letSeePanes()
         val current = _uiState.value
         val tabs = current.tabsOf().toMutableList()
         val paneIds = current.paneTabIds.toMutableList()
@@ -701,6 +764,7 @@ class BrowserViewModel(
         val existingPane = current.paneIndexOf(tabId)
         if (existingPane >= 0 && current.workspaceId == before.workspaceId) {
             focusPane(existingPane)
+            webPanels.giveWay()
             return
         }
         // Out of sight in a collapsed group: the group opens, so the list shows where it is
@@ -794,11 +858,16 @@ class BrowserViewModel(
     }
 
     fun focusPane(paneIndex: Int) {
+        if (paneIndex == WebPanels.PANE) return webPanels.setActive(true)
         val current = _uiState.value
         if (paneIndex !in 0 until current.paneCount) return
-        if (paneIndex == current.activePaneIndex) return
+        if (paneIndex == current.activePaneIndex) {
+            webPanels.setActive(false)
+            return
+        }
         val paneTab = current.tabForPane(paneIndex)
         _uiState.value = current.copy(
+            panels = current.panels.copy(isActive = false),
             activePaneIndex = paneIndex,
             addressBarInput = if (current.isAddressBarFocused) {
                 current.addressBarInput
@@ -815,6 +884,8 @@ class BrowserViewModel(
     }
 
     fun onAddressBarFocusChange(focused: Boolean) {
+        // Half of the bar is under a web panel that lies over the pages: nobody would see what they type
+        if (focused) webPanels.giveWay()
         _uiState.update { state ->
             val input = if (!focused) addressTextFor(state.activeTab) else state.addressBarInput
             state.copy(
@@ -862,6 +933,7 @@ class BrowserViewModel(
     }
 
     fun navigatePane(paneIndex: Int, rawInput: String) {
+        webPanels.giveWay()
         val current = _uiState.value
         val tab = current.tabForPane(paneIndex) ?: return
         val resolvedUrl = resolve(rawInput)
@@ -873,7 +945,14 @@ class BrowserViewModel(
             if (terminal != null) openTerminal(terminal) else openSettings(SettingsSection.fromUrl(resolvedUrl))
             return
         }
+        sendPane(paneIndex, tab, resolvedUrl) { it.loadUrl(resolvedUrl) }
+    }
+
+    /** The tab [tab], in the pane [paneIndex], goes to the web address [resolvedUrl]: [load] has its session do so. */
+    private fun sendPane(paneIndex: Int, tab: BrowserTab, resolvedUrl: String, load: (BrowserSessionHandle) -> Unit) {
         val session = ensureSessionCreated(tab)
+        // Its page would go with the tab when the file that came before is saved
+        if (filesInstead.remove(tab.id) != null) tabsWithContent += tab.id
 
         _uiState.update { state ->
             val updatedTabs = state.tabs.map {
@@ -893,7 +972,7 @@ class BrowserViewModel(
             updated.copy(addressBarInput = updatedAddress)
         }
 
-        session.loadUrl(resolvedUrl)
+        load(session)
         // A tab that was showing an internal page had no session until now, so the new one
         // still has to be told it is on screen.
         syncSessions()
@@ -968,6 +1047,7 @@ class BrowserViewModel(
         engine.closeSession(tabId)
         tabsWithContent -= tabId
         tabsGoingToStartPage -= tabId
+        filesInstead -= tabId
         endPermissionsOf(tabId)
     }
 
@@ -992,7 +1072,8 @@ class BrowserViewModel(
             group = content.group(tab.groupId),
             groupIndex = tab.groupId?.let { content.tabsIn(it).indexOf(tab) } ?: 0,
             workspaceId = tab.workspaceId,
-            workspaceName = state.workspaces.first { it.id == tab.workspaceId }.name
+            workspaceName = state.workspaces.first { it.id == tab.workspaceId }.name,
+            opensLinksBeside = tab.opensLinksBeside
         )
         updateClosedTabs { tabs -> (listOf(closed) + tabs).take(MAX_CLOSED_TABS) }
     }
@@ -1013,7 +1094,7 @@ class BrowserViewModel(
         val group = closed.group?.let { known -> _closedTabs.value.firstNotNullOf { tab -> tab.group?.takeIf { it.id == known.id } } }
         val home = Workspaces.homeOf(_uiState.value, closed)
         val tab = createTabModel(closed.url, closed.desktopMode, workspaceId = home ?: _uiState.value.workspaceId)
-            .copy(title = closed.title)
+            .copy(title = closed.title, opensLinksBeside = closed.opensLinksBeside)
         if (!tab.isInternalPage) ensureSessionCreated(tab)
 
         val current = Workspaces.goTo(_uiState.value, tab.workspaceId)
@@ -1125,6 +1206,7 @@ class BrowserViewModel(
      */
     fun splitCurrentTab(currentOnLeft: Boolean = true) {
         val currentId = _uiState.value.activeTabId ?: return
+        webPanels.letSeePanes()
         if (_uiState.value.layoutMode != LayoutMode.SPLIT_1X2) {
             setLayoutMode(LayoutMode.SPLIT_1X2)
         }
@@ -1164,12 +1246,15 @@ class BrowserViewModel(
     }
 
     /**
-     * Opens the find bar on the focused tab, or puts the cursor back in it if it is open. Only
-     * web pages can be searched; RemBrowse's own pages and the start page have nothing to find.
+     * Opens the find bar on the focused tab, or on the web panel's page, or puts the cursor back in it
+     * if it is open there. Only web pages can be searched; RemBrowse's own pages and the start page
+     * have nothing to find.
      */
-    fun openFindInPage() {
-        val tab = _uiState.value.activeTab ?: return
+    fun openFindInPage(pageId: String? = _uiState.value.activeTabId) {
+        val tab = _uiState.value.page(pageId) ?: return
         if (!tab.isWebPage || engine.getSession(tab.id) == null) return
+        // Most of a tab's find bar would be under a web panel that lies over the pages
+        if (tab.id != _uiState.value.panels.shownId) webPanels.giveWay()
         val current = _findInPage.value
         _findInPage.value = if (current?.tabId == tab.id) {
             current.copy(focusRequests = current.focusRequests + 1)
@@ -1303,26 +1388,27 @@ class BrowserViewModel(
     fun onPageMenuAction(action: PageMenuAction) {
         val menu = _pageMenu.value ?: return
         _pageMenu.value = null
-        val pane = _uiState.value.paneIndexOf(menu.tabId)
+        val pane = _uiState.value.paneShowing(menu.tabId)
         when (action) {
             PageMenuAction.OPEN_LINK_IN_NEW_TAB -> menu.openableLinkUrl?.let { openTabInBackground(it, menu.tabId) }
             PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB -> menu.openableLinkUrl?.let {
                 openTabInBackground(it, menu.tabId, isPrivate = true)
             }
+            PageMenuAction.OPEN_LINK_BESIDE -> menu.openableLinkUrl?.let { openLinkBeside(it, menu.tabId) }
             PageMenuAction.OPEN_LINK_IN_SPLIT -> menu.openableLinkUrl?.let { openBeside(it, menu.tabId) }
             PageMenuAction.OPEN_MEDIA_IN_NEW_TAB -> menu.openableMediaUrl?.let { openTabInBackground(it, menu.tabId) }
-            PageMenuAction.BACK -> if (pane >= 0) goBack(pane)
-            PageMenuAction.FORWARD -> if (pane >= 0) goForward(pane)
+            PageMenuAction.BACK -> pane?.let { goBack(it) }
+            PageMenuAction.FORWARD -> pane?.let { goForward(it) }
             PageMenuAction.RELOAD -> engine.getSession(menu.tabId)?.reload()
-            PageMenuAction.BOOKMARK -> if (pane >= 0) {
-                focusPane(pane)
-                toggleBookmarkForActiveTab()
+            PageMenuAction.BOOKMARK -> pane?.let {
+                focusPane(it)
+                toggleBookmark(_uiState.value.tabForPane(it))
             }
-            PageMenuAction.FIND_IN_PAGE -> if (pane >= 0) {
-                focusPane(pane)
-                openFindInPage()
+            PageMenuAction.FIND_IN_PAGE -> pane?.let {
+                focusPane(it)
+                openFindInPage(menu.tabId)
             }
-            PageMenuAction.PRINT -> if (pane >= 0) printPage(pane)
+            PageMenuAction.PRINT -> pane?.let { printPage(it) }
             // Copying happens in the UI, which has the clipboard; so do sharing, saving, the
             // screenshot overlay, the developer tools and the reading list
             PageMenuAction.SCREENSHOT,
@@ -1370,36 +1456,102 @@ class BrowserViewModel(
             workspaceId = opener?.workspaceId ?: current.workspaceId
         ).copy(openedByPage = opener != null, openedFromTabId = opener?.id, openerTabId = opener?.id.takeIf { backToOpener })
         if (!newTab.isInternalPage) ensureSessionCreated(newTab)
+        // From a web panel: beside the tab in front
+        val beside = if (current.panels[openerTabId] != null) current.activeTabId else openerTabId
         // The layout is unchanged; this pauses the new page, which nobody can see yet
-        applyLayout(current.withNewTab(newTab, beside = openerTabId, openerTabId))
+        applyLayout(current.withNewTab(newTab, beside, openerTabId))
         return newTab.id
     }
 
     /**
-     * Opens [url] in a new pane beside the one showing [besideTabId], which keeps focus. When no
-     * pane can be added, the page opens in a background tab instead.
+     * Opens [url] in a new pane beside the one showing [besideTabId], which keeps focus, or from a
+     * web panel beside the focused one. When no pane can be added, the page opens in a background
+     * tab instead.
      */
     fun openBeside(url: String, besideTabId: String) {
         val current = _uiState.value
-        if (current.paneCount >= PaneNode.MAX_PANES || current.paneIndexOf(besideTabId) < 0) {
+        val neighbourId = if (current.panels[besideTabId] != null) current.activeTabId else besideTabId
+        if (neighbourId == null || current.paneCount >= PaneNode.MAX_PANES || current.paneIndexOf(neighbourId) < 0) {
             openTabInBackground(url, besideTabId)
             return
         }
+        webPanels.letSeeBeside(besideTabId)
         val newTabId = openTabInBackground(url, besideTabId)
         val withNewTab = _uiState.value
-        applyLayout(withNewTab, withNewTab.layout.split(besideTabId, newTabId, DropZone.RIGHT), besideTabId)
+        applyLayout(withNewTab, withNewTab.layout.split(neighbourId, newTabId, DropZone.RIGHT), neighbourId)
+    }
+
+    /** Opens [url] in the pane beside the tab or web panel [tabId], which keeps focus ([besidePlaceOf]). */
+    fun openLinkBeside(url: String, tabId: String) {
+        val state = _uiState.value
+        val tab = state.page(tabId) ?: return
+        val place = state.besidePlaceOf(tabId) ?: return
+        openAt(place, url, tab) { it.loadUrl(url) }
     }
 
     /**
-     * Shows a tab on [url]'s site, as for a tapped site notification: of several, one of the
-     * workspace in front before any other, and of those the one focused last (then one already on
-     * screen); with none, [url] opens in a new tab. A page fullscreen in another tab leaves
-     * fullscreen, so the tab shown is not hidden behind it. A private tab is never the one: private
-     * pages show no notifications. Returns the tab shown, or null when [url] is not a web address.
+     * Opens [url], the address of a link on the page of [from], at [place]: [load] has the session of
+     * the tab there go to it. A tab made for it is as one opened in the background from that page
+     * ([openTabInBackground]), but on screen, and Back on its first page closes it with its pane
+     * ([BrowserTab.besidePlace]). The focus stays where it is. From a web panel it is as from the tab in
+     * front, but that one's group and privacy are not the panel's.
+     */
+    private fun openAt(place: BesidePlace, url: String, from: BrowserTab, load: (BrowserSessionHandle) -> Unit) {
+        // Beside a page that fills the window nobody would see it
+        exitFullscreen()
+        webPanels.letSeeBeside(from.id)
+        if (place is BesidePlace.InTab) {
+            val pane = _uiState.value.paneIndexOf(place.tabId)
+            _uiState.value.tabForPane(pane)?.let { sendPane(pane, it, url, load) }
+            return
+        }
+        val isFromPanel = _uiState.value.panels[from.id] != null
+        val neighbour = (if (isFromPanel) _uiState.value.activeTab else from) ?: return
+        val newTab = createTabModel(url, from.desktopMode.takeUnless { isFromPanel }, from.isPrivate, neighbour.workspaceId)
+            .copy(openedByPage = true, openedFromTabId = from.id.takeUnless { isFromPanel }, openerTabId = neighbour.id, besidePlace = place)
+        load(ensureSessionCreated(newTab, initialUrl = ""))
+        val current = _uiState.value
+        val layout = if (place is BesidePlace.InsteadOf) {
+            current.layout.replaceTab(place.tabId, newTab.id)
+        } else {
+            current.layout.split(neighbour.id, newTab.id, if (opensPanesBelow) DropZone.BOTTOM else DropZone.RIGHT)
+        }
+        applyLayout(current.withNewTab(newTab, beside = neighbour.id, openerTabId = from.id), layout, current.activeTabId)
+    }
+
+    /** Turns on or off that links clicked in the pane's tab open beside it. RemBrowse's own pages have none. */
+    fun toggleLinksBeside(paneIndex: Int = _uiState.value.activePaneIndex) {
+        val tab = _uiState.value.tabForPane(paneIndex)?.takeUnless { it.isInternalPage } ?: return
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { if (it.id == tab.id) it.copy(opensLinksBeside = !tab.opensLinksBeside) else it })
+        }
+        syncSessions()
+        persistCurrentState()
+    }
+
+    /**
+     * Shows a tab on [url]'s site, as for a tapped site notification: one whose page was loaded
+     * from there, as that is what a notification says of its sender (the page can have moved on
+     * within itself since), or else any. A picture or a file that a page has made and opened in a
+     * tab of its own (`blob:`) is not on the site: for the engine it is loaded from the site's
+     * first page, and is never the one. Of several, one of the workspace in front before any
+     * other, and of those the one focused last (then one already on screen); with none, [url]
+     * opens in a new tab. A page fullscreen in another tab leaves fullscreen, so the tab shown is
+     * not hidden behind it. A private tab is never the one: private pages show no notifications.
+     *
+     * A web panel is as good as a tab here, the same in every workspace. One that is there for the
+     * site comes before a new tab also when it hasn't been opened since the start, or is on another
+     * page: that is where the site was running.
+     *
+     * Returns the tab or panel shown, or null when [url] is not a web address.
      */
     fun showTabForSite(url: String): String? {
         val origin = SiteOrigins.originOf(url) ?: return null
-        return showTabOr(url, { SiteOrigins.originOf(it.url) == origin })
+        val isOnSite = { tab: BrowserTab -> SiteOrigins.originOf(tab.url) == origin }
+        val panels = _uiState.value.panels
+        return showOneOf(panels.pages.values, { isOnSite(it) && engine.getSession(it.id)?.loadedFrom == url }, isOnSite)
+            ?: panels.all.firstOrNull { SiteOrigins.originOf(it.address) == origin }?.id?.also(webPanels::show)
+            ?: openNewTab(url)
     }
 
     /**
@@ -1410,7 +1562,8 @@ class BrowserViewModel(
     fun showTabForPage(url: String): String? {
         val address = HomeScreenPage.addressIn(url) ?: return null
         // The very page first: a site can have another one behind https
-        val tabId = showTabOr(address, { HomeScreenPage.isAt(it.url, address) }, { HomeScreenPage.isSecurelyAt(it.url, address) })
+        val tabId = showOneOf(emptyList(), { HomeScreenPage.isAt(it.url, address) }, { HomeScreenPage.isSecurelyAt(it.url, address) })
+            ?: openNewTab(address)
         engine.getSession(tabId)?.takeIf { it.isOnErrorPage }?.let { session ->
             val tab = _uiState.value.activeTab
             // Where https is what failed, that would fail each time
@@ -1433,29 +1586,32 @@ class BrowserViewModel(
     fun titleToKeep(tab: BrowserTab): String =
         if (engine.getSession(tab.id)?.isTitled(tab.url) != false) tab.title else ""
 
-    /** Shows one of the tabs the first of [isWanted] finds any with, or else [url] in a new one. */
-    private fun showTabOr(url: String, vararg isWanted: (BrowserTab) -> Boolean): String {
+    /** Shows one of the tabs, or of the [panels], the first of [isWanted] finds any with. Null with none. */
+    private fun showOneOf(panels: Collection<BrowserTab>, vararg isWanted: (BrowserTab) -> Boolean): String? {
         val state = _uiState.value
-        val onScreen = state.visibleTabIds.toSet()
+        val onScreen = state.visiblePageIds.toSet()
         val tabs = state.tabs.filter { it.isWebPage && !it.isPrivate }
         // One of this workspace before one of another
         val match = isWanted.firstNotNullOfOrNull { isIt ->
-            tabs.filter(isIt).maxWithOrNull(
-                compareBy<BrowserTab>({ it.workspaceId == state.workspaceId }, { tabFocusedAt[it.id] ?: 0L }, { it.id in onScreen })
+            (tabs + panels).filter(isIt).maxWithOrNull(
+                compareBy<BrowserTab>(
+                    { it.workspaceId == state.workspaceId || it in panels },
+                    { tabFocusedAt[it.id] ?: 0L },
+                    { it.id in onScreen }
+                )
             )
         }
-        if (match == null) return openNewTab(url)
-        selectTab(match.id)
-        return match.id
+        return match?.id?.also(::showTab)
     }
 
     /**
      * Brings [tabId] to the front, as its media controls were tapped, or the notice of a page sent
-     * from another device. Returns the tab, or null when it has been closed since.
+     * from another device. A web panel opens instead. Returns the tab or panel, or null when it has
+     * been closed since.
      */
     fun showTab(tabId: String): String? {
-        if (_uiState.value.tabs.none { it.id == tabId }) return null
-        selectTab(tabId)
+        if (_uiState.value.page(tabId) == null) return null
+        if (!webPanels.show(tabId)) selectTab(tabId)
         return tabId
     }
 
@@ -1473,14 +1629,14 @@ class BrowserViewModel(
     }
 
     /**
-     * Whether the page in [tabId] is on screen: in a pane, and not under a fullscreen page. While a
-     * video has a small window, only its page is, wherever its tab is by then: an extension can show
-     * another tab, or another workspace, behind it.
+     * Whether the page in [tabId] is on screen: in a pane or the web panel, and not under a
+     * fullscreen page. While a video has a small window, only its page is, wherever its tab is by
+     * then: an extension can show another tab, or another workspace, behind it.
      */
     fun isPageOnScreen(tabId: String): Boolean {
         pictureInPictureTabId?.let { return tabId == it }
         val state = _uiState.value
-        return tabId in state.paneTabIds && (state.fullscreenTabId == null || state.fullscreenTabId == tabId)
+        return tabId in state.visiblePageIds && (state.fullscreenTabId == null || state.fullscreenTabId == tabId)
     }
 
     fun showVideoNotice(notice: VideoNotice) {
@@ -1530,6 +1686,7 @@ class BrowserViewModel(
         historyStore.flush()
         declaredIconStore.flush()
         closedTabStore.flush()
+        webPanels.flush()
     }
 
     /**
@@ -1541,6 +1698,7 @@ class BrowserViewModel(
         persistCurrentState()
         flushStores()
         handedOver = true
+        webPanels.handOver()
     }
 
     /** The system's Back offered to a page and not answered yet, if any; see [goBack]. */
@@ -1563,6 +1721,9 @@ class BrowserViewModel(
      * on a desktop.
      *
      * With the reader open, each of them closes it, and the page it covers is not asked.
+     *
+     * In the web panel ([WebPanels.PANE]) the system's Back puts the panel away once its page can't go
+     * back any further.
      */
     fun goBack(paneIndex: Int = _uiState.value.activePaneIndex, pageFirst: Boolean = false) {
         val shown = _uiState.value.tabForPane(paneIndex)
@@ -1585,11 +1746,16 @@ class BrowserViewModel(
         engine.getSession(tab.id)?.goBack()
     }
 
+    /** The system's Back in [page], which has nothing of its own to close. */
+    private fun navigateBackOrLeave(page: BrowserTab) {
+        if (!page.canGoBack && page.id == _uiState.value.panels.shownId) webPanels.hide() else navigateBack(page)
+    }
+
     private fun offerBackToPage(paneIndex: Int) {
         val state = _uiState.value
         val unanswered = backOffer
         if (unanswered != null) {
-            val tabStillOpen = state.tabs.any { it.id == unanswered.tabId }
+            val tabStillOpen = state.page(unanswered.tabId) != null
             if (tabStillOpen && clock() - unanswered.askedAt in 0 until BACK_ANSWER_WAIT_MS) {
                 backWaitingPane = paneIndex
                 return
@@ -1600,12 +1766,12 @@ class BrowserViewModel(
             backWaitingPane = null
             val tab = state.tabForPane(paneIndex) ?: return
             if (tab.id == unanswered.tabId) {
-                navigateBack(tab)
+                navigateBackOrLeave(tab)
                 return
             }
         }
         val tab = state.tabForPane(paneIndex) ?: return
-        val session = engine.getSession(tab.id) ?: return navigateBack(tab)
+        val session = engine.getSession(tab.id) ?: return navigateBackOrLeave(tab)
         val offer = BackOffer(tab.id, clock())
         backOffer = offer
         session.handleBack(
@@ -1617,7 +1783,7 @@ class BrowserViewModel(
     private fun backAnswered(offer: BackOffer, handled: Boolean) {
         if (backOffer !== offer) return
         backOffer = null
-        if (!handled) _uiState.value.tabs.firstOrNull { it.id == offer.tabId }?.let(::navigateBack)
+        if (!handled) _uiState.value.page(offer.tabId)?.let(::navigateBackOrLeave)
         val waiting = backWaitingPane ?: return
         backWaitingPane = null
         offerBackToPage(waiting)
@@ -1626,13 +1792,16 @@ class BrowserViewModel(
     /**
      * Closes a tab a page opened and shows the page that opened it where it was, as a popup
      * window closing would: a sign-in popup, or a link that opened in a new tab, opens in its
-     * opener's pane ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
+     * opener's pane, and one made for a link beside its page gives its pane back
+     * ([Workspaces.returnToOpener]). A pane behind doesn't come to the front by it.
      */
     private fun closeReturningToOpener(tabId: String, remember: Boolean = true) {
         val state = _uiState.value
         val returned = Workspaces.returnToOpener(state, tabId)
-        if (returned !== state) applyLayout(returned)
+        if (returned !== state) applyLayout(returned, closingTabId = tabId)
+        val panelId = webPanels.placeTakenBy(tabId)
         closeTab(tabId, remember)
+        if (panelId != null && tabId == state.activeTabId) webPanels.comeBack(panelId)
     }
 
     fun goForward(paneIndex: Int = _uiState.value.activePaneIndex) {
@@ -1742,6 +1911,9 @@ class BrowserViewModel(
             session.stop()
         } else if (tab.isWebPage) {
             session.reload()
+        } else if (paneIndex == WebPanels.PANE) {
+            // Nothing came the first time, without a connection say: its site is asked again
+            _uiState.value.panels.shown?.let { session.loadUrl(it.address) }
         }
     }
 
@@ -1763,9 +1935,11 @@ class BrowserViewModel(
         persistCurrentState()
     }
 
-    fun toggleBookmarkForActiveTab() {
+    fun toggleBookmarkForActiveTab() = toggleBookmark(_uiState.value.activeTab)
+
+    private fun toggleBookmark(page: BrowserTab?) {
         val current = _uiState.value
-        val activeTab = current.activeTab ?: return
+        val activeTab = page ?: return
         if (!activeTab.isWebPage) return
         val existing = current.bookmarks.firstOrNull { it.url == activeTab.url }
         val updatedBookmarks = if (existing != null) {
@@ -2267,7 +2441,7 @@ class BrowserViewModel(
      */
     fun zoomPage(change: ZoomChange, tabId: String? = _uiState.value.activeTabId) {
         val state = _uiState.value
-        val tab = state.tabs.firstOrNull { it.id == tabId }?.takeIf { it.isWebPage } ?: return
+        val tab = state.page(tabId)?.takeIf { it.isWebPage } ?: return
         showZoom(state.zoomed(change, tab.url, tab.isPrivate) ?: return)
     }
 
@@ -2295,7 +2469,7 @@ class BrowserViewModel(
 
     private fun setReaderState(tabId: String, reader: ReaderState) {
         _uiState.update { state ->
-            state.copy(tabs = state.tabs.map { if (it.id == tabId) it.copy(reader = reader) else it })
+            state.withPage(tabId) { it.copy(reader = reader) }
         }
     }
 
@@ -2356,6 +2530,7 @@ class BrowserViewModel(
     fun openHistoryEntry(url: String) = openInEmptyOrNewTab(url)
 
     fun removeHistoryEntry(url: String) {
+        historyRemovals.removing(url, _history.value, clock())
         updateHistory { entries -> entries.filterNot { it.url == url } }
         updateClosedTabs { tabs -> tabs.filterNot { it.url == url } }
         // What the user removes is gone from the device now, not when the store gets to it
@@ -2369,11 +2544,26 @@ class BrowserViewModel(
      * been.
      */
     fun clearHistory() {
+        historyRemovals.clearing(_history.value, clock())
         updateHistory { emptyList() }
         historyStore.flush()
         siteIcons.clear()
         forgetDeclaredIcons()
         forgetClosedTabs()
+    }
+
+    /** The history as the user's other devices have changed it, too (see HistorySync). */
+    override fun applySyncedHistory(entries: List<HistoryEntry>, isCleared: Boolean, isGone: (url: String) -> Boolean) {
+        updateHistory { entries }
+        updateClosedTabs { tabs -> tabs.filterNot { isGone(it.url) } }
+        if (isCleared) {
+            siteIcons.clear()
+            forgetDeclaredIcons()
+        }
+    }
+
+    private fun saveHistoryMarks(marks: HistoryMarks) {
+        if (!handedOver) historyStore.saveMarks(marks)
     }
 
     private fun forgetClosedTabs() {
@@ -2416,15 +2606,15 @@ class BrowserViewModel(
     /**
      * A tab showed a page ([shownUrl]) or learned its title. Only ordinary web pages are kept:
      * the start page, the settings page, extension pages and other internal addresses are not, and
-     * nothing from a private tab is. A page that couldn't be loaded wasn't visited: one visited
-     * before stays listed as it was.
+     * nothing from a private tab or a web panel is. A page that couldn't be loaded wasn't visited:
+     * one visited before stays listed as it was.
      */
     private fun recordHistory(tabId: String, shownUrl: String?, title: String?) {
         if (!_uiState.value.settings.keepHistory) return
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isPrivate || engine.getSession(tabId)?.isOnErrorPage == true) return
         if (!shownUrl.isNullOrBlank() && UrlResolver.isWebUrl(shownUrl)) {
-            val visit = HistoryEntry(url = shownUrl, title = tab.title, visitedAtMillis = clock())
+            val visit = HistoryEntry(shownUrl, tab.title, historyRemovals.timeOfVisit(shownUrl, _history.value, clock()))
             updateHistory { entries -> (listOf(visit) + entries.filterNot { it.url == shownUrl }).take(MAX_HISTORY_ENTRIES) }
         } else if (title != null && UrlResolver.isWebUrl(tab.url)) {
             // The title usually arrives after the address; it belongs to the entry just made. So
@@ -2432,7 +2622,9 @@ class BrowserViewModel(
             val current = _history.value
             val index = current.indexOfFirst { it.url == tab.url }
             if (index >= 0 && current[index].title != title) {
-                updateHistory { entries -> entries.map { if (it.url == tab.url) it.copy(title = title) else it } }
+                updateHistory { entries ->
+                    entries.map { if (it.url == tab.url) it.copy(title = title, titleChanges = it.titleChanges + 1) else it }
+                }
             }
         }
     }
@@ -2450,12 +2642,33 @@ class BrowserViewModel(
     /**
      * Closes the tab a page opened only to hand over a file, back to the page with the link. The
      * engine never shows a document in such a tab (the response became a download instead), so it
-     * would stay behind as an empty page once the download is over.
+     * would stay behind as an empty page once the download is over. Of several files the last one
+     * closes it, and none does once the user has sent it elsewhere.
      */
     fun closeTabLeftBehindByDownload(request: DownloadRequest) {
-        val tab = _uiState.value.tabs.firstOrNull { it.id == request.tabId } ?: return
-        if (tab.openedByPage && tab.id !in tabsWithContent) leavingTypingAlone { closeReturningToOpener(tab.id, remember = false) }
+        val tab = emptyTabOf(request) ?: return
+        val unsaved = filesInstead[tab.id].orEmpty() - request
+        filesInstead[tab.id] = unsaved
+        if (unsaved.isEmpty()) leavingTypingAlone { closeReturningToOpener(tab.id, remember = false) }
     }
+
+    /**
+     * The link of a tab turned out to be the file of [request]. A tab that opened for it beside its
+     * page gives its pane back at once, so that the next link gets a tab of its own. This one closes
+     * once the file is saved, and not before: whether the rest of it would still come isn't known.
+     */
+    private fun noteFileInstead(request: DownloadRequest) {
+        val tab = emptyTabOf(request) ?: return
+        filesInstead[tab.id] = filesInstead[tab.id].orEmpty() + request
+        if (tab.besidePlace == null) return
+        val state = _uiState.value
+        val returned = Workspaces.returnToOpener(state, tab.id)
+        if (returned !== state) leavingTypingAlone { applyLayout(returned, closingTabId = tab.id) }
+    }
+
+    /** The tab of [request], if a page opened it and nothing has ever shown in it. */
+    private fun emptyTabOf(request: DownloadRequest): BrowserTab? =
+        _uiState.value.tabs.firstOrNull { it.id == request.tabId && it.openedByPage && it.id !in tabsWithContent }
 
     fun setSearchEngine(engine: SearchEngine) {
         _uiState.update { it.copy(settings = it.settings.copy(searchEngine = engine, customSearchEngineId = null)) }
@@ -2798,7 +3011,7 @@ class BrowserViewModel(
             return
         }
         // Nothing to ask the user in: an unknown tab, or one not showing a web page
-        val tab = _uiState.value.tabs.firstOrNull { it.id == ask.tabId }
+        val tab = _uiState.value.page(ask.tabId)
         if (tab == null || !tab.isWebPage) {
             ask.answer(PermissionAnswer.DISMISS)
             return
@@ -2914,12 +3127,15 @@ class BrowserViewModel(
     private fun resolve(input: String): String =
         UrlResolver.resolveInput(input, _uiState.value.settings.searchUrl)
 
-    private fun ensureSessionCreated(tab: BrowserTab): BrowserSessionHandle =
+    private fun ensureSessionCreated(
+        tab: BrowserTab,
+        // Reached for an internal page only when its tab is about to load a website: the
+        // session starts empty and the caller loads the address.
+        initialUrl: String = if (tab.isInternalPage) "" else tab.url
+    ): BrowserSessionHandle =
         engine.getSession(tab.id) ?: engine.createSession(
             tabId = tab.id,
-            // Reached for an internal page only when its tab is about to load a website: the
-            // session starts empty and the caller loads the address.
-            initialUrl = if (tab.isInternalPage) "" else tab.url,
+            initialUrl = initialUrl,
             desktopMode = tab.desktopMode,
             listener = sessionListener,
             isPrivate = tab.isPrivate
@@ -2961,15 +3177,18 @@ class BrowserViewModel(
      */
     private fun syncSessions() {
         val state = _uiState.value
-        val visibleIds = state.visibleTabIds.toSet()
+        val visibleIds = state.visiblePageIds.toSet()
         // Fullscreen ends with the tab, or when another one comes to the front
         val fullscreenId = state.fullscreenTabId
-        if (fullscreenId != null && fullscreenId != state.activeTabId) {
+        if (fullscreenId != null && fullscreenId != state.activePageId) {
             engine.getSession(fullscreenId)?.exitFullScreen()
             _uiState.update { it.copy(fullscreenTabId = null) }
         }
         val activeId = state.activeTabId
-        val tabIds = state.tabs.map { it.id }.toSet()
+        // The web panels' pages are pages like any other to the engine
+        val pages = state.tabs + state.panels.pages.values
+        val tabIds = pages.map { it.id }.toSet()
+        webPanels.forgetTabsOtherThan(tabIds)
         recordingTabIds.retainAll(tabIds)
         if (!tabIds.containsAll(_tabMedia.value.keys)) {
             _tabMedia.update { it.filterKeys(tabIds::contains) }
@@ -2977,16 +3196,16 @@ class BrowserViewModel(
         }
         // Every change of focus comes through here
         tabFocusedAt.keys.retainAll(tabIds)
-        if (activeId != null) tabFocusedAt[activeId] = ++focusCount
-        // The find bar belongs to the focused tab: it closes when focus moves on or the tab goes
+        state.activePageId?.let { tabFocusedAt[it] = ++focusCount }
+        // The find bar belongs to the focused tab, or the web panel: it closes when focus moves on or the page goes
         _findInPage.value?.let { find ->
-            if (find.tabId != activeId) closeFindInPage()
+            if (find.tabId != activeId && find.tabId != state.panels.shownId) closeFindInPage()
         }
         // So does a page menu, when its page leaves the screen
         _pageMenu.value?.let { menu ->
             if (menu.tabId !in visibleIds) _pageMenu.value = null
         }
-        state.tabs.forEach { tab ->
+        pages.forEach { tab ->
             val inPane = tab.id in visibleIds
             // Internal pages are drawn by the app and never get a session of their own
             val session = if (inPane && !tab.isInternalPage) {
@@ -3005,6 +3224,8 @@ class BrowserViewModel(
             session.setKeepsPlaying(state.settings.keepPlayingInBackground && _tabMedia.value[tab.id]?.audible == true)
             session.setFocusedForExtensions(tab.id == activeId)
         }
+        // Nobody clicks a page out of sight
+        engine.setLinksBeside(state.tabs.filter { it.opensLinksBeside && it.id in visibleIds }.mapTo(mutableSetOf()) { it.id })
         // In fullscreen, and in a small window, the page is there without its developer tools
         val pageIsAlone = _uiState.value.fullscreenTabId != null || pictureInPictureTabId != null
         engine.devTools?.setSeen(if (windowShown && !pageIsAlone) visibleIds else emptySet())

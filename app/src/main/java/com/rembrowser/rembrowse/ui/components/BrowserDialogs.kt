@@ -556,6 +556,8 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                     TouchpadAsMouseInDialog()
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         PromptMessage(prompt.message)
+                        // Not for an autofill app: it would be told of the page behind this question, and
+                        // could offer its login to whoever asks, a frame of another site for one
                         OutlinedTextField(
                             value = text,
                             onValueChange = { text = it },
@@ -563,7 +565,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { submit() }),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().notForAutofill()
                         )
                     }
                 },
@@ -594,6 +596,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
+                        // Not for an autofill app either: another server than the page's may be asking
                         if (!prompt.passwordOnly) {
                             OutlinedTextField(
                                 value = username,
@@ -601,7 +604,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                                 label = { Text("Username") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().notForAutofill()
                             )
                         }
                         OutlinedTextField(
@@ -616,7 +619,7 @@ fun PagePromptDialog(prompt: PagePrompt, originLabel: String, onResolved: () -> 
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(onDone = { submit() }),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().notForAutofill()
                         )
                     }
                 },

@@ -543,6 +543,29 @@ class TerminalScreenViewTest {
         }
     }
 
+    /** Keys with two modifiers can be chosen for the browser, which takes them from a program that has a use for them. */
+    @Test
+    fun programsWouldMiss_whatFewerModifiersDoNotSend() {
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        for ((what, press) in listOf(
+            "Ctrl+_, which undoes in Bash" to key(KeyEvent.KEYCODE_MINUS, ctrl or shift),
+            "Alt+>, to the end in Emacs" to key(KeyEvent.KEYCODE_PERIOD, leftAlt or shift),
+            "Ctrl+Alt+F of Emacs" to key(KeyEvent.KEYCODE_F, ctrl or leftAlt),
+            "An arrow" to key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl or shift),
+            "A function key" to key(KeyEvent.KEYCODE_F5, ctrl or shift),
+            "The number pad, for programs that ask for it" to key(KeyEvent.KEYCODE_NUMPAD_SUBTRACT, ctrl or shift)
+        )) assertTrue(what, TerminalScreenView.programsWouldMiss(press))
+        for ((what, press) in listOf(
+            "The same as Ctrl+F" to key(KeyEvent.KEYCODE_F, ctrl or shift),
+            "The same as Ctrl+Alt+F" to key(KeyEvent.KEYCODE_F, ctrl or leftAlt or shift),
+            "The same as Enter" to key(KeyEvent.KEYCODE_ENTER, ctrl or shift),
+            "It pastes" to key(KeyEvent.KEYCODE_INSERT, leftAlt or shift),
+            "It scrolls" to key(KeyEvent.KEYCODE_PAGE_UP, leftAlt or shift),
+            "It types nothing" to key(KeyEvent.KEYCODE_CAMERA, ctrl or shift)
+        )) assertFalse(what, TerminalScreenView.programsWouldMiss(press))
+    }
+
     // Robolectric's KeyCharacterMap.getDeadChar does not combine accents (acute + e gives "e",
     // acute + space gives the combining mark), so the é and spacing-accent results cannot be
     // asserted here; what is checked is that a pending accent is consumed by the next key.

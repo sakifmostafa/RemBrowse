@@ -13,8 +13,26 @@ class FakeSyncServer {
     var isDown = false
     var puts = 0
 
+    /** How long it takes to answer what is new. */
+    var changesDelay = 0L
+
     /** How long the answer to a document sent takes, which has arrived by then. */
     var putDelay = 0L
+
+    /** The same for a code. */
+    var pairingDelay = 0L
+
+    /** Why a document isn't taken, by its name; null for one that is. */
+    var refuses: (docId: String) -> SyncException? = { null }
+
+    /** Whether the request with a document gets stuck, by its name. It is given up after a while, and arrives with [letIn]. */
+    var holdsUp: (docId: String) -> Boolean = { false }
+    private val stuck = mutableListOf<Pair<String, ByteArray>>()
+
+    fun letIn() {
+        stuck.forEach { (name, sealed) -> docs[name] = ++seq to sealed }
+        stuck.clear()
+    }
 
     fun at(key: String?) = object : SyncServer {
         private fun check(open: Boolean = false) {
@@ -24,6 +42,7 @@ class FakeSyncServer {
 
         override suspend fun changes(room: String, since: Long, count: Int, waitSeconds: Int): RoomChanges {
             check()
+            delay(changesDelay)
             var waited = 0
             while (true) {
                 val here = docs.filterKeys { it.startsWith("$room/") }.mapKeys { it.key.substringAfter('/') }
@@ -38,9 +57,20 @@ class FakeSyncServer {
             }
         }
 
-        override suspend fun put(room: String, docId: String, sealed: ByteArray) { check(); puts++; docs["$room/$docId"] = ++seq to sealed; delay(putDelay) }
+        override suspend fun put(room: String, docId: String, sealed: ByteArray) {
+            check()
+            refuses(docId)?.let { throw it }
+            if (holdsUp(docId)) {
+                stuck += "$room/$docId" to sealed
+                delay(20_000)
+                throw SyncException("no answer", isTransient = true)
+            }
+            puts++
+            docs["$room/$docId"] = ++seq to sealed
+            delay(putDelay)
+        }
         override suspend fun delete(room: String, docId: String) { check(); docs -= "$room/$docId" }
-        override suspend fun offerPairing(slot: String, sealed: ByteArray) { check(); pairs[slot] = sealed }
+        override suspend fun offerPairing(slot: String, sealed: ByteArray) { check(); pairs[slot] = sealed; delay(pairingDelay) }
         override suspend fun withdrawPairing(slot: String) { check(); pairs -= slot }
         override suspend fun takePairing(slot: String): ByteArray? { check(open = true); return pairs.remove(slot) }
     }

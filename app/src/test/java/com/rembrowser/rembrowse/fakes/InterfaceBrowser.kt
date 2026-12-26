@@ -14,15 +14,19 @@ import com.rembrowser.rembrowse.data.DevToolsSizeStore
 import com.rembrowser.rembrowse.data.InMemorySecretStore
 import com.rembrowser.rembrowse.data.InMemoryTerminalStore
 import com.rembrowser.rembrowse.data.NoDevToolsSizes
+import com.rembrowser.rembrowse.data.NoWebPanels
 import com.rembrowser.rembrowse.data.PasswordStore
 import com.rembrowser.rembrowse.data.TerminalStore
+import com.rembrowser.rembrowse.data.WebPanelStore
 import com.rembrowser.rembrowse.engine.PaneGeckoView
 import com.rembrowser.rembrowse.model.BrowserSettings
 import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.terminal.SshConnector
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
+import com.rembrowser.rembrowse.ui.Shortcuts
 import com.rembrowser.rembrowse.ui.components.LocalPaneKeyboard
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -50,13 +54,17 @@ internal class InterfaceBrowser(
     terminals: TerminalStore = InMemoryTerminalStore(),
     passwords: PasswordStore? = null,
     devToolsSizes: DevToolsSizeStore = NoDevToolsSizes,
-    isPhone: Boolean = false
+    isPhone: Boolean = false,
+    private val shortcuts: Shortcuts = Shortcuts(),
+    webPanels: WebPanelStore = NoWebPanels
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val engine = FakeBrowserEngine()
     val browser = BrowserViewModel(
-        engine, FakeBrowserStateRepository(PersistedBrowserState(settings = BrowserSettings(interfaceSize = interfaceSize)))
+        engine,
+        FakeBrowserStateRepository(PersistedBrowserState(settings = BrowserSettings(interfaceSize = interfaceSize))),
+        webPanelStore = webPanels
     )
     val extensions = FakeExtensionManager()
     private val extensionsVm = ExtensionsViewModel(extensions, FakeAmoApiClient(), scope)
@@ -95,7 +103,7 @@ internal class InterfaceBrowser(
     fun show(dark: Boolean = true) {
         window = InterfaceWindow(browser.uiState.value.settings.interfaceSize) {
             inputModes = LocalInputModeManager.current
-            CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
+            CompositionLocalProvider(LocalSiteIconsEnabled provides false, LocalShortcuts provides shortcuts) {
                 RemBrowseTheme(darkTheme = dark) {
                     RemBrowseScreen(
                         browserViewModel = browser,

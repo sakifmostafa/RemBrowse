@@ -109,6 +109,7 @@ import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.model.holdsPage
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -585,7 +586,7 @@ internal fun EmptyPartMenu(
         ) {
             RemMenuItem(
                 text = { Text("New tab") },
-                trailingIcon = { ShortcutHint("Ctrl+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.NEW_TAB) },
                 onClick = {
                     menu.close()
                     onNewTab()
@@ -594,7 +595,7 @@ internal fun EmptyPartMenu(
             )
             RemMenuItem(
                 text = { Text("Reopen closed tab") },
-                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.REOPEN_CLOSED_TAB) },
                 enabled = onReopenClosedTab != null,
                 onClick = {
                     menu.close()

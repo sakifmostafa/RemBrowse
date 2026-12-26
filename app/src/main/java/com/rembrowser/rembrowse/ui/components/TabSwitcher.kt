@@ -92,6 +92,7 @@ import com.rembrowser.rembrowse.model.contentOf
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+import com.rembrowser.rembrowse.util.BrowserShortcut
 
 /**
  * Grid overview of the open tabs with search. Covers the content area; the toolbar and rail
@@ -122,7 +123,9 @@ fun TabSwitcher(
     searchFocusRequests: Int = 0,
     groupActions: TabGroupActions = TabGroupActions.None,
     workspaces: List<WorkspaceRow> = emptyList(),
-    workspaceActions: WorkspaceActions = WorkspaceActions.None
+    workspaceActions: WorkspaceActions = WorkspaceActions.None,
+    /** The web panels, where the window has no rail for their icons. */
+    webPanels: WebPanelsMenu? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
@@ -219,26 +222,30 @@ fun TabSwitcher(
                 )
             }
 
+            val panelsMenu = webPanels?.takeIf { it.panels().all.isNotEmpty() }
             Row(
-                modifier = Modifier.padding(bottom = if (workspaces.size > 1) 4.dp else 12.dp),
+                modifier = Modifier.padding(bottom = if (workspaces.size > 1 || panelsMenu != null) 4.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val nothingFound = searching && tabs.isEmpty()
-                if (workspaces.size > 1 && !nothingFound) {
-                    SwitcherWorkspaceHeader(workspaces, workspaceActions, openTabsLabel(content.tabs.size), content.tabs.size)
-                    return@Row
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    val nothingFound = searching && tabs.isEmpty()
+                    if (workspaces.size > 1 && !nothingFound) {
+                        SwitcherWorkspaceHeader(workspaces, workspaceActions, openTabsLabel(content.tabs.size), content.tabs.size)
+                        return@Row
+                    }
+                    if (workspaces.size > 1) {
+                        SwitcherWorkspaceButton(workspaces, workspaceActions, Modifier.weight(1f, fill = false))
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
+                    Text(
+                        text = if (nothingFound) "No open tabs match “${query.trim()}”" else openTabsLabel(content.tabs.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant,
+                        // What was typed can be long, and so can a workspace's name beside it
+                        modifier = Modifier.weight(1f, fill = false).semantics { heading() }
+                    )
                 }
-                if (workspaces.size > 1) {
-                    SwitcherWorkspaceButton(workspaces, workspaceActions, Modifier.weight(1f, fill = false))
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-                Text(
-                    text = if (nothingFound) "No open tabs match “${query.trim()}”" else openTabsLabel(content.tabs.size),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurfaceVariant,
-                    // What was typed can be long, and so can a workspace's name beside it
-                    modifier = Modifier.weight(1f, fill = false).semantics { heading() }
-                )
+                if (panelsMenu != null) SwitcherPanelsButton(panelsMenu)
             }
 
             // Here the room for the cards is known before they are laid out, and where to begin with it
@@ -494,7 +501,7 @@ private fun TabCard(
             }
             RemMenuItem(
                 text = { Text("Close tab") },
-                trailingIcon = { ShortcutHint("Ctrl+W") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.CLOSE_TAB) },
                 onClick = {
                     showMenu = false
                     onClose()
@@ -511,7 +518,7 @@ private fun TabCard(
             )
             RemMenuItem(
                 text = { Text("Reopen closed tab") },
-                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.REOPEN_CLOSED_TAB) },
                 enabled = onReopenClosed != null,
                 onClick = {
                     showMenu = false

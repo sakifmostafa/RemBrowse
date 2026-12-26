@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.rembrowser.rembrowse.BuildConfig
@@ -51,6 +52,7 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.engineWindowName
 import org.mozilla.geckoview.tellNoKeyboard
 import java.util.UUID
 import java.util.WeakHashMap
@@ -135,6 +137,14 @@ private fun afterPageCaughtUp(reachPage: () -> GeckoResult<*>?, then: () -> Unit
     reached.accept({ then() }, { then() })
 }
 
+/**
+ * The address that the page with [permissions] was loaded from. Only the tracking exception among
+ * them says it, which GeckoView gives an app for each web page, to turn on: a permission that is
+ * stored names the site. RemBrowse turns no exception on, so none is stored.
+ */
+internal fun addressLoaded(permissions: List<GeckoSession.PermissionDelegate.ContentPermission>): String? =
+    permissions.firstOrNull { it.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING }?.uri
+
 class GeckoSessionHandle(
     override val tabId: String,
     private val runtime: GeckoRuntime,
@@ -157,11 +167,29 @@ class GeckoSessionHandle(
     /** Made with the handle, so before the session gets the delegate that asks it what arrived. */
     internal val arrivals = ArrivedPageListener(session)
 
+    /** Which loads are links the user clicked. Only asked of a page whose links can leave it. */
+    internal val links = PanelLinkClicks(after = mainHandler::callLater, clock = SystemClock::elapsedRealtime)
+
     /**
      * True for a session created on behalf of `window.open` / `target=_blank` / `tabs.create`.
      * GeckoView insists on opening those itself, so we must not open or load them first.
      */
     internal var awaitingGeckoOpen = false
+
+    /**
+     * What the engine calls the window it has for this session, once a page has started in it. It
+     * has a name before that, but may not be there yet.
+     */
+    internal var startedWindow: String? = null
+        get() = field?.takeIf { it == session.engineWindowName }
+        private set
+
+    /** A page started loading. Returns whether it is the first in its window. */
+    internal fun startsWindow(): Boolean {
+        if (startedWindow != null) return false
+        startedWindow = session.engineWindowName
+        return true
+    }
 
     /** The title the engine said last, also that of an error page: see [pageTitle]. */
     internal var lastTitle: String? = null
@@ -195,6 +223,31 @@ class GeckoSessionHandle(
         }
     }
 
+    override fun follow(link: ClickedLink) {
+        runOnMain {
+            when {
+                closed -> link.leaveToPage()
+                page.isGone -> startAgain(link) { goOnTo(link.url) }
+                else -> {
+                    page.sentTo(link.url)
+                    reportLoading(link.url)
+                    whenOpen {
+                        leavingPage()
+                        openHere(link)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The engine loads the page, as it does for any link. An address that the app loads itself counts
+     * as typed by the user, which sites trust more.
+     */
+    private fun openHere(link: ClickedLink) {
+        session.engineWindowName?.let(link::openIn)
+    }
+
     override fun reload() {
         runOnMain {
             if (page.isGone) {
@@ -210,6 +263,9 @@ class GeckoSessionHandle(
         get() = page.isOnErrorPage
 
     override fun isTitled(url: String): Boolean = page.isTitled(url)
+
+    override var loadedFrom: String? = null
+        internal set
 
     override fun stop() {
         runOnMain { if (session.isOpen) session.stop() }
@@ -331,12 +387,19 @@ class GeckoSessionHandle(
      * nothing of the on-screen keyboard once it returns, and would lay it out for a window too high
      * by the keyboard it was left with (a search sent with its Enter key). So it is left with none,
      * and hears of none until it stays or another page is there ([TabPage.isMovingOn]).
+     *
+     * What was typed for it and still waits for a text box isn't for the page that comes.
      */
-    internal fun leavingPage() = session.tellNoKeyboard()
+    internal fun leavingPage() {
+        (shownIn() as? PaneGeckoView)?.dropWaitingKeys()
+        session.tellNoKeyboard()
+    }
 
     /** A new page is there, and hears of the keyboard as it is before it is laid out. */
     internal fun atNewPage() {
-        (shownIn() as? PaneGeckoView)?.tellPageOfKeyboard()
+        val view = shownIn() as? PaneGeckoView ?: return
+        view.dropWaitingKeys()
+        view.tellPageOfKeyboard()
     }
 
     /** Tells the engine whether the page is active, unless it has been told already. */
@@ -478,14 +541,22 @@ class GeckoSessionHandle(
         }
     }
 
-    /** Opens a new window for a tab whose page is gone, to go on from where [from] says. */
-    private fun startAgain(from: TabPage.() -> TabPage.Start?) {
+    /** Opens a new window for a tab whose page is gone, to go on from where [from] says, by a [link] if one leads there. */
+    private fun startAgain(link: ClickedLink? = null, from: TabPage.() -> TabPage.Start?) {
         if (closed) return
         val start = page.from() ?: return
         if (!session.isOpen) openWindow()
         tellActivity()
         start.state?.let { session.restoreState(it) }
-        start.address?.let { session.loadUri(it) }
+        when {
+            link == null -> start.address?.let { session.loadUri(it) }
+            // It leads to the page that is gone, which comes back
+            start.address == null -> link.taken()
+            // The engine knows of the new window before it deals with what was just sent there. Given
+            // its name now, it would load the page and then put the history back over it. So it is
+            // asked something first, which it answers in turn.
+            else -> session.isPdfJs().accept({ openHere(link) }, { openHere(link) })
+        }
         listener.onSessionUpdated(tabId, SessionNavigationUpdate(crashed = false))
     }
 
@@ -524,7 +595,9 @@ class GeckoBrowserEngine(
     /** Puts pictures that pages copy themselves on the clipboard; null refuses them. */
     private val pageImageClipboard: PageImageClipboard? = null,
     /** The process's one (see the class); null makes one, for the tests. */
-    providedPageZoom: GeckoPageZoom? = null
+    providedPageZoom: GeckoPageZoom? = null,
+    /** Likewise. */
+    providedLinksBeside: GeckoLinksBeside? = null
 ) : BrowserEngine, OwnVideo {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -592,6 +665,7 @@ class GeckoBrowserEngine(
         },
         isFromTheWeb = { tabId -> sessions[tabId]?.page?.isFromTheWeb == true },
         onInspected = { tabId, isInspected -> sessions[tabId]?.isInspected = isInspected },
+        onPicksInPage = { showLinksBeside() },
         onPrivateWindowClosed = { privateDataSweep.sessionClosed() }
     )
 
@@ -605,6 +679,11 @@ class GeckoBrowserEngine(
     private var pageMenuHelper: WebExtension? = null
 
     private val pageZoom = providedPageZoom ?: GeckoPageZoom(runtime)
+
+    private val linksBeside = providedLinksBeside ?: GeckoLinksBeside(runtime)
+
+    /** The tabs whose links open beside them, of those on screen (main thread only). */
+    private var tabsWithLinksBeside = emptySet<String>()
 
     private val readerView = GeckoReaderView()
 
@@ -680,6 +759,7 @@ class GeckoBrowserEngine(
         listenForPageMenus(handle)
         listenForZoom(handle)
         listenForArticles(handle)
+        listenForLinks(handle)
         sessions[tabId] = handle
         pageTranslator.watch(tabId, geckoSession)
         onGeckoSessionCreated?.invoke(geckoSession)
@@ -762,6 +842,7 @@ class GeckoBrowserEngine(
                         )
                     )
                 }
+                handle.loadedFrom = addressLoaded(perms)
                 sitePermissions.onLocationChange(handle, url, perms)
                 pageTranslator.onLocationChange(tabId, url)
                 loginForms.onLocationChange(tabId, url)
@@ -780,7 +861,8 @@ class GeckoBrowserEngine(
             // Asked before every load but those through the history, the app's own included. What
             // counts is that one is about to begin: after an error page it had kept, the engine
             // reports no start of it. Turned down are only the engine's own files, the developer
-            // tools among them: they have the system's rights and are no pages to visit.
+            // tools among them: they have the system's rights and are no pages to visit. And a link
+            // that leads out of a web panel, which opens in a tab (see PanelLinkClicks).
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
@@ -789,10 +871,11 @@ class GeckoBrowserEngine(
                     handle.page.stayed()?.let(handle::reportStayed)
                     return GeckoResult.deny()
                 }
-                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
-                    handle.page.begins(request.uri)
-                    handle.reportLoading(request.uri)
-                }
+                if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) return null
+                // Neither the app nor a server sending the page on is a click
+                val mayBeALink = !request.isDirectNavigation && !request.isRedirect && pageMenuHelper != null
+                if (mayBeALink && listener.leavesByLink(tabId, request.uri)) return askWhetherClicked(handle, request)
+                begin(handle, request.uri)
                 return null
             }
 
@@ -954,6 +1037,7 @@ class GeckoBrowserEngine(
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 handle.leavingPage()
+                if (handle.startsWindow()) showLinksBeside()
                 sitePermissions.onPageStart(handle, url)
                 pageTranslator.onPageStart(tabId, url)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
@@ -1060,6 +1144,32 @@ class GeckoBrowserEngine(
         }.onFailure { Log.w(TAG, "Page menu helper could not be installed", it) }
     }
 
+    /** The load of [url] is about to begin in [handle]'s page. */
+    private fun begin(handle: GeckoSessionHandle, url: String) {
+        handle.links.forget()
+        handle.page.begins(url)
+        handle.reportLoading(url)
+    }
+
+    /** Lets a load that would leave [handle]'s page go on, unless it is a link the user clicked: that opens in a tab. */
+    private fun askWhetherClicked(
+        handle: GeckoSessionHandle,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> {
+        val answer = GeckoResult<AllowOrDeny>()
+        handle.links.ask(request.uri, request.hasUserGesture) { load ->
+            if (load == PanelLinkClicks.Load.OWN) {
+                begin(handle, request.uri)
+                answer.complete(AllowOrDeny.ALLOW)
+            } else {
+                handle.page.stayed()?.let(handle::reportStayed)
+                answer.complete(AllowOrDeny.DENY)
+                if (load == PanelLinkClicks.Load.LINK) handle.listener.onOpenLinkRequested(handle.tabId, request.uri, inForeground = true)
+            }
+        }
+        return answer
+    }
+
     /** Hears the page menu helper's content script in [handle]'s page, once the helper is there. */
     private fun listenForPageMenus(handle: GeckoSessionHandle) {
         val helper = pageMenuHelper ?: return
@@ -1079,6 +1189,7 @@ class GeckoBrowserEngine(
                             linkOpenRequest(message)?.let {
                                 handle.listener.onOpenLinkRequested(handle.tabId, it.url, it.inForeground)
                             }
+                            clickedLink(message)?.let(handle.links::clicked)
                             // The page's address as the engine knows it, never as the page says
                             declaredSiteIcons(message, sender.url, sender.isTopLevel)?.takeIf { it.isNotEmpty() }?.let {
                                 handle.listener.onSiteIconsDeclared(handle.tabId, sender.url, it)
@@ -1112,6 +1223,24 @@ class GeckoBrowserEngine(
 
     override fun setPageZoom(standard: Int, sites: Map<String, Int>, privateSites: Map<String, Int>) =
         runOnMain { pageZoom.setLevels(standard, sites, privateSites) }
+
+    private fun listenForLinks(handle: GeckoSessionHandle) = runOnMain {
+        linksBeside.listenTo(handle.session) { link -> handle.listener.onLinkClicked(handle.tabId, link) }
+    }
+
+    override fun setLinksBeside(tabIds: Set<String>) = runOnMain {
+        tabsWithLinksBeside = tabIds
+        showLinksBeside()
+    }
+
+    /**
+     * Has the engine hand over the links clicked in those tabs. Not while something is being picked
+     * in the page for its developer tools: they would hear of the click only after that, or never.
+     */
+    private fun showLinksBeside() {
+        val tabs = tabsWithLinksBeside.filterNot { devTools.open.value[it]?.picksInPage == true }
+        linksBeside.setWindows(tabs.mapNotNullTo(mutableSetOf()) { sessions[it]?.startedWindow }, owner = this)
+    }
 
     private fun listenForArticles(handle: GeckoSessionHandle) = runOnMain {
         readerView.listenTo(handle.session, handle.tabId, handle.listener)
@@ -1230,6 +1359,7 @@ class GeckoBrowserEngine(
     override fun closeAll() {
         val allIds = sessions.keys.toList()
         allIds.forEach { releaseSession(it) }
+        setLinksBeside(emptySet())
         runOnMain { loginForms.disconnect(runtime) }
         // The process may live on without a window
         deletePrivateUploads()
@@ -1399,6 +1529,10 @@ class GeckoBrowserEngine(
             if (!isWebAddress) return null
             return LinkOpenRequest(url = url, inForeground = json.optBoolean("foreground", false))
         }
+
+        /** The address of the link that [message] from the page menu helper says was clicked, or null. */
+        internal fun clickedLink(message: Any?): String? =
+            (message as? org.json.JSONObject)?.takeIf { it.optString("type") == "linkClick" }?.optString("url")?.takeIf { it.isNotEmpty() }
 
         /** The most icons read from one page's list, and the longest address and `sizes` taken. */
         private const val MAX_DECLARED_ICONS_READ = 16

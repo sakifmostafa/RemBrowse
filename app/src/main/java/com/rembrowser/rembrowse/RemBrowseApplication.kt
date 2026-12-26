@@ -20,10 +20,14 @@ import com.rembrowser.rembrowse.data.SharedPrefsBrowserStateRepository
 import com.rembrowser.rembrowse.data.SharedPrefsBrowsingHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsDeclaredSiteIconStore
 import com.rembrowser.rembrowse.data.SharedPrefsReadingListStore
+import com.rembrowser.rembrowse.data.SharedPrefsShortcutStore
+import com.rembrowser.rembrowse.data.SharedPrefsWebPanelStore
+import com.rembrowser.rembrowse.data.WebPanelStore
 import com.rembrowser.rembrowse.engine.ExtensionProcessRecovery
 import com.rembrowser.rembrowse.engine.ExtensionRestarts
 import com.rembrowser.rembrowse.engine.GeckoBrowserEngine
 import com.rembrowser.rembrowse.engine.GeckoEngineFetch
+import com.rembrowser.rembrowse.engine.GeckoLinksBeside
 import com.rembrowser.rembrowse.engine.GeckoNetworkStatusSync
 import com.rembrowser.rembrowse.engine.GeckoPageZoom
 import com.rembrowser.rembrowse.engine.GeckoSiteNotifications
@@ -34,6 +38,7 @@ import com.rembrowser.rembrowse.service.AndroidMediaOutput
 import com.rembrowser.rembrowse.service.BackgroundKeepAlive
 import com.rembrowser.rembrowse.service.KeepAliveService
 import com.rembrowser.rembrowse.service.MediaPlayback
+import com.rembrowser.rembrowse.ui.Shortcuts
 import com.rembrowser.rembrowse.util.callLater
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -76,10 +81,14 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
     val browsingHistoryStore: BrowsingHistoryStore by lazy { SharedPrefsBrowsingHistoryStore(this) }
     val declaredSiteIconStore: DeclaredSiteIconStore by lazy { SharedPrefsDeclaredSiteIconStore(this) }
     val closedTabStore: ClosedTabStore by lazy { SharedPrefsClosedTabStore(this) }
+    val webPanelStore: WebPanelStore by lazy { SharedPrefsWebPanelStore(this) }
     val readingListStore: ReadingListStore by lazy { SharedPrefsReadingListStore(this) }
 
     /** The saved passwords. One for the process too, but any browser may write to it: it reads what is there first. */
     val passwordStore: PasswordStore by lazy { PasswordStore(this) }
+
+    /** The keys of RemBrowse's commands, with those that were chosen (see the class). One for the process: every window has the same. */
+    val shortcuts: Shortcuts by lazy { Shortcuts(SharedPrefsShortcutStore(this)) }
 
     /** The browser opened last, until it has closed. Told when another one opens ([BrowserViewModel.handOver]). */
     var openBrowser: BrowserViewModel? = null
@@ -112,6 +121,9 @@ class RemBrowseApplication : Application(), SingletonImageLoader.Factory {
 
     /** Sets how large pages are shown (see the class). One for the process, as the engine is. */
     val pageZoom: GeckoPageZoom by lazy { GeckoPageZoom(geckoRuntime) }
+
+    /** Has clicked links handed over that are to open beside (see the class). One for the process, as the engine is. */
+    val linksBeside: GeckoLinksBeside by lazy { GeckoLinksBeside(geckoRuntime) }
 
     /** The pages translated lately (see TranslationViewModel). One for the process, as the engine's cache is. */
     val translatedPages = mutableSetOf<TranslatedPage>()

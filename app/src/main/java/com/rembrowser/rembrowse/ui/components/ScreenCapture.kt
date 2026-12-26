@@ -104,8 +104,10 @@ import com.rembrowser.rembrowse.model.CaptureRegion
 import com.rembrowser.rembrowse.model.PxRect
 import com.rembrowser.rembrowse.ui.theme.RemMotion
 import com.rembrowser.rembrowse.ui.theme.screenDensity
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.ScreenCaptureKey
+import com.rembrowser.rembrowse.util.text
 import com.rembrowser.rembrowse.util.unscaled
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
@@ -850,19 +852,21 @@ private fun SelectionSizeLabel(selection: PxRect) {
 
 /**
  * The notice's words for [result]: what happened, and a line under it (or none). [saving]: the
- * whole page in it is being saved in Downloads.
+ * whole page in it is being saved in Downloads. [keys] take a screenshot; null when none do.
  */
-internal fun screenshotNoticeText(result: ScreenshotResult, saving: Boolean = false): Pair<String, String?> = when (result) {
+internal fun screenshotNoticeText(result: ScreenshotResult, saving: Boolean = false, keys: String?): Pair<String, String?> = when (result) {
     is ScreenshotResult.Copied -> Pair(
         if (result.wholePage) "Whole page copied" else "Screenshot copied",
         if (saving) "Saving to Downloads…" else "${result.width} × ${result.height} px"
     )
-    ScreenshotResult.Failed -> "Couldn't take the screenshot" to "Try again with Ctrl+Alt+S"
-    ScreenshotResult.TooLong -> "This page is too long to capture whole" to "Capture part of it with Ctrl+Alt+S"
-    ScreenshotResult.LowMemory -> "Not enough free memory for the whole page" to "Capture part of it with Ctrl+Alt+S"
+    ScreenshotResult.Failed -> "Couldn't take the screenshot" to keys?.let { "Try again with $it" }
+    ScreenshotResult.TooLong -> "This page is too long to capture whole" to capturePart(keys)
+    ScreenshotResult.LowMemory -> "Not enough free memory for the whole page" to capturePart(keys)
     is ScreenshotResult.Saved -> "Saved to Downloads" to result.fileName
     ScreenshotResult.NotSaved -> "Couldn't save the screenshot" to null
 }
+
+private fun capturePart(keys: String?) = if (keys == null) "Capture part of it instead" else "Capture part of it with $keys"
 
 /**
  * "Screenshot copied", with a small picture of it, over the bottom of the window like the download
@@ -897,7 +901,7 @@ fun ScreenshotNoticeBar(
         delay(if (saveable) SAVEABLE_NOTICE_MILLIS else SCREENSHOT_NOTICE_MILLIS)
         latestOnDismiss()
     }
-    val (title, detail) = screenshotNoticeText(result, saving)
+    val (title, detail) = screenshotNoticeText(result, saving, keysInFront(BrowserShortcut.SCREENSHOT)?.text)
 
     NoticeSnackbar(
         testTag = "screenshot_notice",

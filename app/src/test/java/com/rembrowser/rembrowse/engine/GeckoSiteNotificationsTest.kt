@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
 import android.app.Notification
 import android.content.Intent
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -19,6 +20,7 @@ import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.WebNotification
 import org.mozilla.geckoview.WebNotificationAction
 import org.robolectric.Shadows.shadowOf
@@ -61,6 +63,18 @@ class GeckoSiteNotificationsTest {
 
         assertEquals(1, posted())
         assertEquals(listOf("shown New message"), told)
+    }
+
+    /** What a notification says of its sender is looked for among these (`showTabForSite`). */
+    @Test
+    fun theAddressAPageWasLoadedFrom_isTheOneItsTrackingExceptionIsFor() {
+        fun permission(type: String, uri: String) = ContentPermission.fromJson(
+            JSONObject().put("perm", type).put("uri", uri).put("principal", "").put("value", ContentPermission.VALUE_DENY)
+        )!!
+        val stored = permission("desktop-notification", "https://chat.example/")
+        val address = "https://chat.example/app?lang=en#today"
+        assertEquals(address, addressLoaded(listOf(stored, permission("trackingprotection", address))))
+        assertNull("The blank page has none", addressLoaded(emptyList()))
     }
 
     @Test

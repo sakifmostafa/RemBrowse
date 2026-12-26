@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -80,10 +82,14 @@ import com.rembrowser.rembrowse.model.SshKeyInfo
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TranslationLanguages
 import com.rembrowser.rembrowse.model.Workspace
+import com.rembrowser.rembrowse.sync.SyncDocs
+import com.rembrowser.rembrowse.ui.components.AddWebPanelDialog
 import com.rembrowser.rembrowse.ui.components.BookmarkFolderEditor
 import com.rembrowser.rembrowse.ui.components.BookmarksDialog
+import com.rembrowser.rembrowse.ui.components.ChooseKeysDialog
 import com.rembrowser.rembrowse.ui.components.ClearAllSiteDataDialog
 import com.rembrowser.rembrowse.ui.components.CommandPalette
+import com.rembrowser.rembrowse.ui.components.ConnectKeyboardDialog
 import com.rembrowser.rembrowse.ui.components.DeleteFolderDialog
 import com.rembrowser.rembrowse.ui.components.DevToolsPane
 import com.rembrowser.rembrowse.ui.components.DevToolsPickingBar
@@ -113,6 +119,7 @@ import com.rembrowser.rembrowse.ui.components.ReadingListSection
 import com.rembrowser.rembrowse.ui.components.SavedPasswordDialogs
 import com.rembrowser.rembrowse.ui.components.SearchEngineDialog
 import com.rembrowser.rembrowse.ui.components.SendToDeviceDialog
+import com.rembrowser.rembrowse.ui.components.StandardKeysDialog
 import com.rembrowser.rembrowse.ui.components.SyncActions
 import com.rembrowser.rembrowse.ui.components.SyncSettingsSection
 import com.rembrowser.rembrowse.ui.components.TabGroupEdit
@@ -125,6 +132,8 @@ import com.rembrowser.rembrowse.ui.components.TranslationSettingsSection
 import com.rembrowser.rembrowse.ui.components.WorkspaceDialog
 import com.rembrowser.rembrowse.ui.components.WorkspaceEdit
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
+import com.rembrowser.rembrowse.util.BrowserShortcut
+import com.rembrowser.rembrowse.util.keys
 import com.rembrowser.rembrowse.viewmodel.DownloadedLanguages
 import com.rembrowser.rembrowse.viewmodel.FakePasswordClipboard
 import com.rembrowser.rembrowse.viewmodel.FakeScreenLock
@@ -132,6 +141,7 @@ import com.rembrowser.rembrowse.viewmodel.LoginOffer
 import com.rembrowser.rembrowse.viewmodel.LoginSuggestions
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
+import com.rembrowser.rembrowse.viewmodel.SyncQuestion
 import com.rembrowser.rembrowse.viewmodel.SyncUiState
 import com.rembrowser.rembrowse.viewmodel.SyncedDevice
 import com.rembrowser.rembrowse.viewmodel.TerminalUiState
@@ -255,6 +265,17 @@ class LowWindowsUiTest {
         composeRule.onNode(button and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    /** Presses Ctrl with a key in the window in front, on the way to the keyboard app. */
+    private fun pressKeys(text: String) {
+        composeRule.runOnUiThread {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                WindowInspector.getGlobalWindowViews().last()
+                    .dispatchKeyEventPreIme(KeyEvent(0, 0, action, keys(text).keyCode, 0, KeyEvent.META_CTRL_ON))
+            }
+        }
+        front.settle()
+    }
+
     /** For design review: with room for all of it, at the sizes at either end and at 100%, there also on a phone. */
     @Test
     fun inPictures() {
@@ -330,8 +351,17 @@ class LowWindowsUiTest {
     }
 
     private val laptop = SyncedDevice("a", "Laptop in the harbour office", isPhone = false, lastSeenMillis = 0, tabs = emptyList())
-    private fun sync(pairingCode: String? = null) = settings {
-        SyncSettingsSection(SyncUiState(address = "https://sync.example.com", deviceName = "Phone", pairingCode = pairingCode), SyncActions())
+    private val syncedKinds = setOf(SyncDocs.READING_LIST, SyncDocs.HISTORY, SyncDocs.PASSWORDS)
+
+    /** Settings → Sync with all of it synced, which makes the longest texts. */
+    private fun sync(
+        pairingCode: String? = null, isCodeHidden: Boolean = false, question: SyncQuestion? = null, needsScreenLock: Boolean = false
+    ) = settings {
+        val state = SyncUiState(
+            address = "https://sync.example.com", deviceName = "Phone", kinds = syncedKinds,
+            pairingCode = pairingCode, isCodeHidden = isCodeHidden, question = question, needsScreenLock = needsScreenLock
+        )
+        SyncSettingsSection(state, SyncActions())
     }
 
     /** A card over a page, which has about the room that the toolbar and the rail leave it. */
@@ -381,7 +411,13 @@ class LowWindowsUiTest {
         PasswordSuggestionsOverlay(LoginSuggestions(LoginField("t", origin), logins), PagePasswordActions())
     }
 
-    /** Settings → Passwords with two saved, and what [then] opens with one. A screen lock, if there is one, is opened when asked for. */
+    /** When the passwords were saved, which the screen says: the same minute in every window. */
+    private val savedAt = System.currentTimeMillis()
+
+    /**
+     * Settings → Passwords with two saved, which are synced, as more is said then; and what [then]
+     * opens with one. A screen lock, if there is one, is opened when asked for.
+     */
     private fun passwords(
         hasLock: Boolean = true,
         isLost: Boolean = false,
@@ -395,14 +431,14 @@ class LowWindowsUiTest {
         val lock = remember { FakeScreenLock(hasLock) }
         val saved = remember {
             val key = FakePasswordKey()
-            val store = PasswordStore(folder.newFolder(), key)
+            val store = PasswordStore(folder.newFolder(), key) { savedAt }
             store.save(LoginWithPassword(harbour, username, "Tr0ub4dor&3"))
             store.save(LoginWithPassword(harbour, "bob", "hunter2"))
             if (isLost) key.delete()
             SavedPasswordsViewModel(store, lock, FakePasswordClipboard(), PasswordFiles(files), scope, Dispatchers.Unconfined)
         }
-        settings { PasswordSettingsSection(onPages, saved, PasswordFilePicker({}, {})) }()
-        SavedPasswordDialogs(saved)
+        settings { PasswordSettingsSection(onPages, saved, PasswordFilePicker({}, {}), isSynced = true) }()
+        SavedPasswordDialogs(saved, isSynced = true)
         LaunchedEffect(saved) {
             saved.uiState.value.list?.logins?.first { it.username == username }?.let { saved.then(it) }
             if (lock.asked.isNotEmpty()) lock.answer()
@@ -509,7 +545,10 @@ class LowWindowsUiTest {
             DeleteFolderDialog(BookmarkFolder("f", "Boats, harbours, ferries and everything on the northern islands"), 12, {}, {})
         },
         Shown("clear history", "Clear", "Cancel", press = hasTestTag("history_clear")) {
-            HistoryPanel(List(3) { HistoryEntry("https://$it.example/", "Page $it", 0) }, keepHistory = true, actions = HistoryActions({}, {}, {}))
+            HistoryPanel(
+                List(3) { HistoryEntry("https://$it.example/", "Page $it", 0) }, keepHistory = true, actions = HistoryActions({}, {}, {}),
+                isSynced = true
+            )
         },
         Shown("remove languages", "Remove all", "Cancel", press = hasTestTag("translation_remove_all"), content = settings {
             TranslationSettingsSection(
@@ -517,10 +556,33 @@ class LowWindowsUiTest {
                 TranslationActions()
             )
         }),
-        Shown("turn off sync", "Turn off", "Cancel", press = hasTestTag("sync_turn_off"), content = sync()),
+        Shown("turn off sync", "Turn off", "Cancel", content = sync(question = SyncQuestion.TurnOff(emptySet()))),
+        Shown("turn off sync, with something to lose", "Turn off", "Cancel",
+            content = sync(question = SyncQuestion.TurnOff(syncedKinds + SyncDocs.BOOKMARKS, isUnsure = true))),
+        Shown("remove a device", "Remove", "Cancel", content = sync(question = SyncQuestion.Remove(laptop, syncedKinds + SyncDocs.BOOKMARKS))),
+        Shown("no screen lock to sync passwords", "OK", content = sync(needsScreenLock = true)),
         Shown("add a device", "Done", content = sync(pairingCode = "KX4M-7PQ2-9RTW-3HVN")),
+        Shown("add a device, code hidden", "Done", "Show code", content = sync(isCodeHidden = true)),
         Shown("send to device", "Close") { SendToDeviceDialog(listOf(laptop, laptop.copy(id = "b", name = "Phone")), {}, {}) },
         Shown("clear site data", "Clear", "Cancel") { ClearAllSiteDataDialog({}, {}) },
+        Shown("keys for a command", "Use these keys", "Cancel") { ChooseKeysDialog(BrowserShortcut.PICK_ELEMENT, remember { Shortcuts() }, {}) },
+        Shown("keys that another command has", "Move them here", "Cancel", press = hasTestTag("shortcut_standard"),
+            news = "History has these keys. If you move them here, it has none. Ctrl+P won't work in a terminal.",
+            again = { pressAgain(hasTestTag("shortcut_standard")) }) {
+            ChooseKeysDialog(BrowserShortcut.PRINT, remember { Shortcuts().apply { choose(BrowserShortcut.OPEN_HISTORY, keys("Ctrl+P")) } }, {})
+        },
+        Shown("keys for one with others", "Move them here", "Cancel", then = { pressKeys("Ctrl+H") },
+            news = "History has these keys. If you move them here, it has none. Ctrl+R and F5 will stop working. " +
+                "Ctrl+H won't work in a terminal.",
+            again = { pressKeys("Ctrl+H") }) {
+            ChooseKeysDialog(BrowserShortcut.RELOAD, remember { Shortcuts() }, {})
+        },
+        // There is no more to say about any keys than about these. With large text it takes scrolling to read to the end
+        Shown("keys that change a lot", "Move them here", "Cancel", then = { pressKeys("Ctrl+\\") }) {
+            ChooseKeysDialog(BrowserShortcut.FOCUS_ADDRESS_BAR, remember { Shortcuts() }, {})
+        },
+        Shown("keys without a keyboard", "OK") { ConnectKeyboardDialog(BrowserShortcut.PICK_ELEMENT, {}) },
+        Shown("standard keys", "Bring back", "Cancel") { StandardKeysDialog({}, {}) },
         Shown("search engine", "Close") { SearchEngineDialog(CustomSearchEngine("", "", ""), { _, _ -> }, {}) },
         Shown("translate", "Close") {
             TranslateDialog(
@@ -592,7 +654,7 @@ class LowWindowsUiTest {
             shadowOf(app.contentResolver).registerInputStream(importedFile, importedText.byteInputStream())
             readImport(importedFile)
         }),
-        Shown("start again without passwords", "Start again", "Cancel", press = hasTestTag("password_start_again"),
+        Shown("start again with the passwords that are synced", "Start again", "Cancel", press = hasTestTag("password_start_again"),
             content = passwords(isLost = true)),
         Shown("no screen lock", "OK", content = passwords(hasLock = false) {
             open(it)
@@ -600,6 +662,9 @@ class LowWindowsUiTest {
         }),
         Shown("add to Home screen", "Add", content = homeScreen(isThere = false)),
         Shown("rename on Home screen", "Rename", content = homeScreen(isThere = true)),
+        Shown("add a web panel", "Add", content = { AddWebPanelDialog("https://tide-tables.example.com/", { _, _ -> false }, {}, {}) }),
+        Shown("no web address", "Add", press = hasTestTag("add_panel_confirm"), news = "Enter a web address, such as example.com.",
+            again = { front.press("add_panel_confirm") }, content = { AddWebPanelDialog("tide tables", { _, _ -> false }, {}, {}) }),
         Shown("new group", "Create", "Cancel", content = group(TabGroupEdit.New("t"))),
         Shown("rename group", "Rename", "Cancel", content = group(TabGroupEdit.Rename("g"))),
         Shown("group colour", "Save", "Cancel", content = group(TabGroupEdit.Recolour("g"))),

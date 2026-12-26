@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.sync
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -21,6 +22,18 @@ class SyncCryptoTest {
         assertNull(room.open("a-device", sealed.copyOf(10)))
         // Never the same bytes twice
         assertFalse(sealed.contentEquals(room.seal("a-device", "héllo".repeat(100))))
+    }
+
+    @Test
+    fun aKindsDocumentIsSealedInAnotherWay_so0170CanDoNothingWithIt() {
+        val secret = SyncCrypto.newSecret()
+        val plain = SyncCrypto.zip("""{"v":1}""")
+        val sealed = SyncRoom(secret).sealKind("aa-readinglist", plain)
+        assertArrayEquals(plain, SyncRoom(secret).openKind("aa-readinglist", sealed))
+        assertNull(SyncRoom(secret).open("aa-readinglist", sealed))
+        assertNull(SyncRoom(secret).openKind("bb-readinglist", sealed))
+        assertNull(SyncRoom(SyncCrypto.newSecret()).openKind("aa-readinglist", sealed))
+        assertNull(SyncRoom(secret).openKind("aa-readinglist", sealed.copyOf(sealed.size - 1)))
     }
 
     @Test

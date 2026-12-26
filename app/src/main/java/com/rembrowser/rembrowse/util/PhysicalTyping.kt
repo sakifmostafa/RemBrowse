@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.util
 
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 
@@ -10,17 +11,28 @@ import android.view.KeyEvent
  * which a chat box that sends on Enter can't tell from text; straight to the page it is a real
  * Enter keydown the page can cancel (measured with rembrowse.com/keys.html, 0.13.9).
  *
- * What is typed ([worksInTextBox]) goes that way only while a text box hears nothing from the keyboard
- * app, and until the typing pauses. Otherwise it would gain nothing: inside a text box, GeckoView passes just Enter, Tab, Backspace
- * and Delete on as real keys (`GeckoEditable.sendKeyEvent`); any other key becomes inserted text
- * with a made-up keydown whichever way it is sent. And it would bypass keyboards that build
- * characters (accents, transliteration). Pure, so it is tested on the JVM.
+ * What is typed ([worksInTextBox]) goes that way only while the keyboard app can't type it: in a text box that is
+ * cut off, until the typing pauses, and while the caret goes from one text box to the next. Otherwise it would gain
+ * nothing: inside a text box, GeckoView passes just Enter, Tab, Backspace and Delete on as real keys
+ * (`GeckoEditable.sendKeyEvent`); any other key becomes inserted text with a made-up keydown whichever way it is
+ * sent. And it would bypass keyboards that build characters (accents, transliteration): [KeyboardAppHabits] tells
+ * which of them can be passed over between two text boxes.
  */
 object PhysicalTyping {
 
     /** A key from a physical keyboard, not an on-screen one. */
     fun isPhysical(deviceId: Int, flags: Int): Boolean =
         deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD && flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
+
+    /**
+     * The same for [event], but not a gamepad's button: GeckoView tells the page of those in its own way. (Some
+     * keyboards call themselves a gamepad, too. Their letters are a keyboard's all the same.)
+     */
+    fun isOfKeyboard(event: KeyEvent): Boolean = isPhysical(event.deviceId, event.flags) &&
+        !(isPadButton(event.keyCode) && event.device?.supportsSource(InputDevice.SOURCE_GAMEPAD) == true)
+
+    private fun isPadButton(keyCode: Int): Boolean =
+        KeyEvent.isGamepadButton(keyCode) || keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER
 
     /**
      * Whether the key goes straight to the page: Enter, whatever modifiers are held. The other

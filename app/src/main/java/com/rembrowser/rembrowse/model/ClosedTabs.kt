@@ -20,7 +20,8 @@ data class ClosedTab(
     val groupIndex: Int = 0,
     /** The workspace it was in, and what that was called: to go back into it, or one made again since ([Workspaces.homeOf]). */
     val workspaceId: String = Workspace.FIRST_ID,
-    val workspaceName: String = Workspace.FIRST.name
+    val workspaceName: String = Workspace.FIRST.name,
+    val opensLinksBeside: Boolean = false
 ) {
     /** What a list shows: the title, or the site (or the terminal's host) when it had none. */
     val displayTitle: String

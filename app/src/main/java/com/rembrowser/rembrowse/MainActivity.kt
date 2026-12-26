@@ -107,6 +107,7 @@ import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
+import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
@@ -129,7 +130,10 @@ import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
 import com.rembrowser.rembrowse.viewmodel.ReadingListViewModel
 import com.rembrowser.rembrowse.viewmodel.SavedPasswordsViewModel
+import com.rembrowser.rembrowse.sync.HistorySync
 import com.rembrowser.rembrowse.sync.HttpSyncServer
+import com.rembrowser.rembrowse.sync.PasswordSync
+import com.rembrowser.rembrowse.sync.ReadingListSync
 import com.rembrowser.rembrowse.sync.SharedPrefsSyncStore
 import com.rembrowser.rembrowse.viewmodel.NetworkKind
 import com.rembrowser.rembrowse.viewmodel.SyncViewModel
@@ -169,6 +173,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import com.rembrowser.rembrowse.engine.SwipeDirection
 import com.rembrowser.rembrowse.engine.SwipeNavigation
 import com.rembrowser.rembrowse.model.hasPrivateTabs
+import com.rembrowser.rembrowse.model.page
+import com.rembrowser.rembrowse.model.paneShowing
 import com.rembrowser.rembrowse.model.showsPrivateTab
 import com.rembrowser.rembrowse.ui.components.PullIndicatorState
 import com.rembrowser.rembrowse.ui.components.PullToReloadIndicator
@@ -263,7 +269,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
      */
     val androidPermissions = ActivityPermissionBridge(application)
 
-    /** Asks for the device's screen lock, before Settings shows a saved password. */
+    /** Asks for the device's screen lock, before Settings shows a saved password or syncs them. */
     val screenLock = AndroidScreenLock(application)
 
     /** Keeps RemBrowse running in the background while it has reason to (see BackgroundKeepAlive). */
@@ -285,7 +291,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             sitePermissionStore = SharedPrefsSitePermissionStore(application),
             androidPermissions = androidPermissions,
             pageImageClipboard = clipboard,
-            providedPageZoom = app.pageZoom
+            providedPageZoom = app.pageZoom,
+            providedLinksBeside = app.linksBeside
         )
         extensionManager = GeckoExtensionManager(
             runtime = runtime,
@@ -313,7 +320,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
             siteIcons = CoilSiteIconCache(application),
             declaredIconStore = app.declaredSiteIconStore,
-            closedTabStore = app.closedTabStore
+            closedTabStore = app.closedTabStore,
+            webPanelStore = app.webPanelStore
         )
         app.openBrowser = browser
         // Extensions' tabs.remove and tabs.update, on every tab (see ExtensionTabControl)
@@ -321,6 +329,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             engine = engine,
             installed = extensionManager.installedExtensions,
             scope = viewModelScope,
+            isWebPanel = { browser.webPanels.isPanel(it) },
             closeTab = { browser.leavingTypingAlone { browser.closeTab(it) } },
             selectTab = { browser.leavingTypingAlone { browser.selectTab(it) } }
         )
@@ -393,7 +402,10 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             serverAt = { address, key -> HttpSyncServer(address, key, syncClient) },
             scope = viewModelScope,
             isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application)),
-            defaultDeviceName = Build.MODEL
+            defaultDeviceName = Build.MODEL,
+            kinds = listOf(ReadingListSync(readingList), HistorySync(browser), PasswordSync(app.passwordStore)),
+            lock = screenLock,
+            isMetered = { networkKind(application) == NetworkKind.METERED }
         )
         app.openSync = sync
         translation = TranslationViewModel(
@@ -405,7 +417,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             isOnScreen = browser::isPageOnScreen,
             translatedPages = app.translatedPages,
             pageIn = { tabId, pair ->
-                val tab = browser.uiState.value.tabs.firstOrNull { it.id == tabId }
+                val tab = browser.uiState.value.page(tabId)
                 TranslatedPage(
                     address = tab?.url.orEmpty().substringBefore('#'),
                     pair = pair,
@@ -456,7 +468,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
                 .collect(mediaPlayback::setMayPlayInBackground)
         }
         viewModelScope.launch {
-            combine(browser.tabMedia, browser.uiState.map { it.tabs }.distinctUntilChanged()) { media, tabs ->
+            combine(browser.tabMedia, browser.uiState.map { it.tabs + it.panels.pages.values }.distinctUntilChanged()) { media, tabs ->
                 tabs.mapNotNull { tab -> media[tab.id]?.let { MediaTab(tab.id, it, tab.title, tab.url) } }
             }.distinctUntilChanged().collect(mediaPlayback::setTabs)
         }
@@ -545,7 +557,7 @@ class MainActivity : ComponentActivity() {
 
             override fun canGo(direction: SwipeDirection): Boolean {
                 val state = browser.uiState.value
-                val tab = state.tabs.firstOrNull { it.id == paneViewTabs[view] } ?: return false
+                val tab = state.page(paneViewTabs[view]) ?: return false
                 return when (direction) {
                     SwipeDirection.BACK -> state.canNavigateBack(tab)
                     SwipeDirection.FORWARD -> tab.canGoForward
@@ -554,7 +566,7 @@ class MainActivity : ComponentActivity() {
 
             override fun go(direction: SwipeDirection) {
                 val tabId = paneViewTabs[view] ?: return
-                val pane = browser.uiState.value.paneIndexOf(tabId).takeIf { it >= 0 } ?: return
+                val pane = browser.uiState.value.paneShowing(tabId) ?: return
                 when (direction) {
                     SwipeDirection.BACK -> browser.goBack(pane)
                     SwipeDirection.FORWARD -> browser.goForward(pane)
@@ -573,7 +585,7 @@ class MainActivity : ComponentActivity() {
 
             override fun reload() {
                 val tabId = paneViewTabs[view] ?: return
-                browser.uiState.value.paneIndexOf(tabId).takeIf { it >= 0 }?.let(browser::reload)
+                browser.uiState.value.paneShowing(tabId)?.let(browser::reload)
             }
         }
 
@@ -589,6 +601,7 @@ class MainActivity : ComponentActivity() {
         pictureInPicture.onModeChanged(isInPictureInPictureMode)
         // Only the video is left on screen, and the user is in another app
         if (isInPictureInPictureMode) holder.savedPasswords.onWindowGone() else holder.savedPasswords.onWindowShown()
+        holder.sync.setWindowSmall(isInPictureInPictureMode)
     }
 
     // The window was made fullscreen for a page and should be given back when the page leaves it
@@ -732,7 +745,8 @@ class MainActivity : ComponentActivity() {
                     val declaredSiteIcons by holder.browser.declaredSiteIcons.collectAsStateWithLifecycle()
                     CompositionLocalProvider(
                         LocalChromePointerIconClaim provides chromePointerIcon,
-                        LocalDeclaredSiteIcons provides declaredSiteIcons
+                        LocalDeclaredSiteIcons provides declaredSiteIcons,
+                        LocalShortcuts provides shortcuts
                     ) {
                         val ownVideo by engine.videoWindow.player.collectAsStateWithLifecycle()
                         PictureInPictureLayer(video = ownVideo?.let { player -> { VideoOnItsOwn(player.session, it) } }) {
@@ -778,8 +792,11 @@ class MainActivity : ComponentActivity() {
                             },
                             paneViewport = { tab, modifier ->
                                 // A page shown another way needs another view: the choice is made
-                                // once, when the view is created
-                                val rendering = settings.pageRendering
+                                // once, when the view is created. A web panel lies over other pages at
+                                // times, which only a texture does well
+                                val isPanel = remember(tab.id) { holder.browser.webPanels.isPanel(tab.id) }
+                                val rendering = settings.pageRendering.takeUnless { isPanel && it == PageRendering.DIRECT }
+                                    ?: PageRendering.STANDARD
                                 val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
                                 val shareOfPane = LocalKeyboardShare.current
                                 key(rendering) {
@@ -810,7 +827,7 @@ class MainActivity : ComponentActivity() {
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
                                                     // As a press does
-                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::selectTab) }
+                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::showTab) }
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },
@@ -1111,6 +1128,8 @@ class MainActivity : ComponentActivity() {
     // never a press (see WindowTouchpadInput). Created on first use: it needs the display.
     private val touchpad by lazy { WindowTouchpadInput(this) }
 
+    private val shortcuts get() = (application as RemBrowseApplication).shortcuts
+
     /** The browser's shortcuts in the system's Keyboard Shortcuts sheet (Meta+/). */
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>?, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
@@ -1120,7 +1139,8 @@ class MainActivity : ComponentActivity() {
         data?.addAll(
             keyboardShortcutGroups(
                 inTerminal = keys.terminalHasKeyboard(currentFocus),
-                inDevTools = keys.devToolsHaveKeyboard(currentFocus)
+                inDevTools = keys.devToolsHaveKeyboard(currentFocus),
+                table = shortcuts.table
             )
         )
     }
@@ -1143,7 +1163,8 @@ class MainActivity : ComponentActivity() {
             chrome = chrome,
             onZoomTerminal = holder.terminal::zoomText,
             passwords = holder.passwords,
-            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome)
+            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome),
+            shortcuts = shortcuts
         ).also { browserKeys = it }
 
     @VisibleForTesting

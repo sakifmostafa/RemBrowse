@@ -111,9 +111,17 @@ fun rememberPasswordFilePicker(saved: SavedPasswordsViewModel?): PasswordFilePic
 /** How many logins are listed at first, and with each Show more. */
 private const val LOGINS_SHOWN = 50
 
-/** Settings → Passwords. Its dialogs are [SavedPasswordDialogs], which the screen has once for all panes. */
+/**
+ * Settings → Passwords. Its dialogs are [SavedPasswordDialogs], which the screen has once for all
+ * panes. [isSynced] is whether this device syncs its passwords.
+ */
 @Composable
-fun PasswordSettingsSection(passwords: PasswordsViewModel, saved: SavedPasswordsViewModel, files: PasswordFilePicker) {
+fun PasswordSettingsSection(
+    passwords: PasswordsViewModel,
+    saved: SavedPasswordsViewModel,
+    files: PasswordFilePicker,
+    isSynced: Boolean = false
+) {
     val onPages by passwords.uiState.collectAsStateWithLifecycle()
     val state by saved.uiState.collectAsStateWithLifecycle()
     DisposableEffect(saved) {
@@ -121,7 +129,10 @@ fun PasswordSettingsSection(passwords: PasswordsViewModel, saved: SavedPasswords
         onDispose { saved.setOnScreen(false) }
     }
     Column(modifier = Modifier.sensitiveContent().testTag("password_settings")) {
-        Quiet("Your passwords stay on this device, encrypted. One goes into a page only when you choose it.")
+        Quiet(
+            (if (isSynced) "Your passwords are encrypted, here and on the devices you sync them with. "
+            else "Your passwords stay on this device, encrypted. ") + "One goes into a page only when you choose it."
+        )
         Spacer(modifier = Modifier.height(16.dp))
         PasswordSwitches(onPages, passwords)
 
@@ -134,7 +145,7 @@ fun PasswordSettingsSection(passwords: PasswordsViewModel, saved: SavedPasswords
 
         val list = state.list
         when {
-            state.problem == PasswordAccess.Lost -> LostPasswords(saved)
+            state.problem == PasswordAccess.Lost -> LostPasswords(saved, isSynced)
             state.problem != null -> {
                 Quiet("Your passwords can't be opened just now.")
                 TextButton(onClick = saved::retry, modifier = Modifier.testTag("password_retry")) { Text("Try again") }
@@ -240,18 +251,21 @@ private fun FilesMenu(state: SavedPasswordsUiState, saved: SavedPasswordsViewMod
 }
 
 @Composable
-private fun LostPasswords(saved: SavedPasswordsViewModel) {
+private fun LostPasswords(saved: SavedPasswordsViewModel, isSynced: Boolean) {
     var asks by remember { mutableStateOf(false) }
     Quiet(
         "Your saved passwords can't be opened any more. The key Android kept for them is gone, or their file is damaged. " +
-            "RemBrowse can save new ones once you start again."
+            if (isSynced) "Those you sync come back once you start again." else "RemBrowse can save new ones once you start again."
     )
     TextButton(onClick = { asks = true }, modifier = Modifier.testTag("password_start_again")) { Text("Start again…") }
     if (asks) {
         ConfirmDialog(
-            title = "Start again without passwords?",
-            text = "This deletes what can't be opened any more. If another browser has your passwords, " +
-                "you can export them there and import the file here.",
+            title = if (isSynced) "Start again?" else "Start again without passwords?",
+            text = "This deletes what can't be opened any more. " + if (isSynced) {
+                "The passwords you sync then come back, except for any you saved here after the last sync."
+            } else {
+                "If another browser has your passwords, you can export them there and import the file here."
+            },
             confirmLabel = "Start again",
             onConfirm = {
                 asks = false
@@ -376,32 +390,38 @@ private fun NeverSites(sites: List<String>, onAskAgainFor: (String) -> Unit) {
 
 /** The dialogs of Settings → Passwords. */
 @Composable
-fun SavedPasswordDialogs(saved: SavedPasswordsViewModel) {
+fun SavedPasswordDialogs(saved: SavedPasswordsViewModel, isSynced: Boolean = false) {
     val state by saved.uiState.collectAsStateWithLifecycle()
     PrivateTyping(true) {
         state.opened?.let { login ->
-            if (state.isEditing) EditLoginDialog(login, state, saved) else LoginDialog(login, state, saved)
+            if (state.isEditing) EditLoginDialog(login, state, saved) else LoginDialog(login, state, saved, isSynced)
         }
-        state.importPreview?.let { ImportDialog(it, saved) }
+        state.importPreview?.let { ImportDialog(it, saved, isSynced) }
         if (state.needsScreenLock) {
-            AlertDialog(
-                onDismissRequest = saved::dismissScreenLockNote,
-                modifier = Modifier.widthIn(max = ConfirmMaxWidth).testTag("password_needs_screen_lock"),
-                title = { Text("Set up a screen lock first") },
-                text = {
-                    Text(
-                        "RemBrowse asks for your device's screen lock before it shows, copies, changes or exports a password, " +
-                            "and this device has none. You can set one in Android's settings, under security."
-                    )
-                },
-                confirmButton = { PrimaryDialogButton("OK", onClick = saved::dismissScreenLockNote) }
-            )
+            ScreenLockNote("shows, copies, changes or exports a password", onDismiss = saved::dismissScreenLockNote)
         }
     }
 }
 
+/** For somebody whose device has no screen lock. [what] is what RemBrowse does only after asking for it. */
 @Composable
-private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: SavedPasswordsViewModel) {
+internal fun ScreenLockNote(what: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = ConfirmMaxWidth).testTag("password_needs_screen_lock"),
+        title = { Text("Set up a screen lock first") },
+        text = {
+            Text(
+                "RemBrowse asks for your device's screen lock before it $what, and this device has none. " +
+                    "You can set one in Android's settings, under security."
+            )
+        },
+        confirmButton = { PrimaryDialogButton("OK", onClick = onDismiss) }
+    )
+}
+
+@Composable
+private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: SavedPasswordsViewModel, isSynced: Boolean) {
     // The replacement, LocalClipboard, is suspend-only; moving to it is a change of its own
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -449,7 +469,8 @@ private fun LoginDialog(login: SavedLogin, state: SavedPasswordsUiState, saved: 
     if (deletes) {
         ConfirmDialog(
             title = "Delete this password?",
-            text = "RemBrowse can't bring it back. Your account on ${siteName(login.origin)} stays as it is.",
+            text = (if (isSynced) "It is also deleted on the devices you sync your passwords with. " else "") +
+                "RemBrowse can't bring it back. Your account on ${siteName(login.origin)} stays as it is.",
             confirmLabel = "Delete",
             onConfirm = {
                 deletes = false
@@ -555,7 +576,7 @@ private fun EditLoginDialog(login: SavedLogin, state: SavedPasswordsUiState, sav
  * autofill app would offer to save it as RemBrowse's own. With [fillableData] it hands over that
  * instead.
  */
-private fun Modifier.notForAutofill(): Modifier = semantics {
+internal fun Modifier.notForAutofill(): Modifier = semantics {
     contentDataType = ContentDataType.None
     inputText = AnnotatedString("")
     FillableData.createFromText("")?.let { fillableData = it }
@@ -570,10 +591,10 @@ private fun KeepFromAutofill() {
 }
 
 @Composable
-private fun ImportDialog(counts: ImportCounts, saved: SavedPasswordsViewModel) {
+private fun ImportDialog(counts: ImportCounts, saved: SavedPasswordsViewModel, isSynced: Boolean) {
     ConfirmDialog(
         title = "Import these passwords?",
-        text = importText(counts),
+        text = importText(counts, isSynced),
         confirmLabel = "Import",
         onConfirm = saved::confirmImport,
         onDismiss = saved::dismissImport,
@@ -581,11 +602,12 @@ private fun ImportDialog(counts: ImportCounts, saved: SavedPasswordsViewModel) {
     )
 }
 
-internal fun importText(counts: ImportCounts): String = listOfNotNull(
+internal fun importText(counts: ImportCounts, isSynced: Boolean = false): String = listOfNotNull(
     "New: ${counts.added}.".takeIf { counts.added > 0 },
     "Changed: ${counts.changed}. The file's password takes the place of the saved one.${undatedText(counts)}".takeIf { counts.changed > 0 },
     "Saved already: ${counts.unchanged}.".takeIf { counts.unchanged > 0 },
     "Left out: ${counts.leftOut}. They aren't for a website, or RemBrowse has a newer password.".takeIf { counts.leftOut > 0 },
+    "What is new or changed also goes to the devices you sync your passwords with.".takeIf { isSynced && counts.added + counts.changed > 0 },
     "Anyone who can open the file can read the passwords in it, so delete it afterwards."
 ).joinToString("\n\n")
 
@@ -598,7 +620,7 @@ private fun undatedText(counts: ImportCounts): String = when (counts.undated) {
 
 /** A question before something that can't be undone, or that the user should know more about. */
 @Composable
-private fun ConfirmDialog(
+internal fun ConfirmDialog(
     title: String,
     text: String,
     confirmLabel: String,

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
+import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -148,6 +149,7 @@ import com.rembrowser.rembrowse.model.tabsOf
 import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.TranslateButton
 import kotlin.math.abs
@@ -251,7 +253,11 @@ fun BrowserTopBar(
     /** Opens Translate page; null leaves translation out. */
     onTranslate: (() -> Unit)? = null,
     /** Tells of presses elsewhere in the window, which close the address bar's suggestions. */
-    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() }
+    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() },
+    /** Has links on the active page open in the pane beside it, or in its own again. */
+    onToggleLinksBeside: () -> Unit = {},
+    /** The web panels in the menu; null leaves them out. */
+    webPanels: WebPanelsMenu? = null
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
@@ -303,13 +309,26 @@ fun BrowserTopBar(
         }
 
         val reader = activeTab?.takeIf { it.isWebPage && !uiState.isAddressBarFocused }?.reader ?: ReaderState.NONE
-        // On a phone there is room for one button beside the site's name. The page has to be understood
-        // first, but an open reader is to be closed from there. Both are in the menu too.
-        val offersTranslation = translateButton != TranslateButton.HIDDEN && !(compact && reader == ReaderState.OPEN)
-        val showReader = reader != ReaderState.NONE && !(compact && offersTranslation)
-        // The reader's button lies over the address bar's end, not in it: the bar's rounded shape
-        // is lower than a finger needs
-        Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
+        // On a phone there is room for one button beside the site's name. That links don't do here what
+        // they do elsewhere is to be seen before all, also in a short bar on a wider window. Then the
+        // page has to be understood, but an open reader is to be closed from there. All of them are in
+        // the menu too.
+        val showLinksBeside = showsLinksBeside(activeTab) && !uiState.isAddressBarFocused
+        var isShortBar by remember { mutableStateOf(false) }
+        val onlyLinksBeside = showLinksBeside && (compact || isShortBar)
+        val offersTranslation = translateButton != TranslateButton.HIDDEN &&
+            !onlyLinksBeside && !(compact && reader == ReaderState.OPEN)
+        val showReader = reader != ReaderState.NONE && !onlyLinksBeside && !(compact && offersTranslation)
+        // These buttons lie over the address bar's end, not in it: the bar's rounded shape is lower
+        // than a finger needs
+        val density = LocalDensity.current
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp)
+                .onSizeChanged { isShortBar = with(density) { it.width.toDp() } < ShortBarWidth },
+            contentAlignment = Alignment.CenterEnd
+        ) {
         AddressPill(
             onCopyCleanLink = onCopyCleanLink,
             activeTab = activeTab,
@@ -331,11 +350,14 @@ fun BrowserTopBar(
             onSelectTab = onSelectTab,
             translateButton = if (offersTranslation) translateButton else TranslateButton.HIDDEN,
             onTranslate = onTranslate ?: {},
-            endRoom = if (showReader) ReaderButtonRoom else 0.dp,
+            endRoom = EndButtonRoom * listOf(showLinksBeside, showReader).count { it },
             windowPresses = addressBarPresses,
             modifier = Modifier.fillMaxWidth()
         )
-            if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
+            Row {
+                if (showLinksBeside) LinksBesideButton(onClick = onToggleLinksBeside)
+                if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
+            }
         }
 
         val bookmarked = uiState.isActiveTabBookmarked
@@ -406,7 +428,8 @@ fun BrowserTopBar(
                 clearableSite = clearableSite,
                 onClearSiteData = { site -> activeTab?.id?.let { onClearSiteData(it, site) } },
                 translateUnavailable = translateUnavailable,
-                onTranslate = onTranslate
+                onTranslate = onTranslate,
+                webPanels = webPanels
             )
             if (compact) {
                 SplitMenu(
@@ -419,7 +442,8 @@ fun BrowserTopBar(
                     onSplit = onSplit,
                     onSwapPanes = onSwapPanes,
                     onSetSplitPreset = onSetSplitPreset,
-                    onClosePane = onClosePane
+                    onClosePane = onClosePane,
+                    onToggleLinksBeside = onToggleLinksBeside
                 )
             }
         }
@@ -440,7 +464,8 @@ fun BrowserTopBar(
                     onSplit = onSplit,
                     onSwapPanes = onSwapPanes,
                     onSetSplitPreset = onSetSplitPreset,
-                    onClosePane = onClosePane
+                    onClosePane = onClosePane,
+                    onToggleLinksBeside = onToggleLinksBeside
                 )
             }
         }
@@ -460,7 +485,7 @@ private fun HomeButton(onHome: (inNewTab: Boolean) -> Unit) {
     RemIconButton(
         icon = Icons.Outlined.Home,
         label = "Home",
-        shortcut = "Alt+Home",
+        shortcut = BrowserShortcut.HOME,
         onClick = {
             val inNewTab = ctrlAtPress
             ctrlAtPress = false
@@ -898,8 +923,11 @@ private fun AddressPill(
 /** Space inside the address bar's ends, before its icon and after its text. */
 private val AddressPillPadding = 14.dp
 
-/** The room the reader's button takes at the address bar's end. */
-private val ReaderButtonRoom = 48.dp
+/** The room a button takes that lies over the address bar's end, the reader's for one. */
+private val EndButtonRoom = 48.dp
+
+/** An address bar narrower than this has no room for the site beside all the buttons there can be. */
+private val ShortBarWidth = 300.dp
 
 /** How far apart two clicks may be and still be a double click; Compose's own figure for text. */
 private val DoubleClickSlop = 50.dp
@@ -1107,14 +1135,15 @@ private fun MoreMenu(
     onClearSiteData: (ClearableSite) -> Unit = {},
     translateUnavailable: String? = null,
     onTranslate: (() -> Unit)? = null,
-    devTools: DevToolsMenuEntry? = null
+    devTools: DevToolsMenuEntry? = null,
+    webPanels: WebPanelsMenu? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
     // With very large text the hints would squeeze the names until a word breaks in two
     // ("Take screensho-t"); the names come first, and Keyboard shortcuts still lists the keys
     val showHints = LocalDensity.current.fontScale < LargeFontScale
-    fun hint(keys: String): (@Composable () -> Unit)? = if (showHints) { { ShortcutHint(keys) } } else null
+    fun hint(shortcut: BrowserShortcut): (@Composable () -> Unit)? = if (showHints) { { ShortcutHint(shortcut) } } else null
     val divider = @Composable { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
     fun run(action: () -> Unit): () -> Unit = {
         onDismiss()
@@ -1123,27 +1152,34 @@ private fun MoreMenu(
 
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, anchor = anchor) {
         // What can be done with the page in front, but for finding, zooming and reading, takes the
-        // menu's place when asked for, so that the menu stays short enough to look over. Kept here,
-        // inside the menu, so that it opens at its start again and doesn't change while it closes.
-        var showPageTools by remember { mutableStateOf(false) }
-        var cameBack by remember { mutableStateOf(false) }
-        if (showPageTools) {
+        // menu's place when asked for, so that the menu stays short enough to look over, and so do a
+        // phone's web panels. Kept here, inside the menu, so that it opens at its start again and
+        // doesn't change while it closes.
+        var submenu by remember { mutableStateOf<MoreSubmenu?>(null) }
+        var cameBackFrom by remember { mutableStateOf<MoreSubmenu?>(null) }
+        submenu?.let { open ->
             val backFocus = remember { FocusRequester() }
             // The row that was selected is gone, and the keyboard with it
             LaunchedEffect(Unit) { backFocus.requestFocus() }
             RemMenuItem(
-                text = { Text("Page tools") },
+                text = { Text(open.title) },
                 leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ArrowBack) },
                 onClick = {
-                    showPageTools = false
-                    cameBack = true
+                    submenu = null
+                    cameBackFrom = open
                 },
                 modifier = Modifier
                     .focusRequester(backFocus)
-                    .semantics { contentDescription = "Page tools, back to the menu" }
-                    .testTag("menu_page_tools_back")
+                    .semantics { contentDescription = "${open.title}, back to the menu" }
+                    .testTag("${open.testTag}_back")
             )
             divider()
+        }
+        if (submenu == MoreSubmenu.WEB_PANELS) {
+            if (webPanels != null) WebPanelMenuItems(webPanels, onDismiss)
+            return@RemDropdownMenu
+        }
+        if (submenu == MoreSubmenu.PAGE_TOOLS) {
             RemMenuItem(
                 text = { Text(if (inReadingList) "Remove from reading list" else "Add to reading list") },
                 leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.MenuBook) },
@@ -1205,11 +1241,20 @@ private fun MoreMenu(
                     modifier = Modifier.testTag("menu_home_screen")
                 )
             }
+            if (webPanels != null) {
+                RemMenuItem(
+                    text = { Text("Add to web panels") },
+                    leadingIcon = { MenuIcon(Icons.Outlined.LibraryAdd) },
+                    enabled = webPanels.onAddPage != null,
+                    onClick = run { webPanels.onAddPage?.invoke() },
+                    modifier = Modifier.testTag("menu_add_web_panel")
+                )
+            }
             divider()
             RemMenuItem(
                 text = { Text("Print…") },
                 leadingIcon = { MenuIcon(Icons.Outlined.Print) },
-                trailingIcon = hint("Ctrl+P"),
+                trailingIcon = hint(BrowserShortcut.PRINT),
                 enabled = pageActionsEnabled,
                 onClick = run(onPrint),
                 modifier = Modifier.testTag("menu_print")
@@ -1218,7 +1263,7 @@ private fun MoreMenu(
             RemMenuItem(
                 text = { Text("Take screenshot") },
                 leadingIcon = { MenuIcon(Icons.Outlined.ScreenshotMonitor) },
-                trailingIcon = hint("Ctrl+Alt+S"),
+                trailingIcon = hint(BrowserShortcut.SCREENSHOT),
                 onClick = run(onTakeScreenshot),
                 modifier = Modifier.testTag("menu_screenshot")
             )
@@ -1246,7 +1291,7 @@ private fun MoreMenu(
                     leadingIcon = { MenuIcon(Icons.Outlined.Code) },
                     // Those that are open can be closed wherever their tab has gone
                     enabled = devTools.isOpen || inspectable,
-                    hint = hint("Ctrl+Shift+I"),
+                    hint = hint(BrowserShortcut.DEV_TOOLS),
                     modifier = Modifier.testTag("menu_dev_tools")
                 )
             }
@@ -1264,7 +1309,7 @@ private fun MoreMenu(
                     RemIconButton(
                         icon = Icons.Outlined.Home,
                         label = "Home",
-                        shortcut = "Alt+Home",
+                        shortcut = BrowserShortcut.HOME,
                         onClick = run(onHome),
                         modifier = Modifier.testTag("menu_home")
                     )
@@ -1297,34 +1342,34 @@ private fun MoreMenu(
         RemMenuItem(
             text = { Text("New tab") },
             leadingIcon = { MenuIcon(Icons.Outlined.Add) },
-            trailingIcon = hint("Ctrl+T"),
+            trailingIcon = hint(BrowserShortcut.NEW_TAB),
             onClick = run(onNewTab),
             modifier = Modifier.testTag("menu_new_tab")
         )
         RemMenuItem(
             text = { Text("New private tab") },
             leadingIcon = { MenuIcon(PrivateTabIcon) },
-            trailingIcon = hint("Ctrl+Shift+N"),
+            trailingIcon = hint(BrowserShortcut.NEW_PRIVATE_TAB),
             onClick = run(onNewPrivateTab),
             modifier = Modifier.testTag("menu_new_private_tab")
         )
         RemMenuItem(
             text = { Text("New terminal") },
             leadingIcon = { MenuIcon(Icons.Outlined.Terminal) },
-            trailingIcon = hint("Ctrl+Shift+T"),
+            trailingIcon = hint(BrowserShortcut.NEW_TERMINAL),
             onClick = run(onNewTerminal),
             modifier = Modifier.testTag("menu_new_terminal")
         )
         RemMenuItem(
             text = { Text("Close tab") },
             leadingIcon = { MenuIcon(Icons.Outlined.Close) },
-            trailingIcon = hint("Ctrl+W"),
+            trailingIcon = hint(BrowserShortcut.CLOSE_TAB),
             onClick = run(onCloseActiveTab)
         )
         RemMenuItem(
             text = { Text("Reopen closed tab") },
             leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.Undo) },
-            trailingIcon = hint("Alt+Shift+T"),
+            trailingIcon = hint(BrowserShortcut.REOPEN_CLOSED_TAB),
             enabled = onReopenClosedTab != null,
             onClick = run { onReopenClosedTab?.invoke() },
             modifier = Modifier.testTag("menu_reopen_closed_tab")
@@ -1332,14 +1377,14 @@ private fun MoreMenu(
         RemMenuItem(
             text = { Text("Command palette") },
             leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.ManageSearch) },
-            trailingIcon = hint("Ctrl+K"),
+            trailingIcon = hint(BrowserShortcut.COMMAND_PALETTE),
             onClick = run(onOpenCommandPalette),
             modifier = Modifier.testTag("menu_command_palette")
         )
         RemMenuItem(
             text = { Text("Find in page") },
             leadingIcon = { MenuIcon(Icons.Outlined.FindInPage) },
-            trailingIcon = hint("Ctrl+F"),
+            trailingIcon = hint(BrowserShortcut.FIND_IN_PAGE),
             enabled = pageActionsEnabled,
             onClick = run(onFindInPage),
             modifier = Modifier.testTag("menu_find_in_page")
@@ -1355,16 +1400,18 @@ private fun MoreMenu(
                 modifier = Modifier.testTag("menu_reader")
             )
         }
-        val toolsFocus = remember { FocusRequester() }
+        val submenuFocus = remember { FocusRequester() }
         // Where the keyboard was before
-        if (cameBack) LaunchedEffect(Unit) { toolsFocus.requestFocus() }
-        RemMenuItem(
-            text = { Text("Page tools") },
-            leadingIcon = { MenuIcon(Icons.Outlined.Build) },
+        if (cameBackFrom != null) LaunchedEffect(Unit) { submenuFocus.requestFocus() }
+        @Composable
+        fun submenuItem(menu: MoreSubmenu, icon: ImageVector) = RemMenuItem(
+            text = { Text(menu.title) },
+            leadingIcon = { MenuIcon(icon) },
             trailingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.KeyboardArrowRight) },
-            onClick = { showPageTools = true },
-            modifier = Modifier.focusRequester(toolsFocus).testTag("menu_page_tools")
+            onClick = { submenu = menu },
+            modifier = (if (menu == cameBackFrom) Modifier.focusRequester(submenuFocus) else Modifier).testTag(menu.testTag)
         )
+        submenuItem(MoreSubmenu.PAGE_TOOLS, Icons.Outlined.Build)
         if (compact) {
             RemMenuItem(
                 text = { Text("Split view") },
@@ -1372,6 +1419,8 @@ private fun MoreMenu(
                 onClick = run(onOpenSplitView),
                 modifier = Modifier.testTag("split_button")
             )
+            // Wider windows have their icons on the tab rail
+            if (webPanels?.panels()?.all.isNullOrEmpty().not()) submenuItem(MoreSubmenu.WEB_PANELS, WebPanelsIcon)
         }
         divider()
         RemMenuItem(
@@ -1383,7 +1432,7 @@ private fun MoreMenu(
         RemMenuItem(
             text = { Text("History") },
             leadingIcon = { MenuIcon(Icons.Outlined.History) },
-            trailingIcon = hint("Ctrl+H"),
+            trailingIcon = hint(BrowserShortcut.OPEN_HISTORY),
             onClick = run(onOpenHistory),
             modifier = Modifier.testTag("menu_history")
         )
@@ -1398,7 +1447,7 @@ private fun MoreMenu(
         RemMenuItem(
             text = { Text("Downloads") },
             leadingIcon = { MenuIcon(Icons.Outlined.FileDownload) },
-            trailingIcon = hint("Ctrl+J"),
+            trailingIcon = hint(BrowserShortcut.OPEN_DOWNLOADS),
             onClick = run(onOpenDownloads),
             modifier = Modifier.testTag("menu_downloads")
         )
@@ -1431,11 +1480,17 @@ private fun MoreMenu(
         RemMenuItem(
             text = { Text("Settings") },
             leadingIcon = { MenuIcon(Icons.Outlined.Settings) },
-            trailingIcon = hint("Ctrl+,"),
+            trailingIcon = hint(BrowserShortcut.OPEN_SETTINGS),
             onClick = run(onOpenSettings),
             modifier = Modifier.testTag("menu_settings")
         )
     }
+}
+
+/** What takes the place of the More menu's rows when asked for. */
+private enum class MoreSubmenu(val title: String, val testTag: String) {
+    PAGE_TOOLS("Page tools", "menu_page_tools"),
+    WEB_PANELS("Web panels", "menu_web_panels")
 }
 
 /** More → "Zoom  −  100%  +". Not a row to click: its buttons are, and the menu stays open for them. */
@@ -1522,7 +1577,8 @@ private fun SplitMenu(
     onSplit: (currentOnLeft: Boolean) -> Unit,
     onSwapPanes: () -> Unit,
     onSetSplitPreset: (Float) -> Unit,
-    onClosePane: () -> Unit
+    onClosePane: () -> Unit,
+    onToggleLinksBeside: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -1536,7 +1592,7 @@ private fun SplitMenu(
         label: String,
         tag: String,
         selected: Boolean? = null,
-        shortcut: String? = null,
+        shortcut: BrowserShortcut? = null,
         leading: @Composable (tint: Color) -> Unit,
         onClick: () -> Unit
     ) {
@@ -1544,7 +1600,7 @@ private fun SplitMenu(
             onDismiss()
             onClick()
         }
-        val hint: (@Composable () -> Unit)? = shortcut?.let { keys -> { ShortcutHint(keys) } }
+        val hint: (@Composable () -> Unit)? = shortcut?.let { command -> { ShortcutHint(command) } }
         if (selected != null) {
             RemSelectableMenuItem(
                 text = { Text(label) },
@@ -1567,7 +1623,7 @@ private fun SplitMenu(
 
     /** A layout: one of the choices while a split is open, a way to start one before. */
     @Composable
-    fun layoutItem(label: String, mode: LayoutMode, tag: String, shortcut: String? = null, onClick: () -> Unit) {
+    fun layoutItem(label: String, mode: LayoutMode, tag: String, shortcut: BrowserShortcut? = null, onClick: () -> Unit) {
         item(
             label = label,
             tag = tag,
@@ -1591,15 +1647,29 @@ private fun SplitMenu(
         )
     }
 
+    @Composable
+    fun linksBesideItem() {
+        LinksBesideMenuItem(tab = uiState.activeTab) {
+            onDismiss()
+            onToggleLinksBeside()
+        }
+    }
+
     val mode = uiState.layoutMode
     RemDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, anchor = anchor) {
         if (!uiState.isSplit) {
-            layoutItem("Split right", LayoutMode.SPLIT_1X2, "layout_1x2", "Ctrl+2") { onSplit(true) }
+            layoutItem("Split right", LayoutMode.SPLIT_1X2, "layout_1x2", BrowserShortcut.LAYOUT_SIDE_BY_SIDE) { onSplit(true) }
             layoutItem("Split left", LayoutMode.SPLIT_1X2, "split_left") { onSplit(false) }
             HorizontalDivider(color = colors.outlineVariant)
-            layoutItem("Stacked", LayoutMode.SPLIT_2X1, "layout_2x1", "Ctrl+3") { onSelectLayout(LayoutMode.SPLIT_2X1) }
-            layoutItem("Grid", LayoutMode.GRID_2X2, "layout_2x2", "Ctrl+4") { onSelectLayout(LayoutMode.GRID_2X2) }
-            layoutItem(ONE_AND_TWO_LABEL, LayoutMode.SPLIT_1_2, "layout_1_2", "Ctrl+5") { onSelectLayout(LayoutMode.SPLIT_1_2) }
+            layoutItem("Stacked", LayoutMode.SPLIT_2X1, "layout_2x1", BrowserShortcut.LAYOUT_STACKED) {
+                onSelectLayout(LayoutMode.SPLIT_2X1)
+            }
+            layoutItem("Grid", LayoutMode.GRID_2X2, "layout_2x2", BrowserShortcut.LAYOUT_GRID) { onSelectLayout(LayoutMode.GRID_2X2) }
+            layoutItem(ONE_AND_TWO_LABEL, LayoutMode.SPLIT_1_2, "layout_1_2", BrowserShortcut.LAYOUT_ONE_AND_TWO) {
+                onSelectLayout(LayoutMode.SPLIT_1_2)
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            linksBesideItem()
         } else {
         item(
             label = "Swap panes",
@@ -1609,6 +1679,7 @@ private fun SplitMenu(
             },
             onClick = onSwapPanes
         )
+        linksBesideItem()
 
         // One divider to size against: the presets only mean something with two panes
         if (mode != null && uiState.paneCount == 2) {
@@ -1631,9 +1702,11 @@ private fun SplitMenu(
         sectionLabel("Layout")
         // Changes the arrangement only; which page sits where is left to Swap panes
         layoutItem("Side by side", LayoutMode.SPLIT_1X2, "layout_1x2") { onSelectLayout(LayoutMode.SPLIT_1X2) }
-        layoutItem("Stacked", LayoutMode.SPLIT_2X1, "layout_2x1", "Ctrl+3") { onSelectLayout(LayoutMode.SPLIT_2X1) }
-        layoutItem("Grid", LayoutMode.GRID_2X2, "layout_2x2", "Ctrl+4") { onSelectLayout(LayoutMode.GRID_2X2) }
-        layoutItem(ONE_AND_TWO_LABEL, LayoutMode.SPLIT_1_2, "layout_1_2", "Ctrl+5") { onSelectLayout(LayoutMode.SPLIT_1_2) }
+        layoutItem("Stacked", LayoutMode.SPLIT_2X1, "layout_2x1", BrowserShortcut.LAYOUT_STACKED) { onSelectLayout(LayoutMode.SPLIT_2X1) }
+        layoutItem("Grid", LayoutMode.GRID_2X2, "layout_2x2", BrowserShortcut.LAYOUT_GRID) { onSelectLayout(LayoutMode.GRID_2X2) }
+        layoutItem(ONE_AND_TWO_LABEL, LayoutMode.SPLIT_1_2, "layout_1_2", BrowserShortcut.LAYOUT_ONE_AND_TWO) {
+            onSelectLayout(LayoutMode.SPLIT_1_2)
+        }
 
         HorizontalDivider(color = colors.outlineVariant)
         // The focused pane goes and its neighbour takes the room; its tab stays in the rail
@@ -1649,7 +1722,7 @@ private fun SplitMenu(
         item(
             label = "Close split",
             tag = "layout_1x1",
-            shortcut = "Ctrl+\\",
+            shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW,
             leading = { tint ->
                 Icon(Icons.Outlined.Close, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             },

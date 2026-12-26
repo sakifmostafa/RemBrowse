@@ -145,10 +145,13 @@ import com.rembrowser.rembrowse.model.PageAddress
 import com.rembrowser.rembrowse.model.TabGroup
 import com.rembrowser.rembrowse.model.TabGroups
 import com.rembrowser.rembrowse.model.TabRow
+import com.rembrowser.rembrowse.model.WebPanels
 import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.model.groupedTabs
+import com.rembrowser.rembrowse.model.page
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -262,8 +265,8 @@ internal fun nearestShelfPlaces(ids: List<String>, at: Int): List<String> {
  * as Material's modal navigation rail is (its large shape, 16dp), with a level 2 shadow.
  */
 private val FloatingRailCorner = 16.dp
-private val FloatingRailShape = RoundedCornerShape(topEnd = FloatingRailCorner, bottomEnd = FloatingRailCorner)
-private val FloatingRailElevation = 3.dp
+internal val FloatingRailShape = RoundedCornerShape(topEnd = FloatingRailCorner, bottomEnd = FloatingRailCorner)
+internal val FloatingRailElevation = 3.dp
 
 /** How much the page behind the rail drawn over it is dimmed: Material's scrim, 32%. */
 internal const val RailScrimAlpha = 0.32f
@@ -287,7 +290,7 @@ internal fun railScrimAlpha(scheme: ColorScheme): Float = if (scheme.isDark()) D
  */
 internal fun floatingRailEdge(scheme: ColorScheme): Color? = if (scheme.isDark()) scheme.outline else null
 
-private val FloatingRailEdgeWidth = 1.dp
+internal val FloatingRailEdgeWidth = 1.dp
 
 /**
  * The colours of the pinned sites' shelf, from the theme's roles only: the same tonal surface and
@@ -357,6 +360,9 @@ private fun railTopArea(railHeight: Dp, topButtons: Int): Dp =
 /** The extension section's divider (13dp) and its bottom margin (6dp). */
 private val RailExtensionsChrome = 19.dp
 
+/** The divider of the web panels' section, when there are extensions below it. */
+private val RailPanelsChrome = 13.dp
+
 /** Room the tabs always keep: two tabs, the divider and the new-tab button. */
 private val MinTabArea = RailSlot * 2 + 13.dp + 48.dp
 
@@ -376,10 +382,28 @@ internal fun railExtensionSlots(
 }
 
 /**
+ * How many buttons the web panels ([panels] with the one to add another) and the [extensions] have
+ * at the foot of a rail [railHeight] tall. Where not all fit, the extensions' go into their menu
+ * first, down to the one that opens it, and then the panels'. A rail too low for both, with the
+ * on-screen keyboard up, has none for the panels.
+ */
+internal fun railFoot(railHeight: Dp, topButtons: Int, panels: Int, extensions: Int): RailFoot {
+    val alone = RailFoot(panels = 0, extensions = railExtensionSlots(railHeight, topButtons))
+    val hasExtensions = extensions > 0
+    // The margin at the bottom is there either way
+    val chrome = RailExtensionsChrome + if (hasExtensions) RailPanelsChrome else 0.dp
+    val room = railHeight - railTopArea(railHeight, topButtons) - MinTabArea - chrome
+    if (panels == 0 || room < 0.dp) return alone
+    val slots = (room / RailSlot).toInt()
+    val forPanels = (slots - if (hasExtensions) 1 else 0).coerceIn(1, panels)
+    return RailFoot(forPanels, (slots - forPanels).coerceIn(1, MAX_RAIL_EXTENSIONS))
+}
+
+/**
  * The vertical strip on the left edge: the button that expands and collapses it, the tab
- * switcher, the shelf of pinned sites, open tabs, new tab, and the toolbar buttons of extensions
- * at the bottom. Shown on medium and large windows; compact windows use the tab-count button
- * instead, and their extension buttons live in the More menu.
+ * switcher, the shelf of pinned sites, open tabs, new tab, and at the bottom the web panels and the
+ * toolbar buttons of extensions. Shown on medium and large windows; compact windows use the
+ * tab-count button instead, and their panels and extension buttons live in the More menu.
  *
  * Collapsed it is a 56dp strip of icons. Expanded ([expanded]) it is Material 3 Expressive's
  * expanded navigation rail: [RemDimens.RailExpandedWidth] wide, each tab, pinned site and button
@@ -441,7 +465,9 @@ fun TabRail(
     onShowBookmarks: (folderId: String?) -> Unit = {},
     groupActions: TabGroupActions = TabGroupActions.None,
     workspaces: List<WorkspaceRow> = emptyList(),
-    workspaceActions: WorkspaceActions = WorkspaceActions.None
+    workspaceActions: WorkspaceActions = WorkspaceActions.None,
+    /** What the web panels' icons do; null for a rail without them. */
+    panelActions: RailPanelActions? = null
 ) {
     val pinned = remember(uiState.bookmarks, uiState.bookmarkFolders) {
         BookmarkShelf.pinnedSites(uiState.bookmarks, uiState.bookmarkFolders)
@@ -627,7 +653,9 @@ fun TabRail(
     val dropGroupId by remember(dragState) { derivedStateOf { dragState?.railTarget?.slot?.groupId } }
     if (dragState != null) {
         RailDropTarget(dragState, placement, listState, rows, groupedTabs, floatingOpen)
-        ScrollDuringDrag(listState) { if (dragState.isOverRail) placement.inList(dragState.position) else null }
+        ScrollDuringDrag(listState) {
+            if (dragState.isOverRail && !dragState.isOverPanels) placement.inList(dragState.position) else null
+        }
     }
     val onDropped = { dragged: DraggedItem, drop: TabDrop ->
         when (drop) {
@@ -639,6 +667,7 @@ fun TabRail(
                     is DraggedItem.Group -> groupActions.moveGroup(dragged.groupId, drop.slot.beforeTabId)
                 }
             }
+            TabDrop.OnPanels -> (dragged as? DraggedItem.Tab)?.let { panelActions?.onDropTab(it.tabId) }
         }
         Unit
     }
@@ -650,7 +679,7 @@ fun TabRail(
     ) {
         val showWorkspaces = workspaces.size > 1
         val topButtons = if (showWorkspaces) 2 else 1
-        val extensionSlots = railExtensionSlots(maxHeight, topButtons)
+        val foot = railFoot(maxHeight, topButtons, if (panelActions == null) 0 else uiState.panels.buttons, extensions.size)
         val switcherInList = switcherScrolls(maxHeight)
         // Before the tabs in the list: the top buttons on a short window, then the shelf
         val itemsBeforeTabs = (if (switcherInList) topButtons else 0) + (if (showShelf) 1 else 0)
@@ -940,16 +969,29 @@ fun TabRail(
                     titleTag = "new_tab_title",
                     modifier = Modifier
                         .testTag("new_tab_button")
-                        .then(if (extensions.isEmpty()) Modifier.focusRequester(lastFocus) else Modifier)
+                        .then(if (extensions.isEmpty() && foot.panels == 0) Modifier.focusRequester(lastFocus) else Modifier)
                 ) {
                     RailIcon(Icons.Outlined.Add)
                 }
             }
 
+            if (panelActions != null && foot.panels > 0) {
+                RailPanels(
+                    panels = uiState.panels,
+                    sounds = uiState.tabSounds,
+                    slots = foot.panels,
+                    showTitles = expanded,
+                    actions = panelActions,
+                    dragState = dragState,
+                    takesTab = { id -> WebPanels.canHold(uiState.page(id)) },
+                    lastFocus = lastFocus.takeIf { extensions.isEmpty() },
+                    modifier = if (extensions.isEmpty()) Modifier.padding(bottom = 6.dp) else Modifier
+                )
+            }
             if (extensions.isNotEmpty()) {
                 RailExtensions(
                     extensions = extensions,
-                    slots = extensionSlots,
+                    slots = foot.extensions,
                     showTitles = expanded,
                     openPopupExtensionId = openPopupExtensionId,
                     onTrigger = onTriggerExtensionAction,
@@ -1162,7 +1204,7 @@ private suspend fun LazyListState.revealItem(index: Int, tileHeight: Int, spec: 
 
 /** The rail's dividers: 24dp on the collapsed rail, across the expanded one less 16dp each side. */
 @Composable
-private fun RailSeparator(modifier: Modifier = Modifier) {
+internal fun RailSeparator(modifier: Modifier = Modifier) {
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -1176,7 +1218,7 @@ private fun RailSeparator(modifier: Modifier = Modifier) {
 
 /** A rail button's icon, in the secondary content colour as the toolbar's are. */
 @Composable
-private fun RailIcon(icon: ImageVector) {
+internal fun RailIcon(icon: ImageVector) {
     Icon(
         imageVector = icon,
         contentDescription = null,
@@ -1748,7 +1790,7 @@ private fun RailTabItem(
             }
             RemMenuItem(
                 text = { Text("Close tab") },
-                trailingIcon = { ShortcutHint("Ctrl+W") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.CLOSE_TAB) },
                 onClick = {
                     showMenu = false
                     onClose()
@@ -1764,7 +1806,7 @@ private fun RailTabItem(
             )
             RemMenuItem(
                 text = { Text("Reopen closed tab") },
-                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.REOPEN_CLOSED_TAB) },
                 enabled = onReopenClosed != null,
                 onClick = {
                     showMenu = false
