@@ -2,6 +2,11 @@
 
 All notable changes to **RemBrowse** (`com.rembrowser.rembrowse`) are documented in this file.
 
+## Unreleased
+
+### Fixed
+* **Sites that never finished loading.** Some servers never answered RemBrowse, though their pages open in other browsers: the browser engine left so little room for the first piece of an answer that they didn't send it. RemBrowse now leaves as much as desktop Firefox does.
+
 ## v0.18.0 (2026-12-26) — Private tabs, saved passwords, workspaces, web panels and developer tools
 
 ### Added
