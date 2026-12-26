@@ -177,11 +177,6 @@ class KeysBetweenBoxesTest {
         view.setSession(session)
     }
 
-    private fun openAnotherWindowAndCloseIt() {
-        view.onWindowFocusChanged(false)
-        view.onWindowFocusChanged(true)
-    }
-
     /** The tab that shows the page. Its runtime is never started, and can't be made any other way. */
     private val tab by lazy {
         val unsafe = Class.forName("sun.misc.Unsafe")
@@ -423,13 +418,67 @@ class KeysBetweenBoxesTest {
      */
     @Test
     fun anEditorThatTellsOfTheTabItWrote_hasTheNextLetterSooner() {
-        for (busy in listOf(1L, 30)) {
+        for (busy in listOf(1L, 30)) for (shift in listOf(0, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)) {
             val editor = Place(keepsTab = true)
             begin(editor, Place(), busy = busy)
-            type("\ti", every = 20)
+            if (shift != 0) key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, meta = shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, meta = shift)
+            after(10)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, meta = shift)
+            if (shift != 0) key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+            after(10)
+            type("i", every = 20)
             after(80 + 2 * busy)
-            assertEquals("Each key keeps the page for $busy ms", "anna\ti", editor.text)
+            assertEquals("Each key keeps the page for $busy ms, shift $shift", "anna\ti", editor.text)
         }
+    }
+
+    /**
+     * What the page tells of a key before Tab is no word of an editor that has kept Tab. Keys that waited together go
+     * out together, and GeckoView gets to them only after that, so nothing shows yet that the first of them is owed.
+     */
+    @Test
+    fun aLetterThatGoesOutTogetherWithTab_isNoSignThatTabWasKept() {
+        page.hopMs = 40
+        for (every in listOf(20L, 30, 40, 50, 60)) {
+            val city = Place()
+            val card = Place(process = Process())
+            val name = Place()
+            begin(name, city, card, busy = 60)
+            type("\tbc\t42", every)
+            after(2_000)
+            assertEquals("A key every $every ms", listOf("anna", "bc", "42"), listOf(name.text, city.text, card.text))
+        }
+    }
+
+    /** It has the letter ready, but GeckoView hasn't got to that yet as Tab goes out. */
+    @Test
+    fun aLetterOfTheKeyboardApp_rightBeforeTab_isNoSignThatTabWasKept() {
+        assertEquals(listOf("annab", "42"), typedIntoASlowFrame { key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B) })
+    }
+
+    /** The page answers it as soon as it has come to it, and tells of the new line only with its next frame. */
+    @Test
+    fun anEnter_rightBeforeTab_isNoSignThatTabWasKept() {
+        assertEquals(listOf("anna\n", "42"), typedIntoASlowFrame(busy = 60) {
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            after(75)
+        })
+    }
+
+    /** What is in a box, and in the one behind it in a slow frame of another site, once [before] and then Tab and 42 are typed. */
+    private fun typedIntoASlowFrame(busy: Long = 1, before: () -> Unit): List<String> {
+        page.hopMs = 55
+        val name = Place()
+        val card = Place(process = Process())
+        begin(name, card, busy = busy)
+        after(600)
+        before()
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        after(20)
+        type("42", every = 30)
+        after(1_000)
+        return listOf(name.text, card.text)
     }
 
     /** First come the letters that waited, and then what the keyboard app types, which has the keys again by then. */
@@ -518,6 +567,22 @@ class KeysBetweenBoxesTest {
     }
 
     // ---- A frame of another site
+
+    @Test
+    fun aDigitBehindEscape_inABoxThatWantsNoKeyboardApp_waitsForNoOtherKey() {
+        for (soon in 1L..160 step 6) {
+            val pin = Place(mode = "none")
+            tabbed(pin, soon = soon)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)
+            after(20)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_7)
+            after(400)
+            assertEquals("Escape $soon ms after Tab, and 7 is still held", "7", pin.text)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_7)
+            after(300)
+        }
+    }
 
     @Test
     fun aFrameOfAnotherSite_getsItsLetters_andLosesTheKeyboardAgain() {
@@ -837,6 +902,18 @@ class KeysBetweenBoxesTest {
         assertEquals("ét", box.text)
     }
 
+    /** A game may want the key for itself, like any other. */
+    @Test
+    fun aDeadKey_isHeardWhole_whereThereIsNoTextBox() {
+        val game = Place(isBox = false, keepsTab = true)
+        begin(Place(), game)
+        type("\t", every = 500)
+        game.heard.clear()
+        type("´´", every = 200)
+        after(500)
+        assertEquals(listOf("↓key 68", "↑key 68", "↓key 68", "↑key 68"), game.heard)
+    }
+
     /** A letter and what it is made of may wait for each other longer than the keyboard app takes. */
     @Test
     fun anAccentThatWaitsForItsLetter_hasItEvenIfTheKeyboardAppIsBackByThen() {
@@ -908,14 +985,29 @@ class KeysBetweenBoxesTest {
         }
     }
 
+    /**
+     * Android's list of logins for a password field is a window that takes the focus as Tab gets there, and hands back
+     * the keys it has no use for. The page view has the focus all along.
+     */
+    @Test
+    fun aWindowThatTakesTheFocusRightAfterTab_costsNoLetter() {
+        for (every in listOf(30L, 70, 110)) for (comesAfter in listOf(1L, 20, 60, 100, 140)) {
+            val password = Place()
+            val name = tabbed(password, soon = 5)
+            clock.postDelayed({ view.onWindowFocusChanged(false) }, comesAfter)
+            type("berg", every)
+            after(300)
+            assertEquals("A key every $every ms, a window after $comesAfter", listOf("anna", "berg"), listOf(name.text, password.text))
+            view.onWindowFocusChanged(true)
+            after(600)
+        }
+    }
+
     // ---- When the caret goes somewhere else altogether
 
     @Test
     fun aClick_anotherPage_andLosingTheKeyboard_leaveNothingBehind() {
-        val ways = listOf(
-            ::click, ::loseFocus, ::goToAnotherTabAndBack, ::openAnotherWindowAndCloseIt, ::beginToLeaveThePage, ::arriveAtAnotherPage
-        )
-        for (goes in ways) {
+        for (goes in listOf(::click, ::loseFocus, ::goToAnotherTabAndBack, ::beginToLeaveThePage, ::arriveAtAnotherPage)) {
             val box = Place()
             val name = tabbed(box, soon = 5)
             type("b", every = 2)

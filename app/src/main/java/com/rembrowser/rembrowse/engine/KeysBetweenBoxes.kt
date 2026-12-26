@@ -37,6 +37,13 @@ private const val HELD_TAB_AFTER_MS = 40L
 private const val ROW_TAKES_MS = 50L
 
 /**
+ * For how long after a key the page may still tell what it did: it has to come to the key, and tells with its next
+ * frame. An answer that is owed doesn't always show it. GeckoView notes none before it has got to the key itself, and
+ * the page answers keys such as Enter before it tells.
+ */
+private const val TELLS_WITHIN_MS = 100L
+
+/**
  * Keeps what a physical keyboard types while the caret goes from one text box of a page to another, and types
  * it once the other box has the keyboard.
  *
@@ -107,6 +114,9 @@ internal class KeysBetweenBoxes(private val page: Page) {
 
     // When that key went out
     private var givenAt = 0L
+
+    // When the last key was pressed that the page may still have to tell of
+    private var pressedAt = 0L
 
     // Whether a text box has the keyboard, until the page says that it has left it
     private var isInBox = false
@@ -181,13 +191,18 @@ internal class KeysBetweenBoxes(private val page: Page) {
     /** The keyboard app gets [key], a press, and not the page. */
     fun onLeftToKeyboardApp(key: KeyEvent) {
         if (mayMoveCaret(key)) hasTyped = types(key)
+        // It may leave any other key to the page after all, and then that one is given
+        if (types(key)) pressedAt = SystemClock.uptimeMillis()
     }
 
     /** The page is given [key], by its window or the way to its text box, by this class or without it. */
     fun onGiven(key: KeyEvent, byWindow: Boolean) {
+        if (key.action != KeyEvent.ACTION_DOWN || KeyEvent.isModifierKey(key.keyCode)) return
+        val now = SystemClock.uptimeMillis()
+        val isAlone = now - pressedAt >= TELLS_WITHIN_MS
+        pressedAt = now
         if (!mayMoveCaret(key)) return
         hasTyped = types(key)
-        val now = SystemClock.uptimeMillis()
         if (byWindow) {
             atWindow = if (now < windowDoneAt) atWindow + 1 else 1
             windowDoneAt = now + HANGS_MS
@@ -206,8 +221,8 @@ internal class KeysBetweenBoxes(private val page: Page) {
         takesMs = if (!isTab) ROW_TAKES_MS else if (byWindow && isInBox) SAYS_NOTHING_MS else NEXT_BOX_TAKES_MS
         owed = null
         isDone = true
-        // With an answer still owed, the change could be the work of a letter before Tab
-        page.whenChanged(if (isTab && !byWindow && page.unanswered == null) ::onTabKept else null)
+        // Else the change could be the work of a key before Tab
+        page.whenChanged(if (isTab && !byWindow && isAlone && page.unanswered == null) ::onTabKept else null)
         if (byWindow) goes(Caret.MOVES_NOW, takesMs) else goes(Caret.MAY_MOVE, HANGS_MS)
         lookAgain()
     }
@@ -278,8 +293,9 @@ internal class KeysBetweenBoxes(private val page: Page) {
     fun onBoxThere() {
         keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
         // GeckoView may say so again once it knows of what kind the box is, and after one that wants no keyboard app
-        // even while that still has the keyboard. One is always left before another is there
-        if (isInBox) return
+        // even while that still has the keyboard. One is always left before another is there. And a key that doesn't
+        // wait, such as Escape, may have found the box first: what is behind it still has to be typed
+        if (isInBox) return typeWaiting()
         if (caret != Caret.ON_ITS_WAY) caretHasMoved()
         isInBox = true
         owedKeyAt = 0L
@@ -301,7 +317,7 @@ internal class KeysBetweenBoxes(private val page: Page) {
         if (!main.looper.isCurrentThread) main.post(::onKeyboardAppThere) else if (!isRow) keyboardAppBackAt = 0
     }
 
-    /** Drops what waits: the caret goes somewhere else, by a click, with another page or in another window, or the page hangs. */
+    /** Drops what waits: the caret goes somewhere else, by a click or with another page, or the page hangs. */
     fun forget() {
         main.removeCallbacks(nextLook)
         waiting.clear()
@@ -392,7 +408,8 @@ internal class KeysBetweenBoxes(private val page: Page) {
         val before = accent
         accent = if (isAccent && before == 0) character else 0
         return when {
-            accent != 0 -> emptyList()
+            // Where there is no text box, the page gets the key as well: a game may use it
+            accent != 0 -> if (caret == Caret.STAYS && !page.hasTextBox) plain else emptyList()
             before == 0 -> plain
             // Backspace takes back the accent, and a key that types nothing does without it
             Character.isISOControl(character) -> if (key.keyCode == KeyEvent.KEYCODE_DEL) emptyList() else plain
