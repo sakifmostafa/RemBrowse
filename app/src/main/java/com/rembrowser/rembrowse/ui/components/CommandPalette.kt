@@ -67,14 +67,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.ui.LocalShortcuts
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
+import com.rembrowser.rembrowse.util.words
 
 /** One runnable entry in the command palette. */
 data class PaletteCommand(
     val id: String,
     val label: String,
     val icon: ImageVector,
-    val shortcut: String? = null,
+    /** The command whose keys do the same, to show them beside it. */
+    val shortcut: BrowserShortcut? = null,
     /** Other words it is found by ("pdf" for Print…), besides the words of its label. */
     val keywords: List<String> = emptyList(),
     /**
@@ -162,6 +166,8 @@ fun CommandPalette(
                 .padding(16.dp)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
+                // Ctrl+Enter can be chosen to open it. Held, it would run the first row as well
+                .ignoresKeyPressedBefore()
                 .testTag("command_palette"),
             shape = MaterialTheme.shapes.large,
             color = colors.surface,
@@ -334,22 +340,12 @@ internal fun PaletteRow(
                     .widthIn(max = 140.dp)
             )
         }
-        command.shortcut?.let { shortcut ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                shortcut.split('+').forEach { keyLabel ->
-                    Box(
-                        modifier = Modifier
-                            .border(
-                                1.dp,
-                                if (isHighlighted) content.copy(alpha = 0.4f) else colors.outlineVariant,
-                                MaterialTheme.shapes.extraSmall
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        ShortcutHint(text = keyLabel, color = if (isHighlighted) content else colors.onSurfaceVariant)
-                    }
-                }
-            }
+        command.shortcut?.let { LocalShortcuts.current.table.keysOf(it) }?.let { keys ->
+            KeyCaps(
+                words = keys.words,
+                color = if (isHighlighted) content else colors.onSurfaceVariant,
+                outline = if (isHighlighted) content.copy(alpha = 0.4f) else colors.outlineVariant
+            )
         }
     }
 }

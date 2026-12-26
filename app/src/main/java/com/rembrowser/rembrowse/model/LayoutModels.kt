@@ -142,6 +142,9 @@ enum class SettingsSection(val path: String, val label: String) {
 
     /** Offering to translate pages, the languages on the device, and what never to offer. */
     TRANSLATION("translation", "Translation"),
+
+    /** RemBrowse's commands and the keys that press them. */
+    SHORTCUTS("shortcuts", "Shortcuts"),
     TERMINAL("terminal", "Terminal"),
 
     /** The user's other devices: bookmarks kept the same, and the pages open there. */

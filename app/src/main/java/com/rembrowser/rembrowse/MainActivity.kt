@@ -107,6 +107,7 @@ import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
 import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
+import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
@@ -739,7 +740,8 @@ class MainActivity : ComponentActivity() {
                     val declaredSiteIcons by holder.browser.declaredSiteIcons.collectAsStateWithLifecycle()
                     CompositionLocalProvider(
                         LocalChromePointerIconClaim provides chromePointerIcon,
-                        LocalDeclaredSiteIcons provides declaredSiteIcons
+                        LocalDeclaredSiteIcons provides declaredSiteIcons,
+                        LocalShortcuts provides shortcuts
                     ) {
                         val ownVideo by engine.videoWindow.player.collectAsStateWithLifecycle()
                         PictureInPictureLayer(video = ownVideo?.let { player -> { VideoOnItsOwn(player.session, it) } }) {
@@ -1118,6 +1120,8 @@ class MainActivity : ComponentActivity() {
     // never a press (see WindowTouchpadInput). Created on first use: it needs the display.
     private val touchpad by lazy { WindowTouchpadInput(this) }
 
+    private val shortcuts get() = (application as RemBrowseApplication).shortcuts
+
     /** The browser's shortcuts in the system's Keyboard Shortcuts sheet (Meta+/). */
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>?, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
@@ -1127,7 +1131,8 @@ class MainActivity : ComponentActivity() {
         data?.addAll(
             keyboardShortcutGroups(
                 inTerminal = keys.terminalHasKeyboard(currentFocus),
-                inDevTools = keys.devToolsHaveKeyboard(currentFocus)
+                inDevTools = keys.devToolsHaveKeyboard(currentFocus),
+                table = shortcuts.table
             )
         )
     }
@@ -1150,7 +1155,8 @@ class MainActivity : ComponentActivity() {
             chrome = chrome,
             onZoomTerminal = holder.terminal::zoomText,
             passwords = holder.passwords,
-            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome)
+            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome),
+            shortcuts = shortcuts
         ).also { browserKeys = it }
 
     @VisibleForTesting
