@@ -1,5 +1,6 @@
 package com.rembrowser.rembrowse.util
 
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,10 +9,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowInputDevice
+import org.robolectric.util.ReflectionHelpers
 
 /** How a physical keyboard's key presses, repeats and releases follow each other to a page. */
 @RunWith(AndroidJUnit4::class)
@@ -28,6 +32,11 @@ class PhysicalKeyRouterTest {
         var accents = 0
         override fun accentWaitsInKeyboardApp() {
             accents++
+        }
+        override var keepsAccents = false
+        val left = mutableListOf<Int>()
+        override fun onLeftToKeyboardApp(key: KeyEvent) {
+            left += key.keyCode
         }
         override fun takesKeysPastKeyboardApp(enter: Boolean): Boolean {
             askedEnter += enter
@@ -71,6 +80,13 @@ class PhysicalKeyRouterTest {
 
     private fun up(code: Int, meta: Int = 0) = key(KeyEvent.ACTION_UP, code, meta)
 
+    /** The same from a keyboard that calls itself a gamepad as well, as some do. */
+    private fun ofAGamepad(event: KeyEvent): KeyEvent = event.also {
+        val device = ShadowInputDevice.makeInputDeviceNamed("Keyboard")
+        ReflectionHelpers.setField(device, "mSources", InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_GAMEPAD)
+        shadowOf(it).setDevice(device)
+    }
+
     private fun route(
         event: KeyEvent,
         focused: PageKeyTarget? = page,
@@ -92,6 +108,30 @@ class PhysicalKeyRouterTest {
         assertFalse(route(up(KeyEvent.KEYCODE_GRAVE)))
         assertEquals(1, page.accents)
         assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_S), page.sent)
+    }
+
+    @Test
+    @Config(shadows = [WithDeadKey::class])
+    fun aDeadKey_goesToAPageThatKeepsAccents_andOtherKeysLeftAloneAreTold() {
+        page.keepsAccents = true
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(KeyEvent.KEYCODE_GRAVE)))
+        assertEquals("Nothing waits in the keyboard app", 0, page.accents)
+        page.losesWhatKeyboardAppTypes = false
+        assertFalse(route(down(KeyEvent.KEYCODE_S)))
+        assertEquals(listOf(KeyEvent.KEYCODE_S), page.left)
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_GRAVE), page.sent)
+    }
+
+    /** GeckoView tells the page of those as a gamepad's. */
+    @Test
+    @Config(shadows = [WithDeadKey::class])
+    fun aGamepadsButtons_areNotTaken_butTheLettersOfAKeyboardThatIsOneTooAre() {
+        page.losesWhatKeyboardAppTypes = true
+        for (button in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_LEFT)) {
+            assertNotTaken(ofAGamepad(down(button)), ofAGamepad(up(button)))
+        }
+        for (code in listOf(KeyEvent.KEYCODE_S, enter)) assertTrue(route(ofAGamepad(down(code))))
     }
 
     @Test

@@ -20,6 +20,13 @@ interface PageKeyTarget {
     /** An accent typed with a dead key waits in the keyboard app for its letter, so that one has to go there, too. */
     fun accentWaitsInKeyboardApp() = Unit
 
+    /** Whether the page keeps an accent for its letter itself right now, so that it goes there like the letter. */
+    val keepsAccents: Boolean
+        get() = false
+
+    /** A key was pressed on the page and goes to the keyboard app. */
+    fun onLeftToKeyboardApp(key: KeyEvent) = Unit
+
     /**
      * What stays the same for this page when its view is made anew, as switching tabs and back
      * does: the engine's session, for PaneGeckoView. Null without a page.
@@ -30,7 +37,7 @@ interface PageKeyTarget {
 
 /**
  * Routes a physical keyboard's keys to the focused web page before the keyboard app sees it (see
- * [PhysicalTyping] for which: Enter, and what is typed while the text box is cut off). A key taken
+ * [PhysicalTyping] for which: Enter, and what is typed while the keyboard app can't type it). A key taken
  * on its press is followed by its repeats and its release, to the same page even if focus has moved
  * since; a key not taken is left alone throughout, so a page never gets half a key press.
  *
@@ -68,16 +75,21 @@ class PhysicalKeyRouter {
         // Its last release went missing, to another window perhaps; the next one belongs to this press
         taken.remove(event.keyCode)
         val page = focusedPage ?: return false
-        if (!PhysicalTyping.isPhysical(event.deviceId, event.flags)) return false
+        if (!PhysicalTyping.isOfKeyboard(event)) return false
         page.forgetModifiersLetGo(event)
-        if (PhysicalTyping.isAccent(event.unicodeChar)) page.accentWaitsInKeyboardApp()
+        val isAccent = PhysicalTyping.isAccent(event.unicodeChar)
+        if (isAccent && !page.keepsAccents) page.accentWaitsInKeyboardApp()
         val goesThere = if (PhysicalTyping.goesStraightToPage(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) {
             page.takesKeysPastKeyboardApp(enter = PhysicalTyping.isEnter(event.keyCode))
         } else {
-            PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+            (isAccent && page.keepsAccents ||
+                PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed)) &&
                 page.losesWhatKeyboardAppTypes && !isShortcut()
         }
-        if (!goesThere || !page.sendKeyPastKeyboardApp(event)) return false
+        if (!goesThere || !page.sendKeyPastKeyboardApp(event)) {
+            page.onLeftToKeyboardApp(event)
+            return false
+        }
         taken[event.keyCode] = page
         return true
     }
