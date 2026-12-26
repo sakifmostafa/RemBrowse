@@ -12,12 +12,14 @@ import android.text.Selection
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.TextAttribute
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.InputMethodSubtype
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.SurroundingText
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.os.Build
@@ -32,9 +34,15 @@ import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.forgetModifiersLetGo
+import org.mozilla.geckoview.hasTextBox
 import org.mozilla.geckoview.isTextBoxCutOff
+import org.mozilla.geckoview.isTypedInHere
 import org.mozilla.geckoview.sendKeyToWindow
 import org.mozilla.geckoview.tellKeyboardHeight
+import org.mozilla.geckoview.unanswered
+import org.mozilla.geckoview.wantsNoKeyboardApp
+import org.mozilla.geckoview.whenTextBoxIsDone
+import com.rembrowser.rembrowse.util.KeyboardAppHabits
 import com.rembrowser.rembrowse.util.PageKeyTarget
 import com.rembrowser.rembrowse.util.PhysicalTyping
 import com.rembrowser.rembrowse.util.unscaled
@@ -43,7 +51,7 @@ import com.rembrowser.rembrowse.util.unscaled
  * How long a keyboard app may take to start anew, with plenty to spare: Gboard needs about 0.02 s. And
  * how long the typing has to pause for it to have the keys again.
  */
-private const val KEYBOARD_APP_STARTS_MS = 500L
+internal const val KEYBOARD_APP_STARTS_MS = 500L
 
 /** For how long Android may still connect the keyboard app to a page because the focus is back there, with plenty to spare. */
 private const val FOCUS_BACK_MS = 1_000L
@@ -69,7 +77,8 @@ class PaneGeckoView(
     context: Context,
     private val chromeHasPointer: () -> Boolean = { false },
     swipeFeedback: SwipeFeedback? = null,
-    pullFeedback: PullFeedback? = null
+    pullFeedback: PullFeedback? = null,
+    private val keyboardHabits: KeyboardAppHabits = KeyboardAppHabits.ofAll
 ) : GeckoView(context.unscaled), PageKeyTarget {
 
     private val touchpad = TouchpadInputFilter(
@@ -236,6 +245,7 @@ class PaneGeckoView(
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         noteFocus(gainFocus)
+        if (!gainFocus) betweenBoxes.forget()
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
     }
 
@@ -264,9 +274,50 @@ class PaneGeckoView(
                 outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
         }
-        val wrapped = connection?.let(::ComposingAwareInputConnection)
+        val wrapped = connection?.let { target ->
+            ComposingAwareInputConnection(
+                target,
+                onCalled = { if (it === pageInput) betweenBoxes.onKeyboardAppThere() },
+                onTyped = { before, after -> keyboardHabits.onTyped(before, after, ::keyboardNow) }
+            )
+        }
+        keyboardHabits.forgetPressed()
         pageInput = wrapped
         return wrapped
+    }
+
+    // What is typed while the caret goes from one text box of the page to the next
+    private val betweenBoxes = KeysBetweenBoxes(object : KeysBetweenBoxes.Page {
+        override val hasTextBox: Boolean
+            get() = session?.hasTextBox == true
+        override val wantsNoKeyboardApp: Boolean
+            get() = session?.wantsNoKeyboardApp == true
+        override val unanswered: Any?
+            get() = session?.unanswered
+        override val canDoWithoutKeyboardApp: Boolean
+            get() = session?.isTypedInHere == true && keyboardHabits.typesPlainly(keyboardNow())
+
+        override fun type(key: KeyEvent, byWindow: Boolean) {
+            if (key.action == KeyEvent.ACTION_DOWN) forgetModifiersLetGo(key)
+            giveToPage(key, byWindow)
+        }
+
+        override fun whenDone(then: () -> Unit) {
+            session?.whenTextBoxIsDone(then)
+        }
+    })
+
+    override fun releaseSession(): GeckoSession? {
+        betweenBoxes.forget()
+        return super.releaseSession()
+    }
+
+    /** The keyboard app was told to start anew, for one of GeckoView's reasons. */
+    internal fun onInputRestarted(reason: Int) {
+        when (reason) {
+            GeckoSession.TextInputDelegate.RESTART_REASON_BLUR -> betweenBoxes.onBoxLeft()
+            GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS -> betweenBoxes.onBoxThere()
+        }
     }
 
     /**
@@ -290,19 +341,22 @@ class PaneGeckoView(
      * `onKeyUp`), the one GeckoView uses itself for keys the keyboard app leaves alone. Used for
      * Enter: the page gets a real Enter keydown it can cancel, where the keyboard app typed a line
      * break. Gecko commits a word still being composed before it dispatches Enter. False without a
-     * page.
+     * page. While the caret is on its way to another text box, the key waits for it ([KeysBetweenBoxes]).
      *
      * (0.13.8 checked `onCheckIsTextEditor()` first, which GeckoView never overrides, so it was
      * always false and Enter never came here.)
      */
-    override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean {
-        if (sendKeyPastTextBox(event)) return true
-        val textInput = session?.textInput ?: return false
+    override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean =
         // Input events are recycled once handled; Gecko reads the key on its own thread
-        val copy = KeyEvent(event)
-        return when (copy.action) {
-            KeyEvent.ACTION_DOWN -> textInput.onKeyDown(copy.keyCode, copy)
-            KeyEvent.ACTION_UP -> textInput.onKeyUp(copy.keyCode, copy)
+        betweenBoxes.take(event) || giveToPage(KeyEvent(event))
+
+    private fun giveToPage(key: KeyEvent, byWindow: Boolean = false): Boolean {
+        if (sendKeyPastTextBox(key, byWindow)) return true
+        betweenBoxes.onGiven(key, byWindow = false)
+        val textInput = session?.textInput ?: return false
+        return when (key.action) {
+            KeyEvent.ACTION_DOWN -> textInput.onKeyDown(key.keyCode, key)
+            KeyEvent.ACTION_UP -> textInput.onKeyUp(key.keyCode, key)
             else -> false
         }
     }
@@ -316,8 +370,13 @@ class PaneGeckoView(
      * go on past it until it is there and the typing pauses: what it types takes a shorter way to the
      * text box, and could land before the letter pressed last. Only one that builds characters from the
      * keys has them again at once.
+     *
+     * Between two text boxes of the page the keyboard app types into nothing as well ([KeysBetweenBoxes]).
      */
     override val losesWhatKeyboardAppTypes: Boolean
+        get() = betweenBoxes.isOn || goesToWindow
+
+    private val goesToWindow: Boolean
         get() {
             if (noteCutOff()) return true
             return SystemClock.uptimeMillis() < keyboardAppBackAt && !keyboardComposesCharacters()
@@ -325,6 +384,14 @@ class PaneGeckoView(
 
     override fun accentWaitsInKeyboardApp() {
         keyboardAppBackAt = 0
+    }
+
+    override val keepsAccents: Boolean
+        get() = betweenBoxes.isOn
+
+    override fun onLeftToKeyboardApp(key: KeyEvent) {
+        betweenBoxes.onLeftToKeyboardApp(key)
+        keyboardHabits.onPressed(key.unicodeChar)
     }
 
     override fun forgetModifiersLetGo(key: KeyEvent) {
@@ -342,36 +409,61 @@ class PaneGeckoView(
     // The keys whose press went to the window: their release goes there too, so the page has it whole
     private val pressedPastTextBox = HashSet<Int>()
 
-    private fun sendKeyPastTextBox(event: KeyEvent): Boolean {
+    private fun sendKeyPastTextBox(event: KeyEvent, byWindow: Boolean = false): Boolean {
         val session = session ?: return false
         return when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                val goesThere = PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
-                    losesWhatKeyboardAppTypes && session.sendKeyToWindow(event)
+                val isCutOff = PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+                    goesToWindow
+                val goesThere = (isCutOff || byWindow) && session.sendKeyToWindow(event)
                 if (goesThere) {
                     pressedPastTextBox += event.keyCode
-                    keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+                    if (isCutOff) keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+                    betweenBoxes.onGiven(event, byWindow = true)
                 }
                 goesThere
             }
-            KeyEvent.ACTION_UP -> pressedPastTextBox.remove(event.keyCode) && session.sendKeyToWindow(event)
+            KeyEvent.ACTION_UP -> pressedPastTextBox.remove(event.keyCode) &&
+                session.sendKeyToWindow(event, whenDone = if (betweenBoxes.asksAbout(event)) betweenBoxes::onAnswered else null)
             else -> false
         }
     }
 
     // What no keyboard app took, and what an app or a remote control types without being a keyboard
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        sendKeyPastTextBox(event) || super.onKeyDown(keyCode, event)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (betweenBoxes.takeBehind(event) || sendKeyPastTextBox(event)) return true
+        if (PhysicalTyping.isOfKeyboard(event)) betweenBoxes.onGiven(event, byWindow = false)
+        // GeckoView types what the key says for a keyboard app that leaves it to the text box
+        val character = event.unicodeChar
+        if (character >= ' '.code && session?.hasTextBox == true) {
+            keyboardHabits.onTyped("", String(Character.toChars(character)), ::keyboardNow)
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        sendKeyPastTextBox(event) || super.onKeyUp(keyCode, event)
+        betweenBoxes.takeBehind(event) || sendKeyPastTextBox(event) || super.onKeyUp(keyCode, event)
 
-    private fun keyboardComposesCharacters(): Boolean {
-        val subtype = context.getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype ?: return false
-        val language = subtype.languageTag.ifEmpty {
+    private val keyboardSubtype: InputMethodSubtype?
+        get() = context.getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype
+
+    private val InputMethodSubtype.language: String
+        get() = languageTag.ifEmpty {
             @Suppress("DEPRECATION")
-            subtype.locale
-        }.lowercase()
+            locale
+        }
+
+    private fun keyboardNow(): KeyboardAppHabits.Keyboard {
+        val subtype = keyboardSubtype
+        return KeyboardAppHabits.Keyboard(chosenKeyboardApp.orEmpty(), subtype.hashCode(), subtype?.language.orEmpty())
+    }
+
+    /**
+     * Whether Enter confirms what the keyboard app has built, and is its key while it does. Not for others that
+     * build characters: for them Enter is Enter. ([KeyboardAppHabits] knows which can be passed over.)
+     */
+    private fun keyboardComposesCharacters(): Boolean {
+        val language = keyboardSubtype?.language?.lowercase() ?: return false
         return language.startsWith("zh") || language.startsWith("ja") || language.startsWith("ko")
     }
 
@@ -401,7 +493,11 @@ class PaneGeckoView(
 
     @SuppressLint("ClickableViewAccessibility") // GeckoView handles the page's own clicks
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) notePointer(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            notePointer(event)
+            // The caret goes where the click is, and may well be there first
+            betweenBoxes.forget()
+        }
         // Without a page there is nothing to filter for; GeckoView declines the gesture. A swipe
         // whose page went away mid-way ends, so its arrow doesn't stay up.
         if (session == null) {
@@ -464,6 +560,8 @@ class PaneGeckoView(
 /**
  * What GeckoView wants of Android's keyboard app for a page, passed on to its [own] way of doing it:
  * all but bringing the on-screen keyboard up when nobody asked for it ([PaneGeckoView.keepsKeyboardDown]).
+ * And when the keyboard app is started anew, the view hears why: a text box of the page has lost the keyboard,
+ * or one has it. GeckoView tells nobody else.
  */
 private class KeyboardCalls(private val own: GeckoSession.TextInputDelegate) : GeckoSession.TextInputDelegate {
 
@@ -475,6 +573,7 @@ private class KeyboardCalls(private val own: GeckoSession.TextInputDelegate) : G
         } finally {
             view?.isRestartingInput = false
         }
+        view?.onInputRestarted(reason)
     }
 
     override fun showSoftInput(session: GeckoSession) {
@@ -532,18 +631,63 @@ internal class PlaceWatcher(private val onPlaced: () -> Unit) : View.OnAttachSta
  * this way.
  */
 internal class ComposingAwareInputConnection(
-    private val target: InputConnection
+    private val target: InputConnection,
+    private val onCalled: (ComposingAwareInputConnection) -> Unit = {},
+    private val onTyped: (before: String, after: String) -> Unit = { _, _ -> }
 ) : InputConnectionWrapper(target, true) {
 
     @Volatile
     var composing = false
         private set
 
-    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
-        startingOverSelection(text) { super.setComposingText(text, newCursorPosition) }
+    // The word being composed; null for one that was on the page before
+    private var word: String? = ""
 
-    override fun setComposingText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
-        startingOverSelection(text) { super.setComposingText(text, newCursorPosition, textAttribute) }
+    /** Tells what the keyboard app has made of its word, or typed at once. */
+    private fun noteTyped(text: CharSequence?, isWord: Boolean) {
+        onCalled(this)
+        val after = text?.toString().orEmpty()
+        word?.let { onTyped(it, after) }
+        word = if (isWord) after else ""
+    }
+
+    // With one of these a keyboard app begins at a text box. Android itself asks nothing of the connection
+
+    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = called { super.getTextBeforeCursor(n, flags) }
+
+    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = called { super.getTextAfterCursor(n, flags) }
+
+    override fun getSelectedText(flags: Int): CharSequence? = called { super.getSelectedText(flags) }
+
+    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? =
+        called { super.getSurroundingText(beforeLength, afterLength, flags) }
+
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? =
+        called { super.getExtractedText(request, flags) }
+
+    override fun getCursorCapsMode(reqModes: Int): Int = called { super.getCursorCapsMode(reqModes) }
+
+    override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean = called { super.requestCursorUpdates(cursorUpdateMode) }
+
+    override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean =
+        called { super.requestCursorUpdates(cursorUpdateMode, cursorUpdateFilter) }
+
+    override fun beginBatchEdit(): Boolean = called { super.beginBatchEdit() }
+
+    private inline fun <T> called(call: () -> T): T {
+        onCalled(this)
+        return call()
+    }
+
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        noteTyped(text, isWord = true)
+        return startingOverSelection(text) { super.setComposingText(text, newCursorPosition) }
+    }
+
+    override fun setComposingText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+        noteTyped(text, isWord = true)
+        return startingOverSelection(text) { super.setComposingText(text, newCursorPosition, textAttribute) }
+    }
 
     /** Runs [compose]; a new word over selected text deletes the selection first, in one batch. */
     private inline fun startingOverSelection(text: CharSequence?, compose: () -> Boolean): Boolean {
@@ -560,26 +704,36 @@ internal class ComposingAwareInputConnection(
     }
 
     override fun setComposingRegion(start: Int, end: Int): Boolean {
-        composing = start != end
+        noteRegion(start, end)
         return super.setComposingRegion(start, end)
     }
 
     override fun setComposingRegion(start: Int, end: Int, textAttribute: TextAttribute?): Boolean {
-        composing = start != end
+        noteRegion(start, end)
         return super.setComposingRegion(start, end, textAttribute)
     }
 
+    private fun noteRegion(start: Int, end: Int) {
+        onCalled(this)
+        composing = start != end
+        word = if (composing) null else ""
+    }
+
     override fun finishComposingText(): Boolean {
+        onCalled(this)
         composing = false
+        word = ""
         return super.finishComposingText()
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        noteTyped(text, isWord = false)
         composing = false
         return replaceSelection(text, newCursorPosition) || super.commitText(text, newCursorPosition)
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+        noteTyped(text, isWord = false)
         composing = false
         return replaceSelection(text, newCursorPosition) || super.commitText(text, newCursorPosition, textAttribute)
     }

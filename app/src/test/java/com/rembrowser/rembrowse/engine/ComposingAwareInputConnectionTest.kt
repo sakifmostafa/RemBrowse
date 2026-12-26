@@ -66,6 +66,28 @@ class ComposingAwareInputConnectionTest {
         assertTrue(connection.composing)
     }
 
+    /** From that it is known whether it types what the keys say, and that it has started on the text box. */
+    @Test
+    fun whatTheKeyboardAppMakesOfItsWord_isTold_andThatItIsThere() {
+        var calls = 0
+        val typed = mutableListOf<Pair<String, String>>()
+        val connection = ComposingAwareInputConnection(target, { calls++ }, { before, after -> typed += before to after })
+        connection.getSelectedText(0)
+        assertEquals(1, calls)
+        connection.setComposingText("h", 1)
+        connection.setComposingText("he", 1)
+        connection.commitText("he ", 1)
+        connection.commitText("x", 1)
+        assertEquals(listOf("" to "h", "h" to "he", "he" to "he ", "" to "x"), typed)
+
+        // A word that was on the page before isn't of its making
+        typed.clear()
+        connection.setComposingRegion(0, 2)
+        connection.setComposingText("hex", 1)
+        connection.setComposingText("hexa", 1)
+        assertEquals(listOf("hex" to "hexa"), typed)
+    }
+
     @Test
     fun emptyComposingText_endsIt() {
         connection.setComposingText("hel", 1)
