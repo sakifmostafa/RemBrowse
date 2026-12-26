@@ -9,7 +9,7 @@ import java.io.File
  * configuration file GeckoView reads (`GeckoRuntimeSettings.Builder.configFilePath`), whose
  * `prefs` become default preference values before the engine starts.
  *
- * Sixteen preferences:
+ * Eighteen preferences:
  *
  * **Translations off** ([TRANSLATIONS_PREF]) while the user has turned offering them off. On, as
  * GeckoView has it, the engine detects the language of every page, and for that fetches the list
@@ -37,8 +37,19 @@ import java.io.File
  * unsealed and for half a year, to suggest them the next time. GeckoView can't show those
  * suggestions, so it would all be kept for nothing. [deleteFormHistory] deletes what is there.
  *
+ * **Addresses of pages stay out of Android's log** ([DUMP_PREF] off), on every device (see the
+ * preference).
+ *
  * **Nothing over http before the user agrees** ([HTTP_BACKGROUND_REQUEST_PREF] off), on every
  * device. It matters with secure connections only (see the preference).
+ *
+ * **Servers that wait for room** ([HTTP2_WINDOW_PREF] as desktop Firefox has it), on every device.
+ * Over HTTP/2 a browser says how much of an answer a server may send before it is asked for more.
+ * GeckoView says 32 KB, desktop Firefox 128 KB. Some servers don't send anything until their first
+ * piece fits as a whole, and take no notice of the engine making more room right after its request:
+ * with 32 KB their pages load forever. Seen on an emulator with the site from Mozilla bug 2106319:
+ * still blank after 20 seconds with 32 KB, there with 128 KB. Firefox 163 takes GeckoView's own
+ * value out; from then on this can go.
  *
  * **Back goes to the previous page** ([REQUIRE_INTERACTION_PREF] off), on every device. Gecko's
  * Back skips entries it didn't see the user interact with, and on single-page sites it misses
@@ -128,6 +139,16 @@ internal object EngineConfig {
      */
     const val REQUIRE_INTERACTION_PREF = "browser.navigation.requireUserInteraction"
 
+    /**
+     * How much of an answer a server may send over HTTP/2 before the engine asks for more, in bytes
+     * (`Http2Session::SendHello` sends it as `SETTINGS_INITIAL_WINDOW_SIZE`; see above). The name is
+     * from server push, which the engine no longer has.
+     */
+    const val HTTP2_WINDOW_PREF = "network.http.http2.push-allowance"
+
+    /** Desktop Firefox's value (`StaticPrefList.yaml`). */
+    const val DESKTOP_HTTP2_WINDOW = 128 * 1024
+
     /** Whether the engine drops media from its controls once it has been paused for a minute (see above). */
     const val MEDIA_CONTROL_TIMER_PREF = "media.mediacontrol.stopcontrol.timer"
 
@@ -203,6 +224,7 @@ internal object EngineConfig {
         put(FORM_HISTORY_PREF, false)
         put(DUMP_PREF, false)
         put(HTTP_BACKGROUND_REQUEST_PREF, false)
+        put(HTTP2_WINDOW_PREF, DESKTOP_HTTP2_WINDOW)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)
         put(REVEAL_PASSWORD_PREF, true)

@@ -31,6 +31,8 @@ class EngineConfigTest {
         "fission.highValue.login.monitor" to false,
         "browser.formfill.enable" to false,
         "browser.dom.window.dump.enabled" to false,
+        // Desktop Firefox's 128 KB; with GeckoView's 32 KB some servers never answer
+        "network.http.http2.push-allowance" to 131072,
         "browser.navigation.requireUserInteraction" to false,
         "dom.suspend_inactive.enabled" to false,
         "layout.forms.reveal-password-button.enabled" to true,
