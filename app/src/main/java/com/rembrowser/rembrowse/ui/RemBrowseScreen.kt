@@ -167,6 +167,8 @@ import com.rembrowser.rembrowse.ui.components.PagePromptDialog
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
 import com.rembrowser.rembrowse.ui.components.PrintScreen
+import com.rembrowser.rembrowse.ui.components.LINKS_BESIDE_LABEL
+import com.rembrowser.rembrowse.ui.components.LinksBesideIcon
 import com.rembrowser.rembrowse.ui.components.PrivateTabIcon
 import com.rembrowser.rembrowse.ui.components.CaptureRegionLifetime
 import com.rembrowser.rembrowse.ui.components.CaptureRegionMarker
@@ -1081,6 +1083,10 @@ fun RemBrowseScreen(
             railShown = showRail
             railBesidePage = besidePage
         }
+        // By the window's own size: this box gets lower with the on-screen keyboard, wider than high on
+        // a phone held upright
+        val upright = screenSizeDp().run { height > width }
+        SideEffect { browserViewModel.opensPanesBelow = compact && upright }
         // The rail is only ever over the page on a window narrower than 840dp that shows it
         LaunchedEffect(showRail, besidePage) {
             if (!showRail || besidePage) chrome.closeTabRailOverlay()
@@ -1240,6 +1246,7 @@ fun RemBrowseScreen(
                         onSwapPanes = browserViewModel::swapFocusedPane,
                         onSetSplitPreset = browserViewModel::setSplitPreset,
                         onClosePane = { browserViewModel.closePane() },
+                        onToggleLinksBeside = { browserViewModel.toggleLinksBeside() },
                         onNewTab = openNewTab,
                         onCloseActiveTab = closeActiveTab,
                         onOpenTabSwitcher = { chrome.showTabSwitcher = !chrome.showTabSwitcher },
@@ -1676,6 +1683,14 @@ fun RemBrowseScreen(
                 promotable = false,
                 action = toggleSplitView
             ),
+            browserState.activeTab?.takeUnless { it.isInternalPage }?.let { tab ->
+                PaletteCommand(
+                    "links_beside", LINKS_BESIDE_LABEL, LinksBesideIcon,
+                    promotedBy = listOf("links beside"), isOn = tab.opensLinksBeside
+                ) {
+                    browserViewModel.toggleLinksBeside()
+                }
+            },
             // Only with the rail on screen: a phone-sized window has none
             if (railShown) {
                 PaletteCommand(

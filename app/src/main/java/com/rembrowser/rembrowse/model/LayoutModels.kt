@@ -351,7 +351,9 @@ data class BrowserTab(
     /** The [TabGroup] it is in, or null. Changed only through [TabGroups], which keeps a group's tabs together. */
     val groupId: String? = null,
     /** The [Workspace] it is in. Changed only through [Workspaces], which keeps a workspace's tabs together. */
-    val workspaceId: String = Workspace.FIRST_ID
+    val workspaceId: String = Workspace.FIRST_ID,
+    /** Links clicked on its pages open in the pane beside it ([besidePlaceOf]), not here. */
+    val opensLinksBeside: Boolean = false
 ) {
     /** A tab with nothing loaded yet; the UI shows the native start page instead of web content. */
     val isNewTabPage: Boolean
@@ -364,7 +366,8 @@ data class BrowserTab(
         title = title,
         desktopMode = desktopMode,
         groupId = groupId,
-        workspaceId = workspaceId
+        workspaceId = workspaceId,
+        opensLinksBeside = opensLinksBeside
     )
 
     /** One of RemBrowse's own pages (`rem://…`), drawn by the app rather than the web engine. */

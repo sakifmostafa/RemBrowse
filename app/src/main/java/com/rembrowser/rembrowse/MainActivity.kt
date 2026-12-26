@@ -285,7 +285,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             sitePermissionStore = SharedPrefsSitePermissionStore(application),
             androidPermissions = androidPermissions,
             pageImageClipboard = clipboard,
-            providedPageZoom = app.pageZoom
+            providedPageZoom = app.pageZoom,
+            providedLinksBeside = app.linksBeside
         )
         extensionManager = GeckoExtensionManager(
             runtime = runtime,

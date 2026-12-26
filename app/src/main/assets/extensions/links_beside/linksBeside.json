@@ -1,0 +1,6 @@
+[
+  {
+    "namespace": "linksBeside",
+    "description": "Nothing for scripts to call: the app and linksBeside.js talk to each other directly."
+  }
+]

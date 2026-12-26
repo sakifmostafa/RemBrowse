@@ -86,6 +86,7 @@ private fun labelFor(action: PageMenuAction, mediaType: PageMediaType, isBookmar
     return when (action) {
         PageMenuAction.OPEN_LINK_IN_NEW_TAB -> if (isPrivate) "Open link in new private tab" else "Open link in new tab"
         PageMenuAction.OPEN_LINK_IN_PRIVATE_TAB -> "Open link in private tab"
+        PageMenuAction.OPEN_LINK_BESIDE -> "Open link beside"
         PageMenuAction.OPEN_LINK_IN_SPLIT -> "Open link in split view"
         PageMenuAction.COPY_LINK -> "Copy link"
         PageMenuAction.COPY_CLEAN_LINK, PageMenuAction.COPY_CLEAN_PAGE_ADDRESS -> "Copy clean link"

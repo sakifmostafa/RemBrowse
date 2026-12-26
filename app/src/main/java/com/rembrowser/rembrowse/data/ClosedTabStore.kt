@@ -75,6 +75,7 @@ class SharedPrefsClosedTabStore(
             // Not while there is only the first workspace, as it was made
             if (tab.workspaceId != Workspace.FIRST_ID) json.put("workspace", tab.workspaceId)
             if (tab.workspaceName != Workspace.FIRST.name) json.put("workspaceName", tab.workspaceName)
+            if (tab.opensLinksBeside) json.put("linksBeside", true)
             json
         }
     ).toString()
@@ -92,7 +93,8 @@ class SharedPrefsClosedTabStore(
             group = parseGroup(json),
             groupIndex = json.optInt("groupIndex").coerceAtLeast(0),
             workspaceId = json.optString("workspace").ifBlank { Workspace.FIRST_ID },
-            workspaceName = json.optString("workspaceName").ifBlank { Workspace.FIRST.name }
+            workspaceName = json.optString("workspaceName").ifBlank { Workspace.FIRST.name },
+            opensLinksBeside = json.optBoolean("linksBeside", false)
         )
     }
 
