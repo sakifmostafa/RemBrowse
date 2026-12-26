@@ -229,6 +229,88 @@ class PaneGeckoViewTest {
         view.releaseSession()
     }
 
+    /** Android connects the keyboard app to the page by itself as well, as each time a menu has closed. */
+    @Test
+    fun theOnScreenKeyboard_comesUpForATextBox_notAgainWhenTheWindowIsBack() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        val view = PaneGeckoView(activity)
+        var asked = 0
+        session.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
+            // At once, as Android does it for the view that has the focus
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                view.onCreateInputConnection(EditorInfo())
+            }
+
+            override fun showSoftInput(session: GeckoSession) {
+                asked++
+            }
+        })
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        view.setSession(session)
+        view.requestFocus()
+
+        // A finger has put the page's focus in a text box
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        val hasFocus = 1
+        val byTheUser = 1 shl 1
+        ReflectionHelpers.setField(input, "mIMEState", hasFocus)
+        ReflectionHelpers.setField(input, "mIMEFlags", byTheUser)
+        session.textInput.delegate.restartInput(session, GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS)
+        assertEquals(1, asked)
+
+        // The user has put the keyboard away, and opened and closed a menu
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals("Nobody asked for it", 1, asked)
+
+        // The same box is tapped once more: it has the page's focus already, so the keyboard app isn't started anew
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            input,
+            "toggleSoftInput",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true),
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, hasFocus)
+        )
+        assertEquals(2, asked)
+
+        // Up already, it stays, as when the device is turned
+        val up = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 300))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        ReflectionHelpers.setField(view.rootView.parent, "mLastWindowInsets", up)
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals(3, asked)
+        view.releaseSession()
+    }
+
+    /** What is shown to a hardware keyboard's user is the keyboard app's own business. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi-keysexposed-qwerty")
+    fun withAHardwareKeyboard_theKeyboardAppIsAskedEachTime() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        GeckoAppShell.setApplicationContext(context)
+        val session = GeckoSession()
+        var asked = 0
+        session.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
+            override fun showSoftInput(session: GeckoSession) {
+                asked++
+            }
+        })
+        val view = PaneGeckoView(activity)
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        view.setSession(session)
+        view.requestFocus()
+        val input: Any = ReflectionHelpers.getField(session.textInput, "mEditable")
+        ReflectionHelpers.setField(input, "mIMEState", 1)
+        ReflectionHelpers.setField(input, "mIMEFlags", 1 shl 1)
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals(1, asked)
+        view.releaseSession()
+    }
+
     /**
      * A text box notes that Shift went down, and a shortcut takes the keyboard away before it is let
      * go. Back in the page, Enter was Shift+Enter, and the arrows selected.

@@ -2,6 +2,7 @@ package com.rembrowser.rembrowse.engine
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.PointF
 import android.text.InputType
 import android.view.MotionEvent
@@ -12,7 +13,11 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.CursorAnchorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -22,6 +27,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.forgetModifiersLetGo
 import org.mozilla.geckoview.isTextBoxCutOff
@@ -185,13 +191,41 @@ class PaneGeckoView(
      */
     var takesCode = false
 
+    /** Whether GeckoView is having the keyboard app started anew, as for each text box the page's focus goes to. */
+    internal var isRestartingInput = false
+
+    private var isConnecting = false
+
+    /**
+     * Whether the on-screen keyboard stays down though GeckoView wants it up: it does each time
+     * Android connects the keyboard app to the page, for as long as a text box has the page's focus.
+     * But Android does so by itself as well, whenever the window or this view gets the focus back.
+     * After a menu was closed the keyboard the user had put away came up over the page, for GeckoView
+     * to take it down again a tenth of a second later.
+     */
+    internal val keepsKeyboardDown: Boolean
+        get() = isConnecting && !isRestartingInput &&
+            resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY &&
+            rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
+
+    override fun setSession(session: GeckoSession) {
+        super.setSession(session)
+        val textInput = session.textInput
+        if (textInput.delegate !is KeyboardCalls) textInput.setDelegate(KeyboardCalls(textInput.delegate))
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         // The keyboard app starts anew, and does so again once a box that was cut off is back. It isn't
         // asked here whether one is: each change from one box to the next looks like that for a moment
         if (SystemClock.uptimeMillis() < keyboardAppBackAt) {
             keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
         }
-        val connection = super.onCreateInputConnection(outAttrs)
+        isConnecting = true
+        val connection = try {
+            super.onCreateInputConnection(outAttrs)
+        } finally {
+            isConnecting = false
+        }
         if (takesCode) {
             outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
             // The engine says it of a page; the tools of a private one are a window of their own
@@ -394,6 +428,37 @@ class PaneGeckoView(
         letNextTextureFrameThrough()
         super.requestNewSurface()
     }
+}
+
+/**
+ * What GeckoView wants of Android's keyboard app for a page, passed on to its [own] way of doing it:
+ * all but bringing the on-screen keyboard up when nobody asked for it ([PaneGeckoView.keepsKeyboardDown]).
+ */
+private class KeyboardCalls(private val own: GeckoSession.TextInputDelegate) : GeckoSession.TextInputDelegate {
+
+    override fun restartInput(session: GeckoSession, reason: Int) {
+        val view = session.textInput.view as? PaneGeckoView
+        view?.isRestartingInput = true
+        try {
+            own.restartInput(session, reason)
+        } finally {
+            view?.isRestartingInput = false
+        }
+    }
+
+    override fun showSoftInput(session: GeckoSession) {
+        if ((session.textInput.view as? PaneGeckoView)?.keepsKeyboardDown != true) own.showSoftInput(session)
+    }
+
+    override fun hideSoftInput(session: GeckoSession) = own.hideSoftInput(session)
+
+    override fun updateSelection(session: GeckoSession, selStart: Int, selEnd: Int, compositionStart: Int, compositionEnd: Int) =
+        own.updateSelection(session, selStart, selEnd, compositionStart, compositionEnd)
+
+    override fun updateExtractedText(session: GeckoSession, request: ExtractedTextRequest, text: ExtractedText) =
+        own.updateExtractedText(session, request, text)
+
+    override fun updateCursorAnchorInfo(session: GeckoSession, info: CursorAnchorInfo) = own.updateCursorAnchorInfo(session, info)
 }
 
 /**

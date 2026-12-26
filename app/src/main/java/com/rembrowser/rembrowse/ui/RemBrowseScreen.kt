@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
@@ -1029,15 +1030,18 @@ fun RemBrowseScreen(
     // that came in its place, with nothing to type into; a field there that wants it brings it back.
     // An address being typed keeps it, or what is looked for in the tab switcher, and a terminal has a
     // use for it. From one pane of a split to the other it stays as well: the page would move under
-    // the finger that taps its field.
-    val tabsInSight = browserState.layout.tabIds
+    // the finger that taps its field. Once a pane is out of sight, closed or behind the other one's
+    // fullscreen, it goes as well, unless a field in what is left has it.
+    val tabsInSight = browserState.fullscreenTabId?.let(::listOf) ?: browserState.layout.tabIds
     val tabsLastInSight = remember { arrayOf(tabsInSight) }
     LaunchedEffect(browserState.activeTabId, tabsInSight) {
-        val cameIntoSight = browserState.activeTabId !in tabsLastInSight[0]
+        val before = tabsLastInSight[0]
         tabsLastInSight[0] = tabsInSight
+        val cameIntoSight = browserState.activeTabId !in before
+        val wasForAnotherPane = !tabsInSight.containsAll(before) && !composeView.isTypedInto
         val isBeingTypedElsewhere = browserState.isAddressBarFocused || chrome.showTabSwitcher && chrome.isTabSearchFocused
         val isForWhatWasThere = !isBeingTypedElsewhere && browserState.activeTab?.isTerminal != true
-        if (cameIntoSight && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
+        if ((cameIntoSight || wasForAnotherPane) && keyboardUp && !hasKeyboard && isForWhatWasThere) composeView.hideSoftKeyboard()
     }
 
     // Whether the page is what the keyboard goes to when nothing has it, a terminal or Settings as
@@ -2141,6 +2145,10 @@ internal fun State<BrowserUiState>.rememberPart(part: (BrowserUiState) -> Browse
 @Composable
 private fun contentInsets(): WindowInsets =
     WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
+
+/** Whether what has the keyboard in this window takes text: a field of RemBrowse's or of a page, or a terminal. */
+private val View.isTypedInto: Boolean
+    get() = context.getSystemService(InputMethodManager::class.java)?.isAcceptingText == true
 
 /** Asks Android to put the on-screen keyboard (or a keyboard app's toolbar) away from [this]'s window. */
 internal fun View.hideSoftKeyboard() {

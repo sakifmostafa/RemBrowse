@@ -83,6 +83,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowInputDevice
 import org.robolectric.shadows.ShadowInputManager
+import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 
@@ -439,8 +440,11 @@ class BackNavigationUiTest {
 
     /** Tapped while a field of the page had the keyboard: a link to a new tab, or one in another app. */
     @Test
+    @Config(shadows = [ShadowInputMethodManagerOfAPage::class])
     fun aTabThatComesInFront_putsTheOnScreenKeyboardAway() {
         val tab = launchOnAPageWithHistory()
+        // The field that goes out of sight still has the keyboard app at that moment
+        ShadowInputMethodManagerOfAPage.isTypedInto = true
         keyboardUpForThePage()
         composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateNewTab("https://example.com/new") }
         composeRule.waitForIdle()
@@ -515,6 +519,43 @@ class BackNavigationUiTest {
         composeRule.waitForIdle()
         assertEquals(1, browserVm.uiState.value.activePaneIndex)
         assertEquals(before, hideRequests)
+    }
+
+    /** With two panes one above the other: typed in one, and the video in the other fills the window. */
+    @Test
+    @Config(shadows = [ShadowInputMethodManagerOfAPage::class])
+    fun onePaneAlone_putsTheOnScreenKeyboardAway_unlessItIsTypedInto() {
+        launchOnAPageWithHistory()
+        composeRule.runOnUiThread { browserVm.splitCurrentTab() }
+        composeRule.waitForIdle()
+        val below = browserVm.uiState.value.layout.tabIds[1]
+        composeRule.runOnUiThread { browserVm.focusPane(1) }
+        composeRule.waitForIdle()
+        keyboardUpForThePage()
+        val before = hideRequests
+
+        ShadowInputMethodManagerOfAPage.isTypedInto = true
+        composeRule.runOnUiThread { engine.sessions.getValue(below).simulateFullScreen(true) }
+        composeRule.waitForIdle()
+        assertEquals(below, browserVm.uiState.value.fullscreenTabId)
+        assertEquals("A field in what fills the window has it", before, hideRequests)
+        composeRule.runOnUiThread { engine.sessions.getValue(below).simulateFullScreen(false) }
+        composeRule.waitForIdle()
+        assertEquals("Nothing went out of sight", before, hideRequests)
+
+        ShadowInputMethodManagerOfAPage.isTypedInto = false
+        composeRule.runOnUiThread { engine.sessions.getValue(below).simulateFullScreen(true) }
+        composeRule.waitForIdle()
+        assertEquals("It was for the page above", before + 1, hideRequests)
+        composeRule.runOnUiThread { engine.sessions.getValue(below).simulateFullScreen(false) }
+        composeRule.waitForIdle()
+
+        setKeyboard(up = false)
+        keyboardUpForThePage()
+        composeRule.runOnUiThread { browserVm.closePane(0) }
+        composeRule.waitForIdle()
+        assertEquals(listOf(below), browserVm.uiState.value.layout.tabIds)
+        assertEquals("The page above is gone", before + 2, hideRequests)
     }
 
     /**
@@ -1027,6 +1068,17 @@ class BackNavigationUiTest {
         assertFalse("Gone with the new size", view.touchSelection.isActive)
         assertFalse("Back is Android's again, as before", backDispatcher!!.hasEnabledCallbacks())
         assertEquals(tab, browserVm.uiState.value.activeTabId)
+    }
+}
+
+/** Whether a text field has the keyboard is for the test to say: here no keyboard app is ever connected. */
+@Implements(InputMethodManager::class)
+class ShadowInputMethodManagerOfAPage : ShadowInputMethodManager() {
+    @Implementation
+    fun isAcceptingText(): Boolean = isTypedInto
+
+    companion object {
+        var isTypedInto = false
     }
 }
 
