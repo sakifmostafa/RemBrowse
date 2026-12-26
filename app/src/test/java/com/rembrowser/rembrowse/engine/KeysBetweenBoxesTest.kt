@@ -423,13 +423,67 @@ class KeysBetweenBoxesTest {
      */
     @Test
     fun anEditorThatTellsOfTheTabItWrote_hasTheNextLetterSooner() {
-        for (busy in listOf(1L, 30)) {
+        for (busy in listOf(1L, 30)) for (shift in listOf(0, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)) {
             val editor = Place(keepsTab = true)
             begin(editor, Place(), busy = busy)
-            type("\ti", every = 20)
+            if (shift != 0) key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, meta = shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, meta = shift)
+            after(10)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, meta = shift)
+            if (shift != 0) key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+            after(10)
+            type("i", every = 20)
             after(80 + 2 * busy)
-            assertEquals("Each key keeps the page for $busy ms", "anna\ti", editor.text)
+            assertEquals("Each key keeps the page for $busy ms, shift $shift", "anna\ti", editor.text)
         }
+    }
+
+    /**
+     * What the page tells of a key before Tab is no word of an editor that has kept Tab. Keys that waited together go
+     * out together, and GeckoView gets to them only after that, so nothing shows yet that the first of them is owed.
+     */
+    @Test
+    fun aLetterThatGoesOutTogetherWithTab_isNoSignThatTabWasKept() {
+        page.hopMs = 40
+        for (every in listOf(20L, 30, 40, 50, 60)) {
+            val city = Place()
+            val card = Place(process = Process())
+            val name = Place()
+            begin(name, city, card, busy = 60)
+            type("\tbc\t42", every)
+            after(2_000)
+            assertEquals("A key every $every ms", listOf("anna", "bc", "42"), listOf(name.text, city.text, card.text))
+        }
+    }
+
+    /** It has the letter ready, but GeckoView hasn't got to that yet as Tab goes out. */
+    @Test
+    fun aLetterOfTheKeyboardApp_rightBeforeTab_isNoSignThatTabWasKept() {
+        assertEquals(listOf("annab", "42"), typedIntoASlowFrame { key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B) })
+    }
+
+    /** The page answers it as soon as it has come to it, and tells of the new line only with its next frame. */
+    @Test
+    fun anEnter_rightBeforeTab_isNoSignThatTabWasKept() {
+        assertEquals(listOf("anna\n", "42"), typedIntoASlowFrame(busy = 60) {
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            after(75)
+        })
+    }
+
+    /** What is in a box, and in the one behind it in a slow frame of another site, once [before] and then Tab and 42 are typed. */
+    private fun typedIntoASlowFrame(busy: Long = 1, before: () -> Unit): List<String> {
+        page.hopMs = 55
+        val name = Place()
+        val card = Place(process = Process())
+        begin(name, card, busy = busy)
+        after(600)
+        before()
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        after(20)
+        type("42", every = 30)
+        after(1_000)
+        return listOf(name.text, card.text)
     }
 
     /** First come the letters that waited, and then what the keyboard app types, which has the keys again by then. */
