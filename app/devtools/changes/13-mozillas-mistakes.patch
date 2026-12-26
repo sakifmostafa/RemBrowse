@@ -31,11 +31,23 @@ diff --git a/chrome/devtools/modules/devtools/client/accessibility/picker.js b/c
      this.isPicking = false;
      this.pickerButton.isChecked = false;
  
--    await this.accessibilityProxy.cancelPick();
++    // RemBrowse: said before the page has answered, as one that hangs doesn't
++    this.emit("picker-stopped");
+     await this.accessibilityProxy.cancelPick();
      this._telemetry.toolClosed("accessibility_picker", this);
-     this.emit("picker-stopped");
-+    // RemBrowse: waited for last, as a page that hangs doesn't answer
-+    await this.accessibilityProxy.cancelPick();
+-    this.emit("picker-stopped");
+   }
+ 
+   /**
+@@ -175,7 +177,10 @@ class Picker {
+     );
+ 
+     this._telemetry.toolOpened("accessibility_picker", this);
+-    this.emit("picker-started");
++    // RemBrowse: a second click may have stopped it before the page answered
++    if (this.isPicking) {
++      this.emit("picker-started");
++    }
    }
  
    /**

@@ -849,6 +849,11 @@ def pick_an_element(bench):
         bench.stop_picking()
         time.sleep(1)
         tap_reaches_the_page()
+        # A second click before the page has answered the first
+        bench.tools("find(args[0], '').click(); find(args[0], '').click();", button)
+        time.sleep(1)
+        expect(not bench.is_picking(), "Two clicks leave the picker on:", tool)
+        tap_reaches_the_page()
 
 
 # In RemBrowse's window
