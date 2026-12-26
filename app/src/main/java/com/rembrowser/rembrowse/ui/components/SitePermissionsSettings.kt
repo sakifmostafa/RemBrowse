@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rembrowser.rembrowse.model.SitePermissionEntry
 import com.rembrowser.rembrowse.model.SitePermissionKind
 import com.rembrowser.rembrowse.model.SitePermissionState
+import com.rembrowser.rembrowse.util.unscaled
 
 /** What Settings → Site permissions can ask for. */
 class SitePermissionActions(
@@ -296,7 +297,8 @@ private fun appNotificationsOn(context: Context): Boolean {
 
 /** Android's notification settings for RemBrowse, or its app info page if those cannot open. */
 private fun openAppNotificationSettings(context: Context) {
-    val newTask = context !is Activity
+    // What the interface is made with stands in front of the activity (InterfaceContext)
+    val newTask = context.unscaled !is Activity
     val notifications = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     val appInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

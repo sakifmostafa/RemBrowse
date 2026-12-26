@@ -10,10 +10,11 @@ import android.view.KeyEvent
  * which a chat box that sends on Enter can't tell from text; straight to the page it is a real
  * Enter keydown the page can cancel (measured with rembrowse.com/keys.html, 0.13.9).
  *
- * Only Enter: inside a text box, GeckoView passes just Enter, Tab, Backspace and Delete on as real
- * keys (`GeckoEditable.sendKeyEvent`); any other key becomes inserted text with a made-up keydown
- * whichever way it is sent, so routing letters past the keyboard app would gain nothing and would
- * bypass keyboards that build characters (accents, transliteration). Pure, so it is tested on the JVM.
+ * What is typed ([worksInTextBox]) goes that way only while a text box hears nothing from the keyboard
+ * app, and until the typing pauses. Otherwise it would gain nothing: inside a text box, GeckoView passes just Enter, Tab, Backspace
+ * and Delete on as real keys (`GeckoEditable.sendKeyEvent`); any other key becomes inserted text
+ * with a made-up keydown whichever way it is sent. And it would bypass keyboards that build
+ * characters (accents, transliteration). Pure, so it is tested on the JVM.
  */
 object PhysicalTyping {
 
@@ -31,4 +32,26 @@ object PhysicalTyping {
 
     fun isEnter(keyCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    /** A dead key: its accent belongs to the letter typed next. */
+    fun isAccent(unicodeChar: Int): Boolean = unicodeChar and KeyCharacterMap.COMBINING_ACCENT != 0
+
+    /**
+     * Whether the key does something in a text box: it writes, takes something away, moves the caret,
+     * sends what is there (Enter), goes to the next box (Tab), or is a command with Ctrl and a letter.
+     * All of these go the same way: one that didn't could overtake the letter typed before it.
+     */
+    fun worksInTextBox(keyCode: Int, unicodeChar: Int, ctrl: Boolean, meta: Boolean): Boolean = when {
+        meta -> false
+        keyCode in EDITING_KEYS -> true
+        ctrl -> keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z
+        else -> unicodeChar >= ' '.code
+    }
+
+    private val EDITING_KEYS = setOf(
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_TAB,
+        KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL,
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END
+    )
 }

@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,6 +23,7 @@ import com.rembrowser.rembrowse.fakes.FakeBrowserStateRepository
 import com.rembrowser.rembrowse.fakes.FakeDownloadHistoryStore
 import com.rembrowser.rembrowse.fakes.FakeDownloadStorage
 import com.rembrowser.rembrowse.fakes.FakeExtensionManager
+import com.rembrowser.rembrowse.model.BookmarkFolder
 import com.rembrowser.rembrowse.model.BookmarkItem
 import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.LayoutMode
@@ -183,6 +185,24 @@ class ActiveTabInViewUiTest {
 
         assertFalse("The active tab is left out of sight", inView("t1"))
         assertTrue(inView("t30"))
+    }
+
+    @Test
+    fun aFolderOpenedOnTheShelf_staysWhereItIs_thoughTheActiveTabNoLongerFits() {
+        val sites = (1..5).map {
+            BookmarkItem(id = "s$it", title = "Saved $it", url = "https://saved$it.example/", createdAtMillis = 0L, folderId = "news")
+        }
+        launch(manyTabs(10).copy(paneTabIds = listOf("t10"), bookmarks = sites, bookmarkFolders = listOf(BookmarkFolder("news", "News"))))
+        assertTrue("With the folder closed they all fit", inView("t10"))
+        val folder = composeRule.onNodeWithTag("pinned_folder_tile_news")
+        val before = folder.getUnclippedBoundsInRoot()
+
+        folder.performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pinned_site_s1").assertIsDisplayed()
+        assertFalse(inView("t10"))
+        assertEquals("It is what the user is looking at", before, folder.getUnclippedBoundsInRoot())
     }
 
     // A phone held sideways, then the keyboard up: the window grows shorter under the active tab

@@ -8,7 +8,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +19,10 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
@@ -30,14 +31,18 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,9 +51,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -72,6 +79,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -87,10 +95,117 @@ import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.DropZone
 import com.rembrowser.rembrowse.model.PageRendering
 import com.rembrowser.rembrowse.model.PaneDropTarget
+import com.rembrowser.rembrowse.model.PaneTyping
 import com.rembrowser.rembrowse.model.SplitOrientation
+import com.rembrowser.rembrowse.ui.hideSoftKeyboard
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import kotlin.math.abs
 import kotlin.math.sign
+
+/** The keyboard's way to "the page", which is whatever the pane in front shows. */
+@Stable
+class ContentFocus {
+    /** The focus of the pane in front, whichever pane that is. */
+    internal val pane = FocusRequester()
+
+    /** How often it was asked for: the pane takes the keyboard from whatever has it, and gives it to its page. */
+    internal var requests by mutableIntStateOf(0)
+        private set
+
+    /** How many of the [requests] are done with, or were taken back. */
+    private var settled = 0
+
+    internal val isRequested: Boolean
+        get() = settled != requests
+
+    /** How often the pane was left with the keyboard: its page gets it, if nothing has asked for it since. */
+    internal var fallBacks by mutableIntStateOf(0)
+        private set
+
+    /** Whether the keyboard is in one of the panes, whichever it is. */
+    internal var inPanes = false
+
+    /** Whether nothing in the window has the keyboard. */
+    internal var isNowhere by mutableStateOf(false)
+
+    /** The tabs where it was with the page's developer tools last, not with the page. */
+    private val inDevTools = mutableSetOf<String>()
+
+    internal fun isInDevTools(tabId: String): Boolean = tabId in inDevTools
+
+    /** What gets it when the pane showing [tabId] does: the page's developer tools, or else the page. */
+    internal fun prefer(tabId: String, devTools: Boolean) {
+        if (devTools) inDevTools += tabId else inDevTools -= tabId
+    }
+
+    /**
+     * Whether the developer tools were asked for by name, or the page was; null for whichever had it
+     * last. Kept apart from [prefer]: GeckoView can let go of the focus and take it back a moment
+     * after it got it, when the keyboard app has lost sight of it, and that doesn't undo what was
+     * asked for meanwhile.
+     */
+    private var isForDevTools: Boolean? = null
+
+    /** Whether the developer tools of the pane showing [tabId] get it, not the page. */
+    internal fun goesToDevTools(tabId: String): Boolean = isForDevTools ?: isInDevTools(tabId)
+
+    internal fun request(forDevTools: Boolean? = null) {
+        if (forDevTools != null) isForDevTools = forDevTools
+        requests++
+    }
+
+    /** What was asked for is done, or something else is to have the keyboard after all. */
+    internal fun settle() {
+        settled = requests
+        isForDevTools = null
+    }
+
+    /**
+     * For when what had the keyboard is gone and nothing has asked for it: another tab was chosen
+     * with a key, the page's tab was closed, a card over the page was answered.
+     */
+    internal fun fallBack() {
+        if (pane.requestFocus(FocusDirection.Enter)) fallBacks++
+    }
+}
+
+/** What in a pane takes the keyboard when the pane is given it, besides a web page: a terminal's screen or a field of its. */
+internal class PaneKeyboard {
+    var taker: (() -> Unit)? = null
+}
+
+/** The [PaneKeyboard] of the pane around this; null outside of one. */
+internal val LocalPaneKeyboard = staticCompositionLocalOf<PaneKeyboard?> { null }
+
+/**
+ * What part of the height the on-screen keyboard takes from the window comes off the pane around
+ * this, asked when the pane has its new size. In fullscreen that is none: the page has the whole
+ * window, and the keyboard lies over it until it is gone.
+ */
+internal val LocalKeyboardShare = staticCompositionLocalOf<() -> Float> { { 0f } }
+
+/** Whether the keyboard is with a pane itself, and whether it is there or with anything in the pane. */
+private class FocusInPane {
+    var self = false
+    var within = false
+
+    /** Whether it is with what the pane shows, not with the pane itself or a bar or card over it. */
+    var page = false
+
+    /** Whether it is with the page's developer tools. */
+    var devTools = false
+
+    /** Which of the two keeps its height when the on-screen keyboard comes up. */
+    var typing by mutableStateOf(PaneTyping.NEITHER)
+        private set
+
+    fun noteTyping() {
+        typing = if (devTools) PaneTyping.DEV_TOOLS else if (page) PaneTyping.PAGE else PaneTyping.NEITHER
+    }
+
+    /** Whether a press here has brought the pane to the front just now. */
+    var isPressed = false
+}
 
 /**
  * The content area: one to four panes, arranged by the layout tree, with a draggable divider in
@@ -116,8 +231,7 @@ fun TiledBrowserGrid(
     onCommitSplit: () -> Unit,
     onResetSplit: (path: String) -> Unit,
     onReloadPane: (Int) -> Unit,
-    contentFocusRequested: Boolean,
-    onContentFocusHandled: () -> Unit,
+    contentFocus: ContentFocus,
     onFocusWebContent: (tabId: String) -> Unit,
     internalPage: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
@@ -125,6 +239,8 @@ fun TiledBrowserGrid(
     dragState: TabDragState? = null,
     /** The window has shrunk to a video, and shows nothing of the panes. */
     pictureInPicture: Boolean = false,
+    /** The developer tools open in some of the tabs; null for a browser without any. */
+    devTools: PaneDevTools? = null,
     /** Drawn over each visible pane's page, such as the find bar of the page being searched. */
     paneOverlay: @Composable BoxScope.(tab: BrowserTab) -> Unit = {}
 ) {
@@ -141,6 +257,7 @@ fun TiledBrowserGrid(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onFocusChanged { contentFocus.inPanes = it.hasFocus }
             // Must stay on this box, which does not move. Compose only delivers a pointer move
             // that changed position for some node on its path, measured in the node's own
             // coordinates; a divider that keeps up with the pointer sees none, and without a
@@ -161,8 +278,15 @@ fun TiledBrowserGrid(
         // pages would reflow and lose their place. From fullscreen on, not only from there: the
         // window may shrink before the app hears why.
         val keptSize = remember { arrayOfNulls<DpSize>(1) }
+        val keptDensity = remember { floatArrayOf(density.density) }
         val area = keptSize[0]?.takeIf { pictureInPicture || fullscreen }
-            ?: DpSize(totalWidth, totalHeight).also { keptSize[0] = it }
+            ?: DpSize(totalWidth, totalHeight).also {
+                keptSize[0] = it
+                keptDensity[0] = density.density
+            }
+        // And they keep it in pixels when the interface's size changes meanwhile: a small window
+        // that a page makes fill the screen may only then have room for the size chosen
+        val keptDp = keptDensity[0] / density.density
         val geometry = remember(uiState.layout, area) {
             uiState.layout.geometry(area.width.value, area.height.value, gap.value)
         }
@@ -192,28 +316,34 @@ fun TiledBrowserGrid(
             key(placement.tabId) {
                 val fillsWindow = placement.tabId == fullscreenTabId
                 val rect = placement.rect
+                val size = DpSize(rect.width.dp * keptDp, rect.height.dp * keptDp)
                 BrowserPane(
                     paneIndex = paneIndex,
                     uiState = uiState,
                     framed = framed,
                     isSplit = isSplit && !fullscreen,
                     hidden = fullscreen && !fillsWindow,
+                    keyboardShare = if (fullscreen) 0f else uiState.layout.heightShareOf(placement.tabId),
                     onFocusPane = onFocusPane,
                     onReloadPane = onReloadPane,
-                    contentFocusRequested = contentFocusRequested,
-                    onContentFocusHandled = onContentFocusHandled,
+                    contentFocus = contentFocus,
                     onFocusWebContent = onFocusWebContent,
                     internalPage = internalPage,
                     paneViewport = paneViewport,
                     paneOverlay = paneOverlay,
+                    // A fullscreen page, or a video in a small window, is there alone
+                    devTools = devTools?.takeUnless { fullscreen || pictureInPicture },
+                    size = size,
+                    compact = compact,
+                    onHoldCursor = { cursor -> resizeCursor = cursor },
                     modifier = if (fillsWindow) {
                         Modifier.zIndex(1f).size(totalWidth, totalHeight)
                     } else {
                         Modifier
-                            .offset(x = rect.left.dp, y = rect.top.dp)
+                            .offset(x = rect.left.dp * keptDp, y = rect.top.dp * keptDp)
                             // Not cut to a window that has become smaller
                             .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .size(width = rect.width.dp, height = rect.height.dp)
+                            .size(size)
                     }
                 )
             }
@@ -305,14 +435,20 @@ private fun BrowserPane(
     isSplit: Boolean,
     /** Covered by a fullscreen page: kept alive, but not there for pointer, keyboard or reader. */
     hidden: Boolean,
+    /** See [LocalKeyboardShare]. */
+    keyboardShare: Float,
     onFocusPane: (Int) -> Unit,
     onReloadPane: (Int) -> Unit,
-    contentFocusRequested: Boolean,
-    onContentFocusHandled: () -> Unit,
+    contentFocus: ContentFocus,
     onFocusWebContent: (tabId: String) -> Unit,
     internalPage: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneViewport: @Composable (tab: BrowserTab, modifier: Modifier) -> Unit,
     paneOverlay: @Composable BoxScope.(tab: BrowserTab) -> Unit,
+    devTools: PaneDevTools?,
+    /** The pane's, for sharing it out between the page and its developer tools. */
+    size: DpSize,
+    compact: Boolean,
+    onHoldCursor: (PointerIcon?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tab = uiState.tabForPane(paneIndex) ?: return
@@ -325,21 +461,83 @@ private fun BrowserPane(
         label = "paneBorder"
     )
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
+    val presses = remember { PanePresses() }
 
     // The pane is the keyboard-focus target for "the page". The pane itself takes focus first
-    // (so the text field that had it lets go), then a web page's own view is focused inside it.
-    val paneFocus = remember { FocusRequester() }
+    // (so the text field that had it lets go), then the view of the web page or terminal inside it.
+    val ownFocus = remember { FocusRequester() }
+    val paneFocus = if (isActive && !hidden) contentFocus.pane else ownFocus
+    val focusNow = remember { FocusInPane() }
+    val keyboard = remember { PaneKeyboard() }
     val showsWebContent = tab.isWebPage && !tab.crashed
     // The page is not in the window but behind it, seen through a hole the size of its view
     // (see PageRendering.DIRECT). Nothing drawn here can clip it, so the pane's rounded
     // corners are painted over it instead, in the colour of the chrome around the pane.
     val pageBehindWindow = showsWebContent && uiState.settings.pageRendering == PageRendering.DIRECT
-    LaunchedEffect(contentFocusRequested, isActive, hidden) {
-        if (contentFocusRequested && isActive && !hidden) {
-            runCatching { paneFocus.requestFocus() }
-            if (showsWebContent) onFocusWebContent(tab.id)
-            onContentFocusHandled()
+
+    val toolsState = devTools?.open?.get(tab.id)
+    val toolsContent = toolsState?.let(DevToolsContent::of)
+    val isPicking = toolsState?.picksInPage == true
+    val toolsKeyboard = remember { PaneKeyboard() }
+    val takenByKeyboard = if (toolsState == null) 0 else keyboardTakes(keyboardShare)
+    val bounds = if (devTools == null || toolsState == null) {
+        null
+    } else {
+        devToolsBounds(
+            size = size,
+            shares = devTools.shares.whilePicking(isPicking, compact),
+            keyboard = takenByKeyboard,
+            typing = if (takenByKeyboard == 0) PaneTyping.NEITHER else focusNow.typing
+        )
+    }
+    val latestBounds by rememberUpdatedState(bounds)
+    val latestDevTools by rememberUpdatedState(devTools)
+    val toolsDrag = remember { DevToolsDrag({ latestBounds?.place }, { latestDevTools?.actions }) }
+    var isDraggedByFinger by remember { mutableStateOf(false) }
+    // Where the tools are smaller for the while, a drag would make that the size they keep
+    val isDividerFree = !(isPicking && compact)
+    // The page loses less to the keyboard than its pane where its tools are the ones to make room
+    val latestKeyboardShare by rememberUpdatedState(
+        if (bounds == null || takenByKeyboard == 0) keyboardShare else keyboardShare * bounds.takenFromPage / takenByKeyboard
+    )
+
+    LaunchedEffect(contentFocus.requests, contentFocus.fallBacks, showsWebContent, isActive, hidden, toolsContent) {
+        if (!isActive || hidden) return@LaunchedEffect
+        // Asked now: they may have been opened, and be meant, before the pane shows them
+        val toTools = contentFocus.goesToDevTools(tab.id) && latestDevTools?.actions?.isOpen(tab.id) == true
+        // A pane that comes to the front takes the keyboard along if it was in another one, and by a
+        // press from anywhere: an address half typed was for the other one, too. (A page's or a
+        // terminal's view, or a field here, has taken it itself by now.)
+        val comesAlong = (contentFocus.inPanes || focusNow.isPressed) && !focusNow.within
+        focusNow.isPressed = false
+        // What the pane shows keeps it, if it is there already: to lose it and get it back closes a
+        // page's open list and ends a terminal's selection
+        val isThere = if (toTools) focusNow.devTools else focusNow.page
+        if ((contentFocus.isRequested && !isThere) || comesAlong) paneFocus.requestFocus()
+        // Also when the pane was left with it, and when it had no page yet to give it to
+        if (focusNow.self) {
+            when {
+                toTools -> toolsKeyboard.taker?.invoke()
+                showsWebContent -> onFocusWebContent(tab.id)
+                else -> keyboard.taker?.invoke()
+            }
         }
+        contentFocus.settle()
+    }
+
+    // What was chosen in the page shows in its tools, and the next key is for them
+    val wasPicking = remember { booleanArrayOf(false) }
+    val view = LocalView.current
+    LaunchedEffect(isPicking) {
+        // To see as much of the page as there is
+        if (isPicking && focusNow.within && takenByKeyboard > 0) view.hideSoftKeyboard()
+        // Nothing was when the page went where they can't look into it
+        val hasEnded = wasPicking[0] && !isPicking && toolsState?.isPageOutOfReach == false
+        if (hasEnded && latestDevTools?.actions?.isOpen(tab.id) == true && focusNow.within) {
+            contentFocus.prefer(tab.id, devTools = true)
+            contentFocus.request(forDevTools = true)
+        }
+        wasPicking[0] = isPicking
     }
 
     Box(
@@ -348,6 +546,10 @@ private fun BrowserPane(
             .background(colors.surfaceContainerLowest)
             .focusRequester(paneFocus)
             .focusProperties { canFocus = !hidden }
+            .onFocusChanged {
+                focusNow.self = it.isFocused
+                focusNow.within = it.hasFocus
+            }
             .focusable()
             .then(
                 if (framed) {
@@ -363,6 +565,19 @@ private fun BrowserPane(
                     Modifier
                 }
             )
+            .tellsOfPresses(presses)
+            .then(
+                if (bounds == null || !isDividerFree) {
+                    Modifier
+                } else {
+                    Modifier.fingersTakeDivider(
+                        isBeside = bounds.place.isBeside,
+                        middle = { latestBounds?.middle ?: Dp.Infinity },
+                        drag = toolsDrag,
+                        onHeldChange = { isDraggedByFinger = it }
+                    )
+                }
+            )
             .pointerInput(paneIndex, isActive, hidden) {
                 if (!isActive && !hidden) {
                     // Observe the gesture's start without consuming it, so the page still receives it
@@ -370,6 +585,7 @@ private fun BrowserPane(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (activatesPane(event.type)) {
+                                focusNow.isPressed = true
                                 latestOnFocusPane(paneIndex)
                             }
                         }
@@ -378,39 +594,86 @@ private fun BrowserPane(
             }
             .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier.testTag("browser_pane_$paneIndex"))
     ) {
-        when {
-            tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = Modifier.fillMaxSize())
-            tab.isNewTabPage -> NewTabPage(modifier = Modifier.fillMaxSize())
-            // RemBrowse's own pages (Settings) are native too; no web view is created for them
-            tab.isInternalPage -> internalPage(tab, Modifier.fillMaxSize())
-            tab.crashed -> CrashedPane(
-                onReload = { onReloadPane(paneIndex) },
-                modifier = Modifier.fillMaxSize()
-            )
-            // Pages behind the window are stacked by the system, not by this box: one under
-            // a fullscreen page could show through it, so it gives its view up for the while
-            hidden && pageBehindWindow -> Unit
-            else -> paneViewport(tab, Modifier.fillMaxSize())
+        // The page's part of the pane, which is all of it without tools. It is one box either way: the
+        // page's view is only moved and resized as they come and go.
+        Box(modifier = bounds?.page ?: Modifier.fillMaxSize()) {
+            val whole = Modifier
+                .onFocusChanged {
+                    focusNow.page = it.hasFocus
+                    focusNow.noteTyping()
+                    if (it.hasFocus) contentFocus.prefer(tab.id, devTools = false)
+                }
+                .fillMaxSize()
+            when {
+                tab.isNewTabPage && tab.isPrivate -> PrivateTabPage(modifier = whole)
+                tab.isNewTabPage -> NewTabPage(modifier = whole)
+                // RemBrowse's own pages (Settings) are native too; no web view is created for them
+                tab.isInternalPage -> CompositionLocalProvider(LocalPaneKeyboard provides keyboard) {
+                    internalPage(tab, whole)
+                }
+                tab.crashed -> CrashedPane(
+                    onReload = { onReloadPane(paneIndex) },
+                    modifier = whole
+                )
+                // Pages behind the window are stacked by the system, not by this box: one under
+                // a fullscreen page could show through it, so it gives its view up for the while
+                hidden && pageBehindWindow -> Unit
+                else -> CompositionLocalProvider(LocalKeyboardShare provides remember { { latestKeyboardShare } }) {
+                    paneViewport(tab, whole)
+                }
+            }
+
+            // Over the start page too, when Back or Forward leads from there to a page
+            if (tab.isLoading) {
+                LinearProgressIndicator(
+                    progress = { tab.progress.coerceIn(5, 100) / 100f },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = colors.primary,
+                    trackColor = Color.Transparent,
+                    // A loading line, not a meter: no gap before the (invisible) track and no stop
+                    // dot at its end, which would sit alone at the top right of a square pane
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
+            }
+
+            if (isPicking) {
+                DevToolsPickingBar(
+                    isColour = toolsState.isPickingColour,
+                    onCancel = { latestDevTools?.actions?.stopPicking(tab.id) },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            if (!hidden) CompositionLocalProvider(LocalPanePresses provides presses) { paneOverlay(tab) }
         }
 
-        // Over the start page too, when Back or Forward leads from there to a page
-        if (tab.isLoading) {
-            LinearProgressIndicator(
-                progress = { tab.progress.coerceIn(5, 100) / 100f },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = colors.primary,
-                trackColor = Color.Transparent,
-                // A loading line, not a meter: no gap before the (invisible) track and no stop
-                // dot at its end, which would sit alone at the top right of a square pane
-                gapSize = 0.dp,
-                drawStopIndicator = {}
+        if (devTools != null && toolsState != null && bounds != null) {
+            DevToolsDivider(
+                bounds = bounds,
+                actions = devTools.actions,
+                drag = toolsDrag,
+                isFree = isDividerFree,
+                isHeldByFinger = isDraggedByFinger,
+                onHeldChange = onHoldCursor,
+                onLeave = contentFocus::request
+            )
+            DevToolsPane(
+                tabId = tab.id,
+                state = toolsState,
+                devTools = devTools,
+                compact = compact,
+                keyboard = toolsKeyboard,
+                modifier = bounds.tools.onFocusChanged {
+                    focusNow.devTools = it.hasFocus
+                    focusNow.noteTyping()
+                    if (it.hasFocus) contentFocus.prefer(tab.id, devTools = true)
+                }
             )
         }
-
-        if (!hidden) paneOverlay(tab)
     }
 }
 
@@ -449,7 +712,7 @@ private fun Modifier.cornersPaintedOver(radius: Dp, color: Color): Modifier = dr
 private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -488,19 +751,24 @@ private fun CrashedPane(onReload: () -> Unit, modifier: Modifier = Modifier) {
  * @param onHeldChange the resize cursor while the divider is pressed, null once it is let go.
  */
 @Composable
-private fun SplitDivider(
+internal fun SplitDivider(
     vertical: Boolean,
     onDragStart: () -> Unit,
     onDragPx: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onReset: () -> Unit,
     onHeldChange: (PointerIcon?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    description: String = "Pane divider. Drag to resize",
+    resetLabel: String = "Reset to an even split",
+    tag: String = if (vertical) "split_divider_vertical" else "split_divider_horizontal",
+    /** Highlighted for another reason than the pointer's: it has the keyboard, or is dragged from beside it. */
+    isMarked: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     var isHeld by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
-    val highlighted = isHeld || isHovered
+    val highlighted = isHeld || isHovered || isMarked
 
     // The gesture below outlives recompositions, so it must always reach the latest lambdas;
     // otherwise a resized window would keep dividing by the old width.
@@ -542,8 +810,8 @@ private fun SplitDivider(
             .onPlaced { coordinates[0] = it }
             .pointerHoverIcon(resizeIcon)
             .semantics {
-                contentDescription = "Pane divider. Drag to resize"
-                onClick(label = "Reset to an even split") {
+                contentDescription = description
+                onClick(label = resetLabel) {
                     latestOnReset()
                     true
                 }
@@ -575,7 +843,7 @@ private fun SplitDivider(
                     }
                 )
             }
-            .testTag(if (vertical) "split_divider_vertical" else "split_divider_horizontal"),
+            .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
         DividerHandle(vertical = vertical, color = handleColor, thick = highlighted)
@@ -685,7 +953,7 @@ internal fun PointerButtons.hasOtherThanPrimary(): Boolean = isSecondaryPressed 
 private const val MouseSlopFraction = 0.125f / 18f
 
 /** How far the divider's grab area reaches over the edge of each neighbouring pane. */
-private val DividerGrabMargin = 6.dp
+internal val DividerGrabMargin = 6.dp
 
 /** A grip: an accent pill with two columns of dots, wider than the gap it sits in. */
 @Composable

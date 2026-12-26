@@ -194,6 +194,20 @@ class HomeScreenUiTest {
     }
 
     @Test
+    fun aPageFromOutside_takesThePlaceOfTheDialog() {
+        showPage()
+        launch()
+        openDialog()
+        composeRule.onNodeWithTag("home_screen_dialog").assertIsDisplayed()
+        composeRule.runOnIdle {
+            browserVm.openNewTab("https://tides.example/")
+            chrome.makeWayForPage()
+        }
+        composeRule.onNodeWithTag("home_screen_dialog").assertDoesNotExist()
+        assertTrue(Launcher.asked.isEmpty())
+    }
+
+    @Test
     fun whenAndroidRefuses_itSaysSo() {
         Launcher.answer = { false }
         showPage()

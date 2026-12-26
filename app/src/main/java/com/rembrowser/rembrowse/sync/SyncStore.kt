@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.rembrowser.rembrowse.data.LatestWriter
+import com.rembrowser.rembrowse.data.logUnreadable
 import java.util.concurrent.Executor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,7 +84,9 @@ class SharedPrefsSyncStore(
      * synced with other devices because it once was with some.
      */
     private fun loadRounds(deviceId: String): Map<String, SyncRound> {
-        val json = prefs.getString("kinds", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val json = prefs.getString("kinds", null)?.let { raw ->
+            runCatching { JSONObject(raw) }.onFailure { logUnreadable("Sync", "what is synced", it) }.getOrNull()
+        }
         val rounds = json?.takeIf { it.optString("device") == deviceId }?.optJSONObject("rounds") ?: return emptyMap()
         return rounds.keys().asSequence().associateWith { kind -> SyncRound(rounds.optString(kind)) }.filterValues { it.id.isNotEmpty() }
     }

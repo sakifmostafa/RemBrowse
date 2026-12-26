@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WorkOutline
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -184,24 +183,31 @@ internal fun BookmarkFolderEditor(
 }
 
 /**
- * The icons a folder can have, as a grid of 48dp cells that wraps to the dialog's width. One is
- * chosen, as a radio button is (screen readers hear each by name and whether it is chosen); the
- * chosen one is filled and outlined in the accent, so it shows by shape as well as colour.
+ * The icons a folder (or, given its [icons], a workspace) can have, as a grid of 48dp cells that
+ * wraps to the dialog's width. One is chosen, as a radio button is (screen readers hear each by name
+ * and whether it is chosen); the chosen one is filled and outlined in the accent, so it shows by
+ * shape as well as colour.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FolderIconPicker(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun FolderIconPicker(
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    icons: List<FolderIcon> = FolderIcons,
+    testTag: String = "folder_icon"
+) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
             .selectableGroup()
-            .testTag("folder_icon_picker"),
+            .testTag("${testTag}_picker"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        FolderIcons.forEach { icon ->
+        icons.forEach { icon ->
             val chosen = icon.key == selected
             Box(
                 modifier = Modifier
@@ -217,7 +223,7 @@ internal fun FolderIconPicker(selected: String, onSelect: (String) -> Unit, modi
                         onClick = { onSelect(icon.key) }
                     )
                     .semantics { contentDescription = icon.label }
-                    .testTag("folder_icon_${icon.key}"),
+                    .testTag("${testTag}_${icon.key}"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

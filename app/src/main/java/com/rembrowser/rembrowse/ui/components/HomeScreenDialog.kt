@@ -6,19 +6,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -90,15 +89,11 @@ internal fun HomeScreenDialog(
     val confirm = { if (confirmed == null) confirmed = name }
 
     val nameFocus = remember { FocusRequester() }
-    if (hasKeyboard) LaunchedEffect(Unit) { runCatching { nameFocus.requestFocus() } }
 
     RemDialog(title = "Add to Home screen", onDismiss = onDismiss, maxWidth = 440.dp, testTag = "home_screen_dialog") {
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        AnswersInSight(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp), spacing = 12.dp, question = {
+            // In here, as the field is made only once the room for it is known
+            if (hasKeyboard) LaunchedEffect(Unit) { runCatching { nameFocus.requestFocus() } }
             Row {
                 // Level with the field, which leaves room for its label on top
                 HomeScreenPicture(icon, Modifier.padding(top = 8.dp))
@@ -137,15 +132,17 @@ internal fun HomeScreenDialog(
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            PrimaryDialogButton(
-                label = if (nameThere != null) "Rename" else "Add",
-                enabled = name != null && confirmed == null,
-                onClick = confirm,
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .heightIn(min = 48.dp)
-                    .testTag("home_screen_confirm")
-            )
+        }) {
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                PrimaryDialogButton(
+                    label = if (nameThere != null) "Rename" else "Add",
+                    enabled = name != null && confirmed == null,
+                    onClick = confirm,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("home_screen_confirm")
+                )
+            }
         }
     }
 }

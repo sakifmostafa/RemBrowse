@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import com.rembrowser.rembrowse.model.HistoryEntry
 import com.rembrowser.rembrowse.model.HistoryMarks
 import org.json.JSONArray
@@ -50,7 +49,7 @@ class SharedPrefsBrowsingHistoryStore(
         return try {
             JSONArray(raw).historyEntries()
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable browsing history", e)
+            logUnreadable(TAG, "a browsing history", e)
             emptyList()
         }
     }
@@ -59,8 +58,15 @@ class SharedPrefsBrowsingHistoryStore(
 
     override fun flush() = latest.flush()
 
-    override fun loadMarks(): HistoryMarks =
-        prefs.getString(KEY_MARKS, null)?.let { runCatching { JSONObject(it).historyMarks() }.getOrNull() } ?: HistoryMarks()
+    override fun loadMarks(): HistoryMarks {
+        val raw = prefs.getString(KEY_MARKS, null) ?: return HistoryMarks()
+        return try {
+            JSONObject(raw).historyMarks()
+        } catch (e: Exception) {
+            logUnreadable(TAG, "what was removed from the history", e)
+            HistoryMarks()
+        }
+    }
 
     // In the file with the list, whose newer state is always written with all that came before it
     override fun saveMarks(marks: HistoryMarks) = prefs.edit().putString(KEY_MARKS, marks.toJson().toString()).apply()

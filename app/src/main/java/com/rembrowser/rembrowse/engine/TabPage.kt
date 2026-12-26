@@ -5,6 +5,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.util.UrlResolver
 import org.json.JSONObject
+import org.mozilla.geckoview.ArrivedPage
 import org.mozilla.geckoview.GeckoSession.SessionState
 
 /** A page that ends again this soon after it was brought back is left for the user to reload. */
@@ -82,8 +83,15 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     /** The user pressed Back or Forward while the page shown was loading, and no page has come since. */
     private var mayBeLeft = false
 
-    /** Whether a page is loading, the one shown or the next. */
+    /** Whether a page is loading, the one shown or the next, as the engine has it. */
     private var isLoading = false
+
+    /**
+     * Whether the tab is loading now that the engine reported its address, for the app to show; null
+     * when that says nothing of it. An error page is there at once, and so is a blank one.
+     */
+    var isLoadingOnArrival: Boolean? = null
+        private set
 
     /**
      * Whether another page may be on screen than the one the engine reported last. It puts a page
@@ -95,11 +103,26 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         get() = mayBeBack || mayBeLeft
 
     /**
+     * Whether the tab may be about to leave the page on screen: the user sent it elsewhere, or
+     * another page is on its way. That page can still be used meanwhile, and stay after all.
+     */
+    val isMovingOn: Boolean
+        get() = isSent || moves > 0 || coming != null || isInDoubt
+
+    /**
      * The site of the page on screen, or null when that isn't certain or it is no web page. Not
      * [address], which can be where the tab is only on its way to: saved passwords go by this.
      */
     val originOnScreen: String?
         get() = if (isInDoubt || isGone) null else SiteOrigins.originOf(shown)
+
+    /**
+     * Whether the page on screen, or the first on its way, is one from the web. Unlike
+     * [originOnScreen] this may be a page the tab is about to leave: the developer tools look into
+     * whichever is there.
+     */
+    val isFromTheWeb: Boolean
+        get() = !waitsForUser && !isErrorPage && SiteOrigins.originOf(address) != null
 
     /** Whether the page on screen is known to have come over a connection verified as secure. */
     val isSecure: Boolean
@@ -116,9 +139,6 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     /** What is on its way since a page started loading; null once it has come, or nothing will. */
     private var coming: Coming? = null
 
-    /** The address that failed to load last, which the page that says so has as its own. */
-    private var failedAddress: String? = null
-
     /** Whether the page the engine reported last only says that its address couldn't be loaded. */
     private var isErrorPage = false
 
@@ -126,8 +146,26 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     val isOnErrorPage: Boolean
         get() = isErrorPage && isAtAddress
 
-    /** Whether the engine reported an address since then: another than [named] was, the same, or none (null). */
-    private var isRenamed: Boolean? = null
+    /**
+     * Whether the engine will say so when the next load starts. The load of an error page it had
+     * kept for Back or Forward never ends for it, so of the next one it says only that it is about
+     * to begin ([begins]), and then that its page is there, or that it ended.
+     */
+    var reportsNextStart = true
+        private set
+
+    /**
+     * Whether [progress], in percent, is of a load that goes on, or ends. Once an error page the
+     * engine had kept is painted, that counts as progress as well, but nothing more comes.
+     */
+    fun isProgress(progress: Int): Boolean = progress >= 100 || reportsNextStart
+
+    /**
+     * Whether the engine loads [url] only when it is told to do so past its cache. An error page has
+     * the address that failed: sent there again with a # in it, the engine would just look for that
+     * place in the error page.
+     */
+    fun needsFreshLoad(url: String): Boolean = isErrorPage && '#' in url
 
     /** How often the user pressed Back or Forward with no page started for it yet. */
     private var moves = 0
@@ -152,13 +190,23 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         coming = null
         isLeaving = false
         mayBeLeft = false
+        begins(url)
     }
 
-    /** The user goes back (-1) or forward (1). */
-    fun goes(by: Int) {
-        if (!(if (by < 0) canGoBack else canGoForward)) return
+    /** The engine is about to load [url], as it says of every load but those through the history. */
+    fun begins(url: String) {
+        // Where it says when that starts, too, that is soon enough: it may yet be refused
+        if (!reportsNextStart) coming = pageComingFrom(url)
+    }
+
+    private fun pageComingFrom(url: String) = if (url == BrowserTab.NEW_TAB_URL) Coming.BLANK_PAGE else Coming.PAGE
+
+    /** The user goes back (-1) or forward (1). Returns whether there is a page to go to. */
+    fun goes(by: Int): Boolean {
+        if (!(if (by < 0) canGoBack else canGoForward)) return false
         moves++
         if (isLoading) mayBeLeft = true
+        return true
     }
 
     /**
@@ -171,8 +219,7 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
      * has been there, too.)
      */
     fun started(url: String): Boolean {
-        coming = if (url == BrowserTab.NEW_TAB_URL) Coming.BLANK_PAGE else Coming.PAGE
-        isRenamed = null
+        coming = pageComingFrom(url)
         isLoading = true
         if (!hasBeenAt(url)) return false
         if (moves == 0) {
@@ -199,20 +246,15 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     }
 
     /**
-     * [url] failed to load. If it is the page that was coming, one that says so comes in its
+     * An address failed to load. If it is the page that was coming, one that says so comes in its
      * place, but only after [stopped]. It may as well be a frame, or an address the engine refuses.
      */
-    fun failed(url: String) {
-        if (coming == null) return
-        coming = Coming.ERROR_PAGE
-        failedAddress = url
+    fun failed() {
+        if (coming != null) coming = Coming.ERROR_PAGE
     }
 
-    /**
-     * Whether the title the app has is that of the page at [url]. It isn't while that page is still
-     * to come, nor when what came only says that it couldn't be loaded.
-     */
-    fun isTitled(url: String): Boolean = url == named && !isErrorPage
+    /** Whether the title the app has is that of the page at [url]. It isn't while that page is still to come. */
+    fun isTitled(url: String): Boolean = url == named
 
     /** The user agreed to leave the page shown. */
     fun agreedToLeave() {
@@ -227,17 +269,25 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         get() = isLeaving && coming == Coming.ERROR_PAGE
 
     /**
-     * The engine reported [url] as the tab's address. Returns whether that is another site's: then
-     * it is another page, which has said nothing of itself yet, neither its title nor whether it
-     * is secure. On the same site only [secured] tells, since a page can also move within itself.
+     * The engine reported [url] as the tab's address, and what is [there]. Returns whether that is
+     * another page than the app knows, which has not said its title yet.
      */
-    fun arrived(url: String): Boolean {
+    fun arrived(url: String, there: ArrivedPage): Boolean {
+        val isNew = there != ArrivedPage.SAME
         // A window the engine opened itself, for a page that asked for one, is on a blank page
         // first, with the one it was opened for still to come. (For a window the app opened that
         // blank page is not reported here at all, see EngineWindow.)
         val isFirstOfWindow = shown == null && url == BrowserTab.NEW_TAB_URL && UrlResolver.isWebUrl(target.orEmpty())
         val isOtherSite = SiteOrigins.originOf(url) != SiteOrigins.originOf(named)
         isStartPage = isSent && !isMove && url == BrowserTab.NEW_TAB_URL && target == url
+        val wasErrorPage = isErrorPage
+        if (isNew) isErrorPage = there != ArrivedPage.NEW
+        isLoadingOnArrival = when {
+            isNew && (isErrorPage || url == BrowserTab.NEW_TAB_URL) -> false
+            reportsNextStart -> null
+            // An error page moves within itself only when its own address is asked for with another #
+            else -> isNew
+        }
         // Pressed twice, Back has a page yet to start when the first one comes
         if (!isSent || !isMove) moves = 0
         shown = url
@@ -246,38 +296,25 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         recent -= url
         recent += url
         if (recent.size > MAX_RECENT) recent -= recent.first()
-        // Not by [coming] alone: what failed may be a frame of a page that came all the same. An error
-        // page is loaded again when its shortcut is opened; a page would lose what was typed there.
-        val wasErrorPage = isErrorPage
-        isErrorPage = coming == Coming.ERROR_PAGE && failedAddress?.let { isOnePage(it, url) } == true
-        // The page itself, after the one that said it couldn't be loaded, is another at the same address
-        isRenamed = url != named || isRenamed == true || wasErrorPage && !isErrorPage
+        // Where only loading it again failed, the title is still that of the page at the address
+        val isAnother = isNew && (url != named || wasErrorPage && !isErrorPage)
         named = url
-        // Not mayBeLeft: a page still there can move within itself. A new one is [secured] next.
         mayBeBack = false
-        if (isOtherSite) {
-            isSaidSecure = false
-            coming = null
-            isLeaving = false
-        }
-        return isOtherSite
-    }
-
-    /**
-     * The engine reported whether the page shown is secure. It does right after the address of
-     * every new document, and of no page that moved within itself. Returns whether this is another
-     * page than the app knows, which has not said its title yet.
-     */
-    fun secured(isSecure: Boolean): Boolean {
-        isSaidSecure = isSecure
-        val isOther = coming != null && isRenamed == true
-        if (isRenamed != null) {
-            coming = null
+        // The page still there can move within itself while the next one is on its way
+        if (isNew || !reportsNextStart) coming = null
+        if (isNew) {
+            // It says so next. What it said is kept until then where it is only loaded again
+            if (isOtherSite || isErrorPage != wasErrorPage) isSaidSecure = false
             isLeaving = false
             mayBeLeft = false
+            reportsNextStart = there != ArrivedPage.KEPT_ERROR
         }
-        isRenamed = null
-        return isOther
+        return isAnother
+    }
+
+    /** The engine reported whether the page shown is secure, as it does right after the address of every new one. */
+    fun secured(isSecure: Boolean) {
+        isSaidSecure = isSecure
     }
 
     /**
@@ -294,6 +331,11 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         // reported, or after the page it changed to has said its address
         mayBeBack = false
         mayBeLeft = false
+        if (!reportsNextStart) {
+            // The load that ended is one whose start it didn't report, that of Back maybe
+            reportsNextStart = true
+            moves = 0
+        }
         val expected = coming
         if (expected == null || expected == Coming.ERROR_PAGE) return null
         coming = null
@@ -301,7 +343,7 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
         val gotOnlyFile = expected == Coming.FILE && hasNothingToShow && target != BrowserTab.NEW_TAB_URL
         if (!isUnreported && !gotOnlyFile) return stillThere()
         target = BrowserTab.NEW_TAB_URL
-        arrived(BrowserTab.NEW_TAB_URL)
+        arrived(BrowserTab.NEW_TAB_URL, ArrivedPage.NEW)
         return target
     }
 
@@ -309,8 +351,6 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     fun stayed(): String? {
         moves = 0
         mayBeLeft = false
-        // Asked again for the page that says what failed, which doesn't come now
-        failedAddress = null
         return stillThere()
     }
 
@@ -408,6 +448,9 @@ internal class TabPage(private val uptimeMillis: () -> Long = SystemClock::uptim
     private fun start(state: SessionState?, address: String?): Start {
         isGone = false
         waitsForUser = false
+        // The pages kept went with the window before
+        isErrorPage = false
+        reportsNextStart = true
         // What the new window was opened for, to tell it from the blank page it is on first
         sentTo(address ?: state?.getOrNull(state.current)?.uri ?: target.orEmpty())
         shown = null
@@ -445,14 +488,8 @@ private fun SessionState.at(index: Int, withPage: Boolean = true): SessionState 
     return SessionState.fromString(JSONObject().put("history", history.put("index", index + 1)).toString()) ?: this
 }
 
-/** The engine names the host of an address that failed in ASCII, and that of a page as the address bar shows it. */
-private fun isOnePage(one: String, other: String): Boolean {
-    fun String.onSite() = substringBefore('#').substringAfter("://").dropWhile { it !in "/?" }
-    val origin = SiteOrigins.originOf(one) ?: return one == other
-    return origin == SiteOrigins.originOf(other) && one.onSite() == other.onSite()
-}
-
-private val USER_INFO = Regex("^([a-z][a-z0-9+.-]*://)[^/?#]*@", RegexOption.IGNORE_CASE)
+/** A backslash ends the site of a web address as a slash does. */
+private val USER_INFO = Regex("^([a-z][a-z0-9+.-]*://)[^/?#\\\\]*@", RegexOption.IGNORE_CASE)
 
 /** The engine keeps a name and password in an address in the history, but reports it without them. */
 internal fun String.withoutUserInfo(): String = if ('@' in this) replaceFirst(USER_INFO, "$1") else this

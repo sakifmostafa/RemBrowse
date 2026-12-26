@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import com.rembrowser.rembrowse.model.DeclaredSiteIcon
 import com.rembrowser.rembrowse.model.SiteIcons
 import org.json.JSONArray
@@ -50,7 +49,7 @@ class SharedPrefsDeclaredSiteIconStore(
         return try {
             fromJson(raw)
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable site icons", e)
+            logUnreadable(TAG, "site icons", e)
             emptyMap()
         }
     }

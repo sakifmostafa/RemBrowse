@@ -143,6 +143,12 @@ internal object EngineConfig {
     /** Whether the engine keeps what is sent in the text fields of forms (on by default; see above). */
     const val FORM_HISTORY_PREF = "browser.formfill.enable"
 
+    /**
+     * Whether scripts, the engine's own ones as well, may write to Android's log with `dump()`. On in
+     * GeckoView, and some write the page's address; the engine has no setting of its own for it.
+     */
+    const val DUMP_PREF = "browser.dom.window.dump.enabled"
+
     /** Gecko on Android suspends every background tab outright (on by default; see above). */
     const val SUSPEND_INACTIVE_PREF = "dom.suspend_inactive.enabled"
 
@@ -195,6 +201,7 @@ internal object EngineConfig {
         put(MEDIA_CONTROL_TIMER_PREF, false)
         LOGIN_PREFS.forEach { put(it, false) }
         put(FORM_HISTORY_PREF, false)
+        put(DUMP_PREF, false)
         put(HTTP_BACKGROUND_REQUEST_PREF, false)
         put(REQUIRE_INTERACTION_PREF, false)
         put(SUSPEND_INACTIVE_PREF, false)

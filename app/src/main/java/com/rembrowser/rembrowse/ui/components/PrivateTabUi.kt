@@ -81,19 +81,23 @@ internal fun TabIcon(
 /** [content] with the private sign at its lower corner. */
 @Composable
 internal fun PrivateBadged(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val colors = MaterialTheme.colorScheme
     Box(modifier = modifier) {
         content()
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 8.dp, y = 8.dp)
-                .size(14.dp)
-                .background(colors.inverseSurface, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(PrivateTabIcon, contentDescription = null, tint = colors.inverseOnSurface, modifier = Modifier.size(11.dp))
-        }
+        PrivateBadge(Modifier.align(Alignment.BottomEnd).offset(x = 8.dp, y = 8.dp))
+    }
+}
+
+/** The private sign as it sits on an icon. */
+@Composable
+internal fun PrivateBadge(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .size(14.dp)
+            .background(colors.inverseSurface, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(PrivateTabIcon, contentDescription = null, tint = colors.inverseOnSurface, modifier = Modifier.size(11.dp))
     }
 }
 

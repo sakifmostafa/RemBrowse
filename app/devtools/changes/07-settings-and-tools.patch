@@ -1,0 +1,178 @@
+Settings and list of tools: without what isn't in RemBrowse or could open the browser to other computers
+
+diff --git a/chrome/devtools/content/framework/toolbox-options.html b/chrome/devtools/content/framework/toolbox-options.html
+--- a/chrome/devtools/content/framework/toolbox-options.html
++++ b/chrome/devtools/content/framework/toolbox-options.html
+@@ -59,13 +59,6 @@
+       </div>
+ 
+       <div class="options-vertical-pane">
+-        <fieldset
+-          id="devtools-theme-box"
+-          class="options-groupbox horizontal-options-groupbox radiogroup"
+-          data-pref="devtools.theme"
+-        >
+-          <legend data-l10n-id="options-select-dev-tools-theme-label"></legend>
+-        </fieldset>
+ 
+         <fieldset id="inspector-options" class="options-groupbox">
+           <legend data-l10n-id="options-context-inspector"></legend>
+@@ -240,31 +233,6 @@
+             />
+             <span data-l10n-id="options-screenshot-clipboard-only-label"></span>
+           </label>
+-          <label data-l10n-id="options-screenshot-audio-tooltip">
+-            <input
+-              type="checkbox"
+-              id="devtools-screenshot-audio"
+-              data-pref="devtools.screenshot.audio.enabled"
+-            />
+-            <span data-l10n-id="options-screenshot-audio-label"></span>
+-          </label>
+-        </fieldset>
+-
+-        <fieldset id="local-mode-options" class="options-groupbox">
+-          <div
+-            data-l10n-id="options-local-mode-only-work-locally"
+-            class="hidden local-mode-only-work-locally"
+-          ></div>
+-          <label
+-            data-l10n-id="options-local-mode-behavior"
+-            class="local-mode-behavior"
+-          ></label>
+-          <legend data-l10n-id="options-local-mode-label"></legend>
+-          <ul id="local-mode-mappings"></ul>
+-          <button
+-            data-l10n-id="options-local-mode-new-mapping"
+-            class="devtools-button devtools-button-standalone local-mode-new-mapping"
+-          ></button>
+         </fieldset>
+       </div>
+ 
+@@ -362,21 +330,6 @@
+               data-l10n-id="options-enable-service-workers-http-label"
+             ></span>
+           </label>
+-          <label data-l10n-id="options-enable-chrome-tooltip">
+-            <input type="checkbox" data-pref="devtools.chrome.enabled" />
+-            <span data-l10n-id="options-enable-chrome-label"></span>
+-          </label>
+-          <label data-l10n-id="options-enable-remote-tooltip2">
+-            <input
+-              type="checkbox"
+-              data-pref="devtools.debugger.remote-enabled"
+-            />
+-            <span data-l10n-id="options-enable-remote-label"></span>
+-          </label>
+-          <label data-l10n-id="options-enable-f12-tooltip">
+-            <input type="checkbox" data-pref="devtools.f12_enabled" />
+-            <span data-l10n-id="options-enable-f12-label"></span>
+-          </label>
+         </fieldset>
+       </div>
+     </form>
+diff --git a/chrome/devtools/modules/devtools/client/definitions.js b/chrome/devtools/modules/devtools/client/definitions.js
+--- a/chrome/devtools/modules/devtools/client/definitions.js
++++ b/chrome/devtools/modules/devtools/client/definitions.js
+@@ -346,11 +346,8 @@ Tools.memory = {
+   tooltip: l10n("memory.tooltip"),
+ 
+   isToolSupported(toolbox) {
+-    const { descriptorFront } = toolbox.commands;
+-    return (
+-      !descriptorFront.isWebExtensionDescriptor &&
+-      !descriptorFront.isWorkerDescriptor
+-    );
++    // RemBrowse: a picture of the page's memory goes through a file, so not for a private page
++    return !toolbox.win.RemBrowse.isPrivate;
+   },
+ 
+   build(frame, toolbox, commands) {
+@@ -517,13 +514,13 @@ Tools.antitracking = {
+   },
+ };
+ 
++// RemBrowse: the profiler isn't here, it works with a site of Mozilla's
+ var defaultTools = [
+   Tools.options,
+   Tools.webConsole,
+   Tools.inspector,
+   Tools.jsdebugger,
+   Tools.styleEditor,
+-  Tools.performance,
+   Tools.netMonitor,
+   Tools.storage,
+   Tools.memory,
+@@ -532,10 +529,6 @@ var defaultTools = [
+   Tools.application,
+ ];
+ 
+-// The Anti tracking panel is an internal tool, to be enabled manually via about:config
+-if (Services.prefs.getBoolPref("devtools.anti-tracking.enabled", false)) {
+-  defaultTools.push(Tools.antitracking);
+-}
+ 
+ exports.defaultTools = defaultTools;
+ 
+@@ -568,37 +561,7 @@ exports.ToolboxButtons = [
+     onClick: (event, toolbox) => DevToolsExperimentalPrefs.showTooltip(toolbox),
+     isChecked: () => DevToolsExperimentalPrefs.isAnyPreferenceEnabled(),
+   },
+-  {
+-    id: "command-button-responsive",
+-    description: l10n(
+-      "toolbox.buttons.responsive",
+-      osString == "Darwin" ? "Cmd+Opt+M" : "Ctrl+Shift+M"
+-    ),
+-    isToolSupported: toolbox => toolbox.commands.descriptorFront.isLocalTab,
+-    onClick(event, toolbox) {
+-      const { localTab } = toolbox.commands.descriptorFront;
+-      const browserWindow = localTab.ownerDocument.defaultView;
+-      ResponsiveUIManager.toggle(browserWindow, localTab, {
+-        trigger: "toolbox",
+-      });
+-    },
+-    isChecked(toolbox) {
+-      const { localTab } = toolbox.commands.descriptorFront;
+-      if (!localTab) {
+-        return false;
+-      }
+-      return ResponsiveUIManager.isActiveForTab(localTab);
+-    },
+-    isToggle: true,
+-    setup(toolbox, onChange) {
+-      ResponsiveUIManager.on("on", onChange);
+-      ResponsiveUIManager.on("off", onChange);
+-    },
+-    teardown(toolbox, onChange) {
+-      ResponsiveUIManager.off("on", onChange);
+-      ResponsiveUIManager.off("off", onChange);
+-    },
+-  },
++
+   {
+     id: "command-button-screenshot",
+     description: l10n("toolbox.buttons.screenshot"),
+diff --git a/chrome/devtools/modules/devtools/client/framework/toolbox-options.js b/chrome/devtools/modules/devtools/client/framework/toolbox-options.js
+--- a/chrome/devtools/modules/devtools/client/framework/toolbox-options.js
++++ b/chrome/devtools/modules/devtools/client/framework/toolbox-options.js
+@@ -107,10 +107,9 @@ class OptionsPanel extends EventEmitter {
+   async open() {
+     this.setupToolsList();
+     this.setupToolbarButtonsList();
+-    this.setupThemeList();
++    // RemBrowse: without the choice of a theme (the tools follow the app's) and local files
+     this.setupAdditionalOptions();
+     await this.populatePreferences();
+-    this.#setupLocalMode();
+     this.setupNetworkBodySizeLimit();
+     this.#setUpExperimentalFeatures();
+     return this;
+@@ -118,7 +117,6 @@ class OptionsPanel extends EventEmitter {
+ 
+   #observedPreferences = [
+     "devtools.cache.disabled",
+-    "devtools.theme",
+     "devtools.source-map.client-service.enabled",
+     "devtools.toolbox.splitconsole.enabled",
+     NETMONITOR_BODY_LIMIT_PREF,

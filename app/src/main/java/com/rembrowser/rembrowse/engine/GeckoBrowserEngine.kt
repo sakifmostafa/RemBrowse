@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import com.rembrowser.rembrowse.util.PrivateAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ArrivedPageListener
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.ExperimentalGeckoViewApi
@@ -50,6 +51,7 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.tellNoKeyboard
 import java.util.UUID
 import java.util.WeakHashMap
 import java.net.URL
@@ -152,13 +154,21 @@ class GeckoSessionHandle(
     /** The page the tab is on, as opposed to one it was only sent to. */
     internal val page = TabPage()
 
+    /** Made with the handle, so before the session gets the delegate that asks it what arrived. */
+    internal val arrivals = ArrivedPageListener(session)
+
     /**
      * True for a session created on behalf of `window.open` / `target=_blank` / `tabs.create`.
      * GeckoView insists on opening those itself, so we must not open or load them first.
      */
     internal var awaitingGeckoOpen = false
 
+    /** The title the engine said last, also that of an error page: see [pageTitle]. */
     internal var lastTitle: String? = null
+
+    /** What the page shown calls itself, if anything; nothing when it only says that the page couldn't be loaded. */
+    internal val pageTitle: String?
+        get() = lastTitle?.takeIf { it.isNotBlank() && !page.isOnErrorPage }
 
     /** What the page plays, and the way to control it. */
     internal val media = GeckoTabMedia(isPrivate = session.settings.usePrivateMode) { listener.onMediaChanged(tabId, it) }
@@ -175,7 +185,12 @@ class GeckoSessionHandle(
                 startAgain { goOnTo(url) }
             } else {
                 page.sentTo(url)
-                whenOpen { session.loadUri(url) }
+                reportLoading(url)
+                whenOpen {
+                    leavingPage()
+                    val flags = if (page.needsFreshLoad(url)) GeckoSession.LOAD_FLAGS_BYPASS_CACHE else GeckoSession.LOAD_FLAGS_NONE
+                    session.load(GeckoSession.Loader().uri(url).flags(flags))
+                }
             }
         }
     }
@@ -185,6 +200,7 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { comeBack() }
             } else {
+                reportLoading()
                 whenOpen { session.reload() }
             }
         }
@@ -208,8 +224,10 @@ class GeckoSessionHandle(
             if (page.isGone) {
                 startAgain { move(by) }
             } else if (session.isOpen) {
-                page.goes(by)
+                val canGo = page.goes(by)
                 reportDoubt()
+                if (canGo) reportLoading()
+                leavingPage()
                 toPage()
             }
         }
@@ -257,7 +275,9 @@ class GeckoSessionHandle(
                 startAgain { comeBack() }
             } else if (session.isOpen) {
                 tellActivity()
-            } else if (visible && awaitingGeckoOpen) {
+            } else if (awaitingGeckoOpen) {
+                // Seen or not: every window starts active (geckoview.js), also one that a page out of
+                // sight has asked for
                 whenOpen { tellActivity() }
             }
         }
@@ -265,7 +285,17 @@ class GeckoSessionHandle(
 
     /** The tab is still on [url], though the user sent it elsewhere. */
     internal fun reportStayed(url: String) {
-        reportAddress(url, title = lastTitle?.takeIf { it.isNotBlank() }, isSecure = page.isSecure)
+        reportAddress(url, title = pageTitle, isSecure = page.isSecure)
+    }
+
+    /**
+     * The tab is about to load [url], or its page again. The engine tells when that starts, but not
+     * always. A blank page is there at once: a new tab would only flash as loading.
+     */
+    internal fun reportLoading(url: String? = null) {
+        if (!page.reportsNextStart && url != BrowserTab.NEW_TAB_URL) {
+            listener.onSessionUpdated(tabId, SessionNavigationUpdate(isLoading = true, progress = 10))
+        }
     }
 
     /** The user's Back or Forward is taking the tab to [url]. */
@@ -294,6 +324,19 @@ class GeckoSessionHandle(
     internal fun awaitErrorPage() {
         val awaited = page.awaitedErrorPage ?: return
         mainHandler.postDelayed({ page.errorPageOverdue(awaited)?.let(::reportStayed) }, ERROR_PAGE_WAIT_MS)
+    }
+
+    /**
+     * The tab may be about to leave its page. The engine can keep that page for Back, tells it
+     * nothing of the on-screen keyboard once it returns, and would lay it out for a window too high
+     * by the keyboard it was left with (a search sent with its Enter key). So it is left with none,
+     * and hears of none until it stays or another page is there ([TabPage.isMovingOn]).
+     */
+    internal fun leavingPage() = session.tellNoKeyboard()
+
+    /** A new page is there, and hears of the keyboard as it is before it is laid out. */
+    internal fun atNewPage() {
+        (shownIn() as? PaneGeckoView)?.tellPageOfKeyboard()
     }
 
     /** Tells the engine whether the page is active, unless it has been told already. */
@@ -325,11 +368,27 @@ class GeckoSessionHandle(
 
     override fun setKeepsPlaying(keeps: Boolean) {
         runOnMain {
-            if (keepsPlaying == keeps) return@runOnMain
             keepsPlaying = keeps
-            val priority = if (keeps) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
-            if (session.isOpen) session.setPriorityHint(priority)
+            showWhetherSpared()
         }
+    }
+
+    /** Whether its developer tools are open. They would close with the page's process. */
+    internal var isInspected = false
+        set(value) {
+            field = value
+            showWhetherSpared()
+        }
+
+    private var isSpared = false
+
+    /** Asks Android to end another process first when memory runs short. */
+    private fun showWhetherSpared() {
+        val spared = keepsPlaying || isInspected
+        if (isSpared == spared) return
+        isSpared = spared
+        val priority = if (spared) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT
+        if (session.isOpen) session.setPriorityHint(priority)
     }
 
     override fun performMedia(command: MediaCommand) {
@@ -496,7 +555,9 @@ class GeckoBrowserEngine(
 
     private val privateDataSweep = PrivateDataSweep(
         after = mainHandler::callLater,
-        isPrivateSessionOpen = { sessions.values.any { it.session.settings.usePrivateMode } },
+        isPrivateSessionOpen = {
+            sessions.values.any { it.session.settings.usePrivateMode } || devTools.isPrivateWindowOpen
+        },
         openBlank = { onOpen ->
             val settings = GeckoSessionSettings.Builder().usePrivateMode(true).build()
             GeckoSession(settings).run {
@@ -516,6 +577,23 @@ class GeckoBrowserEngine(
     override val ownVideoTab: Flow<String?> = videoWindow.player.map { it?.tabId }
 
     override fun closeOwnVideo() = videoWindow.close()
+
+    override val devTools: GeckoDevTools = GeckoDevTools(
+        windows = GeckoDevToolsWindows(runtime) { tabId, listener ->
+            GeckoPagePrompts(tabId, listener, appContext, uploads, TabPage(), loginForms, onStayed = {}, onNotSentAgain = {})
+        },
+        after = mainHandler::callLater,
+        pageOf = { tabId ->
+            sessions[tabId]
+                // Its process has ended, and it would come back only once the tab is seen
+                ?.also { if (it.page.isGone) it.reload() }
+                ?.takeIf { it.session.isOpen }
+                ?.let { GeckoDevTools.InspectedPage(it.session, it.listener) }
+        },
+        isFromTheWeb = { tabId -> sessions[tabId]?.page?.isFromTheWeb == true },
+        onInspected = { tabId, isInspected -> sessions[tabId]?.isInspected = isInspected },
+        onPrivateWindowClosed = { privateDataSweep.sessionClosed() }
+    )
 
     private var currentListener: SessionEventListener? = null
 
@@ -671,7 +749,7 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank() && !handle.window.isOwnBlankPage(url, handle.page.target)) {
-                    val isOther = handle.page.arrived(url)
+                    val isOther = handle.page.arrived(url, handle.arrivals.last)
                     if (isOther) handle.lastTitle = null
                     handle.window.pageChanged()
                     listener.onSessionUpdated(
@@ -679,6 +757,7 @@ class GeckoBrowserEngine(
                         SessionNavigationUpdate(
                             url = url,
                             title = "".takeIf { isOther },
+                            isLoading = handle.page.isLoadingOnArrival,
                             isSecure = handle.page.isSecure
                         )
                     )
@@ -698,6 +777,25 @@ class GeckoBrowserEngine(
                 listener.onSessionUpdated(tabId, SessionNavigationUpdate(canGoForward = canGoForward))
             }
 
+            // Asked before every load but those through the history, the app's own included. What
+            // counts is that one is about to begin: after an error page it had kept, the engine
+            // reports no start of it. Turned down are only the engine's own files, the developer
+            // tools among them: they have the system's rights and are no pages to visit.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                if (GeckoDevTools.isEngineAddress(request.uri)) {
+                    handle.page.stayed()?.let(handle::reportStayed)
+                    return GeckoResult.deny()
+                }
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
+                    handle.page.begins(request.uri)
+                    handle.reportLoading(request.uri)
+                }
+                return null
+            }
+
             override fun onNewSession(
                 session: GeckoSession,
                 uri: String
@@ -714,7 +812,7 @@ class GeckoBrowserEngine(
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri.orEmpty()
-                handle.page.failed(failed)
+                handle.page.failed()
                 // An upgraded address asked for again fails like any other: see HttpsUpgrades
                 if (error.code == WebRequestError.ERROR_HTTPS_ONLY ||
                     httpsOnly && HttpsUpgrades.couldBeForWantOfHttps(error.code) && upgrades.wasUpgraded(tabId, failed)
@@ -759,7 +857,7 @@ class GeckoBrowserEngine(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 handle.lastTitle = title
-                if (!title.isNullOrBlank() && handle.page.isAtAddress) {
+                if (handle.pageTitle != null && handle.page.isAtAddress) {
                     listener.onSessionUpdated(tabId, SessionNavigationUpdate(title = title))
                 }
             }
@@ -841,6 +939,7 @@ class GeckoBrowserEngine(
                 loginForms.onPageGone(tabId)
                 handle.media.onPageGone()
                 videoWindow.onSourceClosed(geckoSession)
+                devTools.onPageGone(tabId)
                 listener.onRecordingChanged(tabId, false)
                 listener.onCaptureDevicesChanged(tabId, emptySet(), null)
                 if (isFullScreen) {
@@ -854,6 +953,7 @@ class GeckoBrowserEngine(
 
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                handle.leavingPage()
                 sitePermissions.onPageStart(handle, url)
                 pageTranslator.onPageStart(tabId, url)
                 // Without an address for the blank page a new window starts on: the tab isn't going there
@@ -874,6 +974,7 @@ class GeckoBrowserEngine(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (!handle.page.isProgress(progress)) return
                 listener.onSessionUpdated(
                     tabId,
                     SessionNavigationUpdate(progress = progress, isLoading = progress < 100)
@@ -900,14 +1001,12 @@ class GeckoBrowserEngine(
                 session: GeckoSession,
                 securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
-                val isOther = handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                handle.page.secured(securityInfo.isSecure && !securityInfo.isException)
+                // Said of every new page, and of none that only moved within itself
+                handle.atNewPage()
                 if (securityInfo.isSecure) upgrades.loadedSecurely(tabId, securityInfo.origin.orEmpty())
-                if (isOther) handle.lastTitle = null
                 if (!handle.page.isAtAddress) return
-                listener.onSessionUpdated(
-                    tabId,
-                    SessionNavigationUpdate(title = "".takeIf { isOther }, isSecure = handle.page.isSecure)
-                )
+                listener.onSessionUpdated(tabId, SessionNavigationUpdate(isSecure = handle.page.isSecure))
             }
 
             override fun onSessionStateChange(
@@ -928,7 +1027,7 @@ class GeckoBrowserEngine(
             session = geckoSession,
             // Only a page on screen prints: a page in a background tab cannot open the print screen
             isOnScreen = { sessionOwners[geckoSession]?.session === geckoSession && handle.isVisible },
-            pageTitle = { handle.lastTitle?.takeIf { it.isNotBlank() } ?: handle.page.address?.let { Uri.parse(it).host } },
+            pageTitle = { handle.pageTitle ?: handle.page.address?.let { Uri.parse(it).host } },
             onReady = { file, name, byPage -> listener.onPrintReady(tabId, file.path, name, byPage) }
         )
     }
@@ -1035,6 +1134,9 @@ class GeckoBrowserEngine(
     /** Every tab's session. */
     fun geckoSessions(): List<GeckoSession> = sessions.values.map { it.session }
 
+    /** Whether [tabId] may be about to leave the page on screen: see [TabPage.isMovingOn]. */
+    fun isMovingOn(tabId: String): Boolean = sessions[tabId]?.page?.isMovingOn == true
+
     /** The tab whose page [session] shows, or null when it is not one of the browser's tabs (an extension's popup). */
     fun tabIdOf(session: GeckoSession): String? = sessions.entries.firstOrNull { it.value.session === session }?.key
 
@@ -1110,6 +1212,7 @@ class GeckoBrowserEngine(
         val handle = sessions.remove(tabId) ?: return
         runOnMain {
             videoWindow.onSourceClosed(handle.session)
+            devTools.onPageGone(tabId)
             val owner = sessionOwners.remove(handle.session)
             if (owner != null && owner.session === handle.session) {
                 owner.releaseSession()
@@ -1395,8 +1498,11 @@ class GeckoBrowserEngine(
                 .inputAutoZoomEnabled(false)
                 // No page gets a password before the user has chosen it for a field (see GeckoPagePasswords)
                 .loginAutofillEnabled(false)
-                // Page console output can contain private data; keep it out of release logcat.
+                // What pages write to their console, and the engine's own errors, which name the page
+                // they happened in, can be private: a release build keeps them out of Android's log
+                // (see also EngineConfig.DUMP_PREF)
                 .consoleOutput(BuildConfig.DEBUG)
+                .apply { if (!BuildConfig.DEBUG) debugLogging(false) }
                 .build()
             return GeckoRuntime.create(appContext, settings)
         }

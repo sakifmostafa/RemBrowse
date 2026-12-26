@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -95,14 +95,15 @@ class PagePasswordActions(
     val onNotNow: (LoginOffer) -> Unit = {}
 )
 
+private const val SuggestionsTitle = "Use a saved password"
 private val SuggestionsMaxWidth = 480.dp
 
 /** Three rows and a half: that there are more shows. */
 private val SuggestionsMaxHeight = 172.dp
 private val InsecureNoteHeight = 48.dp
 
-/** What the save card says and lists, without its answers. */
-private val OfferTextMaxHeight = 340.dp
+/** What the save card says and lists, with the space around that, and without its answers. */
+private val OfferTextMaxHeight = 364.dp
 
 /**
  * The saved logins for the sign-in field the user is in, at the bottom of the pane: above the
@@ -116,7 +117,12 @@ private val OfferTextMaxHeight = 340.dp
 fun BoxScope.PasswordSuggestionsOverlay(suggestions: LoginSuggestions?, actions: PagePasswordActions) {
     // What was last shown, for while it goes
     var shown by remember { mutableStateOf<LoginSuggestions?>(null) }
-    if (suggestions != null) shown = suggestions
+    if (suggestions != null) {
+        shown = suggestions
+        // In a very low pane it lies over the card at the top. This counts as the bar begins to go: it
+        // slides out of the way at once, and is gone only half a second later.
+        key(suggestions.field) { NotesItsGoing() }
+    }
     val reduceMotion = rememberReduceMotion()
     AnimatedVisibility(
         visible = suggestions != null,
@@ -145,7 +151,6 @@ private fun SuggestionsBar(suggestions: LoginSuggestions, actions: PagePasswordA
     // A page can guess when the bar comes up, and have the user tap where a row will be
     val guard = rememberActionGuard(suggestions.field, reduceMotion)
     val marked = suggestions.logins.getOrNull(suggestions.marked)
-    val isInsecure = suggestions.field.origin.startsWith("http://")
     val scroll = remember(suggestions.field) { ScrollState(0) }
     Surface(
         modifier = Modifier
@@ -159,67 +164,107 @@ private fun SuggestionsBar(suggestions: LoginSuggestions, actions: PagePasswordA
         border = BorderStroke(1.dp, colors.outlineVariant),
         shadowElevation = 6.dp
     ) {
-        Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                IconAndText(
-                    icon = Icons.Outlined.Key,
-                    tint = colors.onSurfaceVariant,
-                    text = "Use a saved password",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 12.dp, top = 12.dp, bottom = 8.dp)
-                        .semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Polite
-                            // The focus stays in the page, so this is where a screen reader hears of the arrow keys
-                            if (marked != null) {
-                                contentDescription =
-                                    "${usernameLabel(marked)}, ${suggestions.marked + 1} of ${suggestions.logins.size}. Enter to use it."
-                            }
-                        }
-                        .testTag("password_suggestions_title")
-                )
-                RemIconButton(
-                    icon = Icons.Outlined.Close,
-                    label = "Close (Esc)",
-                    onClick = actions.onCloseSuggestions,
-                    size = 32.dp,
-                    iconSize = 18.dp,
-                    modifier = Modifier
-                        .focusProperties { canFocus = false }
-                        .testTag("password_suggestions_close")
-                )
+        BoxWithConstraints(modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
+            // On a phone held sideways with its keyboard up, a title above the list would leave less than a row of it
+            val isLow = maxHeight < enoughToRead() + 48.dp
+            // The focus stays in the page, so this is where a screen reader hears of the arrow keys
+            val title = Modifier
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                    if (marked != null) {
+                        contentDescription =
+                            "${usernameLabel(marked)}, ${suggestions.marked + 1} of ${suggestions.logins.size}. Enter to use it."
+                    } else if (isLow) {
+                        contentDescription = SuggestionsTitle
+                    }
+                }
+                .testTag("password_suggestions_title")
+            if (isLow) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Outlined.Key,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, top = 12.dp).then(title).size(20.dp)
+                    )
+                    SuggestionsList(suggestions, actions, guard, scroll, Modifier.weight(1f).padding(top = 4.dp))
+                    CloseSuggestions(actions)
+                }
+            } else {
+                Column {
+                    Row(verticalAlignment = Alignment.Top) {
+                        IconAndText(
+                            icon = Icons.Outlined.Key,
+                            tint = colors.onSurfaceVariant,
+                            text = SuggestionsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp, top = 12.dp, bottom = 8.dp)
+                                .then(title)
+                        )
+                        CloseSuggestions(actions)
+                    }
+                    SuggestionsList(
+                        suggestions, actions, guard, scroll,
+                        Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(max = if (suggestions.isInsecure) SuggestionsMaxHeight + InsecureNoteHeight else SuggestionsMaxHeight)
+                    )
+                }
             }
-            Column(
+        }
+    }
+}
+
+private val LoginSuggestions.isInsecure get() = field.origin.startsWith("http://")
+
+@Composable
+private fun CloseSuggestions(actions: PagePasswordActions) = RemIconButton(
+    icon = Icons.Outlined.Close,
+    label = "Close (Esc)",
+    onClick = actions.onCloseSuggestions,
+    size = 32.dp,
+    iconSize = 18.dp,
+    modifier = Modifier
+        .focusProperties { canFocus = false }
+        .testTag("password_suggestions_close")
+)
+
+@Composable
+private fun SuggestionsList(
+    suggestions: LoginSuggestions,
+    actions: PagePasswordActions,
+    guard: ActionGuard,
+    scroll: ScrollState,
+    modifier: Modifier
+) {
+    Column(
+        modifier = modifier
+            .guardedBy(guard)
+            .linesWhereCut(scroll)
+            .verticalScroll(scroll)
+    ) {
+        // Not in the title above, where very large text would leave no room for what there is to choose
+        if (suggestions.isInsecure) {
+            IconAndText(
+                icon = Icons.Outlined.LockOpen,
+                tint = MaterialTheme.colorScheme.error,
+                text = "This page isn't secure. Others on the network could read the password.",
+                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .heightIn(max = if (isInsecure) SuggestionsMaxHeight + InsecureNoteHeight else SuggestionsMaxHeight)
-                    .guardedBy(guard)
-                    .followingPresses(guard)
-                    .verticalScroll(scroll)
-            ) {
-                // Not in the title above, where very large text would leave no room for what there is to choose
-                if (isInsecure) {
-                    IconAndText(
-                        icon = Icons.Outlined.LockOpen,
-                        tint = colors.error,
-                        text = "This page isn't secure. Others on the network could read the password.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier
-                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                            .testTag("password_suggestions_insecure")
-                    )
-                }
-                suggestions.logins.forEachIndexed { index, login ->
-                    SuggestionRow(
-                        login = login,
-                        isMarked = index == suggestions.marked,
-                        onClick = { if (guard.takesTap()) actions.onChoose(login) },
-                        modifier = Modifier.testTag("password_suggestion_$index")
-                    )
-                }
-            }
+                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                    .testTag("password_suggestions_insecure")
+            )
+        }
+        suggestions.logins.forEachIndexed { index, login ->
+            SuggestionRow(
+                login = login,
+                isMarked = index == suggestions.marked,
+                onClick = { if (guard.takesTap()) actions.onChoose(login) },
+                modifier = Modifier.testTag("password_suggestion_$index")
+            )
         }
     }
 }
@@ -326,14 +371,10 @@ private fun OfferCard(
         border = BorderStroke(1.dp, colors.outlineVariant),
         shadowElevation = 6.dp
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
-            // Where there is too little room this scrolls, and the answers stay in view
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .heightIn(max = OfferTextMaxHeight)
-                    .verticalScroll(rememberScrollState())
-            ) {
+        AnswersInSight(
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+            questionMaxHeight = OfferTextMaxHeight,
+            question = {
                 Row(verticalAlignment = Alignment.Top) {
                     Box(
                         modifier = Modifier
@@ -352,13 +393,13 @@ private fun OfferCard(
                     OfferText(offer, modifier = Modifier.weight(1f))
                 }
                 if (which != null) AccountChoice(which, account, onChoose = { account = it })
+                Spacer(modifier = Modifier.height(12.dp))
             }
-            Spacer(modifier = Modifier.height(12.dp))
+        ) {
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .guardedBy(guard)
-                    .followingPresses(guard),
+                    .guardedBy(guard),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -425,7 +466,7 @@ private fun OfferText(offer: LoginOffer, modifier: Modifier) {
                 tint = colors.error,
                 text = "It couldn't be saved just now. Try again.",
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 8.dp)
+                modifier = Modifier.padding(top = 8.dp).comesInSight(offer.failures)
             )
         }
     }

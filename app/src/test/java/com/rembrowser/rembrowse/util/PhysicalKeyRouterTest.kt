@@ -9,6 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 
 /** How a physical keyboard's key presses, repeats and releases follow each other to a page. */
 @RunWith(AndroidJUnit4::class)
@@ -21,6 +24,11 @@ class PhysicalKeyRouterTest {
     ) : PageKeyTarget {
         val sent = mutableListOf<Pair<Int, Int>>()
         val askedEnter = mutableListOf<Boolean>()
+        override var losesWhatKeyboardAppTypes = false
+        var accents = 0
+        override fun accentWaitsInKeyboardApp() {
+            accents++
+        }
         override fun takesKeysPastKeyboardApp(enter: Boolean): Boolean {
             askedEnter += enter
             return takes
@@ -28,6 +36,21 @@ class PhysicalKeyRouterTest {
         override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean {
             sent += event.action to event.keyCode
             return sends
+        }
+    }
+
+    /** A layout whose key left of 1 is a dead one, as on many outside the USA. */
+    @Implements(KeyCharacterMap::class)
+    class WithDeadKey {
+        companion object {
+            @JvmStatic
+            @Implementation
+            fun load(deviceId: Int): KeyCharacterMap = Shadow.newInstanceOf(KeyCharacterMap::class.java)
+
+            @JvmStatic
+            @Implementation
+            fun nativeGetCharacter(map: Long, keyCode: Int, metaState: Int): Char =
+                if (keyCode == KeyEvent.KEYCODE_GRAVE) '\u0300' else 'a' + (keyCode - KeyEvent.KEYCODE_A)
         }
     }
 
@@ -48,11 +71,28 @@ class PhysicalKeyRouterTest {
 
     private fun up(code: Int, meta: Int = 0) = key(KeyEvent.ACTION_UP, code, meta)
 
-    private fun route(event: KeyEvent, focused: PageKeyTarget? = page, swallow: () -> Boolean = { false }) =
-        router.route(event, focused, swallow)
+    private fun route(
+        event: KeyEvent,
+        focused: PageKeyTarget? = page,
+        isShortcut: () -> Boolean = { false },
+        swallow: () -> Boolean = { false }
+    ) = router.route(event, focused, isShortcut, swallow)
 
     private val enter = KeyEvent.KEYCODE_ENTER
     private val numpadEnter = KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    @Test
+    @Config(shadows = [WithDeadKey::class])
+    fun aDeadKey_isLeftToTheKeyboardApp_andThePageToldThatItsLetterGoesThereToo() {
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue("A letter goes past it", route(down(KeyEvent.KEYCODE_S)))
+        assertEquals(0, page.accents)
+        assertFalse(route(down(KeyEvent.KEYCODE_GRAVE)))
+        assertFalse(route(down(KeyEvent.KEYCODE_GRAVE, repeat = 1)))
+        assertFalse(route(up(KeyEvent.KEYCODE_GRAVE)))
+        assertEquals(1, page.accents)
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_S), page.sent)
+    }
 
     @Test
     fun anEnterPress_isTakenAndSent_andItsRepeatAndReleaseFollow() {
@@ -67,6 +107,51 @@ class PhysicalKeyRouterTest {
             ),
             page.sent
         )
+    }
+
+    @Test
+    fun aKeyWhoseReleaseWentMissing_isPressedAnew_forTheKeyboardAppAlone() {
+        val a = KeyEvent.KEYCODE_A
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(a)))
+        // Another window got its release
+        page.losesWhatKeyboardAppTypes = false
+        assertFalse(route(down(a)))
+        assertFalse("The release belongs to the press before it", route(up(a)))
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to a), page.sent)
+    }
+
+    @Test
+    fun whatIsTypedInATextBoxThatIsCutOff_goesThere_wholeThoughTheBoxIsBackMeanwhile() {
+        val a = KeyEvent.KEYCODE_A
+        assertFalse("The keyboard app has it otherwise", route(down(a)))
+
+        page.losesWhatKeyboardAppTypes = true
+        assertTrue(route(down(a)))
+        page.losesWhatKeyboardAppTypes = false
+        assertTrue(route(down(a, repeat = 1)))
+        assertTrue(route(up(a)))
+        assertEquals(listOf(KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_DOWN to a, KeyEvent.ACTION_UP to a), page.sent)
+        assertTrue("Nobody asks whether the keyboard app builds characters", page.askedEnter.isEmpty())
+
+        assertFalse("The next letter is the keyboard app's again", route(down(a)))
+    }
+
+    @Test
+    fun aTextBoxThatIsCutOff_getsWhatWorksInIt_andNoShortcuts() {
+        page.losesWhatKeyboardAppTypes = true
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        for (code in listOf(KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_TAB)) {
+            assertTrue(KeyEvent.keyCodeToString(code), route(down(code)))
+        }
+        assertTrue("Select all", route(down(KeyEvent.KEYCODE_A, ctrl)))
+        for (event in listOf(
+            down(KeyEvent.KEYCODE_SLASH, ctrl),
+            down(KeyEvent.KEYCODE_C, KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON),
+            down(KeyEvent.KEYCODE_SHIFT_LEFT), down(KeyEvent.KEYCODE_ESCAPE), down(KeyEvent.KEYCODE_F5),
+            down(KeyEvent.KEYCODE_A, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        )) assertFalse(event.toString(), route(event))
+        assertFalse("One of the browser's own", route(down(KeyEvent.KEYCODE_T, ctrl), isShortcut = { true }))
     }
 
     @Test

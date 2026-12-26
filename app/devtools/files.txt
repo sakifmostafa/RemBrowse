@@ -1,0 +1,28 @@
+# Every patch in changes/ and every file in own/. The build stops when one is missing, or when there
+# is one that isn't listed: neither would show in the app. Change this list with the files.
+
+changes/01-window.patch
+changes/02-only-pages-from-the-web.patch
+changes/03-private-pages.patch
+changes/04-no-requests.patch
+changes/05-links-and-files.patch
+changes/06-memory-tool.patch
+changes/07-settings-and-tools.patch
+changes/08-picker.patch
+changes/09-pop-ups-and-looks.patch
+changes/10-inspect-element.patch
+changes/11-missing-parts.patch
+changes/12-with-a-finger.patch
+changes/13-mozillas-mistakes.patch
+changes/14-closed-while-opening.patch
+changes/15-only-the-inspected-tab.patch
+changes/16-no-tab-for-extensions.patch
+own/chrome/devtools/content/framework/toolbox-init.js
+own/chrome/devtools/modules/devtools/client/framework/menu.js
+own/chrome/devtools/modules/devtools/client/rembrowse/memory-storage.js
+own/chrome/devtools/modules/devtools/client/rembrowse/pages.js
+own/chrome/devtools/modules/devtools/client/rembrowse/server.js
+own/chrome/devtools/modules/devtools/client/rembrowse/settings.js
+own/chrome/devtools/modules/devtools/client/rembrowse/tools-window.js
+own/chrome/devtools/modules/devtools/client/rembrowse/xul-menus.js
+own/chrome/devtools/skin/rembrowse.css

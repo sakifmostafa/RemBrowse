@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -627,6 +627,7 @@ private fun ImportKeyDialog(
     var privateKey by remember { mutableStateOf("") }
     var passphrase by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var failures by remember { mutableIntStateOf(0) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import a private key") },
@@ -662,14 +663,24 @@ private fun ImportKeyDialog(
                     visualTransformation = @Suppress("DEPRECATION") PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth().testTag("import_passphrase")
                 )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                error?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.comesInSight(failures)
+                    )
+                }
             }
         },
         confirmButton = {
             PrimaryDialogButton("Import", enabled = privateKey.isNotBlank(), modifier = Modifier.testTag("import_confirm")) {
                 onImport(name.ifBlank { "Imported key" }, privateKey, passphrase.ifEmpty { null }).fold(
                     onSuccess = onImported,
-                    onFailure = { error = it.message ?: "The key couldn't be imported." }
+                    onFailure = {
+                        error = it.message ?: "The key couldn't be imported."
+                        failures++
+                    }
                 )
             }
         },

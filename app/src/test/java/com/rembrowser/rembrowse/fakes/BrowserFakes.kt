@@ -43,7 +43,9 @@ class FakeSessionHandle(
             isOnErrorPage = false
         }
     var desktopModeEnabled: Boolean = initialDesktopMode
-    var visibleState: Boolean = false
+
+    /** True from the start: every window of the engine starts active, and stays so until it is told. */
+    var visibleState: Boolean = true
     var focusedForExtensionsState: Boolean = false
     var reloadCount: Int = 0
     var stopCount: Int = 0
@@ -72,7 +74,7 @@ class FakeSessionHandle(
     override var isOnErrorPage = false
         private set
 
-    override fun isTitled(url: String): Boolean = url == committedUrl && !isOnErrorPage
+    override fun isTitled(url: String): Boolean = url == committedUrl
 
     override fun stop() { stopCount++ }
     override fun goBack() { goBackCount++ }
@@ -143,6 +145,9 @@ class FakeSessionHandle(
         listener.onFullScreenChanged(tabId, fullScreen)
     }
 
+    /** The page's developer tools want to be seen: a script has stopped. */
+    fun simulateDevToolsAttention() = listener.onDevToolsAttention(tabId)
+
     /** What the page was told to do with its media, in order. */
     var keepsPlayingState = false
     override fun setKeepsPlaying(keeps: Boolean) { keepsPlayingState = keeps }
@@ -198,14 +203,19 @@ class FakeSessionHandle(
         )
     }
 
-    /** The page at [url] couldn't be loaded, and one that says so came in its place. */
-    fun simulateErrorPage(url: String, title: String = "You're offline") {
-        simulatePageLoad(url, title, isErrorPage = true)
+    /** The page at [url] couldn't be loaded, and one that says so came in its place. Its title is not told. */
+    fun simulateErrorPage(url: String) {
+        val isAnother = url != committedUrl
+        committedUrl = url
+        isOnErrorPage = true
+        listener.onSessionUpdated(
+            tabId,
+            SessionNavigationUpdate(url = url, title = "".takeIf { isAnother }, isLoading = false, progress = 100)
+        )
     }
 
-    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true, isErrorPage: Boolean = false) {
+    fun simulatePageLoad(url: String, title: String, canGoBack: Boolean = true) {
         committedUrl = url
-        isOnErrorPage = isErrorPage
         listener.onSessionUpdated(
             tabId,
             SessionNavigationUpdate(
@@ -379,6 +389,7 @@ data class SitePermissionChange(
 
 class FakeBrowserEngine : BrowserEngine {
     val sessions = linkedMapOf<String, FakeSessionHandle>()
+    override val devTools = FakeDevTools { tabId -> sessions[tabId] }
     var enhancedPrivacy: Boolean? = null
     var httpsOnly: Boolean? = null
 
@@ -590,6 +601,7 @@ class FakeBrowserEngine : BrowserEngine {
 
     override fun closeSession(tabId: String) {
         withdrawPermissionAsks(tabId)
+        devTools.close(tabId)
         sessions.remove(tabId)?.close()
     }
 

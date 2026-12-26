@@ -21,6 +21,7 @@ import android.os.LocaleList
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
@@ -66,6 +67,7 @@ import com.rembrowser.rembrowse.data.OkHttpUpdateSource
 import com.rembrowser.rembrowse.data.PasswordFiles
 import com.rembrowser.rembrowse.data.SharedPrefsAddonUpdatePreferences
 import com.rembrowser.rembrowse.data.SharedPrefsDefaultExtensionStore
+import com.rembrowser.rembrowse.data.SharedPrefsDevToolsSizeStore
 import com.rembrowser.rembrowse.data.SharedPrefsDownloadHistoryStore
 import com.rembrowser.rembrowse.data.SharedPrefsPasswordSettingsStore
 import com.rembrowser.rembrowse.data.SharedPrefsSitePermissionStore
@@ -103,13 +105,17 @@ import com.rembrowser.rembrowse.service.MediaPlayback
 import com.rembrowser.rembrowse.service.MediaTab
 import com.rembrowser.rembrowse.terminal.TrileadSshConnector
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.ui.FullscreenWindowEffect
 import com.rembrowser.rembrowse.ui.PictureInPictureLayer
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
 import com.rembrowser.rembrowse.ui.components.ChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.DefaultBrowserActions
+import com.rembrowser.rembrowse.ui.components.GoneFromPanes
 import com.rembrowser.rembrowse.ui.components.LocalChromePointerIconClaim
 import com.rembrowser.rembrowse.ui.components.LocalDeclaredSiteIcons
+import com.rembrowser.rembrowse.ui.components.LocalKeyboardShare
+import com.rembrowser.rembrowse.ui.components.LocalPaneKeyboard
 import com.rembrowser.rembrowse.ui.components.PrivateTyping
 import com.rembrowser.rembrowse.ui.components.ScreenshotResult
 import com.rembrowser.rembrowse.ui.components.WHOLE_PAGE_THUMBNAIL_ASPECT
@@ -117,6 +123,7 @@ import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.util.keyboardShortcutGroups
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
+import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 import com.rembrowser.rembrowse.viewmodel.DownloadsViewModel
 import com.rembrowser.rembrowse.viewmodel.ExtensionsViewModel
 import com.rembrowser.rembrowse.viewmodel.PasswordsViewModel
@@ -223,6 +230,7 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
     val translation: TranslationViewModel
     val passwords: PasswordsViewModel
     val savedPasswords: SavedPasswordsViewModel
+    val devTools: DevToolsViewModel
     val readingList = ReadingListViewModel((application as RemBrowseApplication).readingListStore)
 
     /**
@@ -316,8 +324,8 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             engine = engine,
             installed = extensionManager.installedExtensions,
             scope = viewModelScope,
-            closeTab = browser::closeTab,
-            selectTab = browser::selectTab
+            closeTab = { browser.leavingTypingAlone { browser.closeTab(it) } },
+            selectTab = { browser.leavingTypingAlone { browser.selectTab(it) } }
         )
         extensions = ExtensionsViewModel(
             extensionManager = extensionManager,
@@ -423,6 +431,12 @@ class BrowserSessionHolder(application: Application) : AndroidViewModel(applicat
             files = PasswordFiles(application.contentResolver),
             scope = viewModelScope
         )
+        devTools = DevToolsViewModel(
+            tools = engine.devTools,
+            sizes = SharedPrefsDevToolsSizeStore(application),
+            isPhone = EngineConfig.isPhone(DeviceScreen.smallestWidthDp(application))
+        )
+        browser.onScriptStoppedUnseen = devTools::onStoppedUnseen
         // A terminal tab that closes takes its connection with it
         viewModelScope.launch {
             browser.uiState
@@ -655,7 +669,14 @@ class MainActivity : ComponentActivity() {
         val inPrivateFlow = holder.browser.uiState.map { it.activeTab?.isPrivate == true }.distinctUntilChanged()
         val passwordsOnFlow = holder.passwords.uiState.map { it.isOn }.distinctUntilChanged()
 
-        val content = ComposeView(this).apply {
+        // The interface's size is that of the context its view is made with, which the windows it
+        // opens (menus, dialogs, tooltips) then have as well
+        val interfaceScale = InterfaceScale(this, initialSettings.interfaceSize)
+        lifecycleScope.launch {
+            settingsFlow.map { it.interfaceSize }.distinctUntilChanged().collect(interfaceScale::choose)
+        }
+
+        val content = ComposeView(interfaceScale.context).apply {
             setContent {
                 val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
                 // The activity handles uiMode changes itself, so the device switching between
@@ -672,7 +693,10 @@ class MainActivity : ComponentActivity() {
                 ) { resolveTheme(this@MainActivity, settings, systemIsDark) }
                 val darkTheme = theme.dark
                 LaunchedEffect(settings.themeMode) { applyNightModeToWindow(settings.themeMode) }
-                LaunchedEffect(darkTheme) { applyWindowTheme(darkTheme) }
+                LaunchedEffect(darkTheme) {
+                    applyWindowTheme(darkTheme)
+                    holder.devTools.setDark(darkTheme)
+                }
 
                 // Keep system bar icons legible against the chrome, and let pages that honour
                 // prefers-color-scheme match the browser.
@@ -749,6 +773,10 @@ class MainActivity : ComponentActivity() {
                             passwordsViewModel = holder.passwords,
                             savedPasswordsViewModel = holder.savedPasswords,
                             readingListViewModel = holder.readingList,
+                            devToolsViewModel = holder.devTools,
+                            devToolsViewport = { tabId, modifier ->
+                                DevToolsViewport(tabId, settings.pageRendering, pageBackground, modifier)
+                            },
                             homeScreen = holder.homeScreen,
                             onFocusWebContent = { tabId ->
                                 paneViewTabs.entries.firstOrNull { it.value == tabId }?.key?.requestFocus()
@@ -758,6 +786,7 @@ class MainActivity : ComponentActivity() {
                                 // once, when the view is created
                                 val rendering = settings.pageRendering
                                 val passwordsOn by passwordsOnFlow.collectAsStateWithLifecycle(initialValue = false)
+                                val shareOfPane = LocalKeyboardShare.current
                                 key(rendering) {
                                     val geckoViewHolder = remember { arrayOfNulls<GeckoView>(1) }
                                     val swipeArrow = remember { SwipeIndicatorState() }
@@ -782,8 +811,11 @@ class MainActivity : ComponentActivity() {
                                                     coverUntilFirstPaint(pageBackground)
                                                     geckoViewHolder[0] = this
                                                     paneViewTabs[this] = tab.id
+                                                    keyboardShare = { if (engine.isMovingOn(tab.id)) 0f else shareOfPane() }
                                                     swipeNavigation = swipeNavigationFor(this, holder.browser)
                                                     pullAction = pullActionFor(this, holder.browser)
+                                                    // As a press does
+                                                    onAccessibilityClick = { paneViewTabs[this]?.let(holder.browser::selectTab) }
                                                     engine.attachSessionToView(tab.id, this)
                                                 }
                                             },
@@ -842,7 +874,43 @@ class MainActivity : ComponentActivity() {
         }
         // The window's content sits in a layout that reads the browser's shortcuts before the
         // keyboard app (input method) sees them: see BrowserKeys.windowContent
-        setContentView(keys.windowContent(content) { currentFocus })
+        setContentView(keys.windowContent(interfaceScale.host(content)) { currentFocus })
+    }
+
+    /** The developer tools open for [tabId]'s page. They are a page as well, the engine's own. */
+    @Composable
+    private fun DevToolsViewport(tabId: String, rendering: PageRendering, background: Int, modifier: Modifier) {
+        val tools = holder.engine.devTools
+        val keyboard = LocalPaneKeyboard.current
+        // Always a texture, which screenshots of the window have in them as it is
+        val textured = if (rendering == PageRendering.LEGACY) rendering else PageRendering.STANDARD
+        key(textured) {
+            val shown = remember { arrayOfNulls<PaneGeckoView>(1) }
+            DisposableEffect(keyboard) {
+                val take: () -> Unit = { shown[0]?.requestFocus() }
+                keyboard?.taker = take
+                onDispose {
+                    if (keyboard?.taker === take) keyboard.taker = null
+                    shown[0]?.let(tools::detach)
+                }
+            }
+            AndroidView(
+                modifier = modifier.keepsHearingMouse(),
+                factory = { ctx ->
+                    PaneGeckoView(ctx, chromePointerIcon::isClaimed).apply {
+                        takesCode = true
+                        usePageRendering(textured)
+                        coverUntilFirstPaint(background)
+                        // What is typed there is code, nothing for a password app to fill in or keep
+                        setAutofillEnabled(false)
+                        // As a press does
+                        onAccessibilityClick = { holder.browser.selectTab(tabId) }
+                        shown[0] = this
+                    }
+                },
+                update = { view -> tools.attach(tabId, view) }
+            )
+        }
     }
 
     /**
@@ -1054,7 +1122,12 @@ class MainActivity : ComponentActivity() {
         // With a terminal focused the shell keeps most keys (Ctrl+R, Ctrl+L, Alt+arrows...): the
         // sheet lists the keys that reach the browser there. Asked the same way as the shortcuts
         // themselves, so the sheet shows the keys that work right now.
-        data?.addAll(keyboardShortcutGroups(inTerminal = keys.terminalHasKeyboard(currentFocus)))
+        data?.addAll(
+            keyboardShortcutGroups(
+                inTerminal = keys.terminalHasKeyboard(currentFocus),
+                inDevTools = keys.devToolsHaveKeyboard(currentFocus)
+            )
+        )
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -1070,8 +1143,13 @@ class MainActivity : ComponentActivity() {
      */
     private var browserKeys: BrowserKeys? = null
     private val keys: BrowserKeys
-        get() = browserKeys
-            ?: BrowserKeys(holder.browser, chrome, holder.terminal::zoomText, holder.passwords).also { browserKeys = it }
+        get() = browserKeys ?: BrowserKeys(
+            browser = holder.browser,
+            chrome = chrome,
+            onZoomTerminal = holder.terminal::zoomText,
+            passwords = holder.passwords,
+            devTools = DevToolsCommands(holder.browser, holder.devTools, chrome)
+        ).also { browserKeys = it }
 
     @VisibleForTesting
     internal fun useKeys(keys: BrowserKeys) {
@@ -1297,6 +1375,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The toolbar for selected text has gone, a page's, a field's or a terminal's: Copy in it was tapped, perhaps. */
+    override fun onActionModeFinished(mode: ActionMode?) {
+        super.onActionModeFinished(mode)
+        GoneFromPanes.note()
+    }
+
     private fun openDownloadsFolder() {
         try {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
@@ -1307,8 +1391,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == AndroidMediaOutput.ACTION_SHOW_TAB) {
-            chrome.showTabSwitcher = false
-            intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let(holder.browser::showPlayingTab)
+            intent.getStringExtra(AndroidMediaOutput.EXTRA_TAB_ID)?.let { tabId -> showFromOutside { showTab(tabId) } }
             return
         }
         if (intent?.action == GeckoSiteNotifications.ACTION_OPEN) {
@@ -1318,16 +1401,15 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_SEND) {
             // Another app's extras: whatever is in there, it must not end RemBrowse
             val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
-            if (text != null) holder.browser.openShared(text)
+            if (text != null) showFromOutside { openShared(text) }
             return
         }
         PageHandoff.urlIn(intent)?.let { page ->
-            holder.browser.openNewTab(url = page)
+            showFromOutside { openNewTab(url = page) }
             return
         }
         HomeScreenShortcuts.urlIn(intent)?.let { page ->
-            chrome.showTabSwitcher = false
-            holder.browser.showTabForPage(page)
+            showFromOutside { showTabForPage(page) }
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return
@@ -1335,10 +1417,15 @@ class MainActivity : ComponentActivity() {
         // Any app can send this activity a VIEW intent. Only ordinary web links are accepted;
         // file:, javascript:, about: or extension URLs from outside are ignored.
         if (UrlResolver.isWebUrl(dataUrl)) {
-            holder.browser.openNewTab(url = dataUrl)
+            showFromOutside { openNewTab(url = dataUrl) }
         } else if (dataUrl.isNotEmpty()) {
             Log.w(TAG, "Ignored VIEW intent with a non-web URL scheme")
         }
+    }
+
+    /** Shows a page from outside with [show], which gives the tab it is in. With none (null) all stays as it is. */
+    private fun showFromOutside(show: BrowserViewModel.() -> String?) {
+        if (holder.browser.show() != null) chrome.makeWayForPage()
     }
 
     /**
@@ -1347,13 +1434,12 @@ class MainActivity : ComponentActivity() {
      * the page handles the click as it would on a desktop (Telegram opens the chat), told which
      * button it was (`event.action`). The page must be showing first, since its handler may only
      * switch what it shows. After a restart the notification is no longer live, and its page is
-     * just shown.
+     * just shown. An add-on's has no page: what opens for it comes to the front by itself.
      */
     private fun openSiteNotification(intent: Intent) {
         val tap = GeckoSiteNotifications.takeTapOf(this, intent)
         val page = tap?.notification?.source ?: GeckoSiteNotifications.sourceOf(intent)
-        chrome.showTabSwitcher = false
-        if (page != null) holder.browser.showTabForSite(page)
+        if (page != null) showFromOutside { showTabForSite(page) } else if (tap != null) chrome.makeWayForPage()
         tap?.let {
             runCatching {
                 val action = it.action

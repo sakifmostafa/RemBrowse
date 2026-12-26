@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Devices
@@ -74,7 +75,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -140,6 +143,8 @@ import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.ReaderState
 import com.rembrowser.rembrowse.model.SplitRatios
 import com.rembrowser.rembrowse.model.ZoomChange
+import com.rembrowser.rembrowse.model.otherWorkspaceNames
+import com.rembrowser.rembrowse.model.tabsOf
 import com.rembrowser.rembrowse.model.zoomOf
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
@@ -232,6 +237,8 @@ fun BrowserTopBar(
     inReadingList: Boolean = false,
     /** Puts the active page in the reading list, or takes it out; null when there is no page to save. */
     onToggleReadingList: (() -> Unit)? = null,
+    /** The developer tools of the active page, in the menu; null leaves them out. */
+    devTools: DevToolsMenuEntry? = null,
     /**
      * The sizes of the split, for the Split menu's Size choices. Read only while that menu is open,
      * so [uiState] can leave them out and a divider being dragged doesn't redraw the toolbar.
@@ -242,13 +249,15 @@ fun BrowserTopBar(
     /** Why the active page can't be translated, shown under More's greyed Translate page; null when it can. */
     translateUnavailable: String? = null,
     /** Opens Translate page; null leaves translation out. */
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    /** Tells of presses elsewhere in the window, which close the address bar's suggestions. */
+    addressBarPresses: AddressBarPresses = remember { AddressBarPresses() }
 ) {
     val activeTab = uiState.activeTab
     // True for anything that is not a web page: the start page and RemBrowse's own pages
     val noWebPage = activeTab?.isWebPage != true
     val clearableSite = remember(activeTab?.url, noWebPage) {
-        if (noWebPage) null else ClearableSite.of(activeTab?.url)
+        if (noWebPage) null else ClearableSite.of(activeTab.url)
     }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
@@ -306,6 +315,7 @@ fun BrowserTopBar(
             activeTab = activeTab,
             input = uiState.addressBarInput,
             isFocused = uiState.isAddressBarFocused,
+            starts = uiState.addressBarStarts,
             focusRequester = addressBarFocusRequester,
             onChange = onAddressBarChange,
             onFocusChange = onAddressBarFocusChange,
@@ -314,6 +324,7 @@ fun BrowserTopBar(
             displayOverride = addressDisplay,
             height = if (compact) RemDimens.CompactControlSize else RemDimens.ControlSize,
             tabs = uiState.tabs,
+            otherWorkspaces = remember(uiState.workspaces, uiState.workspaceId) { uiState.otherWorkspaceNames },
             history = history,
             compact = compact,
             onNavigateTo = onNavigateTo,
@@ -321,6 +332,7 @@ fun BrowserTopBar(
             translateButton = if (offersTranslation) translateButton else TranslateButton.HIDDEN,
             onTranslate = onTranslate ?: {},
             endRoom = if (showReader) ReaderButtonRoom else 0.dp,
+            windowPresses = addressBarPresses,
             modifier = Modifier.fillMaxWidth()
         )
             if (showReader) ReaderButton(state = reader, onClick = onToggleReader)
@@ -328,7 +340,7 @@ fun BrowserTopBar(
 
         val bookmarked = uiState.isActiveTabBookmarked
         if (compact) {
-            TabCountButton(count = uiState.tabs.size, onClick = onOpenTabSwitcher)
+            TabCountButton(count = uiState.tabsOf().size, onClick = onOpenTabSwitcher)
         } else {
             RemIconButton(
                 icon = if (bookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -378,6 +390,7 @@ fun BrowserTopBar(
                 onToggleReader = onToggleReader,
                 inReadingList = inReadingList,
                 onToggleReadingList = onToggleReadingList,
+                devTools = devTools,
                 onShare = onShare,
                 onCopyCleanLink = onCopyCleanLink,
                 onSendToDevice = onSendToDevice,
@@ -501,6 +514,8 @@ private fun AddressPill(
     activeTab: BrowserTab?,
     input: String,
     isFocused: Boolean,
+    /** Another number each time the bar is to begin anew: see [BrowserUiState.addressBarStarts]. */
+    starts: Int,
     focusRequester: FocusRequester,
     onChange: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit,
@@ -510,6 +525,8 @@ private fun AddressPill(
     displayOverride: String? = null,
     height: Dp = RemDimens.ControlSize,
     tabs: List<BrowserTab> = emptyList(),
+    /** As [buildPaletteResults] takes them. */
+    otherWorkspaces: Map<String, String> = emptyMap(),
     history: List<HistoryEntry> = emptyList(),
     compact: Boolean = false,
     onNavigateTo: (String) -> Unit = {},
@@ -517,6 +534,7 @@ private fun AddressPill(
     translateButton: TranslateButton = TranslateButton.HIDDEN,
     onTranslate: () -> Unit = {},
     onCopyCleanLink: (() -> Unit)?,
+    windowPresses: AddressBarPresses,
     /** Kept free at the end, for a button lying there. */
     endRoom: Dp = 0.dp
 ) {
@@ -540,16 +558,34 @@ private fun AddressPill(
     // caret: to the start, for the site and not the tail of its path; to the end of a site shown
     // by itself, as the end is what says whose it is. (Never to the end of a whole address: the
     // page chooses that.)
-    fun unfocused(text: String) = TextFieldValue(text, if (site != null) TextRange(text.length) else TextRange.Zero)
+    fun unfocused(text: String) = TextFieldValue(text)
     var value by remember { mutableStateOf(unfocused(shown)) }
+    // A bar that begins anew lets go of the old text here and not in the effect below, a frame later:
+    // the first letter typed in a new tab would be added to it. It stays the same state, which the
+    // presses hold on to.
+    // So does the bar of another tab, unless it is in use: then a page changed the tab, and what is
+    // being typed stays as it is, its caret too.
+    var begun by remember { mutableIntStateOf(starts) }
+    var ofTab by remember { mutableStateOf(activeTab?.id) }
+    if (begun != starts || !isFocused && ofTab != activeTab?.id) {
+        begun = starts
+        ofTab = activeTab?.id
+        value = unfocused(shown)
+    }
+    // To the end only in the frame after the site has come: a field that gets the focus looks for its
+    // caret in the text as last laid out, and where that was shorter Compose ended the app
+    SideEffect {
+        if (!site.isNullOrEmpty() && value == unfocused(site)) value = value.copy(selection = TextRange(site.length))
+    }
     val presses = remember { AddressFieldPresses() }
     // The right-click menu, open at this spot in the field
     var menuAt by remember { mutableStateOf<Offset?>(null) }
-    // Suggestions are offered once the text has been changed since focus arrived, until Esc or
-    // the field losing focus closes them (typing again brings them back). Null: no row highlighted.
-    var edited by remember { mutableStateOf(false) }
-    var suggestionsClosed by remember { mutableStateOf(false) }
-    var highlighted by remember { mutableStateOf<Int?>(null) }
+    // Suggestions are offered once the text has been changed since focus arrived, until Esc, a press
+    // elsewhere or the field losing focus closes them (typing again brings them back). Null: no row
+    // highlighted. A bar that begins anew forgets all three.
+    var edited by remember(starts) { mutableStateOf(false) }
+    var suggestionsClosed by remember(starts) { mutableStateOf(false) }
+    var highlighted by remember(starts) { mutableStateOf<Int?>(null) }
     // The bar's width and where its bottom edge is in the window, for the list's size
     var barWidth by remember { mutableStateOf(0.dp) }
     var barBottom by remember { mutableStateOf(0.dp) }
@@ -564,7 +600,7 @@ private fun AddressPill(
             highlighted = null
         }
     }
-    LaunchedEffect(shown) {
+    LaunchedEffect(shown, starts) {
         // While the text is being edited the field's own is the right one. What comes back is what
         // was typed, a moment late, and taking it would undo the letters typed since.
         if (value.text != shown && !(isFocused && edited)) {
@@ -574,13 +610,16 @@ private fun AddressPill(
     }
 
     // A text field scrolls to its caret only when the caret moves, not when the field gets narrower
-    // (a private tab's sign beside it), which would cut the end of the site: move it and back
+    // (a private tab's sign beside it), which would cut the end of the site: move it and back. A site
+    // that only just came has its caret at the start still, and mustn't be moved yet (see above).
     LaunchedEffect(fieldWidth) {
-        if (isFocused || site.isNullOrEmpty() || value.text != site) return@LaunchedEffect
+        if (isFocused || site.isNullOrEmpty() || value != unfocused(site).copy(selection = TextRange(site.length))) {
+            return@LaunchedEffect
+        }
         val moved = value.copy(selection = TextRange(site.length - 1))
         value = moved
         withFrameNanos { }
-        if (value == moved) value = unfocused(site)
+        if (value == moved) value = value.copy(selection = TextRange(site.length))
     }
 
     // Focus selects the whole address, as in desktop browsers, but only once the press that gave
@@ -591,7 +630,7 @@ private fun AddressPill(
             withFrameNanos { }
             if (presses.selectAllPending && !presses.pressed) {
                 presses.selectAllPending = false
-                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                if (value.selection.collapsed && !edited) value = value.copy(selection = TextRange(0, value.text.length))
             }
         }
     }
@@ -613,14 +652,22 @@ private fun AddressPill(
     // The rows keep the latest callbacks without being rebuilt each time the callers' lambdas are
     val navigateTo by rememberUpdatedState(onNavigateTo)
     val selectTab by rememberUpdatedState(onSelectTab)
-    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, activeTab?.id, history, rowLimit) {
+    val suggestions = remember(value.text, isFocused, edited, suggestionsClosed, tabs, otherWorkspaces, activeTab?.id, history, rowLimit) {
         if (!isFocused || !edited || suggestionsClosed) {
             emptyList()
         } else {
-            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit)
+            addressBarSuggestions(value.text, tabs, activeTab?.id, history, { navigateTo(it) }, { selectTab(it) }, rowLimit, otherWorkspaces)
         }
     }
     val showSuggestions = suggestions.isNotEmpty() && menuAt == null
+    fun closeSuggestions() {
+        suggestionsClosed = true
+        highlighted = null
+    }
+    DisposableEffect(windowPresses, starts, suggestions.isNotEmpty()) {
+        if (suggestions.isNotEmpty()) windowPresses.onElsewhere = ::closeSuggestions
+        onDispose { windowPresses.onElsewhere = null }
+    }
     // The highlight stays on the same row when the rows change under it (a page finishing
     // loading adds to the history); it is dropped when that row is gone
     var highlightedRowId by remember { mutableStateOf<String?>(null) }
@@ -656,6 +703,7 @@ private fun AddressPill(
                 }
             }
             .testTag("address_pill")
+            .ownsPresses(windowPresses)
             .clip(CircleShape)
             .background(colors.surface)
             .border(if (isFocused) 1.5.dp else 1.dp, borderColor, CircleShape)
@@ -719,7 +767,12 @@ private fun AddressPill(
                     .onFocusChanged { state ->
                         if (state.isFocused && !presses.focused) {
                             presses.selectAllPending = true
-                            if (!presses.pressed) selectAllIfPending()
+                            if (!presses.pressed) {
+                                // By a key: at once as well, for letters typed right behind it. After a
+                                // click the field still places its caret, so a frame later once more.
+                                if (value.selection.collapsed) value = value.copy(selection = TextRange(0, value.text.length))
+                                selectAllIfPending()
+                            }
                         } else if (!state.isFocused) {
                             presses.selectAllPending = false
                         }
@@ -770,8 +823,7 @@ private fun AddressPill(
                             }
                             // The first Esc closes the suggestions, keeping what was typed
                             showSuggestions && event.key == Key.Escape -> {
-                                suggestionsClosed = true
-                                highlighted = null
+                                closeSuggestions()
                                 true
                             }
                             event.key == Key.Escape -> {
@@ -837,10 +889,7 @@ private fun AddressPill(
                 width = addressSuggestionsWidth(barWidth, windowSize.width),
                 anchorInset = AddressPillPadding,
                 onRun = ::runSuggestion,
-                onDismiss = {
-                    suggestionsClosed = true
-                    highlighted = null
-                }
+                onDismiss = ::closeSuggestions
             )
         }
     }
@@ -1057,7 +1106,8 @@ private fun MoreMenu(
     clearableSite: ClearableSite? = null,
     onClearSiteData: (ClearableSite) -> Unit = {},
     translateUnavailable: String? = null,
-    onTranslate: (() -> Unit)? = null
+    onTranslate: (() -> Unit)? = null,
+    devTools: DevToolsMenuEntry? = null
 ) {
     // Only worth offering when there is a keyboard to press the shortcuts on
     val hasKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
@@ -1185,6 +1235,20 @@ private fun MoreMenu(
             // so it needs no confirming, and the page reloads at once to show it worked
             if (clearableSite != null) {
                 ClearSiteDataMenuItem(siteName = clearableSite.displayName, onClick = run { onClearSiteData(clearableSite) })
+            }
+            if (devTools != null) {
+                divider()
+                val inspectable = remember { devTools.canInspect() }
+                RemCheckableMenuItem(
+                    text = { Text("Developer tools") },
+                    checked = devTools.isOpen,
+                    onCheckedChange = { run(devTools.onToggle)() },
+                    leadingIcon = { MenuIcon(Icons.Outlined.Code) },
+                    // Those that are open can be closed wherever their tab has gone
+                    enabled = devTools.isOpen || inspectable,
+                    hint = hint("Ctrl+Shift+I"),
+                    modifier = Modifier.testTag("menu_dev_tools")
+                )
             }
             return@RemDropdownMenu
         }

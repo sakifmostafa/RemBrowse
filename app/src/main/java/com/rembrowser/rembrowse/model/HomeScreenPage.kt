@@ -26,6 +26,8 @@ data class HomeScreenPage(val url: String, val name: String) {
         /** Launchers cut a name short much sooner. */
         const val MAX_NAME = 60
 
+        private const val HTTP = "http://"
+
         private val GAPS = Regex("[\\s\\p{Cntrl}]+")
 
         /** Whether [tab] has a page to put on the Home screen. */
@@ -56,8 +58,15 @@ data class HomeScreenPage(val url: String, val name: String) {
         }
 
         /** Whether a tab at [url] is on the page at [address], whatever tracking parts either has. */
-        fun isAt(url: String, address: String): Boolean =
-            LinkCleaner.clean(url.withoutUserInfo()) == LinkCleaner.clean(address)
+        fun isAt(url: String, address: String): Boolean = LinkCleaner.clean(url.withoutUserInfo()) == LinkCleaner.clean(address)
+
+        /**
+         * Whether a tab at [url] came to the page at [address] over https, which the address is
+         * without: the site sent it on, or Use secure connections only did. There is no such thing
+         * the other way round, which would show the page less securely than its shortcut asks for.
+         */
+        fun isSecurelyAt(url: String, address: String): Boolean =
+            address.startsWith(HTTP) && isAt(url, "https://" + address.removePrefix(HTTP))
     }
 }
 

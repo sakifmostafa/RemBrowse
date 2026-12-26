@@ -1,9 +1,10 @@
 RemBrowse: third-party software
 ===============================
 
-The terminal in RemBrowse, the downloads RemBrowse makes outside web pages and the site and
-add-on icons it shows are built on the following open-source software. Each is used under the
-licence named, as published by its authors; the full licence texts are in this folder.
+The terminal in RemBrowse, the downloads RemBrowse makes outside web pages, the site and
+add-on icons it shows and its developer tools are built on the following open-source software.
+Each is used under the licence named, as published by its authors; the full licence texts are
+in this folder or below.
 
 Terminal emulator and renderer (com.termux.terminal, com.termux.view)
   From Termux (https://github.com/termux/termux-app), derived from Jack Palevich's
@@ -82,3 +83,81 @@ Fonts
 Colour themes
   Dracula, Nord, Solarized and Gruvbox are the published colour values of those open
   palettes (MIT-licensed projects); only the colour values are used.
+
+Developer tools
+  From Mozilla Firefox 162.0.2 (https://www.mozilla.org/firefox/), whose developer tools these
+  are. Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/. Firefox's source code is at
+  https://archive.mozilla.org/pub/firefox/releases/162.0.2/source/. RemBrowse has changed some
+  of these files. The changes, under the same licence, are in the folder app/devtools of
+  RemBrowse's source code, which https://rembrowse.com/ links to.
+
+  The tools contain, each under the MIT License:
+    React, React DOM and prop-types, Copyright (c) Facebook, Inc. and its affiliates
+      (React DOM with a part of Modernizr)
+    object-assign and symbol-observable, Copyright (c) Sindre Sorhus <sindresorhus@gmail.com>;
+      the latter also Copyright (c) Ben Lesh <ben@benlesh.com>
+    React Redux and Redux, Copyright (c) 2015-present Dan Abramov
+    Reselect, Copyright (c) 2015-2018 Reselect Contributors
+    CodeMirror 5 and 6 with Lezer, style-mod, crelt, w3c-keyname and find-cluster-break,
+      Copyright (C) 2013-2025 by Marijn Haverbeke <marijn@haverbeke.berlin>, Adrian Heine
+      <mail@adrianheine.de> and others
+    Babel's parser, types and generator, Copyright (c) 2014-present Sebastian McKenzie and other
+      contributors; the parser Copyright (C) 2012-2014 by various contributors to Acorn
+    jsesc, Copyright Mathias Bynens <https://mathiasbynens.be/>
+    gen-mapping, trace-mapping, resolve-uri and sourcemap-codec, Copyright Justin Ridgewell
+      <justin@ridgewell.name>; the last also Copyright (c) 2015 Rich Harris
+    Acorn, Copyright (C) 2012-2022 by various contributors
+    parse-script-tags, Copyright (c) by Ryan Duffy
+    process, Copyright (c) 2013 Roman Shtylman <shtylman@gmail.com>
+    inherits, path and util from Node.js, Copyright Joyent, Inc. and other Node contributors
+    buffer, Copyright (c) Feross Aboukhadijeh, and other contributors, with base64-js,
+      Copyright (c) 2014 Jameson Little
+    micromatch, picomatch, braces, fill-range, to-regex-range and is-number,
+      Copyright (c) 2014-present, Jon Schlinkert
+    Dagre-D3, dagre and graphlib, Copyright (c) 2012-2014 Chris Pettitt
+    Lodash, Copyright OpenJS Foundation and other contributors, based on Underscore.js,
+      Copyright Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors
+    fuzzaldrin-plus, Copyright (c) 2015 Jean Christophe Roy
+    is-buffer, Copyright (c) Feross Aboukhadijeh
+    cubic-bezier, Copyright (c) 2013 Lea Verou
+    cbor-js, Copyright (c) 2014-2016 Patrick Gansterer <paroga@paroga.com>
+    msgpack.js, Copyright (c) 2019 Yves Goergen
+    socket.io-parser, Copyright (c) 2014 Guillermo Rauch <guillermo@learnboost.com>
+    component-emitter, Copyright (c) 2014 Component contributors <dev@component.io>
+    sockjs-client, Copyright (c) 2011-2018 The sockjs-client Authors
+    stompjs, Copyright (c) 2018 Deepak Kumar
+    the console's list of messages, after react-viewport-list, Copyright (c) 2019 Oleg Grishechkin
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy of this
+      software and associated documentation files (the "Software"), to deal in the Software
+      without restriction, including without limitation the rights to use, copy, modify, merge,
+      publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+      to whom the Software is furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all copies or
+      substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+      INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+      PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+      FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+      OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+      DEALINGS IN THE SOFTWARE.
+
+  Under the BSD 3-Clause License, whose conditions are those given above for ConnectBot's SSH
+  library, with the names of these authors in place of its own:
+    source-map, Copyright (c) 2009-2014 Mozilla Foundation and contributors, with a part of the
+      Closure Compiler, Copyright 2011 The Closure Compiler Authors
+    hoist-non-react-statics, Copyright (c) 2015, Yahoo! Inc.
+    ieee754, Copyright 2008 Fair Oaks Labs, Inc.
+    md5, crypt and charenc, Copyright (c) 2011-2012 Paul Vorbach, Copyright (c) 2009 Jeff Mott
+    a text filter from Chrome's developer tools, Copyright (c) 2013 Google Inc.
+    the network tool's commands for cURL and PowerShell, Copyright (C) 2007, 2008 Apple Inc.,
+      Copyright (C) 2008, 2009 Anthony Ricaud <rik@webkit.org>, Copyright (C) 2011 Google Inc.,
+      Copyright (C) 2009, 2022 Mozilla Foundation
+  Under the BSD 2-Clause License, the first two of those conditions:
+    browser-process-hrtime, Copyright 2014 kumavis
+  Under the Apache License 2.0 (APACHE-2.0.txt):
+    WasmParser and WasmDis, Copyright 2016 Mozilla Foundation
+    fluent-react, Copyright 2019 Mozilla Foundation and others
+    SignalR's message parser, Copyright (c) .NET Foundation

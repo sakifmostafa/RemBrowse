@@ -10,6 +10,7 @@ import com.rembrowser.rembrowse.model.BrowserTab
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.DownloadStatus
 import com.rembrowser.rembrowse.model.HomePage
+import com.rembrowser.rembrowse.model.InterfaceSize
 import com.rembrowser.rembrowse.model.LayoutMode
 import com.rembrowser.rembrowse.model.PaneNode
 import com.rembrowser.rembrowse.model.PageRendering
@@ -44,13 +45,13 @@ class BrowserStorageRobolectricTest {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("rembrowse_state_v1", Context.MODE_PRIVATE).edit().clear().commit()
         // Writes on the calling thread: some tests read the preferences right after a save
-        repository = SharedPrefsBrowserStateRepository(context, writer = { it.run() })
+        repository = SharedPrefsBrowserStateRepository(context, WriteQueue { it.run() })
     }
 
     @Test
     fun loadRightAfterASave_returnsIt_beforeTheExecutorHasRun() {
         val tasks = mutableListOf<Runnable>()
-        val held = SharedPrefsBrowserStateRepository(context, writer = { tasks.add(it) })
+        val held = SharedPrefsBrowserStateRepository(context, WriteQueue { tasks.add(it) })
         val state = PersistedBrowserState(settings = BrowserSettings(accent = AccentColor.TEAL))
 
         held.saveState(state)
@@ -294,6 +295,35 @@ class BrowserStorageRobolectricTest {
         val odd = repository.loadState().settings
         assertEquals(100, odd.pageZoom)
         assertEquals(mapOf("b.example" to 80), odd.siteZoom)
+    }
+
+    @Test
+    fun interfaceSize_isSaved_andASizeThereIsNotIsTheUsualOne() {
+        saveRawSettings("""{"accent":"GREEN","pageZoom":125}""")
+        assertEquals("Saved by an older version", 100, repository.loadState().settings.interfaceSize)
+
+        for (size in InterfaceSize.STEPS) {
+            repository.saveState(PersistedBrowserState(settings = BrowserSettings(interfaceSize = size, pageZoom = 110)))
+            assertEquals(size, repository.loadState().settings.interfaceSize)
+            assertEquals("Pages have their own", 110, repository.loadState().settings.pageZoom)
+        }
+
+        for (odd in listOf("7", "120", "-150", "100000", "\"large\"", "null", "{}")) {
+            saveRawSettings("""{"accent":"GREEN","interfaceSize":$odd,"pageZoom":125}""")
+            val restored = repository.loadState().settings
+            assertEquals("$odd", 100, restored.interfaceSize)
+            assertEquals("The rest is read all the same", 125, restored.pageZoom)
+        }
+    }
+
+    @Test
+    fun interfaceSize_isOneMoreKey_soAnOlderVersionReadsEverythingElseAsBefore() {
+        fun settingsAt(size: Int) = JSONObject(
+            SharedPrefsBrowserStateRepository.encode(PersistedBrowserState(settings = BrowserSettings(interfaceSize = size, pageZoom = 110)))
+        ).getJSONObject("settings")
+        val large = settingsAt(150)
+        assertEquals(150, large.remove("interfaceSize"))
+        assertEquals(settingsAt(100).apply { remove("interfaceSize") }.toString(), large.toString())
     }
 
     @Test

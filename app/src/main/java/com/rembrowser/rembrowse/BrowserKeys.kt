@@ -12,6 +12,7 @@ import com.rembrowser.rembrowse.model.SettingsSection
 import com.rembrowser.rembrowse.model.ZoomChange
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.DevToolsCommands
 import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.KeyboardShortcuts
 import com.rembrowser.rembrowse.util.PageKeyTarget
@@ -26,13 +27,12 @@ import java.util.WeakHashMap
 
 /**
  * The window's hardware keys, before the focused view has them: the browser's shortcuts, Esc for
- * the tab rail over the page and for the find bar, the screenshot overlay's keys, those that
- * choose a saved password, and Enter for a focused page. MainActivity hands it every key twice:
- * before the keyboard app (input method)
- * sees it ([beforeIme], from the window's root layout) and from its own dispatchKeyEvent
- * ([dispatch]), with the view that has the focus: [windowContent] and [dispatchKeyEvent] are
- * those two hooks. Kept apart from the activity, which needs the engine, so tests drive the same
- * keys through the screen they compose.
+ * the tab rail (a drag from it, or the rail over the page) and for the find bar, the screenshot
+ * overlay's keys, those that choose a saved password, and Enter for a focused page. MainActivity
+ * hands it every key twice: before the keyboard app (input method) sees it ([beforeIme], from the
+ * window's root layout) and from its own dispatchKeyEvent ([dispatch]), with the view that has the
+ * focus: [windowContent] and [dispatchKeyEvent] are those two hooks. Kept apart from the activity,
+ * which needs the engine, so tests drive the same keys through the screen they compose.
  */
 internal class BrowserKeys(
     private val browser: BrowserViewModel,
@@ -40,11 +40,21 @@ internal class BrowserKeys(
     /** The zoom keys in a terminal tab, whose text they resize. */
     private val onZoomTerminal: (ZoomChange) -> Unit = {},
     /** The saved passwords suggested for the page; null leaves their keys out. */
-    private val passwords: PasswordsViewModel? = null
+    private val passwords: PasswordsViewModel? = null,
+    /** The page's developer tools; null leaves their keys without effect. */
+    private val devTools: DevToolsCommands? = null
 ) {
-    // An Enter press that submitted a text field must not also deliver its key release to
-    // whatever receives focus next (the page, or a button).
+    // An Enter press that submitted a text field must not also deliver its repeats and its release
+    // to whatever receives focus next (the page, or a button).
     private var swallowEnterKeyUp = false
+
+    /** The rest of the Enter being pressed is nobody's: a text field, or a popup gone by now, has taken it. */
+    private var isEnterTaken: Boolean
+        get() = swallowEnterKeyUp || chrome.swallowNextEnterUp
+        set(value) {
+            swallowEnterKeyUp = value
+            chrome.swallowNextEnterUp = value
+        }
 
     /**
      * Presses taken by a shortcut or by the screenshot overlay: their repeats and their release
@@ -93,6 +103,9 @@ internal class BrowserKeys(
     /** A terminal has the keyboard: the shortcuts, Esc and the shortcut sheet all ask this. */
     fun terminalHasKeyboard(focus: View?): Boolean = focus is TerminalScreenView
 
+    /** The page's developer tools have it, which have most keys for themselves ([KeyboardShortcuts.resolve]). */
+    fun devToolsHaveKeyboard(focus: View?): Boolean = (focus as? PaneGeckoView)?.takesCode == true
+
     /**
      * The activity's dispatchKeyEvent, before the views get [event]: true when it was taken here.
      * Shortcuts are read here, before the focused view, so they also work while a web page has
@@ -106,20 +119,20 @@ internal class BrowserKeys(
         if (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 swallowEnterKeyUp = browser.uiState.value.isAddressBarFocused || chrome.isTabSearchFocused
-            } else if (event.action == KeyEvent.ACTION_UP && (swallowEnterKeyUp || chrome.swallowNextEnterUp)) {
-                swallowEnterKeyUp = false
-                chrome.swallowNextEnterUp = false
+            } else if (isEnterTaken) {
+                if (event.action == KeyEvent.ACTION_UP) isEnterTaken = false
                 return true
             }
         }
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptEscapeForPicking(event)) return true
         if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
             val shortcut = resolveShortcut(event, focus)
             if (shortcut != null) {
-                takenKeys.take(event.keyCode)
-                performShortcut(shortcut, focus)
+                takeShortcut(shortcut, event, focus)
                 return true
             }
         }
@@ -139,14 +152,27 @@ internal class BrowserKeys(
         // The repeats and release of a shortcut's key, or of a key the screenshot overlay took
         if (takenKeys.takesFollowUp(event.action, event.keyCode, event.repeatCount)) return true
         if (interceptKeyForScreenCapture(event)) return true
+        if (interceptEscapeForTabDrag(event)) return true
         if (interceptEscapeForTabRail(event)) return true
+        if (interceptEscapeForPicking(event)) return true
         if (interceptKeyForSuggestions(event, focus)) return true
         if (interceptEscapeForFindBar(event, focus)) return true
         if (interceptTypingBeforeIme(event, focus)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val shortcut = resolveShortcut(event, focus) ?: return false
+        takeShortcut(shortcut, event, focus)
+        return true
+    }
+
+    /**
+     * Esc ends the drag of a tab or a group from the rail and leaves everything where it was:
+     * letting go does nothing then. With the rail open over the page, the next Esc closes that.
+     */
+    private fun interceptEscapeForTabDrag(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_ESCAPE || event.action != KeyEvent.ACTION_DOWN) return false
+        if (chrome.tabDrag.dragged == null || !event.hasNoModifiers()) return false
         takenKeys.take(event.keyCode)
-        performShortcut(shortcut, focus)
+        chrome.tabDrag.cancel()
         return true
     }
 
@@ -170,6 +196,14 @@ internal class BrowserKeys(
         return true
     }
 
+    /** Esc ends choosing something in a page for its developer tools, whatever has the focus. */
+    private fun interceptEscapeForPicking(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_ESCAPE || event.action != KeyEvent.ACTION_DOWN) return false
+        if (!event.hasNoModifiers() || devTools?.stopPicking() != true) return false
+        takenKeys.take(event.keyCode)
+        return true
+    }
+
     /**
      * While the page has the keyboard and saved passwords are suggested for its field, the arrows go
      * up and down them, Enter chooses the one marked, and Esc puts them away. The focus stays in the
@@ -178,7 +212,7 @@ internal class BrowserKeys(
      */
     private fun interceptKeyForSuggestions(event: KeyEvent, focus: View?): Boolean {
         if (passwords == null || event.action != KeyEvent.ACTION_DOWN || event.keyCode !in SUGGESTION_KEYS) return false
-        if (focus !is PageKeyTarget || !event.hasNoModifiers()) return false
+        if (focus !is PageKeyTarget || devToolsHaveKeyboard(focus) || !event.hasNoModifiers()) return false
         val suggestedIn = passwords.uiState.value.suggestions?.field?.tabId
         if (suggestedIn != browser.uiState.value.activeTabId) return false
         // A held key has to ask, too: it keeps the wait from ending
@@ -218,14 +252,14 @@ internal class BrowserKeys(
             findBarOpen = browser.findInPage.value != null,
             noModifiers = event.hasNoModifiers(),
             repeatCount = event.repeatCount,
-            inTerminal = terminalHasKeyboard(focus),
+            inTerminal = terminalHasKeyboard(focus) || devToolsHaveKeyboard(focus),
             escapeTakenInFront = browserState.isAddressBarFocused || chrome.isTabSearchFocused ||
                 chrome.showTabSwitcher || browserState.fullscreenTabId != null
         )
         if (!closes) return false
         escapeTakenForFindBar = event.keyCode
         browser.closeFindInPage()
-        chrome.focusContent()
+        chrome.focusPage()
         return true
     }
 
@@ -299,29 +333,31 @@ internal class BrowserKeys(
 
     /**
      * A popup that ran its row on Enter ([BrowserChromeState.swallowNextEnterUp]) waits for that
-     * press's release here. When the row opened a dialog, the release went to the dialog instead;
-     * a fresh press of Enter in this window shows it is not coming, so it is forgotten and this
-     * press's release reaches the page.
+     * press's release here, and so does the address bar. When the row opened a dialog, the release
+     * went to the dialog instead; a fresh press of Enter in this window shows it is not coming, so
+     * it is forgotten and the rest of this press reaches the page.
      */
     private fun forgetMissedEnterRelease(event: KeyEvent) {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && PhysicalTyping.isEnter(event.keyCode)) {
-            chrome.swallowNextEnterUp = false
+            isEnterTaken = false
         }
     }
 
     /**
      * A physical keyboard's Enter goes to the focused web page as the key itself, before the keyboard
-     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]).
-     * The release of an Enter that submitted the address bar or a popup is swallowed, as in
+     * app can turn it into a typed line break (see [PhysicalKeyRouter] and [PhysicalTyping]). So does
+     * what is typed for a text box that hears nothing from the keyboard app.
+     * The rest of an Enter that submitted the address bar or a popup is swallowed, as in
      * [dispatch]: focus has moved to the page by then, and it must not see half a key press.
      */
-    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean =
-        keyRouter.route(event, focus as? PaneGeckoView) {
-            val swallow = swallowEnterKeyUp || chrome.swallowNextEnterUp
-            swallowEnterKeyUp = false
-            chrome.swallowNextEnterUp = false
+    private fun interceptTypingBeforeIme(event: KeyEvent, focus: View?): Boolean {
+        if (event.repeatCount > 0 && PhysicalTyping.isEnter(event.keyCode) && isEnterTaken) return true
+        return keyRouter.route(event, focus as? PaneGeckoView, isShortcut = { resolveShortcut(event, focus) != null }) {
+            val swallow = isEnterTaken
+            isEnterTaken = false
             swallow
         }
+    }
 
     private fun resolveShortcut(event: KeyEvent, focus: View?): BrowserShortcut? = KeyboardShortcuts.resolve(
         keyCode = event.keyCode,
@@ -330,8 +366,36 @@ internal class BrowserKeys(
         alt = event.isAltPressed,
         meta = event.isMetaPressed,
         repeatCount = event.repeatCount,
-        inTerminal = terminalHasKeyboard(focus)
+        inTerminal = terminalHasKeyboard(focus),
+        inDevTools = devToolsHaveKeyboard(focus)
     )
+
+    private fun takeShortcut(shortcut: BrowserShortcut, event: KeyEvent, focus: View?) {
+        takenKeys.take(event.keyCode)
+        letGoOfModifiers(event, focus)
+        performShortcut(shortcut, focus)
+    }
+
+    /**
+     * Tells the page with the [focus] that Shift and Alt are let go, though they are still held. Its
+     * text box noted that they went down, and a shortcut like Ctrl+Shift+Tab gives the keyboard to
+     * something else, which then gets their release: back in the page, Enter was Shift+Enter and the
+     * arrows selected, until the key was pressed once more. (Ctrl a text box doesn't note.) While they
+     * are held, each key says so itself.
+     */
+    private fun letGoOfModifiers(event: KeyEvent, focus: View?) {
+        val page = focus as? PageKeyTarget ?: return
+        val without = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_ALT_MASK).inv()
+        for ((held, key) in NOTED_MODIFIERS) {
+            if (event.metaState and held == 0) continue
+            page.sendKeyPastKeyboardApp(
+                KeyEvent(
+                    event.downTime, event.eventTime, KeyEvent.ACTION_UP, key, 0, without,
+                    event.deviceId, 0, event.flags, event.source
+                )
+            )
+        }
+    }
 
     private fun performShortcut(shortcut: BrowserShortcut, focus: View?) {
         // The rail over the page steps aside first, so the shortcut lands where it would without it;
@@ -372,18 +436,9 @@ internal class BrowserKeys(
             BrowserShortcut.TOGGLE_BOOKMARK -> browser.toggleBookmarkForActiveTab()
             BrowserShortcut.COMMAND_PALETTE -> chrome.showCommandPalette = true
             BrowserShortcut.GO_TO_ADDRESS -> chrome.toggleGoToAddress()
-            BrowserShortcut.OPEN_SETTINGS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings()
-            }
-            BrowserShortcut.OPEN_DOWNLOADS -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.DOWNLOADS)
-            }
-            BrowserShortcut.OPEN_HISTORY -> {
-                chrome.showTabSwitcher = false
-                browser.openSettings(SettingsSection.HISTORY)
-            }
+            BrowserShortcut.OPEN_SETTINGS -> openSettings(null)
+            BrowserShortcut.OPEN_DOWNLOADS -> openSettings(SettingsSection.DOWNLOADS)
+            BrowserShortcut.OPEN_HISTORY -> openSettings(SettingsSection.HISTORY)
             BrowserShortcut.TOGGLE_SPLIT_VIEW -> if (browser.uiState.value.isSplit) {
                 browser.setLayoutMode(LayoutMode.SINGLE_1X1)
             } else {
@@ -421,13 +476,29 @@ internal class BrowserKeys(
                 chrome.showTabSwitcher = false
                 browser.toggleReader()
             }
+            BrowserShortcut.DEV_TOOLS -> devTools?.toggle()
+            BrowserShortcut.PICK_ELEMENT -> devTools?.pickElement()
+            BrowserShortcut.PAGE_CONSOLE -> devTools?.showConsole()
         }
+    }
+
+    private fun openSettings(section: SettingsSection?) {
+        chrome.showTabSwitcher = false
+        // An address half typed was for the tab before
+        if (browser.uiState.value.isAddressBarFocused) chrome.focusContent()
+        browser.openSettings(section)
     }
 
     private fun zoom(change: ZoomChange) {
         if (browser.uiState.value.activeTab?.isTerminal == true) onZoomTerminal(change) else browser.zoomPage(change)
     }
 }
+
+/** The modifiers a page's text box remembers from their press to their release. */
+private val NOTED_MODIFIERS = listOf(
+    KeyEvent.META_SHIFT_LEFT_ON to KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.META_SHIFT_RIGHT_ON to KeyEvent.KEYCODE_SHIFT_RIGHT,
+    KeyEvent.META_ALT_LEFT_ON to KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.META_ALT_RIGHT_ON to KeyEvent.KEYCODE_ALT_RIGHT
+)
 
 /** The keys that saved passwords suggested on a page can take. */
 private val SUGGESTION_KEYS = setOf(

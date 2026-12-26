@@ -1,7 +1,6 @@
 package com.rembrowser.rembrowse.data
 
 import android.content.Context
-import android.util.Log
 import com.rembrowser.rembrowse.model.DownloadItem
 import com.rembrowser.rembrowse.model.DownloadStatus
 import org.json.JSONArray
@@ -23,7 +22,7 @@ class SharedPrefsDownloadHistoryStore(context: Context) : DownloadHistoryStore {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index -> parse(array.optJSONObject(index)) }
         } catch (e: Exception) {
-            Log.w(TAG, "Ignoring unreadable download history", e)
+            logUnreadable(TAG, "a list of downloads", e)
             emptyList()
         }
     }

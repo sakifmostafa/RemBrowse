@@ -204,6 +204,25 @@ class TranslationUiTest {
     }
 
     @Test
+    fun anotherPageInFront_closesTheDialogAboutTheOneBefore() {
+        launch()
+        say(german)
+        composeRule.onNodeWithTag("translate_button").performClick()
+        settle()
+        composeRule.onNodeWithTag("translate_start").assertIsEnabled()
+
+        // A link tapped in another app
+        composeRule.runOnUiThread { browser.openNewTab(url = "https://example.com/post") }
+        settle()
+        composeRule.onNodeWithTag("translate_start").assertDoesNotExist()
+
+        composeRule.runOnUiThread { browser.selectTab("t") }
+        settle()
+        composeRule.onNodeWithTag("translate_start").assertDoesNotExist()
+        assertEquals("Nothing was translated", emptyList<Any>(), translator.translations)
+    }
+
+    @Test
     fun aMeteredConnectionIsAskedAbout_andAFailureSaid() {
         network = NetworkKind.METERED
         launch(dark = true)

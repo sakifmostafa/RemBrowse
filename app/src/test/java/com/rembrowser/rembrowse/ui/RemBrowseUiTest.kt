@@ -18,7 +18,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
@@ -324,6 +326,43 @@ class RemBrowseUiTest {
         assertFalse("The tab switcher must stay closed", chrome.showTabSwitcher)
         composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
         assertFalse("The address bar gives up focus", browserVm.uiState.value.isAddressBarFocused)
+    }
+
+    @Test
+    fun aPageFromOutside_takesThePlaceOfAnAddressBeingTyped_andOfWhatIsOpenOverThePage() {
+        launch()
+        loadPage(browserVm.uiState.value.activeTabId!!, "https://news.example/", "News")
+        val addressBar = composeRule.onNodeWithTag("omnibox_input")
+        fun fromOutside(url: String) = composeRule.runOnIdle {
+            browserVm.openNewTab(url)
+            chrome.makeWayForPage()
+        }
+
+        addressBar.performClick()
+        addressBar.performTextInput("half typed")
+        addressBar.assertIsFocused()
+        fromOutside("https://tides.example/today")
+        composeRule.onNodeWithText("Viewport:https://tides.example/today").assertIsDisplayed()
+        addressBar.assertIsNotFocused().assert(hasText("https://tides.example/today"))
+        assertFalse(browserVm.uiState.value.isAddressBarFocused)
+
+        composeRule.runOnIdle { chrome.showTabSwitcher = true }
+        composeRule.onNodeWithTag("tab_switcher").assertIsDisplayed()
+        fromOutside("https://maps.example/")
+        composeRule.onNodeWithTag("tab_switcher").assertDoesNotExist()
+        composeRule.onNodeWithText("Viewport:https://maps.example/").assertIsDisplayed()
+
+        composeRule.runOnIdle { chrome.showCommandPalette = true }
+        composeRule.onNodeWithTag("command_palette").assertIsDisplayed()
+        fromOutside("https://tides.example/week")
+        composeRule.onNodeWithTag("command_palette").assertDoesNotExist()
+        addressBar.assert(hasText("https://tides.example/week"))
+
+        composeRule.runOnIdle { chrome.openReadingList() }
+        composeRule.onNodeWithTag("bookmarks_dialog").assertIsDisplayed()
+        fromOutside("https://tides.example/month")
+        composeRule.onNodeWithTag("bookmarks_dialog").assertDoesNotExist()
+        addressBar.assert(hasText("https://tides.example/month"))
     }
 
     @Test
@@ -649,6 +688,23 @@ class RemBrowseUiTest {
         composeRule.onNodeWithTag("command_palette_input").performTextInput("mozilla.org")
         composeRule.onNodeWithTag("palette_go").performClick()
         assertEquals("https://mozilla.org", browserVm.uiState.value.activeTab?.url)
+    }
+
+    /** The switcher isn't shown over a fullscreen page: its command did nothing one could see. */
+    @Test
+    fun commandPalette_switchToTab_leavesFullscreen() {
+        launch()
+        val tab = browserVm.uiState.value.activeTabId!!
+        loadPage(tab, "https://video.example/", "Video")
+        composeRule.runOnUiThread { engine.sessions.getValue(tab).simulateFullScreen(true) }
+
+        composeRule.runOnUiThread { chrome.showCommandPalette = true }
+        composeRule.onNodeWithTag("command_palette_input").performTextInput("switch to tab")
+        composeRule.onNodeWithTag("palette_switch_tab").performClick()
+
+        composeRule.onNodeWithTag("tab_switcher").assertIsDisplayed()
+        assertNull(browserVm.uiState.value.fullscreenTabId)
+        assertEquals("The page is told", 1, engine.sessions.getValue(tab).exitFullScreenCount)
     }
 
     @Test
@@ -1319,8 +1375,8 @@ class RemBrowseUiTest {
         val layout = browserVm.uiState.value.layout
         val window = composeRule.onRoot().getUnclippedBoundsInRoot()
         val redditPane = composeRule.onNodeWithTag("browser_pane_0").getUnclippedBoundsInRoot()
-        composeRule.onNodeWithTag("tab_bar_item_$youtube").performClick()
-        assertEquals(1, browserVm.uiState.value.activePaneIndex)
+        composeRule.onNodeWithTag("tab_bar_item_$reddit").performClick()
+        assertEquals(0, browserVm.uiState.value.activePaneIndex)
 
         // The video in the left pane goes fullscreen
         composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
@@ -1348,7 +1404,7 @@ class RemBrowseUiTest {
         assertEquals(1, engine.sessions.getValue(reddit).exitFullScreenCount)
         assertNull(browserVm.uiState.value.fullscreenTabId)
         assertEquals("Same layout, same sizes", layout, browserVm.uiState.value.layout)
-        assertEquals("Same focus", youtube, browserVm.uiState.value.activeTabId)
+        assertEquals("Same focus", reddit, browserVm.uiState.value.activeTabId)
         composeRule.onNodeWithTag("tab_rail").assertIsDisplayed()
         composeRule.onNodeWithTag("omnibox_input").assertIsDisplayed()
         composeRule.onNodeWithTag("split_divider_vertical").assertIsDisplayed()
@@ -1358,6 +1414,7 @@ class RemBrowseUiTest {
         assertEquals(redditPane, composeRule.onNodeWithTag("browser_pane_0").getUnclippedBoundsInRoot())
 
         // The page leaving by itself (Esc, its own button) does the same
+        composeRule.onNodeWithTag("tab_bar_item_$youtube").performClick()
         composeRule.runOnUiThread { engine.sessions.getValue(youtube).simulateFullScreen(true) }
         composeRule.onNodeWithTag("tab_rail").assertDoesNotExist()
         composeRule.onNodeWithText("Viewport:https://reddit.com/").assertDoesNotExist()
@@ -1426,7 +1483,10 @@ class RemBrowseUiTest {
         assertEquals(1, youtubeViews)
 
         // Both pages lie behind the window, where this app does not decide which is on top
-        composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
+        composeRule.runOnUiThread {
+            browserVm.focusPane(0)
+            engine.sessions.getValue(reddit).simulateFullScreen(true)
+        }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Viewport:https://reddit.com/").assertIsDisplayed()
@@ -1454,8 +1514,12 @@ class RemBrowseUiTest {
         }
         val reddit = browserVm.uiState.value.paneTabIds.first()
 
-        composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(true) }
+        composeRule.runOnUiThread {
+            browserVm.focusPane(0)
+            engine.sessions.getValue(reddit).simulateFullScreen(true)
+        }
         composeRule.waitForIdle()
+        assertEquals(reddit, browserVm.uiState.value.fullscreenTabId)
         composeRule.runOnUiThread { engine.sessions.getValue(reddit).simulateFullScreen(false) }
         composeRule.waitForIdle()
 

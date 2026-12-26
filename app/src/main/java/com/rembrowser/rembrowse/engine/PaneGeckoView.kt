@@ -3,6 +3,7 @@ package com.rembrowser.rembrowse.engine
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PointF
+import android.text.InputType
 import android.view.MotionEvent
 import android.text.Selection
 import android.view.inputmethod.BaseInputConnection
@@ -13,12 +14,28 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.KeyEvent
 import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.PointerIcon
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.forgetModifiersLetGo
+import org.mozilla.geckoview.isTextBoxCutOff
+import org.mozilla.geckoview.sendKeyToWindow
+import org.mozilla.geckoview.tellKeyboardHeight
 import com.rembrowser.rembrowse.util.PageKeyTarget
+import com.rembrowser.rembrowse.util.PhysicalTyping
+import com.rembrowser.rembrowse.util.unscaled
+
+/**
+ * How long a keyboard app may take to start anew, with plenty to spare: Gboard needs about 0.02 s. And
+ * how long the typing has to pause for it to have the keys again.
+ */
+private const val KEYBOARD_APP_STARTS_MS = 500L
 
 /**
  * The web view of a pane. It shows the page's mouse cursor, except while the browser's chrome
@@ -32,6 +49,9 @@ import com.rembrowser.rembrowse.util.PageKeyTarget
  * for goes back or forward ([swipeNavigation]), with an arrow drawn by [swipeFeedback]. Hover
  * moves made up during a two-finger scroll are kept from the page ([TouchpadGestureHoverGuard]).
  * On a touchscreen, a page pulled down from its top is loaded again ([PullToReload]).
+ *
+ * It keeps the screen's own density whatever the interface's size, so that distances swiped and
+ * scrolled are the same, GeckoView's among them: hence [unscaled], and [getContext] below.
  */
 @SuppressLint("ViewConstructor") // Only ever created in code
 class PaneGeckoView(
@@ -39,18 +59,18 @@ class PaneGeckoView(
     private val chromeHasPointer: () -> Boolean = { false },
     swipeFeedback: SwipeFeedback? = null,
     pullFeedback: PullFeedback? = null
-) : GeckoView(context), PageKeyTarget {
+) : GeckoView(context.unscaled), PageKeyTarget {
 
     private val touchpad = TouchpadInputFilter(
         TouchpadInputFilter.scrollSlopPx(
             dpi = resources.displayMetrics.let { maxOf(it.densityDpi.toFloat(), it.xdpi, it.ydpi) },
-            touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
+            touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop
         )
     )
 
     private val swipe = TouchpadSwipeNavigator(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         sendDown = ::sendDownForResult,
         feedback = swipeFeedback,
         haptic = ::tickAtThreshold,
@@ -59,7 +79,7 @@ class PaneGeckoView(
 
     private val pull = PullToReload(
         density = resources.displayMetrics.density,
-        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        touchSlopPx = ViewConfiguration.get(getContext()).scaledTouchSlop.toFloat(),
         longPressMs = ViewConfiguration.getLongPressTimeout().toLong(),
         sendDown = ::sendDownForResult,
         feedback = pullFeedback,
@@ -111,13 +131,74 @@ class PaneGeckoView(
         addOnAttachStateChangeListener(PlaceWatcher { gatherTransparentRegion(null) })
     }
 
+    /**
+     * Told before a screen reader, or whatever else works the window through Android's accessibility,
+     * clicks something on the page: nothing in the window is pressed then.
+     */
+    var onAccessibilityClick: () -> Unit = {}
+
+    private var clicksHeard: ClickHearingNodes? = null
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val ofPage = super.getAccessibilityNodeProvider() ?: return null
+        return clicksHeard?.takeIf { it.nodes === ofPage }
+            ?: ClickHearingNodes(ofPage) { onAccessibilityClick() }.also { clicksHeard = it }
+    }
+
     // The keyboard app's connection to the page's focused text box, wrapped to see whether it
     // holds a word it is still composing
     @Volatile
     private var pageInput: ComposingAwareInputConnection? = null
 
+    /**
+     * What part of the height the on-screen keyboard takes from the window comes off this view, asked
+     * each time the view gets a new size: all of it in the only pane, less in one of a stack. None as
+     * long as nobody says: a page is then laid out for the size its view has.
+     */
+    var keyboardShare: () -> Float = { 0f }
+
+    /**
+     * Tells the page how much of this view's height the on-screen keyboard has. The page takes it in
+     * when its size next changes, and when it is laid out for the first time.
+     */
+    fun tellPageOfKeyboard() = tellKeyboardHeight(keyboardShare())
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        tellPageOfKeyboard()
+        super.onSizeChanged(w, h, oldw, oldh)
+    }
+
+    /**
+     * GeckoView would tell the page of the keyboard itself: of all of it, whatever this view loses,
+     * and also while the page is being left. And not for long: each view puts its listener on the
+     * window in the place of the last one's, and takes away whichever is there when it goes.
+     */
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        removeWindowInsetsListener("KEYBOARD_WINDOW_INSETS_LISTENER")
+    }
+
+    /**
+     * Whether what is typed here is code, as in the developer tools. Keyboard apps then neither
+     * suggest nor correct, and type letter by letter: a word still being composed comes without
+     * key events, and fields there complete names on those.
+     */
+    var takesCode = false
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        // The keyboard app starts anew, and does so again once a box that was cut off is back. It isn't
+        // asked here whether one is: each change from one box to the next looks like that for a moment
+        if (SystemClock.uptimeMillis() < keyboardAppBackAt) {
+            keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+        }
         val connection = super.onCreateInputConnection(outAttrs)
+        if (takesCode) {
+            outAttrs.inputType = inputTypeForCode(outAttrs.inputType)
+            // The engine says it of a page; the tools of a private one are a window of their own
+            if (session?.settings?.usePrivateMode == true) {
+                outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+        }
         val wrapped = connection?.let(::ComposingAwareInputConnection)
         pageInput = wrapped
         return wrapped
@@ -150,6 +231,7 @@ class PaneGeckoView(
      * always false and Enter never came here.)
      */
     override fun sendKeyPastKeyboardApp(event: KeyEvent): Boolean {
+        if (sendKeyPastTextBox(event)) return true
         val textInput = session?.textInput ?: return false
         // Input events are recycled once handled; Gecko reads the key on its own thread
         val copy = KeyEvent(event)
@@ -159,6 +241,65 @@ class PaneGeckoView(
             else -> false
         }
     }
+
+    /**
+     * The text box being typed in can lose the keyboard while this view has it: the mouse moved over
+     * the page beside, or a tab opened there. GeckoView would drop every letter until the page is
+     * clicked again; one that goes to the page's window instead is typed, and the box is back.
+     *
+     * The keyboard app starts anew then, and what it gets in that moment is lost as well. So the keys
+     * go on past it until it is there and the typing pauses: what it types takes a shorter way to the
+     * text box, and could land before the letter pressed last. Only one that builds characters from the
+     * keys has them again at once.
+     */
+    override val losesWhatKeyboardAppTypes: Boolean
+        get() {
+            if (noteCutOff()) return true
+            return SystemClock.uptimeMillis() < keyboardAppBackAt && !keyboardComposesCharacters()
+        }
+
+    override fun accentWaitsInKeyboardApp() {
+        keyboardAppBackAt = 0
+    }
+
+    override fun forgetModifiersLetGo(key: KeyEvent) {
+        session?.forgetModifiersLetGo(key)
+    }
+
+    private var keyboardAppBackAt = 0L
+
+    private fun noteCutOff(): Boolean {
+        val isCutOff = session?.isTextBoxCutOff == true
+        if (isCutOff) keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+        return isCutOff
+    }
+
+    // The keys whose press went to the window: their release goes there too, so the page has it whole
+    private val pressedPastTextBox = HashSet<Int>()
+
+    private fun sendKeyPastTextBox(event: KeyEvent): Boolean {
+        val session = session ?: return false
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val goesThere = PhysicalTyping.worksInTextBox(event.keyCode, event.unicodeChar, event.isCtrlPressed, event.isMetaPressed) &&
+                    losesWhatKeyboardAppTypes && session.sendKeyToWindow(event)
+                if (goesThere) {
+                    pressedPastTextBox += event.keyCode
+                    keyboardAppBackAt = SystemClock.uptimeMillis() + KEYBOARD_APP_STARTS_MS
+                }
+                goesThere
+            }
+            KeyEvent.ACTION_UP -> pressedPastTextBox.remove(event.keyCode) && session.sendKeyToWindow(event)
+            else -> false
+        }
+    }
+
+    // What no keyboard app took, and what an app or a remote control types without being a keyboard
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        sendKeyPastTextBox(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        sendKeyPastTextBox(event) || super.onKeyUp(keyCode, event)
 
     private fun keyboardComposesCharacters(): Boolean {
         val subtype = context.getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype ?: return false
@@ -381,6 +522,30 @@ internal class ComposingAwareInputConnection(
     }
 }
 
+/** The [nodes] a page shows to screen readers, with [onClick] told before one of them is clicked. */
+private class ClickHearingNodes(val nodes: AccessibilityNodeProvider, private val onClick: () -> Unit) : AccessibilityNodeProvider() {
+
+    override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+        if (action == AccessibilityNodeInfo.ACTION_CLICK) onClick()
+        return nodes.performAction(virtualViewId, action, arguments)
+    }
+
+    override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+        nodes.createAccessibilityNodeInfo(virtualViewId)
+
+    override fun addExtraDataToAccessibilityNodeInfo(
+        virtualViewId: Int,
+        info: AccessibilityNodeInfo,
+        extraDataKey: String,
+        arguments: Bundle?
+    ) = nodes.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments)
+
+    override fun findAccessibilityNodeInfosByText(text: String, virtualViewId: Int): List<AccessibilityNodeInfo>? =
+        nodes.findAccessibilityNodeInfosByText(text, virtualViewId)
+
+    override fun findFocus(focus: Int): AccessibilityNodeInfo? = nodes.findFocus(focus)
+}
+
 /**
  * The touchpad's scroll direction (Settings → System → Touchpad → Reverse scrolling, stored as
  * `touchpad_natural_scrolling`, readable by apps): true, Android's default, when the page follows
@@ -390,3 +555,11 @@ private fun touchpadNaturalScrolling(context: Context): Boolean =
     runCatching {
         android.provider.Settings.System.getInt(context.contentResolver, "touchpad_natural_scrolling", 1) != 0
     }.getOrDefault(true)
+
+/** A text field's [type] with the look of a visible password, which every keyboard app types as it is. */
+internal fun inputTypeForCode(type: Int): Int {
+    if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return type
+    val lines = type and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE)
+    return InputType.TYPE_CLASS_TEXT or lines or
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+}

@@ -4,9 +4,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.unit.dp
 import com.rembrowser.rembrowse.model.BrowserTab
+import com.rembrowser.rembrowse.model.BrowserUiState
 import com.rembrowser.rembrowse.model.HistoryEntry
+import com.rembrowser.rembrowse.model.PaneNode
+import com.rembrowser.rembrowse.model.TabGroup
+import com.rembrowser.rembrowse.model.workspacesFrom
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaletteHost
+import com.rembrowser.rembrowse.ui.components.TabGroupActions
+import com.rembrowser.rembrowse.ui.components.WorkspaceActions
 import com.rembrowser.rembrowse.ui.components.buildPaletteResults
 import com.rembrowser.rembrowse.ui.components.goToAddressRowLimit
 import com.rembrowser.rembrowse.ui.components.goToAddressTopOffset
@@ -90,7 +96,7 @@ class CommandPaletteResultsTest {
     }
 
     // The commands as RemBrowseScreen's paletteCommands() lists them, with their keywords and flags
-    private fun browserCommands(isSplit: Boolean = false) = listOf(
+    private fun browserCommands(isSplit: Boolean = false, inGroup: Boolean = false) = listOf(
         PaletteCommand("search", "Search the web", icon, "Ctrl+L", inGoToAddress = false) {},
         PaletteCommand("go_to_address", "Go to address…", icon, "Ctrl+G", keywords = listOf("url"), inGoToAddress = false) {},
         PaletteCommand("switch_tab", "Switch to tab…", icon, keywords = listOf("tabs")) {},
@@ -110,6 +116,24 @@ class CommandPaletteResultsTest {
         PaletteCommand("site_permissions", "Site permissions", icon) {},
         PaletteCommand("keyboard_shortcuts", "Keyboard shortcuts", icon, keywords = listOf("keys", "help")) {},
         PaletteCommand("settings", "Open settings", icon, "Ctrl+,", keywords = listOf("preferences", "options")) {}
+    ) + groupCommands(inGroup) + workspaceCommands
+
+    /** The commands about groups, for a tab in no group or for one in the middle of its group. */
+    private fun groupCommands(inGroup: Boolean) = tabGroupCommands(
+        BrowserUiState(
+            layout = PaneNode.Leaf(if (inGroup) "c" else "a"),
+            tabs = listOf("a" to null, "b" to "w", "c" to "w", "d" to "w", "e" to "n", "f" to null).map { (id, group) -> BrowserTab(id, groupId = group) },
+            tabGroups = listOf(TabGroup("w", "Work", "blue"), TabGroup("n", colorKey = "rose", isCollapsed = true))
+        ),
+        TabGroupActions
+    )
+
+    /** The commands about workspaces, with three of them and a tab in a group in front. */
+    private val workspaceCommands get() = workspaceCommands(
+        workspacesFrom(">a w:b! w:c | d | e").let { state ->
+            state.copy(workspaces = state.workspaces.zip(listOf("Work", "News", "Home")) { workspace, name -> workspace.copy(name = name) })
+        },
+        WorkspaceActions
     )
 
     private val icon get() = Icons.Outlined.Settings
@@ -151,6 +175,87 @@ class CommandPaletteResultsTest {
         assertEquals(listOf("new_terminal", "go"), ranked("shel").take(2))
         assertEquals(listOf("screenshot", "whole_page_screenshot", "go"), ranked("capt").take(3))
         assertEquals(listOf("settings", "go"), ranked("pref").take(2))
+    }
+
+    @Test
+    fun ofTheCommandsAboutGroups_oneIsPutFirst_andOnlyForGroupOrNewGroup() {
+        for (inGroup in listOf(false, true)) {
+            val all = browserCommands(inGroup = inGroup)
+            val groupIds = groupCommands(inGroup).map { it.id }.toSet()
+            assertTrue("group_new" in groupIds)
+            for (commands in listOf(all, all.filter { it.inGoToAddress })) {
+                fun aboveTheSearch(typed: String) = ranked(typed, commands = commands).takeWhile { it != "go" }
+                listOf("add", "move", "Add", "add tab", "move tab", "work", "rose", "close", "rename", "new", "new tab", "new groups").forEach { typed ->
+                    assertEquals(typed, emptyList<String>(), aboveTheSearch(typed).filter { it in groupIds })
+                }
+                listOf("gro", "group", "Group", "new g", "new group", "New  group ").forEach { typed ->
+                    assertEquals(typed, listOf("group_new"), aboveTheSearch(typed))
+                }
+
+                // Whatever their labels say: each word, its first letters, and the label as far as it is typed
+                for (command in groupCommands(inGroup)) {
+                    val label = command.label.trimEnd('…')
+                    val typed = label.split(' ').flatMap { word -> word.indices.map { word.take(it + 1) } } + label.indices.map { label.take(it + 1) }
+                    typed.filterNot { it.startsWith("gro") || command.id == "group_new" && it == label }.forEach { text ->
+                        assertEquals("“$text” in $label", emptyList<String>(), aboveTheSearch(text).filter { it in groupIds })
+                    }
+                }
+            }
+        }
+        // They are there to choose all the same
+        assertTrue(ranked("move", commands = browserCommands(inGroup = true)).containsAll(listOf("group_new", "tab_move_up", "group_move_down")))
+        assertTrue("group_new" in rankedInGoTo("add"))
+    }
+
+    @Test
+    fun ofTheCommandsAboutWorkspaces_onlyNewWorkspaceIsPutFirst_andNotFromTheWordWork() {
+        val ids = workspaceCommands.map { it.id }.toSet()
+        for (commands in listOf(browserCommands, browserCommands.filter { it.inGoToAddress })) {
+            fun aboveTheSearch(typed: String) = ranked(typed, commands = commands).takeWhile { it != "go" }
+            listOf("works", "worksp", "workspace", "Workspace", "new w", "new workspace", "New  workspace ").forEach { typed ->
+                assertEquals(typed, listOf("workspace_new"), aboveTheSearch(typed))
+            }
+            // Whatever their labels say: each word, its first letters, and the label as far as it is typed
+            for (command in workspaceCommands) {
+                val label = command.label.trimEnd('…')
+                val typed = label.split(' ').flatMap { word -> word.indices.map { word.take(it + 1) } } + label.indices.map { label.take(it + 1) }
+                typed.filterNot { it.startsWith("works") || command.id == "workspace_new" && it.startsWith("New w") }.forEach { text ->
+                    assertEquals("“$text” in $label", emptyList<String>(), aboveTheSearch(text).filter { it in ids && !text.trim().equals("new", ignoreCase = true) })
+                }
+            }
+        }
+        assertEquals("“work” and Enter is a search", "go", ranked("work").first())
+        assertTrue(ranked("work").containsAll(ids.filter { it != "workspace_new" }.take(3)))
+    }
+
+    /** Each has "workspace" or its group's name in its own, and Go to address has four to six rows. */
+    @Test
+    fun inGoToAddress_theCommandsAboutGroupsAndWorkspaces_leaveRoomForThePages() {
+        val open = listOf("Wood for spaceships", "Working in space").mapIndexed { index, title ->
+            BrowserTab("$index", url = "https://$index.example/", title = title)
+        }
+        val offered = browserCommands(inGroup = true).filter { it.inGoToAddress }
+        val rowsOnAPhone = goToAddressRowLimit(compact = true, windowHeight = 740.dp, keyboardHeight = 0.dp)
+        for (typed in listOf("wo", "space")) {
+            val shown = limitKeepingGoRow(buildPaletteResults(typed, offered, open, {}, {}), rowsOnAPhone).map { it.id }
+            assertEquals(typed, listOf("go", "workspace_new", "tab-0", "tab-1"), shown)
+        }
+        val about = (groupCommands(inGroup = true) + workspaceCommands).map { it.id }.toSet()
+        assertEquals(listOf("group_new", "workspace_new"), offered.map { it.id }.filter { it in about })
+    }
+
+    @Test
+    fun aTabInAnotherWorkspace_comesAfterThoseInFront_andSaysWhereItIs() {
+        fun tab(id: String, workspaceId: String) = BrowserTab(id, url = "https://$id.example/", title = "News $id", workspaceId = workspaceId)
+        val open = listOf(tab("a", "w"), tab("b", "main"), tab("c", "h"), tab("d", "main"))
+        val found = buildPaletteResults("news", emptyList(), open, {}, {}, otherWorkspaces = mapOf("w" to "Work", "h" to "Home"))
+        assertEquals(
+            listOf("Switch to News b" to null, "Switch to News d" to null, "Switch to News a" to "in Work", "Switch to News c" to "in Home"),
+            found.drop(1).map { it.label to it.place }
+        )
+        // Of more than are shown, those in front stay
+        val many = (1..9).map { tab("w$it", "w") } + tab("b", "main")
+        assertEquals("tab-b", buildPaletteResults("news", emptyList(), many, {}, {}, otherWorkspaces = mapOf("w" to "Work"))[1].id)
     }
 
     @Test

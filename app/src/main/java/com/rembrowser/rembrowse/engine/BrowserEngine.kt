@@ -187,6 +187,9 @@ interface SessionEventListener {
 
     /** The engine answered request [askId] itself, as DISMISS, because the page or tab that asked went away. */
     fun onPermissionRequestWithdrawn(askId: String) {}
+
+    /** [tabId]'s developer tools want to be seen: a script has stopped at a breakpoint, say. */
+    fun onDevToolsAttention(tabId: String) {}
 }
 
 interface BrowserSessionHandle {
@@ -198,10 +201,7 @@ interface BrowserSessionHandle {
     val isOnErrorPage: Boolean
         get() = false
 
-    /**
-     * Whether the title reported last is that of the page at [url]. It isn't while that page is
-     * still to come, nor when what came only says that it couldn't be loaded.
-     */
+    /** Whether the title reported last is that of the page at [url]. It isn't while that page is still to come. */
     fun isTitled(url: String): Boolean = true
 
     fun stop()
@@ -303,6 +303,10 @@ interface BrowserEngine {
 
     /** Changes the look of every article open in the reader. */
     fun setReaderStyle(style: ReaderStyle) {}
+
+    /** The developer tools for the pages of this engine's tabs; null when it has none. */
+    val devTools: DevTools?
+        get() = null
 
     /** Every remembered site permission decision. [onResult] is called on the main thread, possibly later. */
     fun loadSitePermissions(onResult: (List<SitePermissionEntry>) -> Unit) {

@@ -1,0 +1,78 @@
+Memory tool: no files left behind, none offered
+
+diff --git a/chrome/devtools/modules/devtools/client/memory/actions/snapshot.js b/chrome/devtools/modules/devtools/client/memory/actions/snapshot.js
+--- a/chrome/devtools/modules/devtools/client/memory/actions/snapshot.js
++++ b/chrome/devtools/modules/devtools/client/memory/actions/snapshot.js
+@@ -161,6 +161,9 @@ const readSnapshot = (exports.readSnapshot = TaskCache.declareCacheableTask({
+       reportException("readSnapshot", error);
+       dispatch({ type: actions.SNAPSHOT_ERROR, id, error });
+       return;
++    } finally {
++      // RemBrowse: the worker has it in memory now, and nobody else would ever remove it
++      await IOUtils.remove(snapshot.path, { ignoreAbsent: true });
+     }
+ 
+     removeFromCache();
+diff --git a/chrome/devtools/modules/devtools/client/memory/components/SnapshotListItem.js b/chrome/devtools/modules/devtools/client/memory/components/SnapshotListItem.js
+--- a/chrome/devtools/modules/devtools/client/memory/components/SnapshotListItem.js
++++ b/chrome/devtools/modules/devtools/client/memory/components/SnapshotListItem.js
+@@ -38,7 +38,7 @@ class SnapshotListItem extends Component {
+   }
+ 
+   render() {
+-    const { item: snapshot, onClick, onSave, onDelete, diffing } = this.props;
++    const { item: snapshot, onClick, onDelete, diffing } = this.props;
+     let className = `snapshot-list-item ${
+       snapshot.selected ? " selected" : ""
+     }`;
+@@ -101,15 +101,6 @@ class SnapshotListItem extends Component {
+       details = dom.span({ className: "snapshot-state" }, statusText);
+     }
+ 
+-    const saveLink = !snapshot.path
+-      ? void 0
+-      : dom.a(
+-          {
+-            onClick: () => onSave(snapshot),
+-            className: "save",
+-          },
+-          L10N.getStr("snapshot.io.save")
+-        );
+ 
+     const deleteButton = !snapshot.path
+       ? void 0
+@@ -134,7 +125,7 @@ class SnapshotListItem extends Component {
+         title,
+         deleteButton
+       ),
+-      dom.span({ className: "snapshot-info" }, details, saveLink)
++      dom.span({ className: "snapshot-info" }, details)
+     );
+   }
+ }
+diff --git a/chrome/devtools/modules/devtools/client/memory/components/Toolbar.js b/chrome/devtools/modules/devtools/client/memory/components/Toolbar.js
+--- a/chrome/devtools/modules/devtools/client/memory/components/Toolbar.js
++++ b/chrome/devtools/modules/devtools/client/memory/components/Toolbar.js
+@@ -42,7 +42,7 @@ class Toolbar extends Component {
+   render() {
+     const {
+       onTakeSnapshotClick,
+-      onImportClick,
++
+       onClearSnapshotsClick,
+       onCensusDisplayChange,
+       censusDisplays,
+@@ -275,13 +275,6 @@ class Toolbar extends Component {
+           disabled: snapshots.length < 2,
+           onClick: onToggleDiffing,
+           title: L10N.getStr("diff-snapshots.tooltip"),
+-        }),
+-
+-        dom.button({
+-          id: "import-snapshot",
+-          className: "import-snapshot devtools-button",
+-          onClick: onImportClick,
+-          title: L10N.getStr("import-snapshot"),
+         })
+       ),
+ 

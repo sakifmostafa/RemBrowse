@@ -30,8 +30,11 @@ class SearchEngineViewModelTest {
         viewModel.navigatePane(0, "red kite")
         assertEquals("https://find.example/?q=red%20kite", engine.sessions.getValue(tabId).loadedUrls.last())
 
-        viewModel.openShared("grey heron")
+        assertEquals("The tab it is in", viewModel.openShared("grey heron"), viewModel.uiState.value.activeTabId)
         assertEquals("https://find.example/?q=grey%20heron", viewModel.uiState.value.activeTab!!.url)
+        val tabs = viewModel.uiState.value.tabs
+        assertNull("Nothing in it", viewModel.openShared(" \n "))
+        assertEquals(tabs, viewModel.uiState.value.tabs)
     }
 
     @Test
