@@ -91,9 +91,9 @@ internal object GeckoExtensionTabs {
 
     /**
      * From now on, extensions may close ([closeTab]) and bring to the front ([selectTab]) the
-     * tabs of [engine], but not the pages [isWebPanel] says are no tabs. The extensions are read from the engine again whenever the list of
-     * [installed] ones changes, so one added later gets the delegate on every tab, and every tab
-     * created later gets it for every extension.
+     * tabs of [engine], but not the pages [isWebPanel] says are no tabs. The extensions are read
+     * from the engine again whenever the list of [installed] ones changes, so one added later gets
+     * the delegate on every tab, and every tab created later gets it for every extension.
      */
     fun connect(
         engine: GeckoBrowserEngine,
