@@ -7,6 +7,7 @@ import android.graphics.PointF
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -261,9 +262,32 @@ class PaneGeckoViewTest {
         session.textInput.delegate.restartInput(session, GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS)
         assertEquals(1, asked)
 
-        // The user has put the keyboard away, and opened and closed a menu
-        view.onCreateInputConnection(EditorInfo())
+        // The user has put the keyboard away, and opens and closes a menu
+        fun whileAnotherWindowIsInFront(action: () -> Unit) {
+            view.onWindowFocusChanged(false)
+            action()
+            view.onWindowFocusChanged(true)
+            view.onCreateInputConnection(EditorInfo())
+        }
+        whileAnotherWindowIsInFront {}
         assertEquals("Nobody asked for it", 1, asked)
+
+        // Android's list of keyboard apps is such a window as well, and nobody else brings up the one chosen there
+        whileAnotherWindowIsInFront { chooseKeyboardApp("another.keyboard/.Keys") }
+        assertEquals(2, asked)
+        whileAnotherWindowIsInFront {}
+        assertEquals("Nobody asked for the new one either", 2, asked)
+
+        // It crashes while the user is typing, and Android starts it anew
+        SystemClock.sleep(2_000)
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals(3, asked)
+
+        // The focus was in the address bar for a moment
+        view.clearFocus()
+        view.requestFocus()
+        view.onCreateInputConnection(EditorInfo())
+        assertEquals("Nobody asked for it there", 3, asked)
 
         // The same box is tapped once more: it has the page's focus already, so the keyboard app isn't started anew
         ReflectionHelpers.callInstanceMethod<Unit>(
@@ -272,7 +296,7 @@ class PaneGeckoViewTest {
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true),
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, hasFocus)
         )
-        assertEquals(2, asked)
+        assertEquals(4, asked)
 
         // Up already, it stays, as when the device is turned
         val up = WindowInsets.Builder()
@@ -280,9 +304,13 @@ class PaneGeckoViewTest {
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         ReflectionHelpers.setField(view.rootView.parent, "mLastWindowInsets", up)
-        view.onCreateInputConnection(EditorInfo())
-        assertEquals(3, asked)
+        whileAnotherWindowIsInFront {}
+        assertEquals(5, asked)
         view.releaseSession()
+    }
+
+    private fun chooseKeyboardApp(name: String) {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, name)
     }
 
     /** What is shown to a hardware keyboard's user is the keyboard app's own business. */
