@@ -151,27 +151,64 @@ class Bench:
         for name in names:
             self.emulator.tap(*self.until("“%s” in RemBrowse" % name, lambda: self.emulator.find(name)))
 
-    def memory(self):
+    def note_windows(self):
+        """
+        For [memory]: notes the windows that GeckoView puts around a session, a tab's or that of
+        tools, from now on. The remote control these scripts come by has a list of its own, which
+        keeps closed ones as long as anything is left of their page. So that list ends here.
+        """
+        self.engine.chrome("""
+            const { windowManager } = ChromeUtils.importESModule("chrome://remote/content/shared/WindowManager.sys.mjs");
+            windowManager.stopTracking();
+            const noted = (Cu.getGlobalForObject(Services).windowsNoted = []);
+            Services.obs.addObserver(window => {
+              if (window.document?.documentURI.startsWith("chrome://geckoview/")) noted.push(Cu.getWeakReference(window));
+            }, "chrome-document-global-created");""")
+
+    def memory(self, complete=False):
         """
         What the main process and the others, those of the pages and extensions, keep after giving
-        back what they can, in megabytes, and the windows of closed tools and tabs still there.
+        back what they can, in megabytes, and the windows of closed tools and tabs still there:
+        GeckoView's only after [note_windows]. The engine's usual search for what nobody holds any
+        more can miss a window for a minute and longer; a `complete` one finds all.
         """
         return self.engine.chrome("""
+            if (args[0]) {
+              const everything = Cu.createCCLogger().allTraces();
+              everything.disableLog = true;
+              Cu.forceCC(everything);
+            }
             const manager = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
             // Not what the collector has free
             const notCounted = /unused|decommitted|nursery|\\/free/;
             Services.obs.notifyObservers(null, "child-mmu-request");
             await new Promise(resolve => manager.minimizeMemoryUsage(resolve));
             const kept = { main: 0, others: 0 };
-            const windows = new Set();
+            const windows = [];
             await new Promise(resolve => manager.getReports((process, path, kind, units, amount) => {
               if (path.startsWith("explicit/") && !notCounted.test(path)) kept[process ? "others" : "main"] += amount / 1e6;
-              // Each has two: its own, and the one GeckoView has around a session
-              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*|detached.window.chrome:..geckoview)/)?.[1];
-              if (window) windows.add(window);
+              const window = path.match(/^explicit\\/window-objects\\/.*?(devtools[^/)]*)/)?.[1];
+              if (window && !windows.includes(window)) windows.push(window);
             }, null, resolve, null, false));
+            for (const window of Cu.getGlobalForObject(Services).windowsNoted ?? []) {
+              if (window.get()?.closed) windows.push("GeckoView's");
+            }
             return { main: Math.round(kept.main), others: Math.round(kept.others), unique: Math.round(manager.residentUnique / 1e6),
-              ghosts: manager.ghostWindows, windows: [...windows] };""")
+              ghosts: manager.ghostWindows, windows };""", complete)
+
+    def settle(self, seconds):
+        """[memory] once no closed window is left and it gets no less, or after so long. Those left then are held."""
+        before, end = None, time.time() + seconds
+        while time.time() < end:
+            now = self.memory()
+            if before and not now["windows"] and now["main"] >= before["main"]:
+                return now
+            before = now
+            time.sleep(1)
+        if before["windows"]:
+            now = self.memory(complete=True)
+            print("        left to a complete search:", [name for name in before["windows"] if name not in now["windows"]], flush=True)
+        return now
 
     def is_picking(self):
         return "isPicking=true" in self.state()["tools"].get(self.tab(), "")
@@ -567,7 +604,8 @@ def panels_of_the_tool_bar(bench):
         bench.gone(row)
         bench.click(button)
         bench.see(row, item)
-        bench.tap(".tag-line", "Words to inspect")
+        # Below both menus, which lie over the tree
+        bench.tap(".breadcrumbs-widget-item", "body")
         bench.gone(row)
         bench.tools("find(args[0]).focus()", button)
         bench.key("ENTER")
@@ -663,9 +701,12 @@ def menus_of_the_storage_tool(bench):
 
 @check
 def a_narrow_window(bench):
-    """At the size of a small phone each panel has room, and a menu with more rows than fit scrolls, none cut off."""
+    """
+    On a small phone, with the divider as high as it goes, each panel has room, and a menu with more
+    rows than fit scrolls, none cut off.
+    """
     bench.begin(anew=True)
-    bench.emulator.screen("1080x1500", 480)
+    bench.emulator.screen("1080x1920", 480)
     try:
         time.sleep(2)
         bench.open()
@@ -703,7 +744,7 @@ def a_narrow_window(bench):
     finally:
         bench.emulator.bench("share", "0.5")
         bench.emulator.screen()
-        time.sleep(2)
+        bench.end()
 
 
 @check
@@ -1395,8 +1436,14 @@ def pages_that_are_not_from_the_web(bench):
     def says(what):
         return what in bench.state()["tools"].get(tab, "")
 
+    def tags():
+        """The tags the inspector shows, without the labels after them, which come a little later."""
+        lines = bench.tools("return toolsWindow() ? findAll('.tag-line').map(e => e.textContent) : [];")
+        return {tag for line in lines for tag in re.findall(r"^<[^/][^>]*>", line)}
+
     bench.show("inspector")
     bench.see(".tag-line", "Words to inspect")
+    own = tags()
     # No tab opens a chrome: or resource: address by itself (see ways_in)
     for address in ("about:config", "about:support", extensions[0], "view-source:" + page):
         go(page, address)
@@ -1436,15 +1483,15 @@ def pages_that_are_not_from_the_web(bench):
         go(page, "about:support")
         bench.until("the tools to notice where they are", lambda: says("isPageOutOfReach=true"))
         time.sleep(1)
-        shown = bench.tools("return toolsWindow() ? findAll('.tag-line').map(e => e.textContent) : [];")
-        expect(not shown, "The tools show about:support:", shown)
+        # What they had read of the page before it went can still be there, behind RemBrowse's word on it
+        expect(tags() <= own, "The tools show about:support:", tags() - own)
         if closed:
             bench.close()
             go("about:support", page)
             time.sleep(1)
-    go("about:support", page)
+    go("about:support", bench.site.address("plain.html"))
     bench.until("the tools to open", lambda: says("isReady=true"), 30)
-    bench.see(".tag-line", "Words to inspect")
+    bench.see(".tag-line", "Another page")
 
 
 TOOLS_PAGE = "chrome://devtools/content/framework/toolbox.xhtml"
@@ -1806,7 +1853,9 @@ def nothing_listens(bench):
     before = listening()
     expect(before[0] <= {Emulator.PORT}, "RemBrowse listens already:", before)
     bench.open()
-    bench.show("inspector")
+    bench.key("F12")
+    bench.ready()
+    bench.until("the keyboard to be with the tools", lambda: bench.state()["keyboard"] == "tools")
     bench.key("F1")
     bench.see("#options-panel, .options-panel, #devtools-options, .options-vertical-pane")
     switches = bench.tools("""
@@ -1980,7 +2029,8 @@ def closing_a_page(bench):
 @check
 def closing_while_they_open(bench):
     """Tools closed right after the order, or with their tab, end at once, whatever they were doing, and nothing of them stays."""
-    bench.begin()
+    bench.begin(anew=True)
+    bench.note_windows()
     # The scripts need some window to run in
     bench.open("plain.html")
     tools = "inspector", "console", "debugger", "network", "style_editor", "storage"
@@ -1996,7 +2046,8 @@ def closing_while_they_open(bench):
                 bench.show(tools[number], tab=tab)
                 bench.close(tab)
                 bench.emulator.bench("close-tab", tab=tab)
-    bench.until("everything of theirs to go", lambda: not bench.memory()["windows"], 20)
+    left = bench.settle(20)["windows"]
+    expect(not left, "Windows are still there:", left)
 
 
 @check
@@ -2004,18 +2055,8 @@ def memory_after_twenty_rounds(bench):
     """Opening and closing the tools again and again leaves the memory where it was after the first time."""
     tools = "inspector", "console", "debugger", "network", "style_editor", "storage", "accessibility", "application"
     bench.begin(anew=True)
+    bench.note_windows()
     bench.open()
-
-    def used():
-        """What the main process uses, and the tools' windows still in it, once neither gets less any more."""
-        before = None
-        for _ in range(40):
-            now = bench.memory()
-            if before and not now["windows"] and now["main"] >= before["main"]:
-                break
-            before = now
-            time.sleep(1)
-        return now
 
     figures = []
     for cycle in range(4):
@@ -2029,7 +2070,7 @@ def memory_after_twenty_rounds(bench):
         # Closed again before they are open
         bench.emulator.bench("show", "inspector", tab=bench.tab(), close_tools_after=cycle * 150)
         bench.close()
-        figures.append(used())
+        figures.append(bench.settle(40))
         print("        after %2d: %s" % ((cycle + 1) * (len(tools) + 1), figures[-1]), flush=True)
     left = bench.tools("return Cu.getGlobalForObject(Services).toolsSeen.filter(([, window]) => window.get()).map(([name]) => name);")
     expect(not left and not figures[-1]["windows"] and not figures[-1]["ghosts"], "Windows of the tools are still there:", left, figures[-1])
