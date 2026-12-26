@@ -22,7 +22,9 @@ import com.rembrowser.rembrowse.model.PersistedBrowserState
 import com.rembrowser.rembrowse.terminal.SshConnector
 import com.rembrowser.rembrowse.terminal.TerminalScreenView
 import com.rembrowser.rembrowse.ui.BrowserChromeState
+import com.rembrowser.rembrowse.ui.LocalShortcuts
 import com.rembrowser.rembrowse.ui.RemBrowseScreen
+import com.rembrowser.rembrowse.ui.Shortcuts
 import com.rembrowser.rembrowse.ui.components.LocalPaneKeyboard
 import com.rembrowser.rembrowse.ui.components.LocalSiteIconsEnabled
 import com.rembrowser.rembrowse.ui.theme.RemBrowseTheme
@@ -50,7 +52,8 @@ internal class InterfaceBrowser(
     terminals: TerminalStore = InMemoryTerminalStore(),
     passwords: PasswordStore? = null,
     devToolsSizes: DevToolsSizeStore = NoDevToolsSizes,
-    isPhone: Boolean = false
+    isPhone: Boolean = false,
+    private val shortcuts: Shortcuts = Shortcuts()
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -95,7 +98,7 @@ internal class InterfaceBrowser(
     fun show(dark: Boolean = true) {
         window = InterfaceWindow(browser.uiState.value.settings.interfaceSize) {
             inputModes = LocalInputModeManager.current
-            CompositionLocalProvider(LocalSiteIconsEnabled provides false) {
+            CompositionLocalProvider(LocalSiteIconsEnabled provides false, LocalShortcuts provides shortcuts) {
                 RemBrowseTheme(darkTheme = dark) {
                     RemBrowseScreen(
                         browserViewModel = browser,

@@ -164,6 +164,7 @@ import com.rembrowser.rembrowse.model.SiteIcons
 import com.rembrowser.rembrowse.model.SiteOrigins
 import com.rembrowser.rembrowse.model.TerminalUrls
 import com.rembrowser.rembrowse.ui.theme.RemDimens
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.UrlResolver
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.launch
@@ -207,8 +208,8 @@ fun RemIconButton(
     bordered: Boolean = false,
     /** Whether the pointer over it, or a finger held on it, shows its tooltip. */
     tooltipEnabled: Boolean = true,
-    /** Keys that do the same ("Alt+Home"), shown after the label in the tooltip. */
-    shortcut: String? = null
+    /** The command it gives, whose keys are shown after the label in the tooltip. */
+    shortcut: BrowserShortcut? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val contentColor = when {
@@ -224,13 +225,14 @@ fun RemIconButton(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
             tooltip = {
                 PlainTooltip {
-                    if (shortcut == null) {
+                    val keys = shortcut?.let { shortcutText(it) }
+                    if (keys == null) {
                         Text(label)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(label)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(shortcut, style = MaterialTheme.typography.labelMedium)
+                            Text(keys, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

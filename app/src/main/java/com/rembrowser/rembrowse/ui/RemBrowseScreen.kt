@@ -211,6 +211,7 @@ import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.WindowWidthClass
 import com.rembrowser.rembrowse.ui.theme.screenSizeDp
 import com.rembrowser.rembrowse.ui.theme.terminalCursorColor
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.LinkCleaner
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
@@ -1655,11 +1656,11 @@ fun RemBrowseScreen(
         return listOfNotNull(
             // Neither is offered by Go to address: one would drop what was typed there, the other
             // would only open it again
-            PaletteCommand("search", "Search the web", Icons.Outlined.Search, "Ctrl+L", inGoToAddress = false) {
+            PaletteCommand("search", "Search the web", Icons.Outlined.Search, BrowserShortcut.FOCUS_ADDRESS_BAR, inGoToAddress = false) {
                 chrome.focusAddressBar()
             },
             PaletteCommand(
-                "go_to_address", "Go to address…", Icons.Outlined.Language, "Ctrl+G",
+                "go_to_address", "Go to address…", Icons.Outlined.Language, BrowserShortcut.GO_TO_ADDRESS,
                 keywords = listOf("url"), inGoToAddress = false
             ) {
                 chrome.toggleGoToAddress()
@@ -1672,7 +1673,7 @@ fun RemBrowseScreen(
                 id = "split_view",
                 label = if (isSplit) "Exit split view" else "Split view",
                 icon = Icons.AutoMirrored.Outlined.ViewSidebar,
-                shortcut = "Ctrl+\\",
+                shortcut = BrowserShortcut.TOGGLE_SPLIT_VIEW,
                 promotable = false,
                 action = toggleSplitView
             ),
@@ -1689,24 +1690,24 @@ fun RemBrowseScreen(
             } else {
                 null
             },
-            PaletteCommand("new_tab", "New tab", Icons.Outlined.Add, "Ctrl+T", action = openNewTab),
+            PaletteCommand("new_tab", "New tab", Icons.Outlined.Add, BrowserShortcut.NEW_TAB, action = openNewTab),
             PaletteCommand(
-                "new_private_tab", "New private tab", PrivateTabIcon, "Ctrl+Shift+N",
+                "new_private_tab", "New private tab", PrivateTabIcon, BrowserShortcut.NEW_PRIVATE_TAB,
                 keywords = listOf("incognito"), action = openNewPrivateTab
             ),
             reopenClosedTab?.let {
                 PaletteCommand(
-                    "reopen_closed_tab", "Reopen closed tab", Icons.AutoMirrored.Outlined.Undo, "Alt+Shift+T",
+                    "reopen_closed_tab", "Reopen closed tab", Icons.AutoMirrored.Outlined.Undo, BrowserShortcut.REOPEN_CLOSED_TAB,
                     keywords = listOf("undo", "restore"), promotable = false, action = it
                 )
             },
             PaletteCommand(
-                "new_terminal", "New terminal", Icons.Outlined.Terminal, "Ctrl+Shift+T",
+                "new_terminal", "New terminal", Icons.Outlined.Terminal, BrowserShortcut.NEW_TERMINAL,
                 keywords = listOf("terminal", "ssh", "shell", "console")
             ) {
                 openTerminal(TerminalTarget.Picker)
             },
-            PaletteCommand("close_tab", "Close tab", Icons.Outlined.Close, "Ctrl+W", promotable = false, action = closeActiveTab),
+            PaletteCommand("close_tab", "Close tab", Icons.Outlined.Close, BrowserShortcut.CLOSE_TAB, promotable = false, action = closeActiveTab),
             PaletteCommand("bookmarks", "Bookmarks", Icons.Outlined.StarBorder, keywords = listOf("favourites", "favorites")) {
                 chrome.showBookmarks = true
             },
@@ -1726,8 +1727,8 @@ fun RemBrowseScreen(
                     action = toggle
                 )
             },
-            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, "Ctrl+F", action = openFindInPage),
-            PaletteCommand("print", "Print…", Icons.Outlined.Print, "Ctrl+P", keywords = listOf("pdf"), action = printPage),
+            PaletteCommand("find_in_page", "Find in page", Icons.Outlined.FindInPage, BrowserShortcut.FIND_IN_PAGE, action = openFindInPage),
+            PaletteCommand("print", "Print…", Icons.Outlined.Print, BrowserShortcut.PRINT, keywords = listOf("pdf"), action = printPage),
             translatePage?.takeIf { translateUnavailable == null }?.let { translate ->
                 PaletteCommand("translate", "Translate page…", Icons.Outlined.Translate, keywords = listOf("language"), promotable = false, action = translate)
             },
@@ -1735,7 +1736,7 @@ fun RemBrowseScreen(
                 "reader",
                 if (browserState.activeTab?.showsReader == true) "Close reader view" else "Reader view",
                 Icons.AutoMirrored.Outlined.ChromeReaderMode,
-                "Ctrl+Alt+R",
+                BrowserShortcut.READER_VIEW,
                 keywords = listOf("article"),
                 action = browserViewModel::toggleReader
             ).takeIf { browserState.activeTab?.let { it.isWebPage && it.reader != ReaderState.NONE } == true },
@@ -1755,7 +1756,7 @@ fun RemBrowseScreen(
                 PaletteCommand("other_devices", "Tabs on other devices", Icons.Outlined.Sync, keywords = listOf("sync", "phone", "laptop"), promotable = false, action = show)
             },
             PaletteCommand(
-                "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, "Ctrl+Alt+S",
+                "screenshot", "Take screenshot", Icons.Outlined.ScreenshotMonitor, BrowserShortcut.SCREENSHOT,
                 keywords = listOf("screenshot", "capture", "snip"), action = takeScreenshot
             ),
             // Only for a web page in the focused pane, straight to the clipboard without the overlay
@@ -1767,8 +1768,14 @@ fun RemBrowseScreen(
                     chrome.screenCapture.captureWholePage(tab.id)
                 }
             },
-            PaletteCommand("history", "History", Icons.Outlined.History, "Ctrl+H", keywords = listOf("recent"), action = openHistory),
-            PaletteCommand("downloads", "Downloads", Icons.Outlined.FileDownload, "Ctrl+J", keywords = listOf("files"), action = openDownloads),
+            PaletteCommand(
+                "history", "History", Icons.Outlined.History, BrowserShortcut.OPEN_HISTORY,
+                keywords = listOf("recent"), action = openHistory
+            ),
+            PaletteCommand(
+                "downloads", "Downloads", Icons.Outlined.FileDownload, BrowserShortcut.OPEN_DOWNLOADS,
+                keywords = listOf("files"), action = openDownloads
+            ),
             PaletteCommand("extensions", "Extensions", Icons.Outlined.Extension, keywords = listOf("addons"), action = openExtensions),
             PaletteCommand("site_permissions", "Site permissions", Icons.Outlined.Tune, action = openSitePermissions),
             if (passwordSettings != null) {
@@ -1788,7 +1795,10 @@ fun RemBrowseScreen(
             } else {
                 null
             },
-            PaletteCommand("settings", "Open settings", Icons.Outlined.Settings, "Ctrl+,", keywords = listOf("preferences", "options")) {
+            PaletteCommand(
+                "settings", "Open settings", Icons.Outlined.Settings, BrowserShortcut.OPEN_SETTINGS,
+                keywords = listOf("preferences", "options")
+            ) {
                 openSettings(null)
             }
         ) + devTools?.let(::devToolsCommands).orEmpty() + tabGroupCommands(browserState, tabGroupActions) + workspaceCommands(browserState, workspaceActions) +

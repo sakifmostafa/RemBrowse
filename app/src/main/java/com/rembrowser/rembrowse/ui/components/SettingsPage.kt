@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Palette
@@ -114,6 +115,7 @@ import com.rembrowser.rembrowse.model.UpdateStatus
 import com.rembrowser.rembrowse.model.UpdatesUiState
 import com.rembrowser.rembrowse.SYSTEM_THEME_DESCRIPTION
 import com.rembrowser.rembrowse.ui.theme.tones
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.util.ByteSizes
 import com.rembrowser.rembrowse.util.UrlResolver
 import com.rembrowser.rembrowse.viewmodel.TranslationUiState
@@ -146,6 +148,7 @@ private val SettingsSection.icon: ImageVector
         SettingsSection.DOWNLOADS -> Icons.Outlined.FileDownload
         SettingsSection.EXTENSIONS -> Icons.Outlined.Extension
         SettingsSection.TRANSLATION -> Icons.Outlined.Translate
+        SettingsSection.SHORTCUTS -> Icons.Outlined.Keyboard
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal
         SettingsSection.SYNC -> Icons.Outlined.Sync
         SettingsSection.ABOUT -> Icons.Outlined.Info
@@ -366,6 +369,7 @@ fun SettingsPage(
                         SettingsSection.TRANSLATION -> if (translation != null) {
                             TranslationSettingsSection(state = translation, actions = translationActions)
                         }
+                        SettingsSection.SHORTCUTS -> ShortcutSettingsSection()
                         SettingsSection.EXTENSIONS, SettingsSection.HISTORY -> Unit
                     }
                 }
@@ -713,7 +717,7 @@ internal fun SettingsRows(
  * own row colour), the chosen one in secondaryContainer as Material has it.
  */
 @Composable
-private fun settingsRowColors() = ListItemDefaults.segmentedColors(
+internal fun settingsRowColors() = ListItemDefaults.segmentedColors(
     containerColor = MaterialTheme.colorScheme.surfaceContainer
 )
 
@@ -940,12 +944,13 @@ private fun AppearanceSection(
 private fun HomeButtonGroup(settings: BrowserSettings, actions: SettingsActions) {
     val on = settings.showHomeButton
     val rows = if (on) 3 else 1
+    val homeKeys = shortcutText(BrowserShortcut.HOME)
     GroupTitle("Home button")
     Spacer(modifier = Modifier.height(8.dp))
     SettingsRows {
         SwitchRow(
             title = "Show home button",
-            description = "A Home button beside Reload. Alt+Home works either way",
+            description = "A Home button beside Reload" + if (homeKeys == null) "" else ". $homeKeys works either way",
             checked = on,
             onCheckedChange = actions.onSetShowHomeButton,
             testTag = "setting_show_home_button",

@@ -9,6 +9,7 @@ import com.rembrowser.rembrowse.engine.DevTool
 import com.rembrowser.rembrowse.engine.DevToolsTask
 import com.rembrowser.rembrowse.ui.components.PaletteCommand
 import com.rembrowser.rembrowse.ui.components.PaneDevToolsActions
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import com.rembrowser.rembrowse.viewmodel.BrowserViewModel
 import com.rembrowser.rembrowse.viewmodel.DevToolsViewModel
 
@@ -116,16 +117,16 @@ class DevToolsCommands(
  */
 internal fun devToolsCommands(devTools: DevToolsCommands): List<PaletteCommand> = listOf(
     PaletteCommand(
-        "dev_tools", "Developer tools", Icons.Outlined.Code, "Ctrl+Shift+I",
+        "dev_tools", "Developer tools", Icons.Outlined.Code, BrowserShortcut.DEV_TOOLS,
         keywords = listOf("devtools", "inspector", "debugger", "f12"),
         promotedBy = listOf("developer tools", "devtools"), action = devTools::toggle
     ),
     PaletteCommand(
-        "pick_element", "Pick an element to inspect", Icons.Outlined.AdsClick, "Ctrl+Shift+C",
+        "pick_element", "Pick an element to inspect", Icons.Outlined.AdsClick, BrowserShortcut.PICK_ELEMENT,
         promotedBy = listOf("pick an element", "inspect element"), action = devTools::pickElement
     ),
     PaletteCommand(
-        "page_console", "Page console", Icons.AutoMirrored.Outlined.Notes, "Ctrl+Shift+J",
+        "page_console", "Page console", Icons.AutoMirrored.Outlined.Notes, BrowserShortcut.PAGE_CONSOLE,
         promotedBy = listOf("page console"), action = devTools::showConsole
     ),
     PaletteCommand(

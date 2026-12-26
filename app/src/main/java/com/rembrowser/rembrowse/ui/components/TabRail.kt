@@ -149,6 +149,7 @@ import com.rembrowser.rembrowse.model.WorkspaceRow
 import com.rembrowser.rembrowse.model.groupedTabs
 import com.rembrowser.rembrowse.ui.theme.RemDimens
 import com.rembrowser.rembrowse.ui.theme.RemMotion
+import com.rembrowser.rembrowse.util.BrowserShortcut
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -1748,7 +1749,7 @@ private fun RailTabItem(
             }
             RemMenuItem(
                 text = { Text("Close tab") },
-                trailingIcon = { ShortcutHint("Ctrl+W") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.CLOSE_TAB) },
                 onClick = {
                     showMenu = false
                     onClose()
@@ -1764,7 +1765,7 @@ private fun RailTabItem(
             )
             RemMenuItem(
                 text = { Text("Reopen closed tab") },
-                trailingIcon = { ShortcutHint("Alt+Shift+T") },
+                trailingIcon = { ShortcutHint(BrowserShortcut.REOPEN_CLOSED_TAB) },
                 enabled = onReopenClosed != null,
                 onClick = {
                     showMenu = false
